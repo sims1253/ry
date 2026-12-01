@@ -102,13 +102,26 @@ jobs:
             version="${BASH_REMATCH[1]}"
             checkout_ref="refs/tags/${core_tag}"
             registry="both"
-            release_json=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${core_tag}" 2>/dev/null || true)
-            if [[ -z "$release_json" ]] || [[ "$(jq -r '.draft' <<< "$release_json")" != "false" ]]; then
+            release_file=$(mktemp)
+            http_status=$(curl -sS -o "$release_file" -w "%{http_code}" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${core_tag}")
+            if [[ "$http_status" == "404" ]]; then
               echo "No published GitHub Release found for tag '${core_tag}'; skipping extension publication."
               echo "should-publish=false" >> "$GITHUB_OUTPUT"
               exit 0
+            elif [[ "$http_status" != "200" ]]; then
+              echo "ERROR: GitHub Release lookup for '${core_tag}' failed with HTTP ${http_status}."
+              cat "$release_file" >&2
+              exit 1
             fi
-            pre_release="$(jq -r '.prerelease' <<< "$release_json")"
+            if [[ "$(jq -r '.draft' "$release_file")" != "false" ]]; then
+              echo "GitHub Release for tag '${core_tag}' is a draft; skipping extension publication."
+              echo "should-publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            pre_release="$(jq -r '.prerelease' "$release_file")"
           fi
           echo "should-publish=true" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"

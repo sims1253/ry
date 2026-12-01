@@ -1612,6 +1612,7 @@ dependencies = [
  "flate2",
  "glob",
  "liblzma",
+ "miette",
  "rds2rust",
  "ry-config",
  "ry-core",

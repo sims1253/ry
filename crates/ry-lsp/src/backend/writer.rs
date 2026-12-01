@@ -419,9 +419,9 @@ impl IndexWriter {
             .map(|ctx| {
                 (
                     ctx.root.clone(),
-                    ctx.config_root.clone(),
-                    ctx.config.clone(),
-                    Arc::clone(&ctx.stubs),
+                    ctx.session.config_root().map(Path::to_path_buf),
+                    ctx.session.config().clone(),
+                    Arc::clone(ctx.session.stubs()),
                 )
             })
             .collect();
@@ -639,7 +639,11 @@ impl IndexWriter {
                 .filter(|(path, _)| Path::new(path).starts_with(&folder_root))
                 .map(|(path, file)| (path.clone(), Arc::clone(file)))
                 .collect();
-            (candidates, ctx.config.clone(), Arc::clone(&ctx.stubs))
+            (
+                candidates,
+                ctx.session.config().clone(),
+                Arc::clone(ctx.session.stubs()),
+            )
         };
         candidates.sort_by(|a, b| a.0.cmp(&b.0));
         let (key, root) = (package_root.clone(), folder_root.clone());
@@ -834,8 +838,8 @@ impl IndexWriter {
             HashMap::new();
         for (path, ctx, sources) in collision_sources {
             let mut by_uri = HashMap::new();
-            if let Some(scope) = ctx.config.annotations.typehint.adopted_scope()
-                && !ctx.excludes_path(&path)
+            if let Some(scope) = ctx.session.config().annotations.typehint.adopted_scope()
+                && !ctx.session.is_excluded(&path)
             {
                 for (uri, (text, version)) in sources {
                     if !text.contains("#|") {
@@ -953,10 +957,11 @@ impl IndexWriter {
                     .filter(|(path, _, _)| !colliding_for_task.contains(path))
                     .map(|(_, _, file)| Arc::clone(file))
                     .collect();
-                let adopted = ry_checker::frontend::adopted_records(&adoptable, &job.ctx.config);
+                let adopted =
+                    ry_checker::frontend::adopted_records(&adoptable, job.ctx.session.config());
                 let mut result = project.check_with_workspace(
                     job.files,
-                    Arc::clone(&job.ctx.stubs),
+                    Arc::clone(job.ctx.session.stubs()),
                     job.workspace,
                     adopted.records,
                     &open_paths_for_task,
@@ -1003,7 +1008,7 @@ impl IndexWriter {
                 let Some(file) = checked_files.get(&diagnostic_path) else {
                     continue;
                 };
-                if ctx.excludes_path(&diagnostic_path) {
+                if ctx.session.is_excluded(&diagnostic_path) {
                     continue;
                 }
                 let uris = publication_uris(&diagnostic_path);
@@ -1037,7 +1042,7 @@ impl IndexWriter {
                     .collect()
             };
             for ((path, version, text, error), ctx) in unparsed.into_iter().zip(contexts) {
-                if ctx.excludes_path(&path) {
+                if ctx.session.is_excluded(&path) {
                     continue;
                 }
                 let origin =
@@ -1144,11 +1149,14 @@ impl WalkAdmission {
     fn for_folder(ctx: &FolderAnalysisContext) -> Self {
         WalkAdmission {
             root: ctx.root.clone(),
-            anchor: ctx.config_root.clone().unwrap_or_else(|| ctx.root.clone()),
-            excludes: ctx.excludes.clone(),
-            include_build_ignored: ctx.config.include_build_ignored.clone(),
-            limits: ry_workspace::DiscoveryLimits::from_config(&ctx.config),
-            check_test_fixtures: ctx.config.check_test_fixtures,
+            anchor: ctx
+                .session
+                .anchor()
+                .map_or_else(|| ctx.root.clone(), Path::to_path_buf),
+            excludes: ctx.session.excludes().clone(),
+            include_build_ignored: ctx.session.config().include_build_ignored.clone(),
+            limits: ry_workspace::DiscoveryLimits::from_config(ctx.session.config()),
+            check_test_fixtures: ctx.session.config().check_test_fixtures,
         }
     }
 

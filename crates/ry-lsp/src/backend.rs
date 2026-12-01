@@ -78,90 +78,45 @@ pub(super) struct State {
     disk_files: HashMap<String, Arc<SourceFile>>,
 }
 
-/// The config, editor settings, stubs, and package metadata of one folder,
-/// so two roots defining the same package differently never collide.
+/// The analysis session, editor settings, and package metadata of one
+/// folder, so two roots defining the same package differently never collide.
 #[derive(Clone, Default)]
 pub(super) struct FolderAnalysisContext {
     pub root: PathBuf,
-    /// Directory of the `ry.toml` the effective config was loaded from;
-    /// `None` when defaults are in use. Config-relative `exclude` patterns,
-    /// `include-build-ignored`, and baseline keys anchor here, as in the CLI.
-    pub config_root: Option<PathBuf>,
-    /// Discovered from `root`, or the editor's `configuration` path.
-    pub config: ry_config::Config,
     pub folder_settings: FolderSettings,
-    /// Local typeshed stubs from this folder's `ry.toml`.
-    pub stubs: Arc<std::collections::BTreeMap<String, ry_typeshed::Typeshed>>,
+    /// Config, stubs, baseline, and excludes, assembled as `ry check` does.
+    pub session: ry_workspace::AnalysisSession,
     /// Resolution contexts keyed by package group: each package is its
     /// own library scope.
     pub workspace_contexts: HashMap<Option<PathBuf>, ry_workspace::WorkspaceContext>,
-    /// The baseline, loaded with the context so publication reads no disk.
-    pub baseline: Option<ry_config::Baseline>,
-    /// Severity filter, per-path rule policy, confidence threshold, and
-    /// excludes compiled from `config` and `folder_settings`.
+    /// Severity filter, per-path rule policy, and confidence threshold
+    /// compiled from the session's config and `folder_settings`.
     pub filter: ry_checker::SeverityFilter,
     pub scoped_policy: ry_checker::ScopedRulePolicy,
     pub min_confidence: Option<ry_checker::Confidence>,
-    pub excludes: ry_config::Excludes,
     /// One project cache per package group, so packages under one folder
     /// never share top-level bindings. Carried across context rebuilds.
     pub package_caches: HashMap<Option<PathBuf>, Arc<Mutex<ProjectCache>>>,
 }
 
 impl FolderAnalysisContext {
-    /// Load `root`'s config, stubs, and baseline. A failed reload keeps
-    /// `previous`'s config and baseline, and keeps its stubs when every
-    /// configured directory failed. Deliberate removals always take effect.
-    /// This reads disk, so callers run it outside the state lock.
+    /// Load `root`'s session. A failed reload falls back to `previous` as
+    /// [`ry_workspace::AnalysisSession::load`] documents. This reads disk,
+    /// so callers run it outside the state lock.
     pub(super) fn load(
         root: PathBuf,
         folder_settings: FolderSettings,
         previous: Option<&FolderAnalysisContext>,
     ) -> Self {
-        let found = if root.is_empty() {
-            Ok((None, ry_config::Config::default()))
-        } else {
-            discover_folder_config(&folder_settings, &root)
-        };
-        let (config_root, config) = match found {
-            Ok(found) => found,
-            Err(error) => {
-                tracing::warn!(root = %root.display(), %error, "failed to load folder config");
-                previous.map_or((None, ry_config::Config::default()), |old| {
-                    (old.config_root.clone(), old.config.clone())
-                })
-            }
-        };
-        let loaded = ry_workspace::load_stub_dirs(&config.typeshed);
-        for warning in &loaded.warnings {
-            tracing::warn!(%warning, "user stub load problem");
+        let spec = session_spec(&root, &folder_settings);
+        let loaded = ry_workspace::AnalysisSession::load(&spec, previous.map(|old| &old.session));
+        for problem in &loaded.problems {
+            log_session_problem(&root, problem);
         }
-        let stubs = match previous {
-            Some(old) if loaded.all_failed => {
-                tracing::warn!(root = %root.display(), "every configured typeshed directory failed to load; retaining previous stubs");
-                Arc::clone(&old.stubs)
-            }
-            _ => Arc::new(loaded.stubs),
-        };
-        let baseline_root = Some(root.as_path()).filter(|root| !root.is_empty());
-        let baseline = match load_folder_baseline(&folder_settings, &config, baseline_root) {
-            Ok(baseline) => baseline,
-            Err(error) => {
-                tracing::warn!(root = %root.display(), %error, "failed to load baseline");
-                // Baseline keys are relative to the config anchor they were
-                // loaded under, so they survive only an unchanged anchor.
-                previous
-                    .filter(|old| old.config_root == config_root)
-                    .and_then(|old| old.baseline.clone())
-            }
-        };
         let mut ctx = FolderAnalysisContext {
             root,
-            config_root,
-            config,
             folder_settings,
-            stubs,
-            baseline,
+            session: loaded.session,
             workspace_contexts: previous
                 .map(|old| old.workspace_contexts.clone())
                 .unwrap_or_default(),
@@ -174,35 +129,20 @@ impl FolderAnalysisContext {
         ctx
     }
 
-    /// Recompile the filter, rule policy, threshold, and excludes from the
-    /// installed config and editor settings.
+    /// Recompile the filter, rule policy, and threshold from the session's
+    /// config and the editor settings.
     fn refresh_policy(&mut self) {
         let lint = &self.folder_settings.lint;
-        self.filter = ry_checker::filter_from_config(&lint.apply(&self.config));
+        let config = self.session.config();
+        self.filter = ry_checker::filter_from_config(&lint.apply(config));
         let protected: Vec<String> = [&lint.error, &lint.warn, &lint.ignore]
             .into_iter()
             .flatten()
             .flatten()
             .cloned()
             .collect();
-        self.scoped_policy = ry_checker::ScopedRulePolicy::new(&self.config, &protected);
+        self.scoped_policy = ry_checker::ScopedRulePolicy::new(config, &protected);
         self.min_confidence = self.folder_settings.min_confidence;
-        self.excludes = ry_config::Excludes::from_config(&self.config);
-    }
-
-    /// The directory config-relative excludes and baseline keys anchor at:
-    /// the config's own directory, else the root.
-    fn anchor(&self) -> Option<&Path> {
-        self.config_root
-            .as_deref()
-            .or_else(|| Some(self.root.as_path()).filter(|root| !root.is_empty()))
-    }
-
-    fn excludes_path(&self, path: &str) -> bool {
-        !self.excludes.is_empty()
-            && self
-                .excludes
-                .matches(&ry_config::diagnostic_path(path, self.anchor()))
     }
 
     /// Post-process through the pipeline `ry check` uses, so the editor
@@ -249,9 +189,9 @@ impl FolderAnalysisContext {
         let filter = policy_path.map(|native| self.scoped_policy.filter_for(native, &self.filter));
         let post = ry_checker::PostProcess {
             filter: filter.as_deref().unwrap_or(&self.filter),
-            baseline: self.baseline.as_ref(),
+            baseline: self.session.baseline(),
             min_confidence: self.min_confidence.unwrap_or(ry_checker::Confidence::Low),
-            repo_root: self.anchor(),
+            repo_root: self.session.anchor(),
         };
         let mut diagnostics = post.pre_demotion(diagnostics, path, file);
         post.post_demotion(&mut diagnostics);
@@ -416,7 +356,7 @@ impl State {
     pub(super) fn analysis_disabled(&self, doc_path: &str) -> bool {
         let ctx = self.context_for_path(doc_path);
         ctx.folder_settings.enable == Some(false)
-            || !ry_workspace::DiscoveryLimits::from_config(&ctx.config)
+            || !ry_workspace::DiscoveryLimits::from_config(ctx.session.config())
                 .admits_report(Path::new(doc_path))
     }
 
@@ -454,9 +394,9 @@ impl State {
         ry_workspace::is_file_eligible_with_limits(
             path,
             &ctx.root,
-            ctx.anchor(),
-            &ctx.excludes,
-            &ry_workspace::DiscoveryLimits::from_config(&ctx.config),
+            ctx.session.anchor(),
+            ctx.session.excludes(),
+            &ry_workspace::DiscoveryLimits::from_config(ctx.session.config()),
             content_len,
         )
     }
@@ -661,7 +601,7 @@ impl Backend {
             let (generation, user_stubs, eligible, owner_root, candidate_open, candidate_disk) = {
                 let state = self.state.lock().await;
                 let generation = state.diag_generation;
-                let stubs = &state.context_for_path(path).stubs;
+                let stubs = state.context_for_path(path).session.stubs();
                 if let Some(cached) = state.docs.active(path).and_then(|doc| doc.hints.as_ref())
                     && cached.generation == generation
                     && Arc::ptr_eq(&cached.stubs, stubs)
@@ -810,7 +750,7 @@ impl Backend {
                         .get(&target_key)
                         .cloned()
                         .unwrap_or_default();
-                    let config = ctx.config.clone();
+                    let config = ctx.session.config().clone();
                     (cache, workspace, config, group_files, open_paths, colliding)
                 };
 
@@ -847,7 +787,7 @@ impl Backend {
             let mut state = self.state.lock().await;
             state.docs.active(path)?;
             if state.diag_generation != generation
-                || !Arc::ptr_eq(&state.context_for_path(path).stubs, &user_stubs)
+                || !Arc::ptr_eq(state.context_for_path(path).session.stubs(), &user_stubs)
             {
                 continue;
             }
@@ -905,53 +845,55 @@ fn normalize_path(path: &Path) -> PathBuf {
         .unwrap_or_else(|| path.to_path_buf())
 }
 
-/// Load the folder's explicit configuration or its nearest `ry.toml`, with
-/// the directory it came from (`None` for defaults). Like the CLI's config
-/// root, that directory anchors excludes and baseline keys. Errors reach
-/// the caller so a reload can keep the last valid config. Reads disk.
-fn discover_folder_config(
-    folder_settings: &FolderSettings,
-    folder_root: &std::path::Path,
-) -> std::result::Result<(Option<PathBuf>, ry_config::Config), ry_config::ConfigError> {
-    if let Some(config_path) = &folder_settings.configuration {
-        let path = folder_root.join(config_path);
-        let config = ry_config::Config::load_file(&path)?;
-        return Ok((path.parent().map(normalize_path), config));
-    }
-    match ry_config::Config::discover(folder_root)? {
-        Some((path, config)) => Ok((path.parent().map(normalize_path), config)),
-        None => Ok((None, ry_config::Config::default())),
+/// The session a folder's settings ask for: the editor's `configuration`
+/// file or the nearest `ry.toml`, and its `baseline` as an explicit
+/// override, like `--baseline`. A relative path resolves against `root`;
+/// without a root, neither applies and the defaults are used.
+pub(super) fn session_spec(root: &Path, settings: &FolderSettings) -> ry_workspace::SessionSpec {
+    let rooted = (!root.is_empty()).then_some(root);
+    let config = match (rooted, &settings.configuration) {
+        (None, _) => ry_workspace::ConfigSource::Defaults,
+        (Some(root), Some(path)) => {
+            ry_workspace::ConfigSource::File(normalize_path(&root.join(path)))
+        }
+        (Some(root), None) => ry_workspace::ConfigSource::Discover(root.to_path_buf()),
+    };
+    let baseline = settings
+        .baseline
+        .as_deref()
+        .map(PathBuf::from)
+        .and_then(|path| match rooted {
+            _ if path.is_absolute() => Some(path),
+            Some(root) => Some(root.join(path)),
+            None => None,
+        });
+    ry_workspace::SessionSpec {
+        config,
+        overrides: ry_config::CliOverrides {
+            baseline,
+            ..Default::default()
+        },
+        default_anchor: rooted.map(Path::to_path_buf),
+        load_baseline: true,
     }
 }
 
-/// Load the baseline named by the editor settings or `ry.toml`. `Ok(None)`
-/// means none is configured. `Err` lets a reload keep the last valid one.
-/// Reads disk.
-fn load_folder_baseline(
-    settings: &FolderSettings,
-    config: &ry_config::Config,
-    folder_root: Option<&std::path::Path>,
-) -> std::result::Result<Option<ry_config::Baseline>, String> {
-    let baseline_path = match settings
-        .baseline
-        .as_ref()
-        .map(PathBuf::from)
-        .or_else(|| config.baseline.clone())
-    {
-        Some(p) => p,
-        None => return Ok(None),
-    };
-    let resolved = if baseline_path.is_relative() {
-        match folder_root.map(|r| r.join(&baseline_path)) {
-            Some(r) => r,
-            None => return Ok(None),
+fn log_session_problem(root: &Path, problem: &ry_workspace::SessionProblem) {
+    use ry_workspace::SessionProblem;
+    let root = root.display();
+    match problem {
+        SessionProblem::Config(error) => {
+            tracing::warn!(root = %root, %error, "failed to load folder config");
         }
-    } else {
-        baseline_path
-    };
-    ry_config::load_baseline(&resolved)
-        .map(Some)
-        .map_err(|e| format!("{e}"))
+        SessionProblem::Stubs(warning) => tracing::warn!(%warning, "user stub load problem"),
+        SessionProblem::StubsRetained => tracing::warn!(
+            root = %root,
+            "every configured typeshed directory failed to load; retaining previous stubs"
+        ),
+        SessionProblem::Baseline { error, .. } => {
+            tracing::warn!(root = %root, %error, "failed to load baseline");
+        }
+    }
 }
 
 /// Load one context per workspace folder with its editor settings (by

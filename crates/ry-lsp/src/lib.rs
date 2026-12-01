@@ -164,6 +164,18 @@ where
 
 const EXIT_DRAIN_LIMIT: Duration = Duration::from_secs(2);
 
+/// The analysis session the server builds for a workspace folder at `root`
+/// with the editor's per-folder `settings` (camelCase JSON, as the client
+/// sends them). Lets tests compare it with the session `ry check` builds.
+#[cfg(feature = "test-util")]
+pub fn folder_session(
+    root: &std::path::Path,
+    settings: serde_json::Value,
+) -> ry_workspace::AnalysisSession {
+    let settings = serde_json::from_value(settings).expect("valid folder settings");
+    backend::FolderAnalysisContext::load(root.to_path_buf(), settings, None).session
+}
+
 /// Reports the `exit` notification, and whether `shutdown` preceded it, to
 /// [`run_with`] and to the input stream.
 struct ExitSignal<S> {

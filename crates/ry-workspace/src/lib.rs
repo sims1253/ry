@@ -16,6 +16,11 @@ use discovery::{is_r_source_name, is_testthat_code_name};
 
 pub mod packages;
 mod serialized;
+mod session;
+
+pub use session::{
+    AnalysisSession, ConfigSource, SessionLoad, SessionProblem, SessionSpec, UserStubs,
+};
 
 pub use serialized::InventoryFailure;
 use serialized::serialized_inventory;

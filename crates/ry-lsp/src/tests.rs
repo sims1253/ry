@@ -1025,7 +1025,7 @@ fn rebuild_folder_context(old: &FolderAnalysisContext) -> FolderAnalysisContext 
 #[test]
 fn rebuild_clears_stubs_when_the_last_typeshed_directory_is_removed() {
     let (fixture, old) = stub_reload_context("typeshed = [\"stubs\"]\n");
-    assert!(old.stubs.contains_key("localdep"));
+    assert!(old.session.stubs().contains_key("localdep"));
     // Clearing the list and deleting the setting both declare no
     // directories: the empty reload is the intended new state, not a
     // failure, so the previous map must be replaced (warm converges with
@@ -1042,12 +1042,12 @@ fn rebuild_clears_stubs_when_the_last_typeshed_directory_is_removed() {
         }
         let rebuilt = rebuild_folder_context(&old);
         assert!(
-            rebuilt.stubs.is_empty(),
+            rebuilt.session.stubs().is_empty(),
             "{name}: removing the last typeshed directory must clear the stub map; got {:?}",
-            rebuilt.stubs.keys().collect::<Vec<_>>()
+            rebuilt.session.stubs().keys().collect::<Vec<_>>()
         );
         assert!(
-            rebuilt.config.typeshed.is_empty(),
+            rebuilt.session.config().typeshed.is_empty(),
             "{name}: the reloaded config declares no typeshed directories"
         );
     }
@@ -1056,7 +1056,7 @@ fn rebuild_clears_stubs_when_the_last_typeshed_directory_is_removed() {
 #[test]
 fn rebuild_retains_stubs_when_every_configured_directory_fails() {
     let (fixture, old) = stub_reload_context("typeshed = [\"stubs\"]\n");
-    assert!(old.stubs.contains_key("localdep"));
+    assert!(old.session.stubs().contains_key("localdep"));
     // A configured-but-unreadable directory (here: nonexistent) is a
     // genuine reload failure; the previous stubs survive it.
     fixture
@@ -1064,12 +1064,12 @@ fn rebuild_retains_stubs_when_every_configured_directory_fails() {
         .unwrap();
     let rebuilt = rebuild_folder_context(&old);
     assert!(
-        rebuilt.stubs.contains_key("localdep"),
+        rebuilt.session.stubs().contains_key("localdep"),
         "a failed stub directory reload must retain the previous stub map; got {:?}",
-        rebuilt.stubs.keys().collect::<Vec<_>>()
+        rebuilt.session.stubs().keys().collect::<Vec<_>>()
     );
     assert_eq!(
-        rebuilt.config.typeshed,
+        rebuilt.session.config().typeshed,
         vec![fixture.path("missing")],
         "the failed config itself is the new config; only the stubs are retained"
     );
@@ -1078,12 +1078,12 @@ fn rebuild_retains_stubs_when_every_configured_directory_fails() {
 #[test]
 fn rebuild_replaces_stubs_when_switching_to_a_different_directory() {
     let (fixture, old) = stub_reload_context("typeshed = [\"stubs\"]\n");
-    assert!(old.stubs.contains_key("localdep"));
+    assert!(old.session.stubs().contains_key("localdep"));
     fixture
         .write_file("ry.toml", "typeshed = [\"other\"]\n")
         .unwrap();
     let rebuilt = rebuild_folder_context(&old);
-    let packages: Vec<_> = rebuilt.stubs.keys().collect();
+    let packages: Vec<_> = rebuilt.session.stubs().keys().collect();
     assert_eq!(
         packages,
         vec!["otherdep"],
@@ -1096,13 +1096,13 @@ fn rebuild_takes_partial_stubs_when_one_of_several_directories_fails() {
     // Retention is only for the every-directory-failed case. A partial
     // failure keeps the successes, as a fresh server would.
     let (fixture, old) = stub_reload_context("typeshed = [\"stubs\", \"other\"]\n");
-    let packages: Vec<_> = old.stubs.keys().collect();
+    let packages: Vec<_> = old.session.stubs().keys().collect();
     assert_eq!(packages, vec!["localdep", "otherdep"]);
     fixture
         .write_file("ry.toml", "typeshed = [\"stubs\", \"missing\"]\n")
         .unwrap();
     let rebuilt = rebuild_folder_context(&old);
-    let packages: Vec<_> = rebuilt.stubs.keys().collect();
+    let packages: Vec<_> = rebuilt.session.stubs().keys().collect();
     assert_eq!(
         packages,
         vec!["localdep"],
@@ -1113,7 +1113,7 @@ fn rebuild_takes_partial_stubs_when_one_of_several_directories_fails() {
 #[test]
 fn rebuild_clears_stubs_when_the_only_stub_file_is_malformed() {
     let (fixture, old) = stub_reload_context("typeshed = [\"stubs\"]\n");
-    assert!(old.stubs.contains_key("localdep"));
+    assert!(old.session.stubs().contains_key("localdep"));
     // The directory still loads; only its sole file is malformed. That
     // is a per-file warning, not a directory failure, so the empty map
     // is the new state — the same result a fresh server would produce.
@@ -1122,9 +1122,9 @@ fn rebuild_clears_stubs_when_the_only_stub_file_is_malformed() {
         .unwrap();
     let rebuilt = rebuild_folder_context(&old);
     assert!(
-        rebuilt.stubs.is_empty(),
+        rebuilt.session.stubs().is_empty(),
         "a malformed stub file must not retain the previous stub map; got {:?}",
-        rebuilt.stubs.keys().collect::<Vec<_>>()
+        rebuilt.session.stubs().keys().collect::<Vec<_>>()
     );
 }
 
@@ -1213,5 +1213,42 @@ fn late_added_file_takes_canonical_position_not_the_end() {
         !codes_for_file(&diags, "use.R").contains(&"RY040"),
         "late-joining a.R must not shadow z.R by landing at the end: {:?}",
         codes_for_file(&diags, "use.R")
+    );
+}
+
+/// A deleted `ry.toml` baseline stops subtracting on reload, as in a fresh
+/// `ry check` and its watch mode. The editor's `baseline` setting is the
+/// `--baseline` analogue, so its deleted file keeps the last entries.
+#[test]
+fn reload_drops_a_deleted_configured_baseline_but_keeps_an_explicit_one() {
+    let baseline =
+        r#"{"version":1,"entries":[{"path":"a.R","code":"RY003","message":"m","count":1}]}"#;
+    let fixture = ry_testkit::FixtureProject::empty().unwrap();
+    fixture
+        .write_file("ry.toml", "baseline = \"configured.json\"\n")
+        .unwrap();
+    fixture.write_file("configured.json", baseline).unwrap();
+    fixture.write_file("explicit.json", baseline).unwrap();
+    let root = fixture.root().to_path_buf();
+    let configured = FolderAnalysisContext::load(root.clone(), Default::default(), None);
+    let explicit_settings: crate::settings::FolderSettings =
+        serde_json::from_value(serde_json::json!({"baseline": "explicit.json"})).unwrap();
+    let explicit = FolderAnalysisContext::load(root, explicit_settings, None);
+    assert!(configured.session.baseline().is_some());
+    assert!(explicit.session.baseline().is_some());
+
+    std::fs::remove_file(fixture.path("configured.json")).unwrap();
+    std::fs::remove_file(fixture.path("explicit.json")).unwrap();
+    assert!(
+        rebuild_folder_context(&configured)
+            .session
+            .baseline()
+            .is_none()
+    );
+    assert!(
+        rebuild_folder_context(&explicit)
+            .session
+            .baseline()
+            .is_some()
     );
 }

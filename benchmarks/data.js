@@ -1,162 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796160146612,
+  "lastUpdate": 1796160670537,
   "repoUrl": "https://github.com/sims1253/ry",
   "entries": {
     "ry performance": [
-      {
-        "commit": {
-          "author": {
-            "email": "dev.scholz@mailbox.org",
-            "name": "Maximilian Scholz",
-            "username": "sims1253"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "780a43710d163045ffe159705bccd58598825990",
-          "message": "Merge pull request #257 from sims1253/fix/structure-constructor\n\nfix(checker): respect base structure argument binding",
-          "timestamp": "2026-09-07T03:39:14+02:00",
-          "tree_id": "f29ac07466595255374e2e589c4ad63e262291d6",
-          "url": "https://github.com/sims1253/ry/commit/780a43710d163045ffe159705bccd58598825990"
-        },
-        "date": 1788745433730,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "core/check_branch_scopes/1024",
-            "value": 13446364.296110231,
-            "range": "13150819.91–13794745.20",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_branch_scopes/128",
-            "value": 2162073.6686717216,
-            "range": "2158909.28–2165604.95",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_project_glue",
-            "value": 13663150.062561885,
-            "range": "13619222.79–13720804.90",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/and/1024",
-            "value": 7252538.1793942135,
-            "range": "7232135.02–7278549.17",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/and/128",
-            "value": 1470585.6493567908,
-            "range": "1468800.31–1472637.50",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/assert/1024",
-            "value": 3049617.858259478,
-            "range": "2986294.91–3156351.88",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/assert/128",
-            "value": 1006020.8028905779,
-            "range": "992074.75–1032279.55",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/or/1024",
-            "value": 7216055.41764279,
-            "range": "7177226.02–7285200.54",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/or/128",
-            "value": 1463720.5230479136,
-            "range": "1462179.32–1465397.36",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_single_synthetic",
-            "value": 59828080.750000015,
-            "range": "59143972.21–60607275.05",
-            "unit": "ns"
-          },
-          {
-            "name": "core/lsp_edit_sim",
-            "value": 12313506.492705273,
-            "range": "12247730.93–12406954.31",
-            "unit": "ns"
-          },
-          {
-            "name": "core/parse_large",
-            "value": 5687426.449965889,
-            "range": "5673797.70–5705653.99",
-            "unit": "ns"
-          },
-          {
-            "name": "core/warm_edit_dependent",
-            "value": 12405000.771815594,
-            "range": "12350893.22–12472509.53",
-            "unit": "ns"
-          },
-          {
-            "name": "core/warm_edit_leaf",
-            "value": 4809744.274807757,
-            "range": "4741605.46–4891969.12",
-            "unit": "ns"
-          },
-          {
-            "name": "core/warm_edit_library",
-            "value": 15383787.22381953,
-            "range": "15209906.52–15628461.74",
-            "unit": "ns"
-          },
-          {
-            "name": "core/warm_edit_sparse_callers",
-            "value": 1155375.870415757,
-            "range": "1151791.13–1158879.07",
-            "unit": "ns"
-          },
-          {
-            "name": "cli/executable",
-            "value": 12060128,
-            "unit": "bytes"
-          },
-          {
-            "name": "vscode/javascript",
-            "value": 808535,
-            "unit": "bytes"
-          },
-          {
-            "name": "vscode/vsix-without-server",
-            "value": 122727,
-            "unit": "bytes"
-          },
-          {
-            "name": "zed/wasm",
-            "value": 394760,
-            "unit": "bytes"
-          },
-          {
-            "name": "vscode/activation",
-            "value": 142.83257699996466,
-            "range": "126.07–163.36",
-            "unit": "ms",
-            "extra": "VS Code 1.90.2; median of 5 fresh hosts; samples: 126.07287299999734, 138.2211890000035, 142.83257699996466, 147.28551300003892, 163.36189100000774"
-          },
-          {
-            "name": "vscode/activation-to-first-diagnostic",
-            "value": 474.93267899996135,
-            "range": "445.44–514.73",
-            "unit": "ms",
-            "extra": "VS Code 1.90.2; median of 5 fresh hosts; samples: 445.43690400000196, 460.0897119999863, 474.93267899996135, 481.0629429999972, 514.7296029999852"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -71470,6 +71316,219 @@ window.BENCHMARK_DATA = {
           {
             "name": "server/unrelated-file/p95",
             "value": 182.821308,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "dev.scholz@mailbox.org",
+            "name": "Maximilian Scholz",
+            "username": "sims1253"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "927fe1163809565d998d39b70a4f237f8c82531b",
+          "message": "Merge pull request #949 from sims1253/dependabot/cargo/cargo-dependencies-80554e9b68\n\nchore(deps): bump the cargo-dependencies group across 1 directory with 4 updates",
+          "timestamp": "2026-12-01T22:14:38+01:00",
+          "tree_id": "4d3845a4dd888c03a09693721a3a3da35fb8780f",
+          "url": "https://github.com/sims1253/ry/commit/927fe1163809565d998d39b70a4f237f8c82531b"
+        },
+        "date": 1796160670375,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "core/check_branch_scopes/1024",
+            "value": 3722772.8280275026,
+            "range": "3706981.58–3744246.73",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_branch_scopes/128",
+            "value": 977003.7413151417,
+            "range": "971640.39–983670.53",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_if_expression_scopes/one_arm/1024",
+            "value": 3206681.640737239,
+            "range": "3197790.48–3217084.79",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_if_expression_scopes/one_arm/128",
+            "value": 468119.4524301487,
+            "range": "467291.05–469175.42",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_if_expression_scopes/two_arms/1024",
+            "value": 3226020.887695451,
+            "range": "3206218.83–3251332.81",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_if_expression_scopes/two_arms/128",
+            "value": 472793.4131917594,
+            "range": "471136.48–474675.41",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_project_glue",
+            "value": 13259983.006312633,
+            "range": "13133497.96–13451133.23",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/and/1024",
+            "value": 55356774.03333334,
+            "range": "55177409.02–55609069.29",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/and/128",
+            "value": 8782230.85495847,
+            "range": "8753964.20–8818013.17",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/assert/1024",
+            "value": 55720750.35000001,
+            "range": "55563776.45–55907890.65",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/assert/128",
+            "value": 9185784.596230049,
+            "range": "9161244.98–9209885.04",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/or/1024",
+            "value": 54868538.93333332,
+            "range": "54768730.85–54994558.54",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/or/128",
+            "value": 8674287.481403813,
+            "range": "8640957.45–8716792.88",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_single_synthetic",
+            "value": 169174609.9,
+            "range": "165930193.55–173432170.63",
+            "unit": "ns"
+          },
+          {
+            "name": "core/lsp_edit_sim",
+            "value": 13164436.679939548,
+            "range": "13075135.86–13269461.56",
+            "unit": "ns"
+          },
+          {
+            "name": "core/parse_large",
+            "value": 6080633.155155875,
+            "range": "6053794.62–6114896.85",
+            "unit": "ns"
+          },
+          {
+            "name": "core/warm_edit_dependent",
+            "value": 13168994.166552527,
+            "range": "13099049.29–13243470.79",
+            "unit": "ns"
+          },
+          {
+            "name": "core/warm_edit_leaf",
+            "value": 5698014.279130339,
+            "range": "5656030.13–5746475.89",
+            "unit": "ns"
+          },
+          {
+            "name": "core/warm_edit_library",
+            "value": 14026549.350685323,
+            "range": "13918607.18–14146212.27",
+            "unit": "ns"
+          },
+          {
+            "name": "core/warm_edit_sparse_callers",
+            "value": 1060418.4700114152,
+            "range": "1055722.57–1066023.69",
+            "unit": "ns"
+          },
+          {
+            "name": "cli/executable",
+            "value": 11980136,
+            "unit": "bytes"
+          },
+          {
+            "name": "vscode/javascript",
+            "value": 366344,
+            "unit": "bytes"
+          },
+          {
+            "name": "vscode/vsix-without-server",
+            "value": 220612,
+            "unit": "bytes"
+          },
+          {
+            "name": "zed/wasm",
+            "value": 320068,
+            "unit": "bytes"
+          },
+          {
+            "name": "vscode/activation",
+            "value": 74.74690799997188,
+            "range": "66.17–106.56",
+            "unit": "ms",
+            "extra": "VS Code 1.90.2; median of 5 fresh hosts; samples: 66.17460399999982, 70.44983499997761, 74.74690799997188, 95.48462500004098, 106.55967400001828"
+          },
+          {
+            "name": "vscode/activation-to-first-diagnostic",
+            "value": 436.9202599999844,
+            "range": "430.70–489.22",
+            "unit": "ms",
+            "extra": "VS Code 1.90.2; median of 5 fresh hosts; samples: 430.70447100000456, 433.15306599996984, 436.9202599999844, 463.75728300004266, 489.2180250000092"
+          },
+          {
+            "name": "server/startup-median",
+            "value": 194.918428,
+            "unit": "ms"
+          },
+          {
+            "name": "server/cross-file-caller/median",
+            "value": 182.042357,
+            "unit": "ms"
+          },
+          {
+            "name": "server/cross-file-caller/p95",
+            "value": 182.166656,
+            "unit": "ms"
+          },
+          {
+            "name": "server/local-clean/median",
+            "value": 181.887565,
+            "unit": "ms"
+          },
+          {
+            "name": "server/local-clean/p95",
+            "value": 182.004365,
+            "unit": "ms"
+          },
+          {
+            "name": "server/unrelated-file/median",
+            "value": 181.933431,
+            "unit": "ms"
+          },
+          {
+            "name": "server/unrelated-file/p95",
+            "value": 182.000763,
             "unit": "ms"
           }
         ]

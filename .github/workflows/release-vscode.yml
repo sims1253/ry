@@ -8,7 +8,11 @@ name: Release VS Code extension
 # extension-only fix does not require cutting a binary release.
 
 on:
-  workflow_run:
+  # Safe workflow_run trigger: `Release` is exclusively maintainer-dispatched
+  # (no pull_request trigger; pr-run-mode = "skip"), and the `version` job
+  # verifies `event == 'workflow_dispatch'`, a strict `vX.Y.Z` tag, and a
+  # non-draft GitHub Release before checking out `refs/tags/<tag>`.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: ["Release"]
     types: [completed]
   workflow_dispatch:

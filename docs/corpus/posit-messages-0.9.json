@@ -477,6 +477,51 @@
       "severity": "warning",
       "message": "parameter `type` has a self-referential default that can never evaluate; forcing the promise errors ('promise already under evaluation')"
     },
+    "ggplot2::RY010::R/plot-render.R:297:19": {
+      "package": "ggplot2",
+      "code": "RY010",
+      "path": "R/plot-render.R",
+      "line": 297,
+      "column": 19,
+      "severity": "warning",
+      "message": "variable `vjust` is not bound in this scope"
+    },
+    "ggplot2::RY010::R/plot-render.R:64:12": {
+      "package": "ggplot2",
+      "code": "RY010",
+      "path": "R/plot-render.R",
+      "line": 64,
+      "column": 12,
+      "severity": "warning",
+      "message": "variable `as.gtable` is not bound in this scope"
+    },
+    "ggplot2::RY010::R/plot-render.R:65:12": {
+      "package": "ggplot2",
+      "code": "RY010",
+      "path": "R/plot-render.R",
+      "line": 65,
+      "column": 12,
+      "severity": "warning",
+      "message": "variable `as.gtable` is not bound in this scope"
+    },
+    "ggplot2::RY010::R/plot-render.R:82:46": {
+      "package": "ggplot2",
+      "code": "RY010",
+      "path": "R/plot-render.R",
+      "line": 82,
+      "column": 46,
+      "severity": "warning",
+      "message": "variable `gtable_width` is not bound in this scope"
+    },
+    "ggplot2::RY010::R/plot-render.R:83:46": {
+      "package": "ggplot2",
+      "code": "RY010",
+      "path": "R/plot-render.R",
+      "line": 83,
+      "column": 46,
+      "severity": "warning",
+      "message": "variable `gtable_height` is not bound in this scope"
+    },
     "ggplot2::RY091::tests/testthat/test-utilities.R:108:25": {
       "package": "ggplot2",
       "code": "RY091",
@@ -1013,15 +1058,6 @@
       "code": "RY032",
       "path": "R/plumber.R",
       "line": 1360,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "purrr::RY032::R/deprec-prepend.R:34:7": {
-      "package": "purrr",
-      "code": "RY032",
-      "path": "R/deprec-prepend.R",
-      "line": 34,
       "column": 7,
       "severity": "warning",
       "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"

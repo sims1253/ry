@@ -25,6 +25,7 @@ use packages::NamespaceMetadata;
 pub use packages::{PackageFacts, attached_package_name, attaching, is_attach_call_name};
 
 use ry_core::FFI_PRIMITIVES;
+use ry_core::PARTIAL_STUB_BINDINGS_OPEN;
 use ry_core::SERIALIZED_BINDINGS_UNENUMERABLE;
 use ry_core::SourceFile;
 use ry_core::Span;
@@ -441,6 +442,28 @@ pub fn resolve_workspace_context(
     files: Vec<&SourceFile>,
     user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
 ) -> Result<WorkspaceContext, ResolveError> {
+    resolve_workspace_context_with_libraries(root, config, files, user_stubs, true)
+}
+
+/// Resolve workspace context without discovering installed R libraries on the
+/// host machine. Used by hermetic regression tests so snapshots do not depend
+/// on whichever CRAN packages happen to be installed locally.
+pub fn resolve_workspace_context_hermetic(
+    root: &Path,
+    config: &ry_config::Config,
+    files: Vec<&SourceFile>,
+    user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
+) -> Result<WorkspaceContext, ResolveError> {
+    resolve_workspace_context_with_libraries(root, config, files, user_stubs, false)
+}
+
+fn resolve_workspace_context_with_libraries(
+    root: &Path,
+    config: &ry_config::Config,
+    files: Vec<&SourceFile>,
+    user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
+    allow_installed_libraries: bool,
+) -> Result<WorkspaceContext, ResolveError> {
     if !root.is_dir() {
         return Err(ResolveError::InvalidRoot(root.to_path_buf()));
     }
@@ -448,7 +471,11 @@ pub fn resolve_workspace_context(
     let configured_packages = &config.packages;
     let configured_globals = &config.globals;
     let max_serialized_bytes = config.max_serialized_bytes;
-    let library_roots = r_library_roots(&all_paths);
+    let library_roots = if allow_installed_libraries {
+        r_library_roots(&all_paths)
+    } else {
+        Vec::new()
+    };
     let preferred_version = current_r_minor_version(&library_roots);
     let mut namespace_cache: HashMap<PathBuf, NamespaceMetadata> = HashMap::new();
     let mut export_cache: HashMap<String, (HashSet<String>, Option<ResolvedPackage>)> =
@@ -698,10 +725,11 @@ pub fn resolve_workspace_context(
                 file_bindings.extend(typeshed.globals.ambient_functions.iter().cloned());
                 // A partial stub does not claim a closed export list. When
                 // no installed library supplied the package's real exports,
-                // leave the search path open so unstubbed exports do not
-                // trigger RY010 while known signatures still apply (#926).
+                // leave unlisted names open so they do not trigger RY010 while
+                // known signatures still apply (#926), without treating the
+                // partial import itself as unknown binding effects (#945).
                 if typeshed.partial && exports.is_empty() {
-                    file_bindings.insert(SERIALIZED_BINDINGS_UNENUMERABLE.to_string());
+                    file_bindings.insert(PARTIAL_STUB_BINDINGS_OPEN.to_string());
                 }
             }
         }

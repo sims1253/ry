@@ -106,7 +106,7 @@ pub(crate) fn dispatch(
     plain_vectors: bool,
     scope: &Scope,
 ) -> Option<Dispatch> {
-    if scope.data_mask_unknown || scope.search_path_unknown {
+    if scope.data_mask_unknown || scope.has_open_search_path() {
         return None;
     }
     let first_class = |ty: &RType| {
@@ -202,7 +202,7 @@ pub(crate) fn pure_literal_constructor(
     }
     if scope.uncertainty.ops_environment
         || scope.data_mask_unknown
-        || scope.search_path_unknown
+        || scope.has_open_search_path()
         || checker.user_stubs.contains_key("base")
     {
         return false;
@@ -330,7 +330,7 @@ fn pure_literal_c(checker: &Checker, func: &Expr, args: &[Arg], scope: &Scope) -
     ident_name(func) == Some("base::c")
         && !scope.uncertainty.ops_environment
         && !scope.data_mask_unknown
-        && !scope.search_path_unknown
+        && !scope.has_open_search_path()
         && !checker.user_stubs.contains_key("base")
         && !syntax_rebound(checker, scope)
         && args.iter().all(|arg| {

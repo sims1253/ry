@@ -18,5 +18,6 @@ pub use types::{Length, Mode, RType};
 
 pub mod diagnostic;
 pub use diagnostic::{
-    BaselineDiagnostic, Confidence, FFI_PRIMITIVES, SERIALIZED_BINDINGS_UNENUMERABLE, Severity,
+    BaselineDiagnostic, Confidence, FFI_PRIMITIVES, PARTIAL_STUB_BINDINGS_OPEN,
+    SERIALIZED_BINDINGS_UNENUMERABLE, Severity,
 };

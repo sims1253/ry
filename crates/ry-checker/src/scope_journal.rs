@@ -224,6 +224,7 @@ pub(crate) struct Mark {
     data_mask: Option<Arc<DataMaskFrame>>,
     tidy_injection: Option<InjectionMode>,
     search_path_unknown: bool,
+    partial_stub_open: bool,
     unreachable: bool,
     provenance: Option<(Span, bool, Option<ReferenceBlocker>)>,
     loop_frame: Option<usize>,
@@ -513,6 +514,7 @@ impl Scope {
             data_mask: self.data_mask.clone(),
             tidy_injection: self.tidy_injection,
             search_path_unknown: self.search_path_unknown,
+            partial_stub_open: self.partial_stub_open,
             unreachable: self.unreachable,
             provenance: self
                 .reference_provenance
@@ -642,6 +644,7 @@ impl Scope {
         self.data_mask = mark.data_mask;
         self.tidy_injection = mark.tidy_injection;
         self.search_path_unknown = mark.search_path_unknown;
+        self.partial_stub_open = mark.partial_stub_open;
         self.failed_namespaces = mark.failed_namespaces;
         self.unreachable = mark.unreachable;
         match mark.provenance {
@@ -902,6 +905,7 @@ mod tests {
             right.uncertainty.escaped_slot_names
         );
         assert_eq!(left.search_path_unknown, right.search_path_unknown);
+        assert_eq!(left.partial_stub_open, right.partial_stub_open);
         assert_eq!(left.data_mask_unknown, right.data_mask_unknown);
         assert_eq!(left.data_mask, right.data_mask);
         assert_eq!(left.tidy_injection, right.tidy_injection);

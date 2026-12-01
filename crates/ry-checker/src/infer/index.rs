@@ -165,7 +165,7 @@ impl Checker {
         scope: &Scope,
     ) -> bool {
         if self.fn_table.may_install_bindings
-            || scope.search_path_unknown
+            || scope.has_open_search_path()
             || self
                 .loaded
                 .iter()

@@ -137,6 +137,50 @@ fn scalar_fact_needs_a_known_search_path_and_predicate_arguments() {
 }
 
 #[test]
+fn partial_stub_keeps_scalar_proof_until_unlisted_call_runs() {
+    // A partial stub (`withr` is marked `"partial": true`) keeps unlisted
+    // exports open for RY010 without claiming unknown binding effects (#945).
+    let prepend = "library(withr)\n\
+        prepend <- function(x, values, before = NULL) {\n\
+          n <- length(x)\n\
+          stopifnot(is.null(before) || (before > 0 && before <= n))\n\
+          if (is.null(before) || before == 1) c(values, x) else c(x, values)\n\
+        }\n";
+    assert!(!warns_ry032(prepend));
+
+    // Calling an unlisted export from that partial stub before the assertion
+    // still marks effects unknown and drops the proof.
+    let with_unlisted_call = "library(withr)\n\
+        prepend <- function(x, values, before = NULL) {\n\
+          n <- length(x)\n\
+          some_unlisted_withr_helper()\n\
+          stopifnot(is.null(before) || (before > 0 && before <= n))\n\
+          if (is.null(before) || before == 1) c(values, x) else c(x, values)\n\
+        }\n";
+    assert!(warns_ry032(with_unlisted_call));
+
+    // A workspace-level partial-stub import sentinel behaves the same way,
+    // while keeping unlisted names free of RY010.
+    let diags = check_with(
+        "prepend <- function(x, values, before = NULL) {\n\
+           n <- length(x)\n\
+           stopifnot(is.null(before) || (before > 0 && before <= n))\n\
+           if (is.null(before) || before == 1) c(values, x) else c(x, values)\n\
+         }\n\
+         val <- unlisted_partial_export\n",
+        |c| {
+            c.set_external_bindings(HashSet::from([
+                ry_core::PARTIAL_STUB_BINDINGS_OPEN.to_string()
+            ]));
+        },
+    );
+    assert!(
+        diags.iter().all(|d| d.code != "RY032" && d.code != "RY010"),
+        "unexpected diagnostics under partial stub sentinel: {diags:?}"
+    );
+}
+
+#[test]
 fn only_safe_base_calls_keep_the_scalar_fact() {
     for between in [
         "length(x)",

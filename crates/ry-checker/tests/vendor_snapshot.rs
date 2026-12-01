@@ -116,7 +116,7 @@ fn check_vendor(vendor_subdir: &str) -> Vec<String> {
                 .expect("parse vendored R source")
         })
         .collect();
-    let workspace = ry_workspace::resolve_workspace_context(
+    let workspace = ry_workspace::resolve_workspace_context_hermetic(
         vendor_root.parent().unwrap(),
         &ry_config::Config::default(),
         files.iter().collect(),
@@ -153,14 +153,10 @@ fn purrr_vendor_snapshot() {
     // `useDynLib(purrr, .registration = TRUE)`.
     //
     // Whole-package imports resolve rlang/vctrs functions and constants.
-    //
-    // deprec-prepend.R:34:7 RY032 — FALSE POSITIVE, back since r-typeshed
-    // 0.7.0 marks the vctrs stub partial. `import(vctrs)` then leaves the
-    // search path open, and the scalar-assertion proof boundary (#702)
-    // no longer accepts the earlier `stopifnot`, which checks the
-    // comparison's scalar length and rejects vector inputs before the
-    // later `||`. #945 tracks restoring the proof; the exact pinned source
-    // and R witness are retained with the #351 scalar-flow tests.
+    // The former RY032 on prepend()'s `before` is gone: its earlier
+    // stopifnot checks the comparison's scalar length and rejects vector
+    // inputs before the later `||` (#945). The exact pinned source and R
+    // witness are retained with the #351 scalar-flow tests.
     //
     // progress-bars.R:56:16 RY109 — TRUE POSITIVE, latent. The default
     // `caller_env = caller_env()` in as_progress() references the formal

@@ -70,6 +70,11 @@ pub trait BaselineDiagnostic {
 /// The `\0` prefix keeps it out of the R identifier namespace.
 pub const SERIALIZED_BINDINGS_UNENUMERABLE: &str = "\0serialized:unenumerable";
 
+/// External-binding sentinel marking that an attached or imported package has
+/// only a partial typeshed stub and no installed export list (#926, #945).
+/// Unlisted names stay open without claiming unknown binding effects.
+pub const PARTIAL_STUB_BINDINGS_OPEN: &str = "\0partial-stub:open";
+
 /// R foreign-function-interface primitives.
 /// Their first argument is a native routine entry-point symbol, not a variable.
 /// `.Internal` is deliberately absent: its first argument is a call

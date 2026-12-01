@@ -973,11 +973,13 @@ impl Checker {
         for expression in expressions {
             self.infer(expression, &mut child);
         }
-        // `finish_snapshot` restores the flag, and `load()` may have set it.
+        // `finish_snapshot` restores the flags, and `load()` / `library()` may have set them.
         let search_path_unknown = child.search_path_unknown;
+        let partial_stub_open = child.partial_stub_open;
         let delta = child.finish_snapshot(mark, Default::default());
         scope.uncertainty.effects |= delta.uncertainty.effects;
         scope.search_path_unknown |= search_path_unknown;
+        scope.partial_stub_open |= partial_stub_open;
         if delta.data_mask_env_unknown {
             scope.invalidate_data_mask_env();
         }
@@ -2040,7 +2042,7 @@ impl Checker {
                     let plain = ty.mode == Mode::Function && ty.class.known && ty.class.len == 0;
                     return plain.then(|| format!("the function `{name}`"));
                 }
-                if scope.search_path_unknown
+                if scope.has_open_search_path()
                     || self.external_bindings.contains(name)
                     || self.known_vars.contains(name)
                 {
@@ -2731,8 +2733,11 @@ impl Checker {
                 for package in attached {
                     // An attached package without a complete stub can
                     // contribute any export or lazy-loaded dataset to the
-                    // search path (#926).
-                    if !self.package_has_complete_exports(&package) {
+                    // search path (#926). Keep partial stubs separate from
+                    // unknown search paths so scalar proofs survive (#945).
+                    if self.package_is_partial(&package) {
+                        scope.mark_partial_stub_open();
+                    } else if !self.package_has_complete_exports(&package) {
                         scope.mark_search_path_unknown();
                     }
                     Arc::make_mut(&mut self.loaded).insert(package.clone());

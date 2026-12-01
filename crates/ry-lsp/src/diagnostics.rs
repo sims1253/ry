@@ -50,7 +50,7 @@ pub(super) fn diagnostic_to_lsp_with_source(
         severity,
         code: Some(NumberOrString::String(d.code.to_string())),
         source: Some("ry".to_string()),
-        message: d.message.clone(),
+        message: ry_checker::format::labelled_message(d).into_owned(),
         related_information: related_uri.and_then(|uri| {
             let related: Vec<_> = d
                 .related

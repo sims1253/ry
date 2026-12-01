@@ -66,8 +66,8 @@ fn is_preview(d: &Diagnostic) -> bool {
     rules::status(d.code) == RuleStatus::Preview
 }
 
-/// The message with the `[preview]` label that text formats show.
-fn labelled_message(d: &Diagnostic) -> Cow<'_, str> {
+/// The message with the `[preview]` label that text formats and LSP show.
+pub fn labelled_message(d: &Diagnostic) -> Cow<'_, str> {
     if is_preview(d) {
         Cow::Owned(format!("[preview] {}", d.message))
     } else {

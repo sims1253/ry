@@ -250,23 +250,32 @@ fn fixture_packages(name: &str, src: &str) -> Vec<String> {
             }
             if let AstNode::Expr(Expr::Call { func, args, .. }) = node
                 && let Expr::Ident { name, .. } = func.as_ref()
-                && matches!(
-                    name.as_str(),
-                    "library"
-                        | "require"
-                        | "requireNamespace"
-                        | "base::library"
-                        | "base::require"
-                        | "base::requireNamespace"
-                )
-                && let Some(argument) = args
-                    .iter()
-                    .find(|arg| arg.name.as_deref() == Some("package"))
-                    .or_else(|| args.iter().find(|arg| arg.name.is_none()))
             {
-                match &argument.value {
-                    Expr::Ident { name, .. } | Expr::String(name, _) => add(name),
-                    _ => {}
+                let pkg_param = match name.as_str() {
+                    "library"
+                    | "require"
+                    | "requireNamespace"
+                    | "loadNamespace"
+                    | "base::library"
+                    | "base::require"
+                    | "base::requireNamespace"
+                    | "base::loadNamespace" => Some("package"),
+                    "asNamespace"
+                    | "getNamespaceExports"
+                    | "base::asNamespace"
+                    | "base::getNamespaceExports" => Some("ns"),
+                    _ => None,
+                };
+                if let Some(param) = pkg_param
+                    && let Some(argument) = args
+                        .iter()
+                        .find(|arg| arg.name.as_deref() == Some(param))
+                        .or_else(|| args.iter().find(|arg| arg.name.is_none()))
+                {
+                    match &argument.value {
+                        Expr::Ident { name, .. } | Expr::String(name, _) => add(name),
+                        _ => {}
+                    }
                 }
             }
             ControlFlow::Continue(Descend::Into)
@@ -287,7 +296,11 @@ fn r_package_available(pkg: &str, cache: &mut HashMap<String, bool>) -> bool {
         return hit;
     }
     let probe = format!("quit(status = if (requireNamespace(\"{pkg}\", quietly = TRUE)) 0 else 1)");
+    // Match `r_errors()` (`Rscript --vanilla`) so user startup files
+    // (`~/.Renviron`, `~/.Rprofile`) cannot report a package available during
+    // probing that is missing when the fixture executes.
     let available = Command::new("Rscript")
+        .arg("--vanilla")
         .arg("-e")
         .arg(&probe)
         .output()
@@ -1072,4 +1085,17 @@ fn fixture_packages_covers_namespace_only_oracles() {
 fn fixture_packages_accepts_quoted_namespace_packages() {
     let src = r#"`stats`::median(1); "stats"::median(2); 'stats':::median.default(3)"#;
     assert_eq!(fixture_packages("fixture.R", src), vec!["stats"]);
+}
+
+#[test]
+fn fixture_packages_detects_namespace_introspection_calls() {
+    let src = r#"
+        asNamespace("vctrs")
+        getNamespaceExports("dplyr")
+        loadNamespace(package = "rlang")
+    "#;
+    assert_eq!(
+        fixture_packages("fixture.R", src),
+        vec!["vctrs", "dplyr", "rlang"]
+    );
 }

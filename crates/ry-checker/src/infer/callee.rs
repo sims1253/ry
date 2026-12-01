@@ -498,7 +498,7 @@ impl Checker {
     /// Eager calls use source order. Deferred bodies retain enclosing-frame
     /// evidence and the project inventory, since they may run later.
     fn call_head_function_evidence(&self, name: &str, scope: &Scope) -> CallHeadFunctionEvidence {
-        if scope.search_path_unknown
+        if scope.has_open_search_path()
             || scope.data_mask_unknown
             || scope.has_possible_outward_function(name)
         {

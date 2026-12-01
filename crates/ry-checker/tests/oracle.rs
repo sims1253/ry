@@ -266,7 +266,11 @@ fn fixture_packages(name: &str, src: &str) -> Vec<String> {
                     | "base::getNamespaceExports" => Some("ns"),
                     _ => None,
                 };
-                if let Some(param) = pkg_param
+                let uses_custom_lib = args
+                    .iter()
+                    .any(|arg| arg.name.as_deref() == Some("lib.loc"));
+                if !uses_custom_lib
+                    && let Some(param) = pkg_param
                     && let Some(argument) = args
                         .iter()
                         .find(|arg| arg.name.as_deref() == Some(param))
@@ -1093,9 +1097,18 @@ fn fixture_packages_detects_namespace_introspection_calls() {
         asNamespace("vctrs")
         getNamespaceExports("dplyr")
         loadNamespace(package = "rlang")
+        loadNamespace("onloadpkg", lib.loc = lib)
     "#;
     assert_eq!(
         fixture_packages("fixture.R", src),
         vec!["vctrs", "dplyr", "rlang"]
+    );
+    assert!(
+        fixture_packages(
+            "load_hook_namespace_bindings.R",
+            include_str!("../testdata/oracle/load_hook_namespace_bindings.R")
+        )
+        .is_empty(),
+        "fixture-local lib.loc package must not skip the oracle test"
     );
 }

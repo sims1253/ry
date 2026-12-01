@@ -69,7 +69,9 @@ pub struct AnalysisSession {
     config: Config,
     stubs: Arc<UserStubs>,
     baseline: Option<Baseline>,
-    excludes: Excludes,
+    /// Compiled on first use: compiling warns about invalid patterns, and
+    /// the CLI leaves that to its discovery walk.
+    excludes: std::sync::OnceLock<Excludes>,
     default_anchor: Option<PathBuf>,
 }
 
@@ -120,8 +122,9 @@ impl AnalysisSession {
                 Err(error) => {
                     let explicit = spec.overrides.baseline.is_some();
                     // `load_baseline` wraps the I/O error in a message, so
-                    // test for the missing file directly.
-                    let removed = !explicit && !path.exists();
+                    // test for the missing file directly. An unreadable
+                    // parent is not a removal.
+                    let removed = !explicit && matches!(path.try_exists(), Ok(false));
                     problems.push(SessionProblem::Baseline { error, explicit });
                     previous
                         .filter(|old| !removed && old.config_root == config_root)
@@ -131,7 +134,7 @@ impl AnalysisSession {
         };
 
         let session = AnalysisSession {
-            excludes: Excludes::from_config(&config),
+            excludes: std::sync::OnceLock::new(),
             config_root,
             base_config,
             config,
@@ -167,7 +170,8 @@ impl AnalysisSession {
     }
 
     pub fn excludes(&self) -> &Excludes {
-        &self.excludes
+        self.excludes
+            .get_or_init(|| Excludes::from_config(&self.config))
     }
 
     /// The directory config-relative excludes and baseline keys anchor at:
@@ -178,10 +182,8 @@ impl AnalysisSession {
 
     /// Whether the config's `exclude` patterns match `path`.
     pub fn is_excluded(&self, path: &str) -> bool {
-        !self.excludes.is_empty()
-            && self
-                .excludes
-                .matches(&ry_config::diagnostic_path(path, self.anchor()))
+        let excludes = self.excludes();
+        !excludes.is_empty() && excludes.matches(&ry_config::diagnostic_path(path, self.anchor()))
     }
 }
 

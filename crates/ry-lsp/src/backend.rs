@@ -126,6 +126,8 @@ impl FolderAnalysisContext {
             ..Default::default()
         };
         ctx.refresh_policy();
+        // Compile excludes now so an invalid pattern warns at load.
+        ctx.session.excludes();
         ctx
     }
 

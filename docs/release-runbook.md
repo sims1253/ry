@@ -3,9 +3,12 @@
 This document covers the release process for the ry core binary, the
 VS Code extension, and the Zed extension. Follow these steps in order.
 
-The binary release and VS Code publication each require a manual workflow
-dispatch. Publish and verify the core first, then publish the VS Code extension,
-then submit the Zed gallery pull request. Each product can be released separately.
+The binary release requires a manual workflow dispatch. Once a core
+`Release` run on a stable `vX.Y.Z` tag finishes and publishes a non-draft
+GitHub Release, `release-vscode.yml` automatically packages and publishes
+the matching VS Code / Open VSX extension from that tag. Extension-only
+updates and pre-releases can also be dispatched manually via
+`release-vscode.yml`, and the Zed extension is released independently.
 Use Python 3.11 or newer for the release checksum tests (`tomllib` is required).
 
 ## Pre-release checklist

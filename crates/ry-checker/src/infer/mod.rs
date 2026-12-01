@@ -4383,7 +4383,7 @@ impl Checker {
                 // assigns itself is that function's variable, read before
                 // it is bound.
                 if scope.data_mask_unknown
-                    || scope.search_path_unknown
+                    || scope.has_open_search_path()
                     || (self
                         .known_vars
                         .contains(ry_core::SERIALIZED_BINDINGS_UNENUMERABLE)

@@ -179,7 +179,7 @@ fn union_condition_members_keep_proven_invalidity() {
         ),
         (
             "scalar character members stay silent",
-            "x <- if (runif(1) > 0.5) \"TRUE\" else Sys.getenv(\"F\")\nif (x) print(1)\n",
+            "x <- if (runif(1) > 0.5) \"TRUE\" else paste0(\"F\", \"O\")\nif (x) print(1)\n",
             false,
             false,
         ),

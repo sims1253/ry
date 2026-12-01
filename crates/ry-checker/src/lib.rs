@@ -838,6 +838,10 @@ pub struct Scope {
     /// See [`SelectSubscript`].
     pub(crate) select_subscript: Option<SelectSubscript>,
     pub search_path_unknown: bool,
+    /// Attached or imported package uses a partial typeshed stub without an
+    /// installed export inventory: unlisted names stay open (#926) without
+    /// treating the partial import itself as unknown binding effects (#945).
+    pub(crate) partial_stub_open: bool,
     /// Execution cannot continue in this block because a preceding operation
     /// is known to throw. Cloned scopes keep this fact local to that path.
     pub(crate) unreachable: bool,
@@ -1333,6 +1337,16 @@ impl Scope {
 
     pub fn mark_search_path_unknown(&mut self) {
         self.search_path_unknown = true;
+    }
+
+    pub fn mark_partial_stub_open(&mut self) {
+        self.partial_stub_open = true;
+    }
+
+    /// Whether unlisted bindings may come from an unknown search path or a
+    /// partial package stub.
+    pub(crate) fn has_open_search_path(&self) -> bool {
+        self.search_path_unknown || self.partial_stub_open
     }
 }
 
@@ -2585,6 +2599,12 @@ impl Checker {
         {
             scope.mark_search_path_unknown();
         }
+        if self
+            .external_bindings
+            .contains(ry_core::PARTIAL_STUB_BINDINGS_OPEN)
+        {
+            scope.mark_partial_stub_open();
+        }
         for name in builtin_environment_bindings(&self.path) {
             scope.insert(*name, RType::unknown());
         }
@@ -2662,6 +2682,10 @@ impl Checker {
 
     pub(crate) fn package_is_known(&self, package: &str) -> bool {
         self.user_stubs.contains_key(package) || is_known_package(package)
+    }
+
+    pub(crate) fn package_is_partial(&self, package: &str) -> bool {
+        ry_typeshed::package_is_partial(&self.user_stubs, package)
     }
 
     pub(crate) fn package_has_complete_exports(&self, package: &str) -> bool {

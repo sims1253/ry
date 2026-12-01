@@ -732,7 +732,7 @@ impl Checker {
                 None,
                 Some("after_unsafe_read"),
             )
-        } else if scope.data_mask_unknown || scope.search_path_unknown {
+        } else if scope.data_mask_unknown || scope.has_open_search_path() {
             (
                 ReferenceResolution::Unsupported,
                 None,

@@ -1,9 +1,42 @@
 {
   "schema_version": "2",
   "package": "vctrs",
-  "version": "0.0.3",
-  "partial": true,
+  "version": "0.0.4",
   "functions": {
+    "%0%": {
+      "params": [
+        "x",
+        "y"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "allow_lossy_cast": {
+      "params": [
+        "expr",
+        "x_ptype",
+        "to_ptype"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_list_of": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "data_frame": {
       "params": [
         "...",
@@ -29,6 +62,496 @@
         "...": "splice"
       }
     },
+    "df_cast": {
+      "params": [
+        "x",
+        "to",
+        "...",
+        "x_arg",
+        "to_arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "df_list": {
+      "params": [
+        "...",
+        ".size",
+        ".unpack",
+        ".name_repair",
+        ".error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "splice"
+      }
+    },
+    "df_ptype2": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "x_arg",
+        "y_arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "field": {
+      "params": [
+        "x",
+        "i"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "field<-": {
+      "params": [
+        "x",
+        "i",
+        "value"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "fields": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_list_of": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_all_recyclable": {
+      "params": [
+        "x",
+        "size",
+        "...",
+        "allow_null"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_all_size": {
+      "params": [
+        "x",
+        "size",
+        "...",
+        "allow_null"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_all_vectors": {
+      "params": [
+        "x",
+        "...",
+        "allow_null"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_check_all_recyclable": {
+      "params": [
+        "x",
+        "size",
+        "...",
+        "allow_null",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_check_all_size": {
+      "params": [
+        "x",
+        "size",
+        "...",
+        "allow_null",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_check_all_vectors": {
+      "params": [
+        "x",
+        "...",
+        "allow_null",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_combine": {
+      "params": [
+        "x",
+        "...",
+        "indices",
+        "size",
+        "default",
+        "unmatched",
+        "multiple",
+        "slice_x",
+        "ptype",
+        "name_spec",
+        "name_repair",
+        "x_arg",
+        "indices_arg",
+        "default_arg",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_drop_empty": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_of": {
+      "params": [
+        "...",
+        ".ptype",
+        ".size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "splice"
+      }
+    },
+    "list_of_ptype": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_of_size": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_of_transpose": {
+      "params": [
+        "x",
+        "...",
+        "x_arg",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_sizes": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_unchop": {
+      "params": [
+        "x",
+        "...",
+        "indices",
+        "ptype",
+        "name_spec",
+        "name_repair",
+        "error_arg",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "maybe_lossy_cast": {
+      "params": [
+        "result",
+        "x",
+        "to",
+        "lossy",
+        "locations",
+        "...",
+        "loss_type",
+        "x_arg",
+        "to_arg",
+        "call",
+        "details",
+        "message",
+        "class",
+        ".deprecation"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "MISSING": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "n_fields": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "new_data_frame": {
+      "params": [
+        "x",
+        "n",
+        "...",
+        "class"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "new_date": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "new_datetime": {
+      "params": [
+        "x",
+        "tzone"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "new_duration": {
+      "params": [
+        "x",
+        "units"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "new_factor": {
+      "params": [
+        "x",
+        "levels",
+        "...",
+        "class"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "new_list_of": {
+      "params": [
+        "x",
+        "ptype",
+        "size",
+        "...",
+        "class"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "new_ordered": {
+      "params": [
+        "x",
+        "levels"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "new_rcrd": {
+      "params": [
+        "fields",
+        "...",
+        "class"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "new_vctr": {
+      "params": [
+        ".data",
+        "...",
+        "class",
+        "inherit_base_type"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "num_as_location": {
+      "params": [
+        "i",
+        "n",
+        "...",
+        "missing",
+        "negative",
+        "oob",
+        "zero",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "num_as_location2": {
+      "params": [
+        "i",
+        "n",
+        "...",
+        "negative",
+        "missing",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "obj_check_list": {
+      "params": [
+        "x",
+        "...",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "obj_check_vector": {
+      "params": [
+        "x",
+        "...",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "obj_is_list": {
       "params": [
         {
@@ -40,6 +563,1083 @@
         "mode": "logical",
         "length": "1",
         "na": false
+      }
+    },
+    "obj_is_vector": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "obj_print": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "obj_print_data": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "obj_print_footer": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "obj_print_header": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "obj_str": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "obj_str_data": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "obj_str_footer": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "obj_str_header": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "s3_register": {
+      "params": [
+        "generic",
+        "class",
+        "method"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "stop_incompatible_cast": {
+      "params": [
+        "x",
+        "to",
+        "...",
+        "x_arg",
+        "to_arg",
+        "details",
+        "message",
+        "class",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "stop_incompatible_op": {
+      "params": [
+        "op",
+        "x",
+        "y",
+        "details",
+        "...",
+        "message",
+        "class",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "stop_incompatible_size": {
+      "params": [
+        "x",
+        "y",
+        "x_size",
+        "y_size",
+        "...",
+        "x_arg",
+        "y_arg",
+        "details",
+        "message",
+        "class",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "stop_incompatible_type": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "x_arg",
+        "y_arg",
+        "action",
+        "details",
+        "message",
+        "class",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tib_cast": {
+      "params": [
+        "x",
+        "to",
+        "...",
+        "x_arg",
+        "to_arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tib_ptype2": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "x_arg",
+        "y_arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "unspecified": {
+      "params": [
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_any_missing": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_arith": {
+      "params": [
+        "op",
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_arith_base": {
+      "params": [
+        "op",
+        "x",
+        "y"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_arith.Date": {
+      "params": [
+        "op",
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_arith.difftime": {
+      "params": [
+        "op",
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_arith.logical": {
+      "params": [
+        "op",
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_arith.numeric": {
+      "params": [
+        "op",
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_arith.POSIXct": {
+      "params": [
+        "op",
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_arith.POSIXlt": {
+      "params": [
+        "op",
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_as_index": {
+      "params": [
+        "i",
+        "n",
+        "names"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_as_location": {
+      "params": [
+        "i",
+        "n",
+        "names",
+        "...",
+        "missing",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_as_location2": {
+      "params": [
+        "i",
+        "n",
+        "names",
+        "...",
+        "missing",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_as_names": {
+      "params": [
+        "names",
+        "...",
+        "repair",
+        "repair_arg",
+        "quiet",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_as_names_legacy": {
+      "params": [
+        "names",
+        "prefix",
+        "sep"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_as_subscript": {
+      "params": [
+        "i",
+        "...",
+        "logical",
+        "numeric",
+        "character",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_as_subscript2": {
+      "params": [
+        "i",
+        "...",
+        "numeric",
+        "character",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_assert": {
+      "params": [
+        "x",
+        "ptype",
+        "size",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_assign": {
+      "params": [
+        "x",
+        "i",
+        "value",
+        "...",
+        "slice_value",
+        "x_arg",
+        "value_arg"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_c": {
+      "params": [
+        "...",
+        {
+          "name": ".ptype",
+          "default": true
+        },
+        {
+          "name": ".name_spec",
+          "default": true
+        },
+        {
+          "name": ".name_repair",
+          "default": true
+        },
+        {
+          "name": ".error_arg",
+          "default": true
+        },
+        {
+          "name": ".error_call",
+          "default": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "splice"
+      }
+    },
+    "vec_case_when": {
+      "params": [
+        "conditions",
+        "values",
+        "...",
+        "default",
+        "unmatched",
+        "ptype",
+        "size",
+        "conditions_arg",
+        "values_arg",
+        "default_arg",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "to",
+          "required": true
+        },
+        "...",
+        "x_arg",
+        "to_arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast_common": {
+      "params": [
+        "...",
+        {
+          "name": ".to",
+          "default": true
+        },
+        {
+          "name": ".arg",
+          "default": true
+        },
+        {
+          "name": ".call",
+          "default": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "splice"
+      }
+    },
+    "vec_cast.character": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast.complex": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast.data.frame": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast.Date": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast.difftime": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast.double": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast.factor": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast.integer": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast.integer64": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast.list": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast.logical": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast.ordered": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast.POSIXct": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast.POSIXlt": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast.raw": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cast.vctrs_list_of": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_cbind": {
+      "params": [
+        "...",
+        ".ptype",
+        ".size",
+        ".name_repair",
+        ".error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "splice"
+      }
+    },
+    "vec_cbind_frame_ptype": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_check_list": {
+      "params": [
+        "x",
+        "...",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_check_recyclable": {
+      "params": [
+        "x",
+        "size",
+        "...",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_check_size": {
+      "params": [
+        "x",
+        "size",
+        "...",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_chop": {
+      "params": [
+        "x",
+        "...",
+        "indices",
+        "sizes"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_compare": {
+      "params": [
+        "x",
+        "y",
+        "na_equal",
+        ".ptype"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_count": {
+      "params": [
+        "x",
+        "sort"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_data": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_default_cast": {
+      "params": [
+        "x",
+        "to",
+        "...",
+        "x_arg",
+        "to_arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_default_ptype2": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "x_arg",
+        "y_arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_detect_complete": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_detect_missing": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_duplicate_any": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_duplicate_detect": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_duplicate_id": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_empty": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_equal": {
+      "params": [
+        "x",
+        "y",
+        "na_equal",
+        ".ptype"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_equal_na": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_expand_grid": {
+      "params": [
+        "...",
+        ".vary",
+        ".name_repair",
+        ".error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "splice"
+      }
+    },
+    "vec_fill_missing": {
+      "params": [
+        "x",
+        "direction",
+        "max_fill"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_group_id": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_group_loc": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_group_rle": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_identify_runs": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_if_else": {
+      "params": [
+        "condition",
+        "true",
+        "false",
+        "...",
+        "missing",
+        "ptype",
+        "condition_arg",
+        "true_arg",
+        "false_arg",
+        "missing_arg",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "vec_in": {
@@ -59,6 +1659,851 @@
       ],
       "return": {
         "mode": "logical",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_init": {
+      "params": [
+        "x",
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_init_along": {
+      "params": [
+        "x",
+        "y"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_interleave": {
+      "params": [
+        "...",
+        ".size",
+        ".ptype",
+        ".name_spec",
+        ".name_repair",
+        ".error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "splice"
+      }
+    },
+    "vec_is": {
+      "params": [
+        "x",
+        "ptype",
+        "size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_is_empty": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_is_list": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_locate_matches": {
+      "params": [
+        "needles",
+        "haystack",
+        "...",
+        "condition",
+        "filter",
+        "incomplete",
+        "no_match",
+        "remaining",
+        "multiple",
+        "relationship",
+        "nan_distinct",
+        "chr_proxy_collate",
+        "needles_arg",
+        "haystack_arg",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_locate_sorted_groups": {
+      "params": [
+        "x",
+        "...",
+        "direction",
+        "na_value",
+        "nan_distinct",
+        "chr_proxy_collate"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_match": {
+      "params": [
+        "needles",
+        "haystack",
+        "...",
+        "na_equal",
+        "needles_arg",
+        "haystack_arg"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_math": {
+      "params": [
+        ".fn",
+        ".x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_math_base": {
+      "params": [
+        ".fn",
+        ".x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_names": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_names2": {
+      "params": [
+        "x",
+        "...",
+        "repair",
+        "quiet"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_order": {
+      "params": [
+        "x",
+        "...",
+        "direction",
+        "na_value"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_pall": {
+      "params": [
+        "...",
+        ".missing",
+        ".size",
+        ".arg",
+        ".error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "splice"
+      }
+    },
+    "vec_pany": {
+      "params": [
+        "...",
+        ".missing",
+        ".size",
+        ".arg",
+        ".error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "splice"
+      }
+    },
+    "vec_proxy": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_proxy_compare": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_proxy_equal": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_proxy_order": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype": {
+      "params": [
+        "x",
+        "...",
+        "x_arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype_abbr": {
+      "params": [
+        "x",
+        "...",
+        "prefix_named",
+        "suffix_shape"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype_common": {
+      "params": [
+        "...",
+        ".ptype",
+        ".finalise",
+        ".arg",
+        ".call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "splice"
+      }
+    },
+    "vec_ptype_finalise": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype_full": {
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype_show": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "splice"
+      }
+    },
+    "vec_ptype2": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "x_arg",
+        "y_arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.AsIs": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "x_arg",
+        "y_arg"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.character": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "x_arg",
+        "y_arg"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.complex": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "x_arg",
+        "y_arg"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.data.frame": {
+      "params": [
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.Date": {
+      "params": [
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.difftime": {
+      "params": [
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.double": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "x_arg",
+        "y_arg"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.factor": {
+      "params": [
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.integer": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "x_arg",
+        "y_arg"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.integer64": {
+      "params": [
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.list": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "x_arg",
+        "y_arg"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.logical": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "x_arg",
+        "y_arg"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.ordered": {
+      "params": [
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.POSIXct": {
+      "params": [
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.POSIXlt": {
+      "params": [
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.raw": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "x_arg",
+        "y_arg"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_ptype2.vctrs_list_of": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "x_arg",
+        "y_arg"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_rank": {
+      "params": [
+        "x",
+        "...",
+        "ties",
+        "incomplete",
+        "direction",
+        "na_value",
+        "nan_distinct",
+        "chr_proxy_collate"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_rbind": {
+      "params": [
+        "...",
+        ".ptype",
+        ".names_to",
+        ".name_repair",
+        ".name_spec",
+        ".error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "splice"
+      }
+    },
+    "vec_recode_values": {
+      "params": [
+        "x",
+        "...",
+        "from",
+        "to",
+        "default",
+        "unmatched",
+        "from_as_list_of_vectors",
+        "to_as_list_of_vectors",
+        "ptype",
+        "x_arg",
+        "from_arg",
+        "to_arg",
+        "default_arg",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_recycle": {
+      "params": [
+        "x",
+        "size",
+        "...",
+        "x_arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_recycle_common": {
+      "params": [
+        "...",
+        {
+          "name": ".size",
+          "default": true
+        },
+        {
+          "name": ".arg",
+          "default": true
+        },
+        {
+          "name": ".call",
+          "default": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "splice"
+      }
+    },
+    "vec_rep": {
+      "params": [
+        "x",
+        "times",
+        "...",
+        "error_call",
+        "x_arg",
+        "times_arg"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_rep_each": {
+      "params": [
+        "x",
+        "times",
+        "...",
+        "error_call",
+        "x_arg",
+        "times_arg"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_repeat": {
+      "params": [
+        "x",
+        "each",
+        "times"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_replace_values": {
+      "params": [
+        "x",
+        "...",
+        "from",
+        "to",
+        "from_as_list_of_vectors",
+        "to_as_list_of_vectors",
+        "x_arg",
+        "from_arg",
+        "to_arg",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_replace_when": {
+      "params": [
+        "x",
+        "conditions",
+        "values",
+        "...",
+        "x_arg",
+        "conditions_arg",
+        "values_arg",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_restore": {
+      "params": [
+        "x",
+        "to",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_run_sizes": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_seq_along": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_set_difference": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "ptype",
+        "x_arg",
+        "y_arg",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_set_intersect": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "ptype",
+        "x_arg",
+        "y_arg",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_set_names": {
+      "params": [
+        "x",
+        "names"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_set_symmetric_difference": {
+      "params": [
+        "x",
+        "y",
+        "...",
+        "ptype",
+        "x_arg",
+        "y_arg",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
         "length": "unknown",
         "na": true
       }
@@ -98,58 +2543,6 @@
         "na": false
       }
     },
-    "vec_slice": {
-      "params": [
-        {
-          "name": "x",
-          "required": true
-        },
-        {
-          "name": "i",
-          "required": true
-        },
-        "...",
-        "error_call"
-      ],
-      "return": {
-        "mode": "arg0",
-        "length": "unknown",
-        "na": true
-      }
-    },
-    "vec_c": {
-      "params": [
-        "...",
-        {
-          "name": ".ptype",
-          "default": true
-        },
-        {
-          "name": ".name_spec",
-          "default": true
-        },
-        {
-          "name": ".name_repair",
-          "default": true
-        },
-        {
-          "name": ".error_arg",
-          "default": true
-        },
-        {
-          "name": ".error_call",
-          "default": true
-        }
-      ],
-      "return": {
-        "mode": "opaque",
-        "length": "unknown",
-        "na": true
-      },
-      "injection": {
-        "...": "splice"
-      }
-    },
     "vec_size_common": {
       "params": [
         "...",
@@ -179,70 +2572,144 @@
         "...": "splice"
       }
     },
-    "vec_recycle_common": {
-      "params": [
-        "...",
-        {
-          "name": ".size",
-          "default": true
-        },
-        {
-          "name": ".arg",
-          "default": true
-        },
-        {
-          "name": ".call",
-          "default": true
-        }
-      ],
-      "return": {
-        "mode": "opaque",
-        "length": "unknown",
-        "na": true
-      },
-      "injection": {
-        "...": "splice"
-      }
-    },
-    "vec_cast_common": {
-      "params": [
-        "...",
-        {
-          "name": ".to",
-          "default": true
-        },
-        {
-          "name": ".arg",
-          "default": true
-        },
-        {
-          "name": ".call",
-          "default": true
-        }
-      ],
-      "return": {
-        "mode": "opaque",
-        "length": "unknown",
-        "na": true
-      },
-      "injection": {
-        "...": "splice"
-      }
-    },
-    "vec_cast": {
+    "vec_slice": {
       "params": [
         {
           "name": "x",
           "required": true
         },
         {
-          "name": "to",
+          "name": "i",
           "required": true
         },
         "...",
-        "x_arg",
-        "to_arg",
-        "call"
+        "error_call"
+      ],
+      "return": {
+        "mode": "arg0",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_slice<-": {
+      "params": [
+        "x",
+        "i",
+        "value"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_sort": {
+      "params": [
+        "x",
+        "...",
+        "direction",
+        "na_value"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_split": {
+      "params": [
+        "x",
+        "by"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_type": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_type_common": {
+      "params": [
+        "...",
+        ".ptype"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "splice"
+      }
+    },
+    "vec_type2": {
+      "params": [
+        "x",
+        "y",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_unchop": {
+      "params": [
+        "x",
+        "indices",
+        "ptype",
+        "name_spec",
+        "name_repair"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_unique": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_unique_count": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_unique_loc": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_unrep": {
+      "params": [
+        "x"
       ],
       "return": {
         "mode": "opaque",

@@ -98,7 +98,7 @@ impl Checker {
         if !escaped
             && !scope.uncertainty.ops_environment
             && !scope.data_mask_unknown
-            && !scope.search_path_unknown
+            && !scope.has_open_search_path()
             && self.bare_loaded.is_empty()
             && !ops_chooser::syntax_rebound(self, scope)
             && let Some(result) = ops_chooser::literal_operator_return(symbol, scope)

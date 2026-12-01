@@ -3,10 +3,14 @@ name: Release VS Code extension
 # R2 (constraint): This is a STANDALONE workflow. Do NOT add publishing
 # steps to .github/workflows/release.yml — it is cargo-dist-generated and
 # ci.yml enforces `dist generate --check` against it. Extension
-# publishing lives here, on workflow_dispatch, so an extension-only fix
-# does not require cutting a binary release.
+# publishing runs automatically after a tagged core `Release` workflow
+# finishes and also supports manual `workflow_dispatch` so an
+# extension-only fix does not require cutting a binary release.
 
 on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       version:
@@ -34,7 +38,7 @@ on:
 # or Open VSX upload is worse than a few wasted minutes. The group still
 # serializes accidental double dispatches on the same ref.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_branch || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -42,29 +46,81 @@ permissions:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Build: one job per platform, downloading the matching cargo-dist binary
-  # and packaging a platform-specific VSIX.
+  # Resolve & validate release metadata (manual dispatch or post-Release run).
   # ---------------------------------------------------------------------------
   version:
     name: Validate version
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-latest
     outputs:
+      should-publish: ${{ steps.version.outputs.should-publish }}
       version: ${{ steps.version.outputs.version }}
+      core-tag: ${{ steps.version.outputs.core-tag }}
+      checkout-ref: ${{ steps.version.outputs.checkout-ref }}
+      registry: ${{ steps.version.outputs.registry }}
+      pre-release: ${{ steps.version.outputs.pre-release }}
     steps:
       - id: version
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REF: ${{ github.ref }}
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CORE_TAG: ${{ inputs.core-tag }}
+          INPUT_REGISTRY: ${{ inputs.registry }}
+          INPUT_PRE_RELEASE: ${{ inputs.pre-release }}
+          RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
-          # Validate SemVer format (major.minor.patch)
-          if [[ ! "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "ERROR: version must be SemVer (major.minor.patch), got: $INPUT_VERSION"
-            exit 1
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            version="$INPUT_VERSION"
+            core_tag="$INPUT_CORE_TAG"
+            checkout_ref="$GITHUB_REF"
+            registry="${INPUT_REGISTRY:-both}"
+            pre_release="${INPUT_PRE_RELEASE:-false}"
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "ERROR: version must be SemVer (major.minor.patch), got: $version"
+              exit 1
+            fi
+          else
+            # Automatic post-Release run: publish only when Release ran on a
+            # `vX.Y.Z` tag that produced a published (non-draft) GitHub Release.
+            # Dry runs on a branch (e.g. `main`) skip cleanly.
+            if [[ ! "$RUN_HEAD_BRANCH" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+              echo "Release ran on non-release ref '$RUN_HEAD_BRANCH'; skipping extension publication."
+              echo "should-publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            core_tag="$RUN_HEAD_BRANCH"
+            version="${BASH_REMATCH[1]}"
+            checkout_ref="refs/tags/${core_tag}"
+            registry="both"
+            release_json=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${core_tag}" 2>/dev/null || true)
+            if [[ -z "$release_json" ]] || [[ "$(jq -r '.draft' <<< "$release_json")" != "false" ]]; then
+              echo "No published GitHub Release found for tag '${core_tag}'; skipping extension publication."
+              echo "should-publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            pre_release="$(jq -r '.prerelease' <<< "$release_json")"
           fi
-          echo "version=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+          echo "should-publish=true" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "core-tag=$core_tag" >> "$GITHUB_OUTPUT"
+          echo "checkout-ref=$checkout_ref" >> "$GITHUB_OUTPUT"
+          echo "registry=$registry" >> "$GITHUB_OUTPUT"
+          echo "pre-release=$pre_release" >> "$GITHUB_OUTPUT"
 
+  # ---------------------------------------------------------------------------
+  # Build: one job per platform, downloading the matching cargo-dist binary
+  # and packaging a platform-specific VSIX.
+  # ---------------------------------------------------------------------------
   build:
     name: Build ${{ matrix.code-target }}
     needs: version
+    if: needs.version.outputs.should-publish == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -91,13 +147,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.version.outputs.checkout-ref }}
           persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
       - name: Download binary
         env:
-          CORE_TAG: ${{ inputs.core-tag }}
+          CORE_TAG: ${{ needs.version.outputs.core-tag }}
           DIST_TARGET: ${{ matrix.dist-target }}
         run: |
           set -euo pipefail
@@ -149,27 +206,40 @@ jobs:
           npm version "$RELEASE_VERSION" --no-git-tag-version --allow-same-version
 
       - name: Package Marketplace VSIX
-        if: inputs.registry != 'openvsx'
+        if: needs.version.outputs.registry != 'openvsx'
         working-directory: editors/code
-        run: bunx @vscode/vsce package --target ${{ matrix.code-target }} --no-dependencies ${{ inputs.pre-release && '--pre-release' || '' }}
+        env:
+          PRE_RELEASE: ${{ needs.version.outputs.pre-release }}
+        run: |
+          extra=()
+          if [[ "$PRE_RELEASE" == "true" ]]; then
+            extra+=(--pre-release)
+          fi
+          bunx @vscode/vsce package --target ${{ matrix.code-target }} --no-dependencies "${extra[@]}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: inputs.registry != 'openvsx'
+        if: needs.version.outputs.registry != 'openvsx'
         with:
           name: ry-vscode-marketplace-${{ matrix.code-target }}
           path: editors/code/*.vsix
 
       - name: Package Open VSX VSIX
-        if: inputs.registry != 'marketplace'
+        if: needs.version.outputs.registry != 'marketplace'
         working-directory: editors/code
+        env:
+          PRE_RELEASE: ${{ needs.version.outputs.pre-release }}
         run: |
           # Preserve the already-published Open VSX identity.
           npm pkg set name=ry displayName=ry
           mkdir -p openvsx
-          bunx @vscode/vsce package --target ${{ matrix.code-target }} --no-dependencies ${{ inputs.pre-release && '--pre-release' || '' }} --out openvsx/ry-${{ matrix.code-target }}.vsix
+          extra=()
+          if [[ "$PRE_RELEASE" == "true" ]]; then
+            extra+=(--pre-release)
+          fi
+          bunx @vscode/vsce package --target ${{ matrix.code-target }} --no-dependencies "${extra[@]}" --out openvsx/ry-${{ matrix.code-target }}.vsix
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: inputs.registry != 'marketplace'
+        if: needs.version.outputs.registry != 'marketplace'
         with:
           name: ry-vscode-openvsx-${{ matrix.code-target }}
           path: editors/code/openvsx/*.vsix
@@ -178,13 +248,14 @@ jobs:
   # Publish: two jobs consuming all platform VSIXs.
   # ---------------------------------------------------------------------------
   publish-marketplace:
-    if: inputs.registry != 'openvsx'
+    if: needs.version.outputs.should-publish == 'true' && needs.version.outputs.registry != 'openvsx'
     name: Publish to VS Code Marketplace
     runs-on: ubuntu-latest
-    needs: build
+    needs: [version, build]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.version.outputs.checkout-ref }}
           persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -196,23 +267,29 @@ jobs:
       - name: Publish to Marketplace
         run: |
           set -euo pipefail
+          extra=()
+          if [[ "$PRE_RELEASE" == "true" ]]; then
+            extra+=(--pre-release)
+          fi
           for vsix in vsix/*.vsix; do
             npx @vscode/vsce publish --no-dependencies --skip-duplicate \
-              ${{ inputs.pre-release && '--pre-release' || '' }} \
+              "${extra[@]}" \
               --packagePath "$vsix"
           done
         env:
+          PRE_RELEASE: ${{ needs.version.outputs.pre-release }}
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
 
   publish-openvsx:
-    if: inputs.registry != 'marketplace'
+    if: needs.version.outputs.should-publish == 'true' && needs.version.outputs.registry != 'marketplace'
     name: Publish to Open VSX
     runs-on: ubuntu-latest
-    needs: build
+    needs: [version, build]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.version.outputs.checkout-ref }}
           persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -224,10 +301,15 @@ jobs:
       - name: Publish to Open VSX
         run: |
           set -euo pipefail
+          extra=()
+          if [[ "$PRE_RELEASE" == "true" ]]; then
+            extra+=(--pre-release)
+          fi
           for vsix in vsix/*.vsix; do
             npx ovsx publish --skip-duplicate \
-              ${{ inputs.pre-release && '--pre-release' || '' }} \
+              "${extra[@]}" \
               "$vsix"
           done
         env:
+          PRE_RELEASE: ${{ needs.version.outputs.pre-release }}
           OVSX_PAT: ${{ secrets.OVSX_PAT }}

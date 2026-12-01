@@ -4,6 +4,19 @@ All notable changes to ry are documented in this file.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-01
+
+This release focuses on checker and typeshed correctness, `covr` 4.0.0
+support, project-aware LSP inlay hints, `uvr` project library discovery,
+and zero `unsafe` code. It adds `ry reduce`, tested examples in
+`ry explain rule`, a `preview` rule tier, and a ratcheted parse differential
+against GNU R across 12,796 files.
+
+The vendored typeshed moves to the tagged `r-typeshed` 0.7.2 release, which
+replaces `double_or_int` with `input_mode`, adds `"partial": true` markers,
+completes the `S7`, `testthat`, and `vctrs` export inventories, adds `covr`
+4.0.0 stubs, and aligns base return contracts with GNU R.
+
 ### Changed
 
 - The minimum supported Rust version is now 1.100 (was 1.90), so the
@@ -12,18 +25,20 @@ All notable changes to ry are documented in this file.
   building from source needs a newer toolchain. Cargo now resolves only
   crate versions published at least 7 days ago, matching the Dependabot
   cooldown (#906).
-- The vendored typeshed moves to the tagged r-typeshed v0.7.1 release
-  (bfe0c8e). Its base stubs now match GNU R: `mean()`, `prod()`,
+- The vendored typeshed moves to the tagged r-typeshed v0.7.2 release
+  (d666137). Its base stubs now match GNU R: `mean()`, `prod()`,
   `round()` and `cumprod()` return double or complex, `seq()` integer or
   double, `names()`, `rownames()` and `colnames()` may be `NULL`,
   `dim()`, `nrow()` and `ncol()` make no claim, `table()`, `proc.time()`,
   `ordered()`, `interaction()` and `dist()` declare their classes, more
   stubs allow `NA`, `round()`, `signif()`, `log()`, `startsWith()` and
-  `endsWith()` recycle across both value arguments, and `rank()` may be
-  integer or double. It completes the `S7` and `testthat` export
-  inventories, so a misspelled name in a package test file reports RY010
-  even when testthat is not installed, and adds a `covr` 4.0.0 stub
-  (#866, #926, #927, #928).
+  `endsWith()` recycle across both value arguments, `Sys.getenv()` leaves
+  return length open (since `Sys.getenv(character(0))` returns every
+  environment variable), and `rank()` may be integer or double. It
+  completes the `S7`, `testthat`, and `vctrs` export inventories, so
+  misspelled names in package tests and `import(vctrs)` packages keep
+  reporting RY010 even without those packages installed, and adds a `covr`
+  4.0.0 stub (#866, #926, #927, #928, #945).
 - The weekly typeshed bump workflow only moves the vendored typeshed
   forward. When the vendored commit is ahead of the latest r-typeshed
   tag, it skips the run instead of pushing a downgrade branch. The
@@ -46,14 +61,22 @@ All notable changes to ry are documented in this file.
   must report the workspace version and `ry check` must report RY040 on a
   small fixture. The two targets cross-compiled on x64 runners,
   `aarch64-pc-windows-msvc` and `armv7-unknown-linux-gnueabihf`, are
-  skipped (#856).
+  skipped (#856). Once a tagged core release publishes, the VS Code / Open
+  VSX extension workflow now triggers automatically from that tag.
 - `docs/scalar-guards.md` now records why RY032 stays quiet on a returned
   `length(x) > 1L || !x %in% modes` guard and on an unknown-length parameter
   aliased into a loop, and why it keeps warning when `getOption()` may
   replace a scalar default (#625).
+- Remove ry's only `unsafe` block (the Unix `SIGPIPE` reset, replaced by
+  explicit broken-pipe handling on CLI output) and forbid `unsafe_code`
+  across the workspace and fuzz crates (#920, #921).
 
 ### Added
 
+- `ry reduce` shrinks a reproducer that triggers a diagnostic into a minimal
+  R snippet for bug reports (#903).
+- `ry explain rule` now prints a tested flagged example and fix for every
+  rule (#905).
 - Inlay hints use the package's cross-file context, as `ry check` does,
   so `n <- make_count()` shows the return type of a helper defined in
   another file. After each diagnostics pass, clients that support it are
@@ -65,8 +88,9 @@ All notable changes to ry are documented in this file.
 - Typeshed stubs can declare a top-level `"partial": true`. Attaching or
   importing a partial stub keeps the package's other exports open, so a
   name the stub does not list no longer reports RY010, while the listed
-  signatures, NSE rules and `injects` still apply. `library(S7);
-  class_double` and covr's S7 test package check clean (#926).
+  signatures, NSE rules, `injects`, and `stopifnot()` scalar proofs still
+  apply. `library(S7); class_double` and covr's S7 test package check
+  clean (#926, #945).
 - `ry explain packages [PATHS]...` prints the R libraries and package
   versions ry resolves, and `ry check --explain-files` reports them on
   stderr. A `uvr.toml` or `uvr.lock` at a project root adds its
@@ -74,7 +98,7 @@ All notable changes to ry are documented in this file.
   (#812).
 - A ratcheted parse differential in `ecosystem/run.sh --check`: GNU R's
   `parse()` and ry's RY000 must agree on every `.R` file of both corpora
-  and base R's sources (12,594 files, no disagreements), so a false
+  and base R's sources (12,796 files, no disagreements), so a false
   RY000 on valid R or newly accepted R-rejected input fails CI (#841).
 - A preview rule tier between default-on and opt-in: `preview = true` in
   `ry.toml` or `ry check --preview` adds preview rules, their findings are
@@ -111,7 +135,7 @@ All notable changes to ry are documented in this file.
 - Callbacks over a value that may be `NULL`, such as
   `lapply(names(x), function(col) if (col == "a") 1)`, no longer report
   RY001: `NULL` has no elements, so the callback argument is a scalar
-  string, not a possibly empty one.
+  string, not a possibly empty one (#916).
 - `round(x)`, `cumprod(x)`, `sqrt(x)` and the other base stubs that return
   double or complex keep the length of `x` again, so `if (round(x) > 1)`
   on a two-element `x` reports RY002 (#899).
@@ -207,9 +231,7 @@ All notable changes to ry are documented in this file.
   `eval` call only, and the function keeps running (#897).
 - `sum(c(TRUE, FALSE))`, `abs(TRUE)`, `max(TRUE)` and `seq(1, 10)` are
   integer, as in R, and `sum(1:3)` is integer or double, since an integer
-  sum can overflow to double; all were double. A `double_or_int`
-  return follows every data argument: any double makes it double, and
-  character or complex input leaves it unknown. `seq()` follows
+  sum can overflow to double; all were double. `seq()` follows
   `seq.default`'s storage rules and is `integer | double` where the mode
   depends on unknown values. Its arguments match as R matches them, so
   `seq(1, 10, length = 4)` has length 4 (#866).
@@ -3101,7 +3123,8 @@ in under a second in release mode.
 
 - Initial release.
 
-[Unreleased]: https://github.com/sims1253/ry/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/sims1253/ry/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/sims1253/ry/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/sims1253/ry/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/sims1253/ry/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/sims1253/ry/compare/v0.9.2...v0.10.0

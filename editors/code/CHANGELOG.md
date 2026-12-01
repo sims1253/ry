@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-01
+
+- Bundle ry 0.13.0 with project-aware inlay hints, partial-stub support,
+  `uvr` library auto-discovery, preview rules, `ry reduce`, and
+  `r-typeshed` 0.7.2. See the core `CHANGELOG.md`.
 - Stop registering notebook document selectors. The ry language server does
   not model multi-cell notebooks yet (#931).
 - An unrelated or unchanged setting event during startup no longer starts a

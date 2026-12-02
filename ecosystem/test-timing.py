@@ -83,6 +83,14 @@ class TimingTest(unittest.TestCase):
         report = self.timing("compare", str(base), str(head)).stdout
         self.assertEqual(report.count("None."), 3, report)
 
+    def test_incomplete_artifact_is_an_input_error(self):
+        base = artifact(self.temp / "base", [("glue", "root", 1.0, ["a"])])
+        (base / "reports" / "glue.root.txt").unlink()
+        result = self.timing("compare", str(base), str(base))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("not a complete timing artifact", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_top_limits_each_table(self):
         rows = [(f"p{i}", "root", 1.0, []) for i in range(5)]
         base = artifact(self.temp / "base", rows)

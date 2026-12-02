@@ -30,7 +30,7 @@ Usage: ecosystem/run.sh [--check] [--local] [--manifest FILE]
                   a new directory for ledger mutation tests; never a cache.
   --timings D    Write per-package wall and CPU time, peak RSS, and reports
                  to D (default: ecosystem/.cache/timings/<corpus>). D must be
-                 new or an earlier timing artifact. Compare two artifacts with
+                 new or an earlier timing artifact, which is replaced whole. Compare two artifacts with
                  `ecosystem/timing.py compare BASE HEAD`. Timing never enters
                  the committed reports, and it is written before the gates run.
 
@@ -141,14 +141,22 @@ if [[ -z "$timings_dir" ]]; then
   timings_dir="$cache_dir/timings/${corpus_slug:-tidyverse}"
   if $local_only; then timings_dir="$timings_dir-local"; fi
 fi
-# An earlier artifact is a regular timings.tsv that starts with its `# ry:` line.
-if [[ -e "$timings_dir" ]] && { [[ ! -r "$timings_dir" ]] || [[ -n "$(ls -A "$timings_dir")" ]]; } &&
-  { [[ -L "$timings_dir/timings.tsv" || ! -f "$timings_dir/timings.tsv" ]] ||
-    [[ "$(head -c 6 "$timings_dir/timings.tsv")" != "# ry: " ]]; }; then
+# The artifact is replaced whole, so D must be new, empty, or an earlier
+# artifact: a regular timings.tsv that starts with its `# ry:` line.
+if [[ -e "$timings_dir" || -L "$timings_dir" ]] &&
+  { [[ -L "$timings_dir" || ! -d "$timings_dir" || ! -r "$timings_dir" ]] ||
+    { [[ -n "$(ls -A "$timings_dir")" ]] &&
+      { [[ -L "$timings_dir/timings.tsv" || ! -f "$timings_dir/timings.tsv" ]] ||
+        [[ "$(head -c 6 "$timings_dir/timings.tsv")" != "# ry: " ]]; }; }; }; then
   echo "ecosystem: --timings needs a new directory or an earlier timing artifact: $timings_dir" >&2
   exit 2
 fi
-timings_work="$work_dir/timings"
+# Stage next to D so publishing is a rename; this also fails fast when the
+# parent is not writable.
+mkdir -p "$(dirname "$timings_dir")"
+timings_work="$(mktemp -d "$timings_dir.tmp.XXXXXX")"
+timings_old="$timings_dir.old.$$"
+trap 'rm -rf "$work_dir" "$timings_work" "$timings_old"' EXIT
 mkdir -p "$timings_work/reports"
 printf 'package\tsuite\twall_s\tcpu_s\tmax_rss_kib\tdiagnostics\n' > "$timings_work/timings.tsv"
 
@@ -364,13 +372,10 @@ fi
   cat "$timings_work/timings.tsv"
 } > "$timings_work/timings.tsv.tmp"
 mv "$timings_work/timings.tsv.tmp" "$timings_work/timings.tsv"
-# Replace only what the timing writer owns; the directory was validated above.
-mkdir -p "$timings_dir"
-rm -rf "$timings_dir/reports"
-staged_timings="$(mktemp "$timings_dir/.timings.XXXXXX")"
-cp "$timings_work/timings.tsv" "$staged_timings"
-mv -f "$staged_timings" "$timings_dir/timings.tsv"
-cp -R "$timings_work/reports" "$timings_dir/reports"
+# Swap whole generations: readers see the old or the new artifact, never a mix.
+if [[ -e "$timings_dir" ]]; then mv "$timings_dir" "$timings_old"; fi
+mv "$timings_work" "$timings_dir"
+rm -rf "$timings_old"
 echo "ecosystem: timings written to $timings_dir/timings.tsv"
 
 generate_summary() {

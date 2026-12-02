@@ -105,7 +105,7 @@ def compare(base_dir, head_dir, top, min_seconds):
     ]
     for label, names in (("Only in base", base_rows.keys() - head_rows.keys()),
                          ("Only in head", head_rows.keys() - base_rows.keys()),
-                         ("No common suite", base_rows.keys() & head_rows.keys() - base.keys())):
+                         ("No common suite", (base_rows.keys() & head_rows.keys()) - base.keys())):
         if names:
             lines.append(f"- {label}: {', '.join(sorted(names))}")
 
@@ -171,7 +171,13 @@ def main():
         return run(args.stdout, command)
     if args.top <= 0:
         parser.error("--top must be positive")
-    print(compare(args.base, args.head, args.top, args.min_seconds), end="")
+    try:
+        report = compare(args.base, args.head, args.top, args.min_seconds)
+    except (OSError, ValueError) as error:
+        # A missing or malformed artifact is an input error, not a finding.
+        print(f"timing.py: not a complete timing artifact: {error}", file=sys.stderr)
+        return 2
+    print(report, end="")
     return 0
 
 

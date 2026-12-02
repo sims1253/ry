@@ -29,6 +29,7 @@ pub enum ConfigSource {
 /// What a frontend asks [`AnalysisSession::load`] for.
 #[derive(Debug, Clone)]
 pub struct SessionSpec {
+    /// Which `ry.toml` to read.
     pub config: ConfigSource,
     /// Flags layered over the loaded config. A `baseline` here is explicit:
     /// it wins over the config's, and deleting its file is a failure, never
@@ -45,6 +46,8 @@ pub struct SessionSpec {
 /// on [`AnalysisSession::load`]; the frontend decides how to report it.
 #[derive(Debug)]
 pub enum SessionProblem {
+    /// The config failed to load; the session kept `previous`'s config, or
+    /// the defaults on a fresh load.
     Config(ConfigError),
     /// A skipped stub or an unreadable typeshed directory.
     Stubs(String),
@@ -59,6 +62,10 @@ pub enum SessionProblem {
 }
 
 /// The config, stubs, baseline, and excludes one check runs under.
+///
+/// `Default` is the empty session: default config, no stubs, no baseline.
+/// It is a placeholder for state built before the first
+/// [`AnalysisSession::load`], not a substitute for it.
 #[derive(Clone, Debug, Default)]
 pub struct AnalysisSession {
     /// Directory of the `ry.toml` in effect; `None` for defaults.
@@ -75,7 +82,8 @@ pub struct AnalysisSession {
     default_anchor: Option<PathBuf>,
 }
 
-/// A loaded session and what went wrong while loading it.
+/// A loaded session and the inputs that fell back while loading it. The
+/// session is always usable; `problems` is empty when every input loaded.
 #[derive(Debug)]
 pub struct SessionLoad {
     pub session: AnalysisSession,

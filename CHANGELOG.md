@@ -8,6 +8,8 @@ All notable changes to ry are documented in this file.
 
 - Internal: the checker's `infer/mod.rs` and `infer/call.rs` are split into
   smaller modules by concern. Diagnostics are unchanged.
+- Internal: the checker's `lib.rs` and `collect.rs` are split into smaller
+  modules by concern. Diagnostics are unchanged.
 
 ## [0.13.0] - 2026-12-01
 

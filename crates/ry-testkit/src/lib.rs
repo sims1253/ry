@@ -3,6 +3,7 @@
 mod fixture;
 mod json_rpc;
 mod lsp_session;
+pub mod observation;
 mod observed;
 mod process;
 

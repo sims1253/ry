@@ -505,3 +505,99 @@ still apply. Hitting `index.max-files` fails the export because filesystem
 traversal order cannot establish a deterministic subset. Narrow the input or
 raise the limit. Check discovery completeness before treating an export as a
 census of the requested project.
+
+## Observed profiles
+
+An observed profile records what a real run saw at scope exit, so a tool can
+check facts against it. ry never runs R and does not produce profiles. A
+runtime tracer (robigo, or a GNU R tracer) writes them. The
+`ry-observation-compare` dev tool in `crates/ry-testkit` reads a `dump-facts`
+export (schema 1, 2, or 3) and a profile, and reports where they disagree.
+It is a development check, not part of the `ry` CLI.
+
+```sh
+ry dump-facts . > facts.json
+cargo run -p ry-testkit --bin ry-observation-compare -- \
+  --facts facts.json --observed profile.json --root . --report report.json
+```
+
+### Profile schema version 1
+
+```json
+{
+  "schema_version": 1,
+  "producer": {"name": "robigo", "version": "0.3.0"},
+  "runtime_version": "R 4.6.2",
+  "files": [{
+    "path": "R/a.R",
+    "source_hash": "sha256:…",
+    "scopes": [{
+      "kind": "function",
+      "span": {"bytes": [15, 40]},
+      "calls": 2,
+      "bindings": [{"name": "x", "observed": [
+        {"exit": "normal", "mode": "integer", "length": 1, "class": [],
+         "attributes": [], "has_na": false,
+         "active_binding": false, "unforced_promise": false}
+      ]}]
+    }]
+  }]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `producer`, `runtime_version` | Who observed, and under which runtime. |
+| `files[].path` | Relative to the comparison root, or absolute below it. Use `/` separators. |
+| `files[].source_hash` | `sha256:` of the exact file bytes, as in facts. |
+| `scopes[].kind` | `"top"` or `"function"`. |
+| `scopes[].span.bytes` | Zero-based UTF-8 byte range of the `function` literal (the top scope starts at 0). Byte offsets, not character columns. |
+| `scopes[].calls` | How many times the scope was entered. |
+| `bindings[].observed[]` | One entry per scope exit that had the binding. |
+| `exit` | `"normal"` (end of body or `return()`) or `"error"` (left by a condition). |
+| `mode` | ry's mode vocabulary: `typeof()` mapped to `logical`, `integer`, `double`, `complex`, `character`, `raw`, `list`, `null`, `function` (closure, builtin, special), `environment`, `language` (symbol, call), or `other` for any type ry does not model. `NULL` is spelled `null`. |
+| `length` | `length()` of the value. |
+| `class` | `oldClass()`: the explicit class attribute, `[]` when absent. |
+| `attributes`, `has_na` | Recorded for later schema work; not compared yet. |
+| `active_binding`, `unforced_promise` | The observation went through an active binding, or had to force a promise. Both default to `false`. |
+
+Enumerated values are open, as in facts: an unrecognized `mode`, `exit`, or
+`kind` makes the comparison `incomparable`, never a conflict. A breaking
+change raises `schema_version`.
+
+### Comparison
+
+Files join on their root-relative path, and scopes on (path, kind, start of
+`span.bytes`). A changed `source_hash` makes the file's bindings
+`incomparable`. Only `param` and `local` bindings are compared. Each
+observation is checked against the fact's `mode`, `length`, and `class`:
+
+- A union matches when some member matches. A union with `unknown` members,
+  `opaque` mode, and `unknown` length leave the value open.
+- `known` length must be equal, `nonempty` at least 1, `at_least` at least `N`.
+- A known non-empty class must equal `oldClass()`, or be its prefix when
+  `may_be_truncated`. A known empty class is not proof of no class (see
+  [What facts do not prove](#what-facts-do-not-prove)), so an observed class
+  only makes the result an opportunity.
+
+Each binding gets one verdict:
+
+| Verdict | Meaning |
+| --- | --- |
+| `agree` | Every comparable observation matches, and the fact was precise. |
+| `opportunity` | Every comparable observation matches, but the fact left mode or length open, or claimed no class where the run saw one. |
+| `conflict` | Some observation does not match. `conflict` says which kind (below). |
+| `incomparable` | No observation could be compared: unrecognized values or a stale file. |
+| `unobserved` | The profile has no observation for the binding. |
+
+A conflict is `unsound` when a normal exit of an ordinary binding
+contradicts the fact. That is a ry bug. It is `unmodelled_path` when only
+error exits contradict it, because scope-exit facts describe normal exits.
+It is `artefact` when only `active_binding` or `unforced_promise`
+observations contradict it. The JSON report lists every binding with its
+verdict and a reason, plus profile files and scopes that matched nothing
+(often a sign of a broken join). The text summary lists every conflict. The
+tool exits 1 when any binding is `unsound` and 2 on invalid input.
+
+`crates/ry-testkit/testdata/observation/` holds committed sources and a
+profile that CI replays against a fresh export.

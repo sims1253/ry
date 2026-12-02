@@ -515,3 +515,8 @@ f <- function(x) { stopifnot(is.character(x)); x + 1 }
 ## case: a triple-colon base:::stopifnot narrows like the bare call (#933)
 # expect: RY040
 f <- function(x) { base:::stopifnot(is.character(x)); x + 1 }
+
+## case: a project assert_character_scalar narrows nothing (#933)
+# no-diag
+assert_character_scalar <- function(x) invisible(x)
+f <- function(x) { assert_character_scalar(x); x + 1 }

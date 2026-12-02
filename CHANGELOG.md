@@ -56,7 +56,9 @@ All notable changes to ry are documented in this file.
   narrows its arguments, an `assign` formal no longer binds a name, and
   RY093/RY100 no longer fire on a project `length()` or `sqrt()`. A project
   wrapper around a data-masking verb no longer reads the data's column
-  types. `base::stopifnot()`, called directly or through an alias, now
+  types, and an outer `with()` column no longer leaks through a data mask
+  of unknown shape, as in
+  `with(list(b = "text"), dplyr::mutate(get("df"), c = b + 1L))`. `base::stopifnot()`, called directly or through an alias, now
   narrows like `stopifnot()` (#933).
 
 ## [0.13.0] - 2026-12-01

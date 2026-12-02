@@ -476,3 +476,5 @@ expression: rows
       line: 517
       message: "cannot apply arithmetic op to `character` and `double`"
       severity: error
+- case: "a project assert_character_scalar narrows nothing (#933)"
+  diagnostics: []

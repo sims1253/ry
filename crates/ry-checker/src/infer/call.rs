@@ -593,7 +593,8 @@ impl Checker {
         // `assert_that`/`stopifnot` calls also resolve as ordinary typeshed
         // or FnTable functions, and the tail would return their result type
         // without narrowing the subject binding.
-        if let Some(t) = self.infer_assert_scalar_call(&lookup_name, args, scope) {
+        // A masking binding's body does not guarantee the narrowing.
+        if !head_masked && let Some(t) = self.infer_assert_scalar_call(&lookup_name, args, scope) {
             return t;
         }
         if let Some(t) = self.infer_stub_assertion_call(&name, &lookup_name, &call, args, scope) {
@@ -1060,7 +1061,7 @@ impl Checker {
                     EvalMode::DataMask => {
                         // Formula extras evaluate in the caller when their
                         // declared data argument is absent.
-                        let Some(data) = supplied_data_mask_source
+                        let Some(mask) = supplied_data_mask_source
                             .as_ref()
                             .map(|(_, _, mask)| mask.clone())
                             .or_else(|| {
@@ -1073,7 +1074,7 @@ impl Checker {
                             arg_types.push(self.infer_with_injection(&a.value, scope, injection));
                             continue;
                         };
-                        let mut local = self.dplyr_data_mask_scope(scope, &data);
+                        let mut local = self.dplyr_data_mask_scope(scope, &mask);
                         local.insert(".", RType::unknown());
                         if user_dispatch {
                             local = local.with_unknown_data_mask();
@@ -1081,11 +1082,11 @@ impl Checker {
                         self.infer_with_injection(&a.value, &mut local, injection)
                     }
                     EvalMode::TidySelect => {
-                        let data = supplied_data_mask_source
+                        let mask = supplied_data_mask_source
                             .as_ref()
                             .map(|(_, _, mask)| mask.clone())
                             .unwrap_or_else(RType::unknown);
-                        let mut local = self.dplyr_data_mask_scope(scope, &data);
+                        let mut local = self.dplyr_data_mask_scope(scope, &mask);
                         if user_dispatch {
                             local = local.with_unknown_data_mask();
                         }

@@ -577,17 +577,25 @@ impl Checker {
 
     /// Whether a call head selects a local or project binding instead of a
     /// package function: [`Self::call_head_bound_locally`] for a bare head
-    /// under its plain or backquoted spelling. R selects the head before any
-    /// builtin semantics apply, so a masked head is an ordinary call (#933).
-    pub(crate) fn call_head_masked(
+    /// under its plain or backquoted spelling. `` `f`(...) `` arrives as
+    /// "`f`" and a plain `f <- function()` binds "f", so both spellings are
+    /// derived from the plain symbol. R selects the head before any builtin
+    /// semantics apply, so a masked head is an ordinary call (#933).
+    pub(crate) fn call_head_binding(
         &self,
         semantic_name: &str,
         lookup_name: &str,
         scope: &Scope,
-    ) -> bool {
-        !semantic_name.contains("::")
-            && (self.call_head_bound_locally(lookup_name, scope)
-                || self.call_head_bound_locally(&format!("`{lookup_name}`"), scope))
+    ) -> CallHeadBinding {
+        let plain = lookup_name.trim_matches('`');
+        let local = !semantic_name.contains("::")
+            && (self.call_head_bound_locally(plain, scope)
+                || self.call_head_bound_locally(&format!("`{plain}`"), scope));
+        if local {
+            CallHeadBinding::Local
+        } else {
+            CallHeadBinding::Unmasked
+        }
     }
 
     /// Whether any local or project binding under a qualified spelling
@@ -935,6 +943,22 @@ fn has_schema_semantics(signature: &FunctionSig) -> bool {
             signature.schema_effect,
             Some(SchemaEffect::Join | SchemaEffect::Pivot)
         )
+}
+
+/// What a call head selects, decided once before any builtin stage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallHeadBinding {
+    /// No local or project binding masks the name; builtin and package
+    /// semantics may apply. Not evidence of where the call resolves.
+    Unmasked,
+    /// A local or project binding masks the name: an ordinary call.
+    Local,
+}
+
+impl CallHeadBinding {
+    pub(crate) fn is_local(self) -> bool {
+        self == Self::Local
+    }
 }
 
 /// Split `pkg::fun` / `pkg:::fun` into `(package, member)`. The triple-

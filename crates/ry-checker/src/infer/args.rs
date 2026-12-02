@@ -828,38 +828,36 @@ impl Checker {
                 message,
                 related,
                 |source, path| {
-                    // The one formal in range, unbound and not named by
-                    // another argument, so the rename cannot match twice.
-                    // Names compare decoded; an escaped tag could spell any
-                    // formal, so it withholds the fix.
-                    if args.iter().any(|other| {
-                        other
-                            .name
-                            .as_deref()
-                            .is_some_and(|name| name.contains('\\'))
-                    }) {
+                    // Only where every tag and formal is a plain name does
+                    // the matcher bind as R does (quoted, backticked,
+                    // escaped, and raw spellings decode differently). Then
+                    // the one formal in range must be unbound, so the
+                    // rename cannot match twice or unbind another.
+                    let plain = |name: &str| {
+                        name.chars()
+                            .all(|c| c.is_alphanumeric() || c == '.' || c == '_')
+                    };
+                    if !names.iter().all(|name| *name == "..." || plain(name))
+                        || !args
+                            .iter()
+                            .filter_map(|other| other.name.as_deref())
+                            .all(plain)
+                    {
                         return None;
                     }
-                    let old = semantic_argument_name(argument_name);
                     let name = crate::fixes::sole_candidate(
-                        old,
-                        names
-                            .iter()
-                            .filter(|name| **name != "...")
-                            .map(|name| semantic_argument_name(name)),
+                        argument_name,
+                        names.iter().copied().filter(|name| *name != "..."),
                     )
-                    .filter(|name| suggestion.map(semantic_argument_name) == Some(*name))
+                    .filter(|name| Some(*name) == suggestion)
                     .filter(|name| {
                         names
                             .iter()
-                            .position(|formal| semantic_argument_name(formal) == *name)
+                            .position(|formal| formal == name)
                             .is_some_and(|index| !bindings.bound_params[index])
-                            && !args.iter().any(|other| {
-                                other.name.as_deref().map(semantic_argument_name) == Some(*name)
-                            })
                     })?;
                     let message = format!("rename argument `{argument_name}` to `{name}`");
-                    crate::fixes::rename(source, path, token, old, name, message)
+                    crate::fixes::rename(source, path, token, argument_name, name, message)
                 },
             );
         }

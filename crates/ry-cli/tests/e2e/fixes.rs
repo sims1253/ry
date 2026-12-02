@@ -111,6 +111,11 @@ f(\"scale\" = 2L, sclae = 3L, x = 1)
 f(\"\\x73cale\" = 2L, sclae = 3L, x = 1)
 g <- function(`scale`, x) scale * x
 g(\"scale\" = 1, x = 1)
+h <- function(`scale`, scal = 10L, x) scale + scal * x
+h(scale = 2L, x = 1)
+f(\"sca\" = 2L, sclae = 3L, x = 1)
+f(r\"(scale)\" = 2L, sclae = 3L, x = 1)
+f(sca = 2L, sclae = 3L, x = 1)
 ",
     );
     let output = ry(&files, &["a.R", "--output-format", "json", "--exit-zero"]);

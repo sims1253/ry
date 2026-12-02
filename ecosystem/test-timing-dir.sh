@@ -36,7 +36,8 @@ expect_rejected "$work_dir/linked"
 artifact="$work_dir/artifact"
 "$run_sh" --local --check --timings "$artifact" > /dev/null
 touch "$artifact/stale"
-"$run_sh" --local --check --timings "$artifact" > /dev/null
+# Shell completion appends a slash; it must name the same artifact.
+"$run_sh" --local --check --timings "$artifact/" > /dev/null
 if [[ -e "$artifact/stale" ]] || [[ "$(head -c 6 "$artifact/timings.tsv")" != "# ry: " ]] ||
   [[ ! -f "$artifact/reports/glue.R.txt" ]] || [[ "$(ls -A "$work_dir" | grep -c '^artifact')" != 1 ]]; then
   echo "FAIL: genuine artifact was not replaced cleanly" >&2

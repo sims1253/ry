@@ -148,5 +148,6 @@ An older binary fails `--check` on ledger drift. That is expected, and
 its timing artifact is still written. The comparison lists the largest relative
 slowdowns and speedups (by CPU time of the package-root check, skipping
 packages under `--min-seconds` in both runs) and the packages whose diagnostic
-set changed most. It always exits 0. Each side is one unpinned run, so rerun an
+set changed most. It exits 0 whatever it finds, and 2 on an incomplete or
+malformed artifact. Each side is one unpinned run, so rerun an
 outlier before treating it as a regression.

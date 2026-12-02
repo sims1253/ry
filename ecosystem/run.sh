@@ -49,7 +49,8 @@ while (($#)); do
     --ledger) [[ $# -ge 2 ]] || { echo "ecosystem: --ledger requires a value" >&2; usage >&2; exit 2; }; audit_corpus="$2"; shift ;;
     --tier) [[ $# -ge 2 ]] || { echo "ecosystem: --tier requires a value" >&2; usage >&2; exit 2; }; tier="$2"; shift ;;
     --reports-out) [[ $# -ge 2 ]] || { echo "ecosystem: --reports-out requires a value" >&2; usage >&2; exit 2; }; reports_out="$2"; shift ;;
-    --timings) [[ $# -ge 2 ]] || { echo "ecosystem: --timings requires a value" >&2; usage >&2; exit 2; }; timings_dir="$2"; shift ;;
+    # A trailing slash would put the sibling staging dir inside DIR.
+    --timings) [[ $# -ge 2 ]] || { echo "ecosystem: --timings requires a value" >&2; usage >&2; exit 2; }; timings_dir="${2%"${2##*[!/]}"}"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -156,7 +157,7 @@ fi
 mkdir -p "$(dirname "$timings_dir")"
 timings_work="$(mktemp -d "$timings_dir.tmp.XXXXXX")"
 timings_old="$timings_dir.old.$$"
-trap 'rm -rf "$work_dir" "$timings_work" "$timings_old"' EXIT
+trap 'rm -rf "$work_dir" "$timings_work"' EXIT
 mkdir -p "$timings_work/reports"
 printf 'package\tsuite\twall_s\tcpu_s\tmax_rss_kib\tdiagnostics\n' > "$timings_work/timings.tsv"
 
@@ -367,15 +368,21 @@ if ((${#processed_packages[@]} == 0)); then
 fi
 
 {
-  printf '# ry: %s\n' "$("$binary" --version)"
+  printf '# ry: %s\n' "$("$binary" --version | head -n1)"
   printf '# manifest: %s (tier %s)\n' "${corpus_slug:-tidyverse}" "$tier"
   cat "$timings_work/timings.tsv"
 } > "$timings_work/timings.tsv.tmp"
 mv "$timings_work/timings.tsv.tmp" "$timings_work/timings.tsv"
 # Swap whole generations: readers see the old or the new artifact, never a mix.
+# The old generation stays out of the EXIT trap and comes back if the swap fails.
 if [[ -e "$timings_dir" ]]; then mv "$timings_dir" "$timings_old"; fi
-mv "$timings_work" "$timings_dir"
-rm -rf "$timings_old"
+if ! mv "$timings_work" "$timings_dir"; then
+  if [[ -e "$timings_old" ]]; then mv "$timings_old" "$timings_dir"; fi
+  exit 1
+fi
+# The new artifact is in place; a leftover old one must not fail the gates.
+rm -rf "$timings_old" 2>/dev/null ||
+  echo "ecosystem: warning: could not remove the previous timing artifact $timings_old" >&2
 echo "ecosystem: timings written to $timings_dir/timings.tsv"
 
 generate_summary() {

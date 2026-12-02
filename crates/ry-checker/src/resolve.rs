@@ -177,24 +177,23 @@ impl Checker {
         name: &'n str,
         lookup: StubLookup,
     ) -> impl Iterator<Item = (&'s Typeshed, &'n str, SchemaProvider)> {
-        let package = |package: &str| {
-            self.package_typeshed(package)
-                .map(|typeshed| (typeshed, SchemaProvider::Package))
+        // Package-specific stubs (including user overrides for standard
+        // packages like `stats` or `utils`) take precedence over the shared
+        // embedded base database (#924).
+        let exact = |pkg: &str| {
+            let package = self
+                .package_typeshed(pkg)
+                .map(|typeshed| (typeshed, SchemaProvider::Package));
+            let base = BASE_DATABASE_PACKAGES
+                .contains(&pkg)
+                .then_some((self.typeshed.as_ref(), SchemaProvider::Base));
+            [package, base]
         };
         let (member, exact, open) = match split_qualified(name) {
-            Some((pkg, member)) => {
-                let base = BASE_DATABASE_PACKAGES
-                    .contains(&pkg)
-                    .then_some((self.typeshed.as_ref(), SchemaProvider::Base));
-                // Package-specific stubs (including user overrides for
-                // standard packages like `stats` or `utils`) take precedence
-                // over the shared embedded base database (#924).
-                let exact = [package(pkg), base];
-                (member, exact, false)
-            }
+            Some((pkg, member)) => (member, exact(pkg), false),
             None => {
-                let import = self.imported_from.get(name).and_then(|pkg| package(pkg));
-                (name, [import, None], true)
+                let import = self.imported_from.get(name);
+                (name, import.map_or([None, None], |pkg| exact(pkg)), true)
             }
         };
         exact

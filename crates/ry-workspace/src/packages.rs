@@ -33,7 +33,8 @@ pub struct PackageFacts {
     /// The whole-package `import()`s of a NAMESPACE, for code that runs in
     /// the package namespace (`R/` sources and testthat runner files). R
     /// looks there up the imports, then base, then the search path, so only
-    /// these packages mask base. `None` for scripts, and for a package
+    /// these packages mask base. An `import(pkg, except = ...)` is left out,
+    /// since the exclusion usually names the base clash. `None` for scripts, and for a package
     /// without a NAMESPACE, where R imports every Imports/Depends package.
     pub namespace_imports: Option<HashSet<String>>,
     /// Class and function names each fully read `RCPP_MODULE` in `src/`
@@ -62,6 +63,9 @@ pub struct NamespaceMetadata {
     pub imported_from: HashMap<String, String>,
     /// Packages introduced by `import(package, ...)`.
     pub imported_packages: HashSet<String>,
+    /// The subset of `imported_packages` imported without `except`
+    /// exclusions, whose every export may mask base.
+    pub whole_imports: HashSet<String>,
     /// Names made public by `export(name, ...)`.
     pub exports: HashSet<String>,
     /// Whether `exportPattern()` may make names public beyond `exports`.
@@ -130,11 +134,14 @@ pub fn namespace_metadata(file: &SourceFile) -> NamespaceMetadata {
                 // `import(pkg, except = ...)` lists package names positionally;
                 // named arguments such as `except = foo` are exclusions, not
                 // imported packages (#925).
-                metadata.imported_packages.extend(
-                    args.iter()
-                        .filter(|arg| arg.name.is_none())
-                        .filter_map(|arg| static_name(&arg.value)),
-                );
+                let packages = args
+                    .iter()
+                    .filter(|arg| arg.name.is_none())
+                    .filter_map(|arg| static_name(&arg.value));
+                if args.iter().all(|arg| arg.name.is_none()) {
+                    metadata.whole_imports.extend(packages.clone());
+                }
+                metadata.imported_packages.extend(packages);
             }
             "export" => {
                 metadata

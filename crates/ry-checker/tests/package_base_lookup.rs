@@ -127,6 +127,18 @@ fn search_path_package_masks_base_only_when_imported() {
     let base_date = "f <- function() date() + 1\n";
     let codes = check_package_depending(&["lubridate"], Some("export(f)\n"), &[("f.R", base_date)]);
     assert_eq!(codes, ["RY040"]);
+    // An import with exclusions does not mask base, nor does an `importFrom`
+    // of a standard package lose to a whole import.
+    let codes = check_package(
+        Some("import(lubridate, except = date)\n"),
+        &[("f.R", base_date)],
+    );
+    assert_eq!(codes, ["RY040"]);
+    let codes = check_package(
+        Some("import(Matrix)\nimportFrom(utils, head)\n"),
+        &[("f.R", "f <- function() head(letters) + 1\n")],
+    );
+    assert_eq!(codes, ["RY040"]);
     // Importing another package whole does not let a Depends one mask base.
     let codes = check_package_depending(
         &["lubridate"],

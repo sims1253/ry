@@ -535,3 +535,24 @@ fn qualified_spellings_give_no_project_default_or_callback_evidence() {
         );
     }
 }
+
+#[test]
+fn backquoted_call_heads_see_plain_project_bindings() {
+    // `` `length`(x) `` reaches the head check as "`length`"; a plain
+    // `length <- function()` binds "length" (#933).
+    let file = parse_file("test.R", "length <- function(x) 'a'\n");
+    let mut checker = Checker::new("test.R");
+    checker.collect_file_fns(&file);
+    let scope = Scope::default();
+    for spelling in ["length", "`length`"] {
+        assert_eq!(
+            checker.call_head_binding(spelling, spelling, &scope),
+            crate::resolve::CallHeadBinding::Local,
+            "{spelling}"
+        );
+    }
+    assert_eq!(
+        checker.call_head_binding("base::length", "length", &scope),
+        crate::resolve::CallHeadBinding::Package
+    );
+}

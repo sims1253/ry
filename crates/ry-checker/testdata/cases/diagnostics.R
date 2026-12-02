@@ -520,3 +520,8 @@ f <- function(x) { base:::stopifnot(is.character(x)); x + 1 }
 # no-diag
 assert_character_scalar <- function(x) invisible(x)
 f <- function(x) { assert_character_scalar(x); x + 1 }
+
+## case: a backquoted head over a plain local binding is masked (#933)
+# no-diag
+length <- function(x) "a"
+f <- function(x) `length`(x == 1)

@@ -364,7 +364,8 @@ impl Checker {
         // R selects the call head before any builtin semantics apply (#933):
         // a head a local or project binding masks is an ordinary call, so the
         // name-keyed stages below that would otherwise claim it skip it.
-        let head_masked = self.call_head_masked(&semantic_name, &lookup_name, scope);
+        let head_binding = self.call_head_binding(&semantic_name, &lookup_name, scope);
+        let head_masked = head_binding.is_local();
 
         if lookup_name == "local"
             && let Some(result) =
@@ -499,7 +500,7 @@ impl Checker {
         if let Some(t) = self.infer_nse_quoting_call(
             &semantic_name,
             &lookup_name,
-            head_masked,
+            head_binding,
             args,
             scope,
             span,
@@ -957,14 +958,15 @@ impl Checker {
         if let Some(function) = user_function {
             self.record_signature_read(function.return_slot);
         }
-        // A project or lexical callee only inherits the stub's evaluation
-        // metadata; nothing proves it evaluates its masks over the supplied
-        // data's columns, so it gets an unknown mask (#933).
-        let inherited_metadata = !matches!(head.callee(), ResolvedCallee::Stub(_));
+        // Only a selected stub proves its masks evaluate over the supplied
+        // data's columns. A project, lexical or unknown callee at most
+        // inherits the stub's evaluation metadata, so its mask is unknown
+        // (#933).
+        let mask_unproven = !matches!(head.callee(), ResolvedCallee::Stub(_));
         let supplied_data_mask_source = resolved_sig.and_then(|signature| {
             data_mask_source_arg(signature, args).map(|argument_index| {
                 let data = self.infer(&args[argument_index].value, scope);
-                let mask = if inherited_metadata {
+                let mask = if mask_unproven {
                     RType::unknown()
                 } else {
                     data.clone()

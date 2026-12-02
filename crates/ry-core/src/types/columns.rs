@@ -28,6 +28,11 @@ impl ColumnSchema {
             .map(|(_, t)| t.clone())
     }
 
+    /// Whether a column named `name` exists, without cloning its type.
+    pub fn contains(&self, name: &str) -> bool {
+        self.columns.iter().any(|(column, _)| column == name)
+    }
+
     /// The one column whose name starts with `name`: R's `$` on a plain
     /// list falls back to this partial match after an exact miss. `None`
     /// when no column or several match.

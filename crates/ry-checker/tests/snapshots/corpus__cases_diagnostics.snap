@@ -478,3 +478,5 @@ expression: rows
       severity: error
 - case: "a project assert_character_scalar narrows nothing (#933)"
   diagnostics: []
+- case: "a backquoted head over a plain local binding is masked (#933)"
+  diagnostics: []

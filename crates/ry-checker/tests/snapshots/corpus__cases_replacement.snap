@@ -24,3 +24,15 @@ expression: rows
       line: 47
       message: "$ operator is invalid for atomic vectors of mode `double`"
       severity: error
+- case: "`$<-` on an unbound dataset name adds the column to the local copy"
+  diagnostics: []
+- case: "a rebound `$<-` on an unbound dataset name proves nothing"
+  diagnostics: []
+- case: "`$<-` on an unbound dataset name adds the column under an unknown package"
+  diagnostics: []
+- case: "`$<-` on an unbound dataset name keeps the dataset's columns"
+  diagnostics:
+    - code: RY060
+      line: 71
+      message: "column `c` not found in data frame schema; available columns: Petal.Length, Petal.Width, Sepal.Length, Sepal.Width, Species, ..."
+      severity: error

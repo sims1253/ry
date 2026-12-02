@@ -46,3 +46,26 @@ g <- function() {
   df <- data.frame(a = 1)
   df[[1]]$f <- 2
 }
+
+## case: `$<-` on an unbound dataset name adds the column to the local copy
+# no-diag
+# `iris$b <- 2` copies `datasets::iris` into a local `iris` with the new
+# column, like `d <- iris; d$b <- 2` (#967).
+f1 <- function() { iris$b <- 2; iris[["b"]] }
+f2 <- function() { iris[["b"]] <- 2; iris$b }
+
+## case: a rebound `$<-` on an unbound dataset name proves nothing
+# no-diag
+# A user `$<-` may return its input unchanged, keeping `Species`.
+`$<-` <- function(x, name, value) x
+f <- function() { iris$Species <- NULL; iris$Species }
+
+## case: `$<-` on an unbound dataset name adds the column under an unknown package
+# no-diag
+# Packages export `$<-` methods, not a plain `$<-` that masks base.
+library(foo)
+f <- function() { iris$b <- 2; iris[["b"]] }
+
+## case: `$<-` on an unbound dataset name keeps the dataset's columns
+# expect: RY060
+f <- function() { iris$b <- 2; iris[["c"]] }

@@ -70,6 +70,8 @@ All notable changes to ry are documented in this file.
   a namespace does not `import()` whole, still come after base (#933).
 - `dump-facts` context IDs now change when a NAMESPACE changes only which
   packages it imports whole (for example by adding `except =`) (#933).
+- `iris$b <- v` on a dataset name with no local binding now gives the local
+  copy the new column, so a later `iris[["b"]]` no longer reports RY060 (#967).
 - A call whose name a local or project binding masks is now an ordinary
   call everywhere: a project `stopifnot()` or `assert_that()` no longer
   narrows its arguments, an `assign` formal no longer binds a name, and

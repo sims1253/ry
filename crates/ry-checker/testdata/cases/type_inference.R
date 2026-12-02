@@ -1531,3 +1531,8 @@ v + 1L
 # Only the outer backticks are syntax; R keeps `.Data = 1L` as the payload.
 x <- structure(`".Data"` = "attr", .Data = 1L)
 x + 1L
+
+## case: a quoted tag on a quoting formal still quotes the actual
+# no-diag
+f <- function(p) quote(`expr` = p)
+f("oops" + 1L)

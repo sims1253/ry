@@ -285,17 +285,25 @@ impl Checker {
         scope: &Scope,
         call_span: Span,
     ) -> Vec<bool> {
-        if name != semantic_name || name.contains("::") || args.iter().any(|arg| {
-            matches!(&arg.value, Expr::Ident { name, .. } if semantic_argument_name(name) == "...")
-                    // R drops an empty actual before positional matching,
-                    // and decodes an escaped tag; the matcher models neither.
+        // R drops an empty actual before positional matching and decodes
+        // escaped or raw-string spellings; the matcher models neither.
+        if name != semantic_name
+            || name.contains("::")
+            || args.iter().any(|arg| {
+                matches!(&arg.value, Expr::Ident { name, .. }
+                if semantic_argument_name(name) == "..." || undecoded_spelling(name))
                     || matches!(arg.value, Expr::Missing(_))
-                    || arg.name.as_deref().is_some_and(|name| name.contains('\\'))
-        }) {
+                    || arg.name.as_deref().is_some_and(undecoded_spelling)
+            })
+        {
             return Vec::new();
         }
         let Some(function) = self.declaration_helper(name, scope).filter(|function| {
             function.params.iter().any(|parameter| parameter.unforced)
+                && !function
+                    .params
+                    .iter()
+                    .any(|parameter| undecoded_spelling(&parameter.name))
                 && (!self.enclosing_formals.is_empty()
                     || function.source_path != self.path
                     || function.definition_span.start < call_span.start)
@@ -586,4 +594,10 @@ pub(super) enum CallHeadFunctionEvidence {
     Suppress,
     Uncertain,
     Diagnose,
+}
+
+/// Whether R may decode `name` to another spelling: an escape (`` `\x78` ``)
+/// or a raw string (`r"(x)"`).
+fn undecoded_spelling(name: &str) -> bool {
+    name.contains('\\') || matches!(name.as_bytes(), [b'r' | b'R', b'"' | b'\'', ..])
 }

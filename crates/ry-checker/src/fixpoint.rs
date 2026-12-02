@@ -477,7 +477,9 @@ impl Checker {
             };
             let bindings = infer::match_argument_names(
                 &names,
-                call.arguments.iter().map(|(name, _)| name.as_deref()),
+                call.arguments
+                    .iter()
+                    .map(|(name, _)| name.as_deref().map(infer::semantic_argument_name)),
             );
             for (index, (_, source)) in call.arguments.iter().enumerate() {
                 let Some(source) = source else {

@@ -948,3 +948,5 @@ expression: rows
       severity: error
 - case: "a quoted \".Data\" tag names an attribute, not the payload"
   diagnostics: []
+- case: a quoted tag on a quoting formal still quotes the actual
+  diagnostics: []

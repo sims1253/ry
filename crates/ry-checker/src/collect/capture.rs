@@ -156,8 +156,11 @@ fn mention_step(node: AstNode<'_>, parameter: &str) -> ControlFlow<(), Descend> 
                 // `...elt(n)` forces a dots element; bare `..1` lowers to
                 // `Expr::Unknown`, which already counts, but `` `..1` `` is
                 // an identifier.
+                // An escaped spelling may decode to `..1`.
                 || (parameter == "..."
-                    && (bare_name(name) == "...elt" || is_dot_dot_number(name)))
+                    && (bare_name(name) == "...elt"
+                        || is_dot_dot_number(name)
+                        || name.contains('\\')))
                 || FRAME_REFLECTION.contains(&bare_name(name))
         }
         AstNode::Expr(Expr::String(text, _)) => {

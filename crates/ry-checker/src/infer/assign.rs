@@ -1,0 +1,971 @@
+//! Assignment targets: plain, replacement-function, class-attribute, and
+//! index subassignment.
+
+use super::*;
+
+impl Checker {
+    /// Run the plain-assignment path: bind `target` (whose value was
+    /// already inferred as `vt`) unless the statement is one of the two
+    /// special assignment forms the checker models separately — a
+    /// class-attribute write (`class(x) <- ...`) or a
+    /// replacement-function mutation (`names(x) <- ...`). Returns
+    /// whether the plain binding ran; the statement walker layers its
+    /// list-origin and function-alias provenance marks on that outcome.
+    pub(super) fn try_assign_value(
+        &mut self,
+        target: &Expr,
+        vt: RType,
+        class_write: Option<ClassLiteral>,
+        scope: &mut Scope,
+    ) -> bool {
+        if !matches!(target, Expr::Ident { .. }) {
+            // Replacement targets evaluate their receiver/subscript and can
+            // dispatch through active bindings or user methods. The ordinary
+            // assignment model does not prove those effects absent.
+            self.invalidate_declaration_identities(scope);
+        }
+        if binding_name(target).is_none() {
+            // Replacement functions may install bindings in the caller.
+            scope.invalidate_literal_values();
+            scope.invalidate_ops_environment();
+        }
+        // A replacement call may attach a class to a language value nested
+        // in a union member or a record field, where the precise forms below
+        // cannot follow it. Its root loses every classless-language proof.
+        if let Expr::Call { args, .. } = target
+            && let Some(receiver) = args.first().map(|arg| &arg.value)
+        {
+            let mut root = receiver;
+            while let Expr::Index { base, .. } = root {
+                root = base;
+            }
+            if let Expr::Ident { name, .. } = root
+                && scope.get(name).is_some_and(|ty| {
+                    !(std::ptr::eq(root, receiver) && ty.mode == Mode::Language)
+                        && contains_language(ty)
+                })
+            {
+                scope.insert(name.clone(), RType::unknown());
+            }
+        }
+
+        if self.assign_class_attribute(target, class_write, scope)
+            || self.assign_replacement_target(target, &vt, scope)
+        {
+            return false;
+        }
+        if !self.discarding
+            && let Some(types) = &mut self.assignment_types
+            && let Expr::Ident { name, span } = target
+            && self.source.get(span.start..span.end) == Some(name.as_str())
+        {
+            types
+                .entry(*span)
+                .and_modify(|previous| *previous = previous.clone().join(vt.clone()))
+                .or_insert_with(|| vt.clone());
+        }
+        self.assign_target(target, vt, scope);
+        true
+    }
+
+    pub(crate) fn assign_target(&mut self, target: &Expr, vt: RType, scope: &mut Scope) {
+        fn has_slot_receiver(expr: &Expr) -> bool {
+            matches!(
+                expr,
+                Expr::Index {
+                    kind: IndexKind::Slot,
+                    ..
+                }
+            ) || matches!(expr, Expr::Index { base, .. } if has_slot_receiver(base))
+        }
+        if has_slot_receiver(target) {
+            // Mixed chains such as x@foo$bar and x$foo@bar can replace the
+            // root through a custom setter. Do not synthesize record columns
+            // or retain a list-origin proof for that root.
+            if let Expr::Index {
+                base, kind, args, ..
+            } = target
+            {
+                // A direct slot replacement does not invoke the getter. Inner
+                // getters in a mixed chain still evaluate through the base.
+                self.infer(base, scope);
+                if matches!(kind, IndexKind::Single | IndexKind::Double) {
+                    for argument in args {
+                        self.infer(&argument.value, scope);
+                    }
+                }
+            }
+            let _ = self.infer_custom_slot_operator(true, scope);
+            let mut root = target;
+            while let Expr::Index { base, .. } = root {
+                root = base;
+            }
+            if let Expr::Ident { name, .. } = root {
+                scope.insert(name.clone(), RType::unknown());
+            }
+            scope.invalidate_ops_environment();
+            return;
+        }
+        match target {
+            Expr::Ident { name, .. } | Expr::String(name, _) => {
+                scope.insert(name.clone(), vt);
+            }
+            Expr::Index {
+                base,
+                kind,
+                args,
+                span,
+            } => {
+                // RY126 assignment findings need the receiver type from
+                // before the precise handlers rewrite it; they are
+                // emitted only when a handler claims the target, since
+                // the `infer` fallback below reports through
+                // `infer_index` instead.
+                let findings = match base.as_ref() {
+                    Expr::Ident { name, .. } => scope
+                        .get(name)
+                        .map(|receiver| {
+                            self.mixed_sign_sequence_findings(receiver, *kind, args, scope)
+                        })
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                if self.assign_nested_record_path(target, vt.clone(), scope)
+                    || self.assign_index_target(base, *kind, args, vt, *span, scope)
+                {
+                    for (span, message) in findings {
+                        self.emit(Severity::Error, span, "RY126", message);
+                    }
+                    return;
+                }
+                // Other indexed assignments `x[i] <- v` etc. are too
+                // dynamic for v1; still infer the target so diagnostics on
+                // the base expression fire.
+                self.infer(target, scope);
+            }
+            // `f(x, ...) <- v` calls `f<-`, never the getter `f`, so only
+            // the arguments are evaluated here.
+            Expr::Call { args, .. } => {
+                for argument in args {
+                    self.infer(&argument.value, scope);
+                }
+                // An unaudited replacement (`oldClass<-`, `attributes<-`, a
+                // project `f<-`) returns whatever its setter builds, so no
+                // mode, length, or class survives it (#862). Audited setters
+                // return before reaching here. An already unknown binding
+                // keeps its markers, as for `x[i] <- v`.
+                if let Some(Expr::Ident { name, .. }) = args.first().map(|arg| &arg.value)
+                    && scope.get(name).is_some_and(|ty| *ty != RType::unknown())
+                {
+                    scope.insert(name.clone(), RType::unknown());
+                }
+            }
+            _ => {
+                self.infer(target, scope);
+            }
+        }
+    }
+
+    // Resolve the class builder before evaluating its arguments/body. The
+    // replacement function itself is looked up after RHS evaluation.
+    pub(super) fn prepare_class_attribute(
+        &self,
+        target: &Expr,
+        value: &Expr,
+        scope: &Scope,
+    ) -> Option<ClassLiteral> {
+        let Expr::Call { func, .. } = target else {
+            return None;
+        };
+        matches!(func.as_ref(), Expr::Ident { name, .. } if name == "class").then(|| {
+            if matches!(value, Expr::Null(_)) {
+                ClassLiteral::Multi(Vec::new())
+            } else {
+                self.structure_class_literal(value, scope)
+            }
+        })
+    }
+
+    pub(crate) fn assign_class_attribute(
+        &mut self,
+        target: &Expr,
+        class_write: Option<ClassLiteral>,
+        scope: &mut Scope,
+    ) -> bool {
+        let Expr::Call { func, args, .. } = target else {
+            return false;
+        };
+        if !matches!(func.as_ref(), Expr::Ident { name, .. } if name == "class") {
+            return false;
+        }
+        let Some(Expr::Ident { name, .. }) = args.first().map(|arg| &arg.value) else {
+            return false;
+        };
+        let Some(base) = scope.get(name).cloned() else {
+            return false;
+        };
+        if args.len() != 1
+            || args[0].name.as_deref().is_some_and(|name| name != "x")
+            || scope.data_mask_unknown
+            || self.user_stubs.contains_key("base")
+            || !self.resolves_to_base("class<-", scope)
+            || self.literal_bindings_may_be_shadowed(
+                ["class<-", "`class<-`"],
+                &HashSet::new(),
+                scope,
+            )
+        {
+            scope.insert(name.clone(), RType::unknown());
+            return true;
+        }
+        let class_write = class_write.unwrap_or(ClassLiteral::Unknown);
+        let singleton = match &class_write {
+            ClassLiteral::Single(class) => Some(class.as_str()),
+            ClassLiteral::Multi(classes) if classes.len() == 1 => Some(classes[0].as_str()),
+            _ => None,
+        };
+        // A dynamic class may select a storage-coercing intrinsic class. R
+        // applies those coercions only to singleton class vectors.
+        if matches!(class_write, ClassLiteral::Unknown)
+            || singleton.is_some_and(|class| {
+                crate::semantic_lists::CLASS_ASSIGNMENT_COERCERS.contains(&class)
+            })
+        {
+            scope.insert(name.clone(), RType::unknown());
+            return true;
+        }
+        let class = match class_write {
+            ClassLiteral::Single(class) => ClassVector::single(&class),
+            ClassLiteral::Multi(classes) => {
+                let classes: Vec<&str> = classes.iter().map(String::as_str).collect();
+                ClassVector::from_slice(&classes)
+            }
+            ClassLiteral::Unknown => ClassVector::unknown(),
+        };
+        scope.insert(name.clone(), base.with_class(class));
+        true
+    }
+
+    /// Replacement calls such as `dimnames(x) <- value` mutate `x`; the
+    /// accessor expression is not an ordinary read/call that should be
+    /// argument-checked. Keep the binding but conservatively forget its shape.
+    pub(crate) fn assign_replacement_target(
+        &mut self,
+        target: &Expr,
+        value: &RType,
+        scope: &mut Scope,
+    ) -> bool {
+        let Expr::Call { func, args, .. } = target else {
+            return false;
+        };
+        let Expr::Ident { name: accessor, .. } = func.as_ref() else {
+            return false;
+        };
+        if accessor == "length"
+            && let [
+                Arg {
+                    name: None,
+                    value: Expr::Ident { name, .. },
+                    ..
+                },
+            ] = args.as_slice()
+            && let Some(resized) = scope
+                .get(name)
+                .and_then(|base| self.base_length_replacement(base, value, scope))
+        {
+            scope.insert(name.clone(), resized);
+            return true;
+        }
+        if let Some((name, kept)) = self.audited_base_setter(accessor, args, scope) {
+            let had_list_origin = scope.has_list_origin(&name);
+            scope.insert(name.clone(), kept);
+            if had_list_origin {
+                scope.mark_list_origin(name);
+            }
+            return true;
+        }
+        if !matches!(
+            accessor.as_str(),
+            "names"
+                | "dimnames"
+                | "colnames"
+                | "rownames"
+                | "attr"
+                | "levels"
+                | "environment"
+                | "storage.mode"
+                | "mode"
+        ) {
+            return false;
+        }
+        let Some(Expr::Ident { name, .. }) = args.first().map(|arg| &arg.value) else {
+            return false;
+        };
+        // Base coercion or a custom setter can replace list storage with an
+        // atomic vector. Unknown setter results cannot retain this proof.
+        let had_list_origin =
+            !matches!(accessor.as_str(), "storage.mode" | "mode") && scope.has_list_origin(name);
+        scope.insert(name.clone(), RType::unknown());
+        if had_list_origin {
+            scope.mark_list_origin(name.clone());
+        }
+        true
+    }
+
+    /// The type a base setter whose effect GNU R 4.6.1 proves leaves on its
+    /// target, or `None` when the write may dispatch, the setter may be
+    /// masked, or the effect is not provable (the target then widens):
+    ///
+    /// - `comment<-` and `attr<-` with an ordinary attribute name are not
+    ///   generic and keep the whole value, data frames and lists included.
+    /// - `environment<-` keeps a value that is not a function. A function
+    ///   keeps its mode, but what it returns may change.
+    /// - `levels<-`, `names<-`, `dim<-` and `dimnames<-` are internal
+    ///   generics, which dispatch only on a class attribute
+    ///   (`levels<-.factor`, `dimnames<-.data.frame`). A provably classless
+    ///   value keeps its mode, length and class. `names<-`, `dim<-` and
+    ///   `dimnames<-` replace or drop the names a list schema records.
+    /// - `is.na<-` dispatches with `UseMethod`, implicit classes included.
+    ///   With no project method, a classless vector or list keeps its mode
+    ///   and may grow (`is.na(x) <- 5` pads to length 5).
+    ///
+    /// `storage.mode<-` and `mode<-` change the mode, and `units<-` works
+    /// only through `units<-.difftime`, so they stay unaudited.
+    fn audited_base_setter(
+        &self,
+        accessor: &str,
+        args: &[Arg],
+        scope: &Scope,
+    ) -> Option<(String, RType)> {
+        let (target, rest) = args.split_first()?;
+        let Expr::Ident { name, .. } = &target.value else {
+            return None;
+        };
+        if target.name.as_deref().is_some_and(|name| name != "x") {
+            return None;
+        }
+        let base = scope.get(name)?;
+        if *base == RType::unknown()
+            || !self.base_setter_is_unmasked(&format!("{accessor}<-"), scope)
+        {
+            return None;
+        }
+        fn classless(ty: &RType) -> bool {
+            !ty.class.storage_proxy
+                && ty.class.is_classless()
+                && ty
+                    .members
+                    .iter()
+                    .flat_map(|members| members.iter())
+                    .all(classless)
+        }
+        let kept = match (accessor, rest) {
+            ("comment", []) => base.clone(),
+            ("attr", [which])
+                if which.name.as_deref().is_none_or(|name| name == "which")
+                    // Attributes that change what ry tracks or what R
+                    // dispatches on take the unaudited path.
+                    && matches!(&which.value, Expr::String(attribute, _)
+                        if !matches!(
+                            attribute.as_str(),
+                            "names" | "dim" | "dimnames" | "class" | "tsp" | "row.names" | "levels"
+                        )) =>
+            {
+                base.clone()
+            }
+            ("environment", []) if !base.mode.is_unknown() && base.mode != Mode::Function => {
+                base.clone()
+            }
+            ("levels", []) if classless(base) => base.clone(),
+            // A union's members would keep their old schemas.
+            ("names" | "dim" | "dimnames", []) if classless(base) && base.members.is_none() => {
+                RType {
+                    columns: None,
+                    ..base.clone()
+                }
+            }
+            ("is.na", [])
+                if classless(base)
+                    && matches!(
+                        base.mode,
+                        Mode::Logical
+                            | Mode::Integer
+                            | Mode::Double
+                            | Mode::Complex
+                            | Mode::Character
+                            | Mode::List
+                    )
+                    && !self.implicit_class_method_may_apply("is.na<-", base, scope) =>
+            {
+                RType::new(base.mode, Length::lower_bound(base.length.min_possible()))
+            }
+            _ => return None,
+        };
+        Some((name.clone(), kept))
+    }
+
+    /// Whether `UseMethod(generic)` may find a method other than base's
+    /// default for a classless value: a project method for its implicit
+    /// class (`is.na<-.character`, `is.na<-.numeric`, `is.na<-.matrix`) or
+    /// a project `is.na<-.default`.
+    fn implicit_class_method_may_apply(&self, generic: &str, base: &RType, scope: &Scope) -> bool {
+        let implicit: &[&str] = match base.mode {
+            Mode::Logical => &["logical"],
+            Mode::Integer => &["integer", "numeric"],
+            Mode::Double => &["double", "numeric"],
+            Mode::Complex => &["complex"],
+            Mode::Character => &["character"],
+            Mode::List => &["list"],
+            _ => return true,
+        };
+        // A value with `dim` also dispatches on "matrix" and "array"; ry does
+        // not track `dim`, so those count for every value.
+        let groups: [&[&str]; 3] = [implicit, &["matrix", "array"], &["default"]];
+        groups.into_iter().any(|classes| {
+            let receiver =
+                RType::new(base.mode, base.length).with_class(ClassVector::from_slice(classes));
+            self.s3_method_may_apply(generic, &receiver, scope)
+        }) || self.project_defines_method(|name| name == generic)
+    }
+
+    /// Whether `setter` is base R's: no data mask, project base stub, or
+    /// binding of the name may replace it.
+    fn base_setter_is_unmasked(&self, setter: &str, scope: &Scope) -> bool {
+        !scope.data_mask_unknown
+            && !self.user_stubs.contains_key("base")
+            && self.resolves_to_base(setter, scope)
+            && !self.literal_bindings_may_be_shadowed(
+                [setter, format!("`{setter}`").as_str()],
+                &HashSet::new(),
+                scope,
+            )
+    }
+
+    /// Base `length<-` on a classless atomic vector or list keeps its
+    /// storage mode and truncates or pads (with `NA` or `NULL`) to the new
+    /// length, dropping `dim`. A classed value may dispatch to a method.
+    fn base_length_replacement(&self, base: &RType, value: &RType, scope: &Scope) -> Option<RType> {
+        // A storage proxy (`Sys.Date() + 1`) hides a class R keeps.
+        if base.class.storage_proxy
+            || !base.class.is_classless()
+            || !matches!(
+                base.mode,
+                Mode::Logical
+                    | Mode::Integer
+                    | Mode::Double
+                    | Mode::Complex
+                    | Mode::Character
+                    | Mode::Raw
+                    | Mode::List
+            )
+            || !self.base_setter_is_unmasked("length<-", scope)
+        {
+            return None;
+        }
+        // R truncates a fractional length; NA or a negative one is an error.
+        let length = match value.value_facts.numeric_bounds {
+            Some((low, high))
+                if low == high
+                    && value.length == Length::One
+                    && matches!(value.mode, Mode::Integer | Mode::Double) =>
+            {
+                let length = f64::from_bits(low);
+                if !(length.is_finite() && length >= 0.0) {
+                    return None;
+                }
+                crate::exact_length(length as usize)
+            }
+            _ => Length::Unknown,
+        };
+        Some(RType::new(base.mode, length))
+    }
+
+    pub(crate) fn assign_nested_record_path(
+        &self,
+        target: &Expr,
+        value: RType,
+        scope: &mut Scope,
+    ) -> bool {
+        // Each step is the field it names, or `None` for one that ry does
+        // not model (`[[i]]`, `[[1]]`, `[i]`).
+        fn path(expr: &Expr, steps: &mut Vec<Option<String>>) -> Option<String> {
+            match expr {
+                Expr::Ident { name, .. } => Some(name.clone()),
+                Expr::Index {
+                    base, kind, args, ..
+                } => {
+                    let root = path(base, steps)?;
+                    steps.push(assigned_column_name(*kind, args).map(str::to_string));
+                    Some(root)
+                }
+                _ => None,
+            }
+        }
+        fn write(base: RType, steps: &[Option<String>], value: RType) -> RType {
+            let Some((step, rest)) = steps.split_first() else {
+                return value;
+            };
+            let Some(field) = step else {
+                // An unmodelled step may replace any element of `base`, so
+                // `base` forgets its element types rather than letting the
+                // write land on a field the path never named (#708).
+                if !matches!(base.mode, Mode::List | Mode::Null) {
+                    return RType::unknown();
+                }
+                let mut schema = match &base.columns {
+                    Some(schema) if base.class.contains("data.frame") => (**schema).clone(),
+                    _ => ColumnSchema::default(),
+                };
+                schema.complete = false;
+                let mut base = base.with_columns(Arc::new(schema));
+                base.mode = Mode::List;
+                base.length = Length::Unknown;
+                return base;
+            };
+            if rest.is_empty() {
+                return type_with_assigned_column(base, field, value);
+            }
+            let child = base
+                .columns
+                .as_ref()
+                .and_then(|schema| schema.get(field))
+                .filter(|ty| ty.mode == Mode::List || ty.mode.is_unknown_or_non_vector())
+                .unwrap_or_else(|| {
+                    RType::new(Mode::List, Length::Unknown).with_columns(Arc::new(ColumnSchema {
+                        columns: Vec::new(),
+                        complete: false,
+                        locally_constructed: false,
+                    }))
+                });
+            let child = write(child, rest, value);
+            type_with_assigned_column(base, field, child)
+        }
+
+        let mut steps = Vec::new();
+        let Some(root) = path(target, &mut steps) else {
+            return false;
+        };
+        // `x[...] <- v` and `x$f[...] <- v` belong to `assign_index_target`.
+        // A path starting with an unmodelled step (`x[[i]]$f <- v`) keeps the
+        // read-side fallback, which checks the inner getters.
+        if !matches!(steps.as_slice(), [Some(_), Some(_)] | [Some(_), _, _, ..]) {
+            return false;
+        }
+        let Some(root_type) = scope.get(&root).cloned() else {
+            return false;
+        };
+        scope.insert(root, write(root_type, &steps, value));
+        true
+    }
+
+    /// The result type of a classless replacement write. When a user
+    /// replacement is what actually runs, it may return anything, so the
+    /// answer is unknown rather than base R's coercion.
+    fn classless_subassignment(
+        &self,
+        base: &RType,
+        kind: IndexKind,
+        args: &[Arg],
+        value: &RType,
+        scope: &Scope,
+    ) -> RType {
+        let operator = match kind {
+            IndexKind::Single => "[<-",
+            IndexKind::Double => "[[<-",
+            IndexKind::Dollar => "$<-",
+            IndexKind::Slot => return RType::unknown(),
+        };
+        if self.resolves_to_base(operator, scope)
+            && !ops_chooser::operator_rebound(self, operator, scope)
+        {
+            crate::type_after_classless_subassignment(base, kind, args, value)
+        } else {
+            RType::unknown()
+        }
+    }
+
+    pub(crate) fn assign_index_target(
+        &mut self,
+        base: &Expr,
+        kind: IndexKind,
+        args: &[Arg],
+        vt: RType,
+        span: Span,
+        scope: &mut Scope,
+    ) -> bool {
+        if let Expr::Index {
+            base: root,
+            kind: field_kind,
+            args: field_args,
+            ..
+        } = base
+        {
+            let Expr::Ident {
+                name: root_name, ..
+            } = root.as_ref()
+            else {
+                return false;
+            };
+            let Some(field) = assigned_column_name(*field_kind, field_args) else {
+                return false;
+            };
+            let Some(root_type) = scope.get(root_name).cloned() else {
+                return false;
+            };
+            if root_type.class.contains("data.frame") {
+                if let Some(schema) = &root_type.columns {
+                    if schema.complete
+                        && schema.get(field).is_none()
+                        && schema.names().iter().any(|name| name.starts_with(field))
+                    {
+                        self.emit_undefined_column(field, schema, span);
+                    }
+                }
+            }
+            let field_type = root_type
+                .columns
+                .as_ref()
+                .and_then(|schema| schema.get(field))
+                .unwrap_or(vt);
+            scope.insert(
+                root_name.clone(),
+                type_with_assigned_column(root_type, field, field_type),
+            );
+            return true;
+        }
+        let Expr::Ident {
+            name: base_name, ..
+        } = base
+        else {
+            return false;
+        };
+        let Some(base_t) = scope.get(base_name).cloned() else {
+            let _ = self.infer(base, scope);
+            return true;
+        };
+        if matches!(kind, IndexKind::Dollar) && index::dollar_atomic_receiver_may_dispatch(&base_t)
+        {
+            // `$<-` may replace the whole value and write to its caller.
+            scope.invalidate_unknown_effects();
+            return true;
+        }
+        if matches!(kind, IndexKind::Single)
+            && !(base_t.mode.is_atomic() && base_t.class.is_classless()
+                || matches!(base_t.mode, Mode::Null))
+        {
+            let names = args
+                .first()
+                .map(|arg| string_literals(&arg.value))
+                .unwrap_or_default();
+            if !names.is_empty() {
+                let mut updated = base_t;
+                // R resolves a repeated unmatched subscript to its first
+                // occurrence for plain lists and vectors, but not for data
+                // frames or the empty name; those add one entry per
+                // occurrence.
+                let is_frame = updated.class.contains("data.frame");
+                // R dedups a repeated non-empty name to its first occurrence
+                // for plain lists and vectors, but not for data frames; the
+                // empty name is never matched, so it adds every time.
+                let base_snapshot = is_frame.then(|| updated.clone());
+                let mut added = 0;
+                let mut certain = true;
+                for name in names {
+                    if name.is_empty() {
+                        if is_frame {
+                            // `df[""] <- v` errors; no length is provable.
+                            certain = false;
+                        } else {
+                            added += 1;
+                        }
+                    } else {
+                        let source = base_snapshot.as_ref().unwrap_or(&updated);
+                        match crate::name_presence(source, &name) {
+                            crate::NamePresence::Absent => added += 1,
+                            crate::NamePresence::Unknown => certain = false,
+                            crate::NamePresence::Present => {}
+                        }
+                    }
+                    updated = type_with_assigned_column(updated, &name, vt.clone());
+                }
+                if added > 0 || !certain {
+                    let floor = updated.length.min_possible().saturating_add(added);
+                    updated.length = if certain {
+                        match updated.length.exact() {
+                            Some(length) => crate::exact_length(length.saturating_add(added)),
+                            None => Length::lower_bound(floor),
+                        }
+                    } else {
+                        // An incomplete schema may already hold one of
+                        // these names, so only the minimum is provable.
+                        Length::lower_bound(floor)
+                    };
+                }
+                scope.insert(base_name.clone(), updated);
+                return true;
+            }
+        }
+        if matches!(kind, IndexKind::Single | IndexKind::Double)
+            && matches!(base_t.mode, Mode::Integer | Mode::Double)
+            && base_t.columns.is_none()
+        {
+            for argument in args {
+                self.infer(&argument.value, scope);
+            }
+            let only_missing = matches!(kind, IndexKind::Single)
+                && args.len() == 1
+                && !base_t.class.is_unknown()
+                && !base_t.class.has_known_class()
+                && self.resolves_to_base("[<-", scope)
+                && !ops_chooser::operator_rebound(self, "[<-", scope)
+                && matches!(&args[0].value,
+                    Expr::Call { func, args: check_args, .. }
+                        if check_args.len() == 1
+                            && check_args[0].name.as_deref().is_none_or(|name| name == "x")
+                            && matches!(&check_args[0].value, Expr::Ident { name, .. } if name == base_name)
+                            && call::callee_name(func).as_deref() == Some("is.na")
+                            && matches!(self.special_call_provenance(
+                                "is.na", func, "is.na", "is.na", "base", scope,
+                            ), crate::resolve::SpecialCallProvenance::Proven)
+                );
+            // A plain write takes the subassignment model; only an
+            // `is.na(x)` repair needs the shape-preserving logic below.
+            if !only_missing && base_t.class.is_classless() {
+                let updated = self.classless_subassignment(&base_t, kind, args, &vt, scope);
+                scope.insert(base_name.clone(), updated);
+                return true;
+            }
+            let mut updated = base_t;
+            let numeric_replacement = matches!(vt.mode, Mode::Integer | Mode::Double)
+                && !vt.class.is_unknown()
+                && !vt.class.has_known_class();
+            let no_selection = only_missing
+                && numeric_replacement
+                && (matches!(updated.length, Length::Zero | Length::Known(0))
+                    || (updated.value_facts.all_values_known
+                        && !updated.value_facts.prior_na
+                        && updated.value_facts.new_na == ry_core::types::NewNaProvenance::None));
+            if only_missing {
+                // An `is.na(x)` repair keeps the shape but still coerces
+                // the mode (`x[is.na(x)] <- "none"` makes a character
+                // vector).
+                updated.mode = updated.mode.combine_result(vt.mode);
+            }
+            if only_missing
+                && numeric_replacement
+                && vt.value_facts.all_values_known
+                && !vt.value_facts.prior_na
+                && vt.value_facts.new_na == ry_core::types::NewNaProvenance::None
+                && !vt.length.may_be_empty()
+            {
+                if !no_selection {
+                    // A scalar is recycled to every selected NA. A vector's
+                    // extrema need not occur among the values actually used.
+                    // Mixed cast results may also lack the surviving bounds.
+                    if updated.value_facts.all_values_known
+                        && (updated.value_facts.prior_na
+                            || matches!(
+                                updated.value_facts.new_na,
+                                ry_core::types::NewNaProvenance::ProvenContains
+                                    | ry_core::types::NewNaProvenance::ProvenOnly
+                            ))
+                        && matches!(vt.length, Length::One | Length::Known(1))
+                        && (updated.value_facts.numeric_bounds.is_some()
+                            || updated.value_facts.new_na
+                                != ry_core::types::NewNaProvenance::ProvenContains)
+                    {
+                        updated.value_facts.prior_na = false;
+                        updated.value_facts.new_na = ry_core::types::NewNaProvenance::None;
+                        updated.value_facts = updated.value_facts.merge_vector(vt.value_facts);
+                    } else {
+                        updated.value_facts = ry_core::types::ValueFacts::default();
+                    }
+                }
+                if self
+                    .held_cast
+                    .as_ref()
+                    .is_some_and(|held| held.warned && held.repair == span)
+                {
+                    // The block's previous statement introduced these NAs.
+                    self.held_cast = None;
+                }
+            } else if !no_selection {
+                updated.value_facts = ry_core::types::ValueFacts::default();
+            }
+            scope.insert(base_name.clone(), updated);
+            return true;
+        }
+        // A classless atomic (or `NULL`) receiver takes R's subassignment
+        // coercion: the mode joins upward, a named write extends the
+        // names, and the length follows the touched subscript (#839).
+        // `$<-` on an atomic vector converts it to a list with a warning;
+        // the `$` error RY061 reports is the read side, so no replacement
+        // raises it (#840).
+        if (base_t.mode.is_atomic() || matches!(base_t.mode, Mode::Null))
+            && base_t.class.is_classless()
+            && matches!(
+                kind,
+                IndexKind::Dollar | IndexKind::Single | IndexKind::Double
+            )
+        {
+            // `$` names its field, it does not evaluate an expression, so
+            // only the computed subscript kinds have arguments to infer.
+            if !matches!(kind, IndexKind::Dollar) {
+                for argument in args {
+                    self.infer(&argument.value, scope);
+                }
+            }
+            let updated = self.classless_subassignment(&base_t, kind, args, &vt, scope);
+            scope.insert(base_name.clone(), updated);
+            return true;
+        }
+        if matches!(kind, IndexKind::Double)
+            && matches!(base_t.mode, Mode::List)
+            && base_t.class.is_classless()
+            && self.resolves_to_base("[[<-", scope)
+            && !ops_chooser::operator_rebound(self, "[[<-", scope)
+        {
+            // On a class-less list base `x[[N]] <- v` replaces a recorded
+            // `[[N]]` element like `$<-` does. `list()` numbers only unnamed
+            // elements, so the key is the position only when no element is
+            // named. A value that may be NULL could drop the element and
+            // shift the rest. Both take the computed-index path below.
+            let key = args
+                .first()
+                .and_then(|arg| extract_literal_int(&arg.value))
+                .map(|index| format!("[[{index}]]"));
+            if let Some(key) = key.filter(|key| {
+                !vt.mode.is_unknown()
+                    && !matches!(vt.mode, Mode::Null | Mode::Union)
+                    && base_t
+                        .columns
+                        .as_ref()
+                        .is_some_and(|schema| schema.get(key).is_some() && schema.is_positional())
+            }) {
+                scope.insert(
+                    base_name.clone(),
+                    type_with_assigned_column(base_t, &key, vt),
+                );
+                return true;
+            }
+        }
+        let Some(col) = assigned_column_name(kind, args) else {
+            // A dynamic `$`/`[[` write proves that the record may contain
+            // additional fields. Preserve known fields but mark the schema
+            // incomplete so a later unknown-field read degrades to opaque
+            // instead of emitting RY060. A positional `[[` or `[` write on a
+            // class-less list may replace or drop any element, so it forgets
+            // the element types. A classed list may have its own method.
+            if matches!(
+                kind,
+                IndexKind::Dollar | IndexKind::Double | IndexKind::Single
+            ) && matches!(base_t.mode, Mode::List | Mode::Null)
+            {
+                let mut schema = base_t
+                    .columns
+                    .as_ref()
+                    .map(|schema| (**schema).clone())
+                    .unwrap_or_default();
+                if matches!(kind, IndexKind::Double | IndexKind::Single)
+                    && base_t.class.is_classless()
+                {
+                    schema.columns.clear();
+                }
+                schema.complete = false;
+                let old = base_t.length;
+                let mut updated = base_t.with_columns(Arc::new(schema));
+                if matches!(kind, IndexKind::Double | IndexKind::Single) {
+                    // A positional write on a class-less list keeps or
+                    // extends it, while NULL deletes: `[[<-` one element,
+                    // `[<-` any number of them. A classed list may run
+                    // its own method, and a rebound operator may return
+                    // anything, which proves nothing (#863).
+                    let operator = if matches!(kind, IndexKind::Double) {
+                        "[[<-"
+                    } else {
+                        "[<-"
+                    };
+                    let base_operator = self.resolves_to_base(operator, scope)
+                        && !ops_chooser::operator_rebound(self, operator, scope);
+                    let may_delete = crate::may_delete_element(&vt);
+                    updated.length = match kind {
+                        _ if !updated.class.is_classless() || !base_operator => Length::Unknown,
+                        IndexKind::Single if may_delete => Length::Unknown,
+                        _ => Length::lower_bound(
+                            old.min_possible().saturating_sub(usize::from(may_delete)),
+                        ),
+                    };
+                }
+                scope.insert(base_name.clone(), updated);
+                return true;
+            }
+            return false;
+        };
+        // A named write on a list or data frame adds a field, or removes
+        // one when the value is NULL; either moves the length with it.
+        let presence = crate::name_presence(&base_t, col);
+        // An opaque value may be NULL too, which would delete the field
+        // instead of adding it.
+        let may_be_null = crate::may_delete_element(&vt);
+        let definitely_null = matches!(vt.mode, Mode::Null);
+        let mut updated = base_t;
+        if definitely_null {
+            if let Some(schema) = updated.columns.as_ref() {
+                let mut schema = (**schema).clone();
+                schema.columns.retain(|(name, _)| name != col);
+                updated = updated.with_columns(Arc::new(schema));
+            }
+            updated.length = match presence {
+                crate::NamePresence::Present => match updated.length.exact() {
+                    Some(length) => crate::exact_length(length.saturating_sub(1)),
+                    None => Length::lower_bound(updated.length.min_possible().saturating_sub(1)),
+                },
+                crate::NamePresence::Absent => updated.length,
+                // The name may exist, so the removal may or may not happen.
+                crate::NamePresence::Unknown => {
+                    Length::lower_bound(updated.length.min_possible().saturating_sub(1))
+                }
+            };
+        } else {
+            updated = type_with_assigned_column(updated, col, vt);
+            let absent = matches!(presence, crate::NamePresence::Absent);
+            let floor = updated.length.min_possible();
+            updated.length = if may_be_null {
+                // A NULL branch would remove the field instead; an absent
+                // name makes that a no-op.
+                let floor = if absent {
+                    floor
+                } else {
+                    floor.saturating_sub(1)
+                };
+                Length::lower_bound(floor)
+            } else {
+                match presence {
+                    crate::NamePresence::Absent => match updated.length.exact() {
+                        Some(length) => crate::exact_length(length.saturating_add(1)),
+                        None => Length::lower_bound(floor.saturating_add(1)),
+                    },
+                    crate::NamePresence::Present => updated.length,
+                    // The name may exist, so the length may stay or grow.
+                    crate::NamePresence::Unknown => Length::lower_bound(floor),
+                }
+            };
+        }
+        scope.insert(base_name.clone(), updated);
+        true
+    }
+}
+
+/// Whether a language value occurs anywhere in the type: the value itself, a
+/// union member, or a record field.
+fn contains_language(ty: &RType) -> bool {
+    ty.mode == Mode::Language
+        || ty
+            .members
+            .as_ref()
+            .is_some_and(|members| members.iter().any(contains_language))
+        || ty
+            .columns
+            .as_ref()
+            .is_some_and(|schema| schema.columns.iter().any(|(_, ty)| contains_language(ty)))
+}

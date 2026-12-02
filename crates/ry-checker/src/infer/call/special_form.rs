@@ -1,0 +1,866 @@
+//! Calls with special evaluation: local environments, testthat blocks,
+//! foreach, quoted and injected code, deferred calls, NSE quoting, and
+//! `assign()`/`delayedAssign()`.
+
+use super::*;
+
+impl Checker {
+    /// Base `local` evaluates `expr` in a fresh environment by default.
+    pub(super) fn infer_local_environment_call(
+        &mut self,
+        name: &str,
+        func: &Expr,
+        semantic_name: &str,
+        args: &[Arg],
+        scope: &mut Scope,
+    ) -> Option<RType> {
+        use crate::resolve::SpecialCallProvenance;
+        match self.special_call_provenance(name, func, semantic_name, "local", "base", scope) {
+            SpecialCallProvenance::Ordinary => return None,
+            SpecialCallProvenance::Unknown | SpecialCallProvenance::AmbientUncertainty => {
+                // The callee may force arguments in the caller or evaluate
+                // them in a child.
+                let arguments = args.iter().map(|argument| &argument.value);
+                return Some(self.infer_writes_opaquely(arguments, true, scope));
+            }
+            SpecialCallProvenance::Proven => {}
+        }
+        let bindings = match_arguments(&["expr", "envir"], args);
+        if bindings.param_for_arg.iter().any(Option::is_none) {
+            return None;
+        }
+        let expression = bindings.arg_for_param(0)?;
+        let block = &args[expression].value;
+        let mut child = scope.function_execution_scope();
+        if let Some(environment) = bindings.arg_for_param(1) {
+            let value = &args[environment].value;
+            let caller_environment = matches!(value, Expr::Call { func, args, .. }
+                if args.is_empty() && callee_name(func).is_some_and(|name|
+                    crate::semantic_lists::bare_name(&name) == "environment"
+                    && self.resolves_to_base(&name, scope)));
+            self.infer(value, scope);
+            if caller_environment {
+                // `return()` here leaves only the `eval` behind `local()`
+                // (#897): the function goes on, so the return is neither
+                // its exit nor the end of its reachable code.
+                if calls_return(block) {
+                    return Some(self.infer_writes_opaquely([block], false, scope));
+                }
+                return Some(self.infer(block, scope));
+            }
+            // An explicit environment can have unrelated bindings and parents.
+            child.invalidate_unknown_effects();
+        }
+        let effects_were_unknown = child.uncertainty.effects;
+        let result = self.infer(block, &mut child);
+        if child.uncertainty.effects && !effects_were_unknown {
+            // Eager nonlocal writes can reach the caller from this child.
+            scope.invalidate_unknown_effects();
+        }
+        // Nested closures defined inside the block may run after `local`
+        // returns and climb out through the block's frame (issue #374),
+        // so their `<<-` targets reach the caller too -- except the
+        // writes an intervening frame's formal intercepts, which the
+        // collector prunes.
+        index::superassignment_writes_in_expr(block).apply(scope);
+        Some(result)
+    }
+
+    /// Walk `expressions` in a child frame. Only the names they write lose
+    /// their caller-side value facts. With `unproven_callee`, the callee may
+    /// not run them in the caller at all, so each write is only a possible
+    /// binding that cannot hide a same-named stub (#722).
+    fn infer_writes_opaquely<'e>(
+        &mut self,
+        expressions: impl IntoIterator<Item = &'e Expr>,
+        unproven_callee: bool,
+        scope: &mut Scope,
+    ) -> RType {
+        let mut child = scope.function_execution_scope();
+        let mark = child.begin_snapshot();
+        for expression in expressions {
+            self.infer(expression, &mut child);
+        }
+        // `finish_snapshot` restores the flags, and `load()` / `library()` may have set them.
+        let search_path_unknown = child.search_path_unknown;
+        let partial_stub_open = child.partial_stub_open;
+        let delta = child.finish_snapshot(mark, Default::default());
+        scope.uncertainty.effects |= delta.uncertainty.effects;
+        scope.search_path_unknown |= search_path_unknown;
+        scope.partial_stub_open |= partial_stub_open;
+        if delta.data_mask_env_unknown {
+            scope.invalidate_data_mask_env();
+        }
+        for name in delta.changed.into_keys() {
+            scope.insert(name.clone(), RType::unknown());
+            if unproven_callee {
+                scope.possible_block_writes.insert(name);
+            }
+        }
+        RType::unknown()
+    }
+
+    /// testthat's block verbs — `test_that(desc, code)` plus the
+    /// `describe`/`it` blocks built on the same `test_code` engine —
+    /// evaluate the body through `eval(code, new.env(parent =
+    /// caller_env))`. Bindings created inside one block never reach a
+    /// sibling block or the file top level (#368), so a loop variable in
+    /// one `test_that()` must not shadow a package symbol called in
+    /// another. The body therefore walks a function-execution child
+    /// scope: only `<<-` writes and unknown effects flow back.
+    ///
+    /// The evaluation contract belongs to these callees, not to braced
+    /// arguments in general (#350): `identity({x <- 1})` writes through
+    /// to the caller and keeps the ordinary argument path below.
+    pub(super) fn infer_testthat_block_call(
+        &mut self,
+        name: &str,
+        func: &Expr,
+        semantic_name: &str,
+        lookup_name: &str,
+        args: &[Arg],
+        scope: &mut Scope,
+    ) -> Option<RType> {
+        if !crate::semantic_lists::is_testthat_block_verb(lookup_name) {
+            return None;
+        }
+        use crate::resolve::SpecialCallProvenance;
+        match self.special_call_provenance(
+            name,
+            func,
+            semantic_name,
+            lookup_name,
+            "testthat",
+            scope,
+        ) {
+            SpecialCallProvenance::Ordinary => return None,
+            SpecialCallProvenance::Unknown | SpecialCallProvenance::AmbientUncertainty => {
+                // The callee may be another package's same-named verb
+                // whose block runs in the caller. Only names written by
+                // the arguments lose their caller-side value facts.
+                let mut child = scope.function_execution_scope();
+                let mark = child.begin_snapshot();
+                for argument in args {
+                    self.infer(&argument.value, &mut child);
+                }
+                let delta = child.finish_snapshot(mark, Default::default());
+                scope.uncertainty.effects |= delta.uncertainty.effects;
+                if delta.data_mask_env_unknown {
+                    scope.invalidate_data_mask_env();
+                }
+                for changed in delta.changed.into_keys() {
+                    scope.insert(changed.clone(), RType::unknown());
+                    scope.possible_block_writes.insert(changed);
+                }
+                return Some(RType::unknown());
+            }
+            SpecialCallProvenance::Proven => {}
+        }
+        let formals: Vec<String> = self
+            .package_typeshed("testthat")?
+            .functions
+            .get(lookup_name)?
+            .param_names()
+            .map(str::to_owned)
+            .collect();
+        let formals: Vec<&str> = formals.iter().map(String::as_str).collect();
+        let bindings = match_arguments(&formals, args);
+        if bindings.param_for_arg.iter().any(Option::is_none) {
+            return None;
+        }
+        let code_formal = formals.iter().position(|formal| *formal == "code");
+        // The description promise is forced in the caller's frame.
+        for (argument, formal) in args.iter().zip(&bindings.param_for_arg) {
+            if *formal != code_formal {
+                self.infer(&argument.value, scope);
+            }
+        }
+        // The body's value is discarded; test_that returns its own
+        // (invisible) logical outcome, which no caller pattern relies on.
+        let Some(code) = code_formal.and_then(|formal| bindings.arg_for_param(formal)) else {
+            return Some(RType::unknown());
+        };
+        let mut child = scope.function_execution_scope();
+        let effects_were_unknown = child.uncertainty.effects;
+        self.infer(&args[code].value, &mut child);
+        if child.uncertainty.effects && !effects_were_unknown {
+            // Eager nonlocal writes can reach the caller from this child.
+            scope.invalidate_unknown_effects();
+        }
+        // Nested closures defined inside the block may run after the
+        // block completes and climb out through its frame (issue #374),
+        // so their `<<-` targets reach the caller too -- except the
+        // writes an intervening frame's formal intercepts, which the
+        // collector prunes.
+        index::superassignment_writes_in_expr(&args[code].value).apply(scope);
+        Some(RType::unknown())
+    }
+
+    /// `foreach(iter = xs, ...) %op% { ... }`: infer the RHS with each
+    /// named iteration argument bound. The foreach-shaped LHS is
+    /// recognized rather than a fixed `%do%`/`%dopar%` spelling; `%:%`
+    /// chains contribute bindings from every constituent foreach call.
+    pub(super) fn infer_foreach_infix_call(
+        &mut self,
+        semantic_name: &str,
+        args: &[Arg],
+        scope: &mut Scope,
+    ) -> Option<RType> {
+        if !is_user_infix_name(semantic_name) || args.len() != 2 {
+            return None;
+        }
+        let bindings = foreach_iteration_bindings(&args[0].value)?;
+        let _ = self.infer(&args[0].value, scope);
+        // Sequential `%do%` writes into the caller's frame. Other backends
+        // may use a child environment with access to the caller's functions.
+        let mut local = if semantic_name == "%do%" {
+            scope.independent_execution_scope()
+        } else {
+            scope.function_execution_scope()
+        };
+        for binding in bindings {
+            local.insert(binding, RType::unknown());
+        }
+        Some(self.infer(&args[1].value, &mut local))
+    }
+
+    /// Unknown custom infix operators are commonly small DSLs that quote
+    /// both operands with `match.call()` or `substitute()`. Treating their
+    /// operands as ordinary R expressions produces false positives for
+    /// DSL-only names and operations (for example lambda.r declarations
+    /// and plyr's formula-like helpers). They are language objects, so
+    /// infer them only to preserve traversal invariants and never emit a
+    /// diagnostic from inside either operand.
+    ///
+    /// A user-defined operator or a typeshed-known one remains an ordinary
+    /// evaluated call: `has_function_anywhere` covers both sources. `.()`
+    /// is the analogous quoting helper used by plyr/data.table.
+    pub(super) fn infer_quoted_infix_call(
+        &mut self,
+        semantic_name: &str,
+        args: &[Arg],
+        scope: &mut Scope,
+    ) -> Option<RType> {
+        if !is_user_infix_name(semantic_name) && semantic_name != "." {
+            return None;
+        }
+        let custom_infix_is_known = self.has_function_anywhere(semantic_name)
+            || self
+                .fn_table
+                .functions
+                .names()
+                .any(|name| semantic_argument_name(name) == semantic_name);
+        if !custom_infix_is_known {
+            let mut quoted_scope = scope.independent_execution_scope();
+            for argument in args {
+                self.infer_discarding(&argument.value, &mut quoted_scope);
+            }
+            return Some(RType::unknown());
+        }
+        None
+    }
+
+    /// Infer a call whose signature declares injected names (`injects`):
+    /// stub-driven NSE such as `R6Class()` and formula interfaces. Returns
+    /// `None` when no reachable signature declares an injection.
+    pub(super) fn infer_injected_call(
+        &mut self,
+        name: &str,
+        lookup_name: &str,
+        args: &[Arg],
+        scope: &mut Scope,
+        span: Span,
+    ) -> Option<RType> {
+        // A lexical or project function of the bare name is the callee, not
+        // a package's: cli's own `new_class(class_name, ...)` must not be
+        // checked against S7's signature. Like ordinary call resolution, a
+        // binding that may hold a function shadows; known data does not,
+        // since R's call-position lookup skips it.
+        let bare = !name.contains("::");
+        if bare {
+            let shadows = |spelling: &str| {
+                scope.is_lexical_function(spelling)
+                    || scope.binding_may_be_callee(spelling)
+                    || self.fn_table.functions.binds(spelling)
+            };
+            if shadows(lookup_name) || shadows(&format!("`{lookup_name}`")) {
+                return None;
+            }
+        }
+        let resolved = self.resolve_typeshed_sig(name);
+        // A signature found only by scanning unattached packages is a guess
+        // at the callee: it may inject names, but it does not prove the
+        // call's arity (`Person := new_class()` without S7 attached).
+        let speculative = resolved.is_none();
+        let signature = resolved.or_else(|| {
+            // Only a bare call can reach another package's stub;
+            // `stats::new_class()` is not S7's.
+            if !bare {
+                return None;
+            }
+            self.available_package_names()
+                .into_iter()
+                .find_map(|package| {
+                    // Cheap prefilter: an embedded stub that declares no
+                    // `injects` cannot match, and skipping it avoids
+                    // parsing the package on this scan.
+                    if !self.package_may_inject(package) {
+                        return None;
+                    }
+                    self.package_typeshed(package)
+                        .and_then(|typeshed| typeshed.functions.get(lookup_name))
+                        .filter(|signature| !signature.injects.is_empty())
+                        .cloned()
+                })
+        })?;
+        if signature.injects.is_empty() {
+            return None;
+        }
+        let params: Vec<&str> = signature.param_names().collect();
+        let matches = match_params(&signature.params, args);
+        // R6 has two evaluation models for method bodies. Under the default
+        // (`portable = TRUE`) a method is enclosed by a separate environment
+        // in which members are reachable only through `self$` / `private$`,
+        // so a bare member name is genuinely unbound. With
+        // `portable = FALSE` the object's own environment is the enclosure,
+        // so every public, private and active member -- fields and sibling
+        // methods alike -- is in scope as a bare name.
+        let member_bindings =
+            if lookup_name == "R6Class" && r6_call_is_non_portable(args, &params, &matches) {
+                self.r6_member_bindings(args, &params, &matches, scope)
+            } else {
+                Vec::new()
+            };
+        let mut arg_types = Vec::with_capacity(args.len());
+        for (index, argument) in args.iter().enumerate() {
+            let parameter = matches.param_for_arg[index].and_then(|index| params.get(index));
+            let quoted_expression = matches!(
+                eval_mode_for_arg(&signature, &matches, index),
+                Some(EvalMode::QuotedExpression)
+            );
+            let specs: Vec<_> = signature
+                .injects
+                .iter()
+                .filter(|spec| {
+                    parameter
+                        .is_some_and(|parameter| spec.into.iter().any(|into| into == parameter))
+                })
+                .collect();
+            if specs.is_empty() {
+                arg_types.push(self.infer(&argument.value, scope));
+                continue;
+            }
+            let mut child = scope.function_execution_scope();
+            let injects_fixed_names = specs.iter().any(|spec| !spec.names.is_empty());
+            for spec in specs {
+                for source in &spec.strings_from {
+                    for (source_index, source_argument) in args.iter().enumerate() {
+                        let source_parameter =
+                            matches.param_for_arg[source_index].and_then(|index| params.get(index));
+                        if source_parameter.is_some_and(|parameter| *parameter == source) {
+                            for binding in injected_string_bindings(&source_argument.value) {
+                                child.insert(binding, RType::unknown());
+                            }
+                        }
+                    }
+                }
+                for binding in &spec.names {
+                    child.insert(binding.clone(), RType::unknown());
+                }
+            }
+            // Non-empty for a non-portable `R6Class()` call only, and the
+            // injected params there are exactly the three member lists.
+            for (member, member_type) in &member_bindings {
+                child.insert(member.clone(), member_type.clone());
+            }
+            arg_types.push(
+                if injects_fixed_names
+                    && quoted_expression
+                    && matches!(argument.value, Expr::Ident { .. })
+                {
+                    // An injected expression can still be a bare captured
+                    // symbol. It is not evaluated in the caller, so avoid
+                    // reporting it unbound while retaining injected checking for
+                    // blocks and function literals below.
+                    RType::unknown()
+                } else if injects_fixed_names {
+                    self.infer_injected_expr(&argument.value, &mut child)
+                } else if quoted_expression {
+                    RType::unknown()
+                } else {
+                    self.infer(&argument.value, &mut child)
+                },
+            );
+        }
+        if !speculative {
+            self.check_typeshed_call_arguments(lookup_name, &signature, args, &arg_types, span);
+        }
+        Some(self.apply_sig(&signature, &arg_types, args))
+    }
+
+    /// `assign("name", ..., envir = asNamespace("pkg"))`: the binding
+    /// becomes visible to qualified lookups only.
+    pub(super) fn infer_namespace_registration_assign(
+        &mut self,
+        lookup_name: &str,
+        args: &[Arg],
+        scope: &mut Scope,
+    ) -> Option<RType> {
+        if lookup_name != "assign" {
+            return None;
+        }
+        let registers_namespace = args.iter().any(|arg| {
+            arg.name.as_deref() == Some("envir")
+                && matches!(
+                    &arg.value,
+                    Expr::Call { func, .. }
+                        if matches!(func.as_ref(), Expr::Ident { name, .. } if name == "asNamespace")
+                )
+        });
+        if !registers_namespace {
+            return None;
+        }
+        let binding = args.first().and_then(|arg| match &arg.value {
+            Expr::String(name, _) => Some(name.clone()),
+            _ => None,
+        })?;
+        for argument in args.iter().skip(1) {
+            self.infer(&argument.value, scope);
+        }
+        scope.insert(binding, RType::unknown());
+        Some(RType::unknown())
+    }
+
+    /// `hasArg` (captures its argument name) and `on.exit` (evaluates
+    /// `expr` when the enclosing function returns).
+    pub(super) fn infer_deferred_call(
+        &mut self,
+        lookup_name: &str,
+        args: &[Arg],
+        scope: &mut Scope,
+        span: Span,
+        proven: bool,
+    ) -> Option<RType> {
+        // Model the quoting of `hasArg` so a non-formal does not also
+        // produce RY010. With `...` in the formals, `hasArg(name)`
+        // legitimately matches dots-supplied arguments (the
+        // `if (hasArg(b)) list(...)$b` idiom), so only a function without
+        // `...` makes the check provably FALSE.
+        if lookup_name == "hasArg" {
+            if let Some(name) = args.first().and_then(|argument| match &argument.value {
+                Expr::Ident { name, .. } | Expr::String(name, _) => Some(name),
+                _ => None,
+            }) && proven
+                && let Some(formals) = self.enclosing_formals.last()
+                && !formals.has_dots
+                && !formals.names.contains(name)
+            {
+                self.emit(
+                    Severity::Warning,
+                    span,
+                    "RY096",
+                    format!(
+                        "`hasArg({name})` names a parameter that is not a formal; it is always FALSE"
+                    ),
+                );
+            }
+            return Some(RType::scalar(Mode::Logical));
+        }
+
+        // Names assigned later in the enclosing body exist by the time the
+        // `on.exit` expression runs. Seed only those statically assigned
+        // names and still infer the expression normally, so genuinely
+        // unbound names retain RY010.
+        if lookup_name == "on.exit" {
+            let expression_index = args
+                .iter()
+                .position(|argument| argument.name.as_deref() == Some("expr"))
+                .or_else(|| args.iter().position(|argument| argument.name.is_none()));
+            for (index, argument) in args.iter().enumerate() {
+                if Some(index) == expression_index {
+                    let mut exit_scope = scope.independent_execution_scope();
+                    // The exit code runs after the rest of the body, which
+                    // is not walked yet, so it neither keeps nor proves a
+                    // scalar fact.
+                    exit_scope.invalidate_scalar_assertions();
+                    if let Some(assigned) = self.deferred_captures.last() {
+                        for name in assigned {
+                            if exit_scope.get(name).is_none() {
+                                exit_scope.insert(name.clone(), RType::unknown());
+                            }
+                        }
+                    }
+                    self.infer(&argument.value, &mut exit_scope);
+                } else {
+                    self.infer(&argument.value, scope);
+                }
+            }
+            return Some(RType::new(Mode::Null, Length::Zero));
+        }
+        None
+    }
+
+    /// The NSE/quoting cluster: calls whose arguments are not regular
+    /// evaluated values — package attachment, quoting forms, environment
+    /// loaders, FFI primitives, and NSE-symbol functions without stub
+    /// eval metadata.
+    pub(super) fn infer_nse_quoting_call(
+        &mut self,
+        semantic_name: &str,
+        lookup_name: &str,
+        args: &[Arg],
+        scope: &mut Scope,
+        span: Span,
+    ) -> Option<RType> {
+        // Detaching a package invalidates the ordinary default-search-path
+        // assumption, including methods::new being available as bare `new`.
+        if lookup_name == "detach" && self.resolves_to_base(semantic_name, scope) {
+            scope.mark_search_path_unknown();
+        }
+
+        // `library(foo)` and `require(foo)` take a package name as a bare
+        // symbol, not an expression. Inferring their args would trigger
+        // spurious RY010 on every `library(magrittr)` etc. We ALSO record
+        // the package, and any packages it attaches in turn, into
+        // `self.loaded` so the dplyr NSE gating sees them after either call.
+        if ry_workspace::is_attach_call_name(semantic_name) {
+            if let Some(pkg) = crate::attached_package_name(args) {
+                let attached: Vec<String> = ry_workspace::attaching(pkg, &self.user_stubs)
+                    .map(str::to_owned)
+                    .collect();
+                for package in attached {
+                    // An attached package without a complete stub can
+                    // contribute any export or lazy-loaded dataset to the
+                    // search path (#926). Keep partial stubs separate from
+                    // unknown search paths so scalar proofs survive (#945).
+                    if self.package_is_partial(&package) {
+                        scope.mark_partial_stub_open();
+                    } else if !self.package_has_complete_exports(&package) {
+                        scope.mark_search_path_unknown();
+                    }
+                    Arc::make_mut(&mut self.loaded).insert(package.clone());
+                    Arc::make_mut(&mut self.bare_loaded).insert(package);
+                }
+            } else if ry_workspace::packages::character_only_may_be_true(args) {
+                // `library(pkg, character.only = TRUE)` evaluates its
+                // argument. Without a literal package name we cannot
+                // know which bindings were attached.
+                scope.mark_search_path_unknown();
+            }
+            return Some(if lookup_name == "require" {
+                RType::new(Mode::Logical, Length::One)
+            } else {
+                RType::new(Mode::Null, Length::Zero)
+            });
+        }
+
+        // Formula construction and expression-vector constructors quote
+        // their language arguments. Names inside them are resolved later in
+        // a model/data environment, not at construction time.
+        if crate::semantic_lists::is_quoting_form(lookup_name) {
+            return Some(RType::unknown());
+        }
+
+        // `data(name)` loads one or more datasets into the current
+        // environment. Bare names and string literals are data identifiers,
+        // not reads of existing variables, and become bindings for following
+        // statements. Package/control arguments are not introduced. A local
+        // `data` (Shiny's `data <- reactive(...)`) or `load` is an ordinary
+        // call instead (#717).
+        if semantic_name == "data" && !self.call_head_bound_locally(semantic_name, scope) {
+            scope.mark_search_path_unknown();
+            for argument in args {
+                if argument.name.is_some() {
+                    let _ = self.infer(&argument.value, scope);
+                    continue;
+                }
+                let dataset = match &argument.value {
+                    Expr::Ident { name, .. } | Expr::String(name, _) => Some(name.clone()),
+                    _ => None,
+                };
+                if let Some(dataset) = dataset {
+                    scope.insert(dataset, RType::unknown());
+                } else {
+                    let _ = self.infer(&argument.value, scope);
+                }
+            }
+            return Some(RType::new(Mode::Character, Length::Unknown));
+        }
+
+        if semantic_name == "load" && !self.call_head_bound_locally(semantic_name, scope) {
+            scope.mark_search_path_unknown();
+            self.infer_args_for_diagnostics(args, scope);
+            if let Some(bindings) = self.load_bindings.get(&span.start).cloned() {
+                for binding in bindings {
+                    if binding == ry_core::SERIALIZED_BINDINGS_UNENUMERABLE {
+                        // An unenumerable workspace may introduce any
+                        // binding, so open the search path instead of
+                        // enumerating names.
+                        scope.mark_search_path_unknown();
+                    } else {
+                        scope.insert(binding, RType::unknown());
+                    }
+                }
+            }
+            return Some(RType::new(Mode::Character, Length::Unknown));
+        }
+
+        // `requireNamespace("pkg")` makes qualified `pkg::name` lookups
+        // available, but unlike library/require it does NOT attach the
+        // package or introduce unqualified bindings. Let it fall through
+        // to the base typeshed without adding it to `self.loaded`.
+
+        // Foreign-function-interface primitives (`.Call`, `.C`,
+        // `.Fortran`, `.External`, `.External2`, `.Internal`). Their
+        // FIRST argument is a C/Fortran entry-point symbol, conventionally
+        // written as a bare identifier or backtick symbol (e.g.
+        // `.Call(glue_, x)`), NOT a variable reference. Inferring it
+        // normally would fire a spurious RY010. Skip RY010 on a
+        // bare-symbol first arg, infer the remaining args normally, and
+        // return opaque (the return type depends on the native routine).
+        //
+        // Wrappers that forward to a primitive (`call_with_cleanup`) follow
+        // the same convention, but they are ordinary redefinable R
+        // functions, so they only get this treatment in a package that
+        // declares `useDynLib(..., .registration = TRUE)`.
+        if ry_core::FFI_PRIMITIVES.contains(&semantic_name)
+            || (is_registered_ffi_wrapper(semantic_name) && self.package_facts.native_registration)
+        {
+            for (i, a) in args.iter().enumerate() {
+                if i == 0 {
+                    // The entry-point symbol: a bare identifier or
+                    // backtick-quoted name is not a variable read.
+                    let is_symbol = matches!(&a.value, Expr::Ident { .. });
+                    if is_symbol {
+                        continue;
+                    }
+                }
+                let _ = self.infer(&a.value, scope);
+            }
+            return Some(RType::unknown());
+        }
+
+        // NSE-symbol functions without stub eval metadata: take bare
+        // symbol arguments that should NOT be resolved as variable
+        // references. We return opaque without evaluating the args as
+        // expressions, suppressing spurious RY010. Functions whose
+        // stubs declare eval modes are NOT listed here; the per-signature
+        // EvalMode loop in the argument-inference stage handles them
+        // (see `is_nse_symbol_fn`).
+        if is_nse_symbol_fn(lookup_name) {
+            return Some(RType::unknown());
+        }
+
+        if let Some(signature) = self.data_table_quoting_unresolved(semantic_name, scope) {
+            let bindings = match_params(&signature.params, args);
+            for (index, argument) in args.iter().enumerate() {
+                if eval_mode_for_arg(&signature, &bindings, index)
+                    != Some(ry_typeshed::EvalMode::QuotedExpression)
+                {
+                    let _ = self.infer(&argument.value, scope);
+                }
+            }
+            return Some(RType::unknown());
+        }
+        None
+    }
+
+    /// The data.table signature for a bare call to a data.table function
+    /// that quotes arguments (`setkey()`, `setorder()`, `rollup()`) while
+    /// this file's stub lookup misses data.table because another project
+    /// file attaches it. The caller skips the quoted arguments and checks
+    /// the rest, such as the table and `na.last`. The data.table stub
+    /// decides which functions quote, so the eager `setkeyv()` and
+    /// `setindexv()` are still checked. `name` is the full callee, so a
+    /// qualified call such as `otherpkg::setkey()` matches no stub entry.
+    /// A parameter, a project function, or an `importFrom()` from another
+    /// package with the same name is checked as written.
+    fn data_table_quoting_unresolved(&self, name: &str, scope: &Scope) -> Option<FunctionSig> {
+        if !self.loaded.contains("data.table")
+            || self.resolve_typeshed_sig_ref(name).is_some()
+            || self
+                .imported_from
+                .get(name)
+                .is_some_and(|package| package != "data.table")
+            || scope.lexical_definition(name).is_some()
+            || self.call_head_bound_locally(name, scope)
+        {
+            return None;
+        }
+        self.package_typeshed("data.table")?
+            .functions
+            .get(name)
+            .filter(|signature| {
+                signature
+                    .eval
+                    .values()
+                    .any(|mode| *mode == ry_typeshed::EvalMode::QuotedExpression)
+            })
+            .cloned()
+    }
+
+    /// `assign("name", value)` into the current frame: `pos` or `envir`
+    /// omitted or `environment()`, and `inherits` omitted or `FALSE`.
+    pub(super) fn infer_local_assign_call(
+        &mut self,
+        semantic_name: &str,
+        args: &[Arg],
+        scope: &mut Scope,
+    ) -> Option<RType> {
+        if semantic_name != "assign" {
+            return None;
+        }
+        let matched = match_arguments(
+            &["x", "value", "pos", "envir", "inherits", "immediate"],
+            args,
+        );
+        let argument = |formal: usize| matched.arg_for_param(formal).map(|index| &args[index]);
+        let (Some(target), Some(value)) = (argument(0), argument(1)) else {
+            return None;
+        };
+        // `pos` and `envir` both default to the calling frame; `inherits =
+        // TRUE` may write to an enclosing frame that already binds the name.
+        let environment = match (argument(2), argument(3)) {
+            (None, None) => None,
+            (Some(envir), None) | (None, Some(envir)) => Some(&envir.value),
+            (Some(_), Some(_)) => return None,
+        };
+        if !matched.is_one_to_one()
+            || argument(4)
+                .is_some_and(|inherits| !matches!(inherits.value, Expr::Logical(false, _)))
+            || !self.targets_this_frame(environment, scope)
+        {
+            return None;
+        }
+        let name = match &target.value {
+            Expr::String(name, _) => Some(name.clone()),
+            _ => None,
+        };
+        let _ = self.infer(&target.value, scope);
+        let value = self.infer(&value.value, scope);
+        if let Some(name) = name {
+            scope.insert(name, value.clone());
+        }
+        Some(value)
+    }
+
+    /// Base `delayedAssign` binds an unforced promise in this frame, so the
+    /// target becomes an unknown-typed binding and `value` is never inferred.
+    pub(super) fn infer_local_delayed_assign_call(
+        &mut self,
+        semantic_name: &str,
+        args: &[Arg],
+        scope: &mut Scope,
+    ) -> Option<RType> {
+        if crate::semantic_lists::bare_name(semantic_name) != "delayedAssign"
+            || !self.resolves_to_base_lenient(semantic_name, scope)
+        {
+            return None;
+        }
+        // R rejects unmatched or repeated arguments; `assign.env` binds elsewhere.
+        let bindings = match_arguments(&["x", "value", "eval.env", "assign.env"], args);
+        if !bindings.is_one_to_one()
+            || bindings.arg_for_param(1).is_none()
+            || bindings.arg_for_param(3).is_some()
+        {
+            return None;
+        }
+        let target = &args[bindings.arg_for_param(0)?];
+        let _ = self.infer(&target.value, scope);
+        if let Some(environment) = bindings.arg_for_param(2) {
+            let _ = self.infer(&args[environment].value, scope);
+        }
+        if let Expr::String(name, _) = &target.value {
+            scope.insert(name.clone(), RType::unknown());
+        }
+        Some(RType::new(Mode::Null, Length::Zero))
+    }
+
+    fn infer_injected_expr(&mut self, expr: &Expr, scope: &mut Scope) -> RType {
+        match expr {
+            Expr::Function { params, body, span } => {
+                let mut inner = scope.function_execution_scope();
+                for parameter in params {
+                    inner.insert_parameter(parameter.name.clone(), RType::unknown());
+                }
+                for name in assigned_names_in_body(body) {
+                    inner.insert(name, RType::unknown());
+                }
+                // An injected function literal (an R6 method, say) is a
+                // function body like any other: record its frame so
+                // frame-sensitive analyses do not read its body as the
+                // enclosing (possibly top-level) execution.
+                // Paired pop: `push_enclosing_formals` mutates only
+                // `enclosing_formals` (see its definition), unlike
+                // `enter_function_body`'s wider frame state.
+                self.push_enclosing_formals(params, *span);
+                self.walk_block(body, &mut inner, None);
+                self.enclosing_formals.pop();
+                RType::scalar(Mode::Function)
+            }
+            Expr::Call { args, .. } => {
+                for argument in args {
+                    self.infer_injected_expr(&argument.value, scope);
+                }
+                RType::unknown()
+            }
+            Expr::Block { body, .. } => {
+                self.walk_block(body, scope, None);
+                RType::unknown()
+            }
+            _ => self.infer(expr, scope),
+        }
+    }
+}
+
+fn foreach_iteration_bindings(expression: &Expr) -> Option<Vec<String>> {
+    let Expr::Call { func, args, .. } = expression else {
+        return None;
+    };
+    match ident_name(func)? {
+        "foreach" => Some(
+            args.iter()
+                .filter_map(|argument| argument.name.as_ref())
+                .filter(|name| !name.starts_with('.'))
+                .cloned()
+                .collect(),
+        ),
+        "%:%" if args.len() == 2 => {
+            let mut bindings = foreach_iteration_bindings(&args[0].value)?;
+            bindings.extend(foreach_iteration_bindings(&args[1].value)?);
+            Some(bindings)
+        }
+        _ => None,
+    }
+}
+
+fn injected_string_bindings(expression: &Expr) -> Vec<String> {
+    match expression {
+        Expr::String(name, _) => vec![name.clone()],
+        Expr::Call { func, args, .. } if matches!(func.as_ref(), Expr::Ident { name, .. } if name == "c") => {
+            args.iter()
+                .flat_map(|argument| injected_string_bindings(&argument.value))
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Whether `expression` calls `return()` outside a nested function.
+fn calls_return(expression: &Expr) -> bool {
+    let policy = Walk {
+        fn_bodies: false,
+        ..Walk::ALL
+    };
+    walk_expr(expression, policy, |node, _| match node {
+        AstNode::Stmt(Stmt::Return { .. }) => ControlFlow::Break(()),
+        AstNode::Expr(Expr::Call { func, .. })
+            if ident_name(func)
+                .is_some_and(|name| crate::semantic_lists::bare_name(name) == "return") =>
+        {
+            ControlFlow::Break(())
+        }
+        _ => ControlFlow::Continue(Descend::Into),
+    })
+    .is_break()
+}

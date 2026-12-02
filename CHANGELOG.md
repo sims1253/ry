@@ -4,6 +4,11 @@ All notable changes to ry are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Internal: the checker's `infer/mod.rs` and `infer/call.rs` are split into
+  smaller modules by concern. Diagnostics are unchanged.
+
 ## [0.13.0] - 2026-12-01
 
 This release focuses on checker and typeshed correctness, `covr` 4.0.0

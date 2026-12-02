@@ -375,7 +375,13 @@ impl Checker {
                 if continuation.is_default_parameter(name) {
                     scope.insert_parameter_default(name.clone(), ty.clone());
                     // Mirrors the journal walk's non-NULL guard mark (#970).
-                    if continuation.narrowed_bindings.contains(name) && *ty == RType::unknown() {
+                    if BranchGuardView::new(
+                        Some(ty),
+                        continuation.narrowed_bindings.contains(name),
+                        true,
+                    )
+                    .is_unknown_narrowing()
+                    {
                         scope.insert_narrowed(name.clone(), ty.clone());
                     }
                 } else {

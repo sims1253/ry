@@ -1071,6 +1071,15 @@ impl Checker {
         arg_types: &[RType],
         args: &[Arg],
     ) -> RType {
+        let result = self.apply_sig_typed(sig, arg_types, args);
+        if sig.degraded {
+            crate::nse::degraded_result(&result)
+        } else {
+            result
+        }
+    }
+
+    fn apply_sig_typed(&mut self, sig: &FunctionSig, arg_types: &[RType], args: &[Arg]) -> RType {
         // Match named arguments to parameters so that `arg0` refers to
         // the first *parameter* (by name), not the first positional arg.
         // When `sig.params` is empty or only contains `...`, fall back
@@ -1088,10 +1097,6 @@ impl Checker {
         } else {
             match_args_to_params(&sig.params, args, arg_types)
         };
-        // A stub degraded for version drift claims no result (#811).
-        if sig.degraded {
-            return RType::unknown();
-        }
         let first = matched.first().cloned().unwrap_or(RType::unknown());
         match &sig.return_ {
             ReturnSpec::Slot(slot) => {

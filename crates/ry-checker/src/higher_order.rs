@@ -138,11 +138,6 @@ impl Checker {
         } else {
             self.walk_callback_for_diagnostics(signature, args, arg_types, scope)
         };
-        // A stub degraded for version drift walks its callback, but claims
-        // no result (#811).
-        if signature.degraded {
-            return Some(RType::unknown());
-        }
         // A fold's initializer describes only the first invocation. Later
         // accumulators are callback results, and zero iterations return the
         // initializer/input directly. Neither one invocation nor an input

@@ -782,7 +782,13 @@ impl Checker {
                 span,
             )
         {
-            return result;
+            // A stub degraded for version drift walks its callback, but
+            // claims no result beyond a frame's class (#811).
+            return if signature.degraded {
+                crate::nse::degraded_result(&result)
+            } else {
+                result
+            };
         }
 
         // User functions: the refined FnTable return slot (stabilized by

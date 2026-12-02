@@ -198,8 +198,8 @@ fn a_degraded_stub_only_ever_checks_less() {
             "vec_size",
             "1.0.0",
             SOURCE,
-            vec![low(3, "RY070", "high"), low(4, "RY090", "high")],
-            vec![low(4, "RY090", "high")],
+            vec![low(3, "RY070", "high"), low(4, "RY090", "medium")],
+            vec![low(4, "RY090", "medium")],
         ),
     ];
     for (package, exports, drifted, source, audited_findings, drifted_findings) in cases {

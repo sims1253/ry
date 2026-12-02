@@ -123,6 +123,8 @@ pub(crate) fn run_check(
                 return Ok(ExitCode::FAILURE);
             }
             SessionProblem::Stubs(warning) => stub_warnings.push(warning),
+            // Never reported here: startup has no previous session to keep
+            // stubs from.
             SessionProblem::StubsRetained => {}
             SessionProblem::Baseline { error, explicit } => {
                 if explicit {
@@ -470,6 +472,8 @@ impl WatchState {
                     return self.warn_config_broken(&error.to_string());
                 }
                 SessionProblem::Stubs(warning) => stub_warnings.push(warning),
+                // Never reported here: there is no previous session, and the
+                // baseline is skipped for `reload_baseline` below.
                 SessionProblem::StubsRetained | SessionProblem::Baseline { .. } => {}
             }
         }
@@ -1324,12 +1328,20 @@ mod tests {
             crate::ColorChoice::Never,
             overrides,
         );
+        // Restores the mode even on panic, so the temp dir can be removed.
+        struct Unlock<'a>(&'a Path);
+        impl Drop for Unlock<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        let unlock = Unlock(&locked);
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
         // A privileged runner reads through the mode bits; nothing to test.
         let unreadable = std::fs::read_dir(&locked).is_err();
         state.reload_baseline();
         let kept = state.session.baseline().is_some();
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        drop(unlock);
         if unreadable {
             assert!(kept, "an unreadable directory is not a deleted baseline");
         }

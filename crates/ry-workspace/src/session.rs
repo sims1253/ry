@@ -59,7 +59,7 @@ pub enum SessionProblem {
 }
 
 /// The config, stubs, baseline, and excludes one check runs under.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct AnalysisSession {
     /// Directory of the `ry.toml` in effect; `None` for defaults.
     config_root: Option<PathBuf>,
@@ -76,6 +76,7 @@ pub struct AnalysisSession {
 }
 
 /// A loaded session and what went wrong while loading it.
+#[derive(Debug)]
 pub struct SessionLoad {
     pub session: AnalysisSession,
     pub problems: Vec<SessionProblem>,

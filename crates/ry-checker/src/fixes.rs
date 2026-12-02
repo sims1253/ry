@@ -109,8 +109,6 @@ pub(crate) fn edit_distance(left: &str, right: &str) -> usize {
     previous[right_chars.len()]
 }
 
-/// Whether R parses `name` as a plain symbol, without backticks. The
-/// parser decides, so reserved words and constants never qualify.
 /// Whether `name` is spelled with name characters only: no quotes,
 /// backticks, escapes, or raw-string syntax, so its spelling is its value.
 pub(crate) fn plain_name(name: &str) -> bool {
@@ -118,6 +116,8 @@ pub(crate) fn plain_name(name: &str) -> bool {
         .all(|c| c.is_alphanumeric() || c == '.' || c == '_')
 }
 
+/// Whether R parses `name` as a plain symbol, without backticks. The
+/// parser decides, so reserved words and constants never qualify.
 fn is_syntactic_name(name: &str) -> bool {
     use ry_core::ast::{Expr, Stmt};
     plain_name(name)

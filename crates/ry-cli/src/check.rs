@@ -267,23 +267,23 @@ pub(crate) fn run_check(
         overlay.as_ref(),
         &state.check_context(min_confidence),
     )?;
+    let mut fixes = crate::fix::Summary::default();
     if fix {
         // Fix, then re-check what the edits produced, until a pass
         // applies nothing. The final pass is the one reported.
-        let mut summary = crate::fix::Summary::default();
         for _ in 0..crate::fix::MAX_PASSES {
             let wrote = crate::fix::apply_safe_fixes(
                 &result.diagnostics,
                 &result.srcs,
                 &result.native_paths,
-                &mut summary,
-            )?;
+                &mut fixes,
+            );
             if !wrote {
                 break;
             }
             result = run_check_once(&all_paths, None, &state.check_context(min_confidence))?;
         }
-        summary.report();
+        fixes.report();
     }
     result.print_diagnostics(&state.check_context(min_confidence))?;
     if explain_files {
@@ -320,6 +320,10 @@ pub(crate) fn run_check(
     result.print_summary(state.format(), statistics);
 
     if !watch {
+        // A file `--fix` could not read or write fails the run.
+        if fixes.failed() {
+            return Ok(ExitCode::FAILURE);
+        }
         return Ok(result.exit_code(state.config()));
     }
     if !state.format().is_human() {

@@ -293,3 +293,32 @@ x <- frames[[1L]]$dispp
         .collect();
     assert_eq!(ry060, [(2, false), (3, true)], "{output:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn fix_reports_an_unwritable_file_and_fixes_the_rest() {
+    use std::os::unix::fs::PermissionsExt;
+    let unused = "same <- 1L == 1L # ry: ignore[RY034]\n";
+    let files = FixtureProject::empty().unwrap();
+    files.write_file("ro/a.R", unused).unwrap();
+    files.write_file("b.R", unused).unwrap();
+    let locked = files.root().join("ro");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Root ignores directory permissions; nothing to test then.
+    let writable = tempfile::NamedTempFile::new_in(&locked).is_ok();
+    let fixed = (!writable).then(|| ry(&files, &[".", "--fix", "--output-format", "concise"]));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let Some(fixed) = fixed else {
+        return;
+    };
+    assert_eq!(
+        std::fs::read_to_string(files.root().join("b.R")).unwrap(),
+        "same <- 1L == 1L\n",
+        "{fixed:?}"
+    );
+    assert_eq!(std::fs::read_to_string(locked.join("a.R")).unwrap(), unused);
+    assert!(fixed.stderr().contains("a.R: not fixed:"), "{fixed:?}");
+    // The run still reports what remains, and fails.
+    assert!(fixed.stdout().contains("[RY113]"), "{fixed:?}");
+    assert_eq!(fixed.code(), Some(1));
+}

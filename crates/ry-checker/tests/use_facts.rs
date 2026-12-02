@@ -59,14 +59,21 @@ fn a_call_head_records_its_callee_and_result() {
         matches!(&helper.callee, CalleeOrigin::Project { path, .. } if path == "test.R"),
         "{helper:?}"
     );
-    assert_eq!(helper.params, ["a"]);
+    assert_eq!(helper.params.as_deref(), Some(&["a".to_owned()][..]));
 
     let nchar = call_at("nchar(");
     assert!(
         matches!(&nchar.callee, CalleeOrigin::Package { package: None, .. }),
         "{nchar:?}"
     );
-    assert_eq!(nchar.params.first().map(String::as_str), Some("x"));
+    assert_eq!(
+        nchar
+            .params
+            .as_deref()
+            .and_then(<[String]>::first)
+            .map(String::as_str),
+        Some("x")
+    );
     assert_eq!(nchar.result.mode, Mode::Integer);
 
     assert_eq!(call_at("nosuch(1)").callee, CalleeOrigin::Unknown);
@@ -101,7 +108,7 @@ fn a_formal_does_not_hide_the_project_function_the_checker_selects() {
         matches!(&call.callee, CalleeOrigin::Project { definition, .. } if definition.start == 5),
         "{call:?}"
     );
-    assert_eq!(call.params, ["x"]);
+    assert_eq!(call.params.as_deref(), Some(&["x".to_owned()][..]));
 }
 
 #[test]
@@ -113,7 +120,10 @@ fn a_nested_literal_shows_its_formals() {
         matches!(&call.callee, CalleeOrigin::Project { .. }),
         "{call:?}"
     );
-    assert_eq!(call.params, ["a", "b"]);
+    assert_eq!(
+        call.params.as_deref(),
+        Some(&["a".to_owned(), "b".to_owned()][..])
+    );
 }
 
 #[test]
@@ -167,4 +177,34 @@ fn a_masked_statement_exit_head_records_no_callee() {
         "{:?}",
         facts.at(at)
     );
+}
+
+#[test]
+fn an_opaque_call_carries_its_attributed_reason() {
+    use ry_checker::OpacityReason;
+    // The import reason is covered by #809's project tests.
+    let source = "a <- mystery(1)\nf <- function(x) print(x)\nn <- nchar(\"s\")\n";
+    let facts = call_facts(source, |_| {});
+    let mystery = call_at(&facts, source, "mystery(");
+    assert_eq!(mystery.opacity, Some(OpacityReason::NoStub), "{mystery:?}");
+    assert_eq!(mystery.params, None, "an unknown callee has no formals");
+    let print = call_at(&facts, source, "print(");
+    assert_eq!(
+        print.opacity,
+        Some(OpacityReason::S3UnknownClass),
+        "{print:?}"
+    );
+    let nchar = call_at(&facts, source, "nchar(");
+    assert_eq!(nchar.opacity, None, "a known result has no reason");
+}
+
+#[test]
+fn a_reason_from_one_visit_does_not_outlive_a_disagreeing_visit() {
+    // The first visit of `fn()` finds no binding (no stub); the revisit
+    // after the assignment resolves the local function, still opaquely.
+    let source = "y <- identical({ fn(); fn <- function() .Call(native); list(1L) }[1L], 1L)\n";
+    let facts = call_facts(source, |_| {});
+    let call = call_at(&facts, source, "fn()");
+    assert!(call.result.mode.is_unknown(), "{call:?}");
+    assert_eq!(call.opacity, None, "{call:?}");
 }

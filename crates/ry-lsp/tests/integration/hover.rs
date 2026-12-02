@@ -109,6 +109,10 @@ fn hover_on_a_call_head_names_its_callee_and_result() {
         unknown.contains("ry does not know this function"),
         "{unknown}"
     );
+    assert!(unknown.contains("nosuch(...)"), "{unknown}");
+    // Without a NAMESPACE the package may export or bind anything, so ry
+    // attributes no reason here, as in `ry check --statistics`.
+    assert!(unknown.ends_with("Result here: unknown."), "{unknown}");
 
     let local = hover(&mut session, &main, 4, 17).expect("a hover on a local callable");
     assert!(local.contains("g(...)"), "{local}");
@@ -130,5 +134,33 @@ fn hover_follows_edits() {
         .unwrap();
     let after = hover(&mut session, &uri, 1, 5).expect("a hover after the edit");
     assert!(after.contains("logical"), "{after}");
+    join_session(session, server);
+}
+
+#[test]
+fn hover_says_why_a_call_result_is_opaque() {
+    let fixture = FixtureProject::empty().unwrap();
+    fixture.write_file("main.R", "").unwrap();
+    let uri = file_uri(&fixture.path("main.R"));
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    session
+        .open(
+            &uri,
+            1,
+            "f <- function(x) print(x)\nn <- nchar(\"s\")\nq <- nosuch(1)\n",
+        )
+        .unwrap();
+    let dispatch = hover(&mut session, &uri, 0, 17).expect("a hover on an S3 generic");
+    assert!(
+        dispatch.contains("because S3 dispatch is on a value of unknown class"),
+        "{dispatch}"
+    );
+    let known = hover(&mut session, &uri, 1, 5).expect("a hover on a known call");
+    assert!(!known.contains("because"), "{known}");
+    let missing = hover(&mut session, &uri, 2, 5).expect("a hover on an unbound call");
+    assert!(
+        missing.contains("because no stub or definition covers this function"),
+        "{missing}"
+    );
     join_session(session, server);
 }

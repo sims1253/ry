@@ -3,7 +3,7 @@
 //! the diagnostic walk, so batch checks pay nothing.
 
 use crate::resolve::{BASE_DATABASE_PACKAGES, split_qualified};
-use crate::{Checker, Scope};
+use crate::{Checker, OpacityReason, Scope};
 use ry_core::Span;
 use ry_core::types::RType;
 use std::collections::HashMap;
@@ -60,18 +60,19 @@ pub struct CallFact {
     /// The head as written, `f` or `pkg::f`.
     pub name: String,
     pub callee: CalleeOrigin,
-    /// The callee's formal names, when known.
-    pub params: Vec<String>,
+    /// The callee's formal names; `None` when ry cannot recover them.
+    pub params: Option<Vec<String>>,
     /// The call's result type, joined over every visit of the site.
     pub result: RType,
+    /// Why `result` is opaque, when ry can attribute it (#809).
+    pub opacity: Option<OpacityReason>,
 }
 
 /// Where a call head's definition comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CalleeOrigin {
     /// A function defined in this project's source: a project function, or
-    /// a binding to a function literal visible at the call. `params` may
-    /// be empty for a nested literal.
+    /// a binding to a function literal visible at the call.
     Project { path: String, definition: Span },
     /// A package function known from its stub. `package` is `None` for an
     /// unqualified name answered by the shared base database, and
@@ -90,9 +91,16 @@ pub enum CalleeOrigin {
 #[derive(Default)]
 pub(crate) struct UseCapture {
     reads: HashMap<Span, RType>,
-    /// Each head with the results observed so far: none until a walk
+    /// Each head with what the visits so far observed: none until a walk
     /// finishes the call.
-    calls: HashMap<Span, (CallFact, Option<RType>)>,
+    calls: HashMap<Span, (CallFact, Option<Observed>)>,
+}
+
+/// The joined result of every finished visit of one call, and the opacity
+/// reason they all agree on.
+struct Observed {
+    result: RType,
+    opacity: Option<OpacityReason>,
 }
 
 impl UseCapture {
@@ -107,9 +115,10 @@ impl UseCapture {
         let mut calls: Vec<_> = self
             .calls
             .drain()
-            .map(|(span, (mut call, result))| {
-                if let Some(result) = result {
-                    call.result = result;
+            .map(|(span, (mut call, observed))| {
+                if let Some(observed) = observed {
+                    call.result = observed.result;
+                    call.opacity = observed.opacity.filter(|_| call.result.mode.is_unknown());
                 }
                 (span, call)
             })
@@ -192,22 +201,37 @@ impl Checker {
                 callee,
                 params,
                 result: RType::unknown(),
+                opacity: None,
             };
             capture.calls.insert(span, (call, None));
         }
     }
 
-    /// Join `result` into the call fact recorded for the head at `span`.
-    pub(crate) fn record_call_result(&mut self, span: Span, result: &RType) {
+    /// Join `result` into the call fact recorded for the head at `span`,
+    /// with the reason it is opaque when the walk attributed one.
+    pub(crate) fn record_call_result(
+        &mut self,
+        span: Span,
+        result: &RType,
+        opacity: Option<OpacityReason>,
+    ) {
         if self.discarding {
             return;
         }
         if let Some(capture) = &mut self.use_capture
             && let Some((_, observed)) = capture.calls.get_mut(&span)
         {
+            // A reason stands only if every visit gives it: a visit that
+            // resolved the head differently leaves the join unexplained.
             *observed = Some(match observed.take() {
-                Some(previous) => previous.join(result.clone()),
-                None => result.clone(),
+                Some(previous) => Observed {
+                    result: previous.result.join(result.clone()),
+                    opacity: previous.opacity.filter(|reason| opacity == Some(*reason)),
+                },
+                None => Observed {
+                    result: result.clone(),
+                    opacity,
+                },
             });
         }
     }
@@ -220,8 +244,8 @@ impl Checker {
         semantic_name: &str,
         lookup_name: &str,
         scope: &Scope,
-    ) -> (CalleeOrigin, Vec<String>) {
-        let formals = |function: &crate::fn_table::UserFn| {
+    ) -> (CalleeOrigin, Option<Vec<String>>) {
+        let formals = |function: &crate::fn_table::UserFn| -> Vec<String> {
             function
                 .params
                 .iter()
@@ -233,7 +257,7 @@ impl Checker {
                 path: function.source_path.clone(),
                 definition: function.definition_span,
             };
-            return (callee, formals(function));
+            return (callee, Some(formals(function)));
         }
         let qualified = crate::definitions::Callee::parse(semantic_name).is_qualified();
         if !qualified
@@ -242,14 +266,13 @@ impl Checker {
             // A binding to a function literal in this file is that literal,
             // found by its identity since a nested name is stored mangled.
             let Some(definition) = scope.lexical_definition(lookup_name) else {
-                return (CalleeOrigin::Local, Vec::new());
+                return (CalleeOrigin::Local, None);
             };
             let params = self
                 .fn_table
                 .functions
                 .get(&crate::definitions::FunctionId::new(&self.path, definition))
-                .map(formals)
-                .unwrap_or_default();
+                .map(formals);
             let callee = CalleeOrigin::Project {
                 path: self.path.clone(),
                 definition,
@@ -257,14 +280,14 @@ impl Checker {
             return (callee, params);
         }
         let Some(signature) = self.resolve_typeshed_sig_ref(semantic_name) else {
-            return (CalleeOrigin::Unknown, Vec::new());
+            return (CalleeOrigin::Unknown, None);
         };
         let params = signature
             .params
             .iter()
             .map(|param| param.name.clone())
             .collect();
-        (self.stub_package(semantic_name, signature), params)
+        (self.stub_package(semantic_name, signature), Some(params))
     }
 
     /// The package whose stub supplied `signature` for `name`.
@@ -305,8 +328,13 @@ impl Checker {
     }
 
     /// Capture per-use facts during the diagnostic walk. See [`UseFacts`].
+    /// Opacity capture comes with it, so an opaque call result carries
+    /// its reason.
     pub fn enable_use_capture(&mut self) {
         self.use_capture = Some(UseCapture::default());
+        if self.opacity.is_none() {
+            self.enable_opacity_capture();
+        }
     }
 
     /// Take the use facts of the latest check.

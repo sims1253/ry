@@ -107,8 +107,11 @@ All notable changes to ry are documented in this file.
   it, such as `if (init) x <- 1; x + 1` or a loop body that binds it (#979).
 - Arguments of a call to a function ry has no stub or body for are no longer
   typed as forced values: such a callee may evaluate them in a data mask or as
-  a tidyselect selection, so `pkg::filt(d, max >= 2)` no longer reports RY030
-  and `pkg::rl(d, select = -".grp")` no longer reports RY020 (#969).
+  a tidyselect selection, so `pkg::filt(d, max >= 2)` no longer reports RY030,
+  `pkg::filt(d, ozone > 5)` no longer reports RY010, and
+  `pkg::rl(d, select = -".grp")` or `!"col"` no longer reports RY020/RY021
+  (#969). Base functions without a stub, such as `trace()`, and `:=` still
+  force their arguments.
 - Actuals that a project function collects in `...` but never reads are no
   longer checked as if R evaluated them, as with a local
   `switch <- function(...) 1L` (#323).

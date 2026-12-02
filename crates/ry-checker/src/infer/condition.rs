@@ -785,13 +785,15 @@ fn carries_zero_length_leaf(t: &RType) -> bool {
 /// mode, or a union of them, that NULL never has. A classed opaque type
 /// (`inherits(x, "NULL")`) proves nothing.
 fn guard_excludes_null(ty: &RType) -> bool {
+    if ty.mode.is_unknown() {
+        return *ty == RType::unknown();
+    }
     match ty.mode {
         Mode::Null => false,
-        Mode::Opaque => *ty == RType::unknown(),
         Mode::Union => ty.members.as_ref().is_some_and(|members| {
-            members
-                .iter()
-                .all(|member| !matches!(member.mode, Mode::Null | Mode::Opaque | Mode::Union))
+            members.iter().all(|member| {
+                !member.mode.is_unknown() && !matches!(member.mode, Mode::Null | Mode::Union)
+            })
         }),
         _ => true,
     }

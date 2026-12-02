@@ -393,7 +393,10 @@ Hover on an identifier shows the type ry inferred at that use, which can differ
 between uses of one variable. Hover on a call head shows what the call resolves
 to: a project function and where it is defined, a package function known from
 its stub, or a local binding ry treats as opaque. It also shows the callee's
-formals and the call's result type there.
+formals and the call's result type there. When the result is unknown and ry
+knows why, hover says so: no stub covers the function, a `NAMESPACE` import
+has no stub, S3 dispatch is on a value of unknown class, or ry cannot
+determine which S4 method applies. These are the reasons `ry check --statistics` counts.
 
 The [editor playground](../editors/example-project/README.md) has a small
 package with expected diagnostics and steps for checking edits, hints,

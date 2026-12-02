@@ -37,8 +37,10 @@ All notable changes to ry are documented in this file.
 - Language server hover: on an identifier it shows the type ry inferred at
   that use, and on a call head the resolved callee (a project function with
   its definition site, a package stub, or a local binding), its formals, and
-  the call's result type. Hints and hover share one capturing pass per
-  document (#816).
+  the call's result type. When that result is unknown, hover gives the
+  reason ry attributes (#809): no stub, a `NAMESPACE` import without a stub,
+  S3 dispatch on an unknown class, or uncertain S4 selection. Hints and hover
+  share one capturing pass per document (#816).
 
 ### Changed
 

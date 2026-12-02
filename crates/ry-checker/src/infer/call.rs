@@ -67,8 +67,8 @@ impl Checker {
         let result = self.infer_call_inner(func, args, scope, span, environment_known_before_call);
         self.apply_visible_frame_writes(func, args, scope);
         let result = kind.unwrap_or(result);
-        self.observe_call_opacity(span, &result);
-        self.record_call_result(span_of(func), &result);
+        let opacity = self.observe_call_opacity(span, &result);
+        self.record_call_result(span_of(func), &result, opacity);
         scope.uncertainty.unseen_rebinds |= !keeps_bindings;
         self.apply_call_effect(&effect, scope);
         if !pure {

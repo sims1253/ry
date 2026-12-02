@@ -452,7 +452,7 @@ impl Checker {
                                 .first()
                                 .map(|a| self.infer(&a.value, scope))
                                 .unwrap_or_else(|| RType::new(Mode::Null, Length::Zero));
-                            self.record_call_result(*head_span, &t);
+                            self.record_call_result(*head_span, &t, None);
                             // An argument that cannot finish yields no value.
                             if let Some(r) = returns
                                 && !scope.unreachable

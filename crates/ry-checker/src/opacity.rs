@@ -323,14 +323,22 @@ impl Checker {
 
     /// The diagnostic walk inferred the call at `span` to `result`. The
     /// reason noted during this visit, if any, goes with it; a later visit
-    /// replaces both.
-    pub(crate) fn observe_call_opacity(&mut self, span: Span, result: &RType) {
-        if let Some(capture) = self.opacity_capture() {
-            let origin = capture.pending.remove(&key(span)).flatten();
-            capture
-                .calls
-                .insert(key(span), (span, result.mode.is_unknown(), origin));
-        }
+    /// replaces both. Returns the reason when the result is opaque and
+    /// attributed.
+    pub(crate) fn observe_call_opacity(
+        &mut self,
+        span: Span,
+        result: &RType,
+    ) -> Option<OpacityReason> {
+        let capture = self.opacity_capture()?;
+        let origin = capture.pending.remove(&key(span)).flatten();
+        let opaque = result.mode.is_unknown();
+        let reason = origin
+            .as_ref()
+            .filter(|_| opaque)
+            .map(|(reason, _)| *reason);
+        capture.calls.insert(key(span), (span, opaque, origin));
+        reason
     }
 
     /// The call at `span` returns an opaque result for `reason`.

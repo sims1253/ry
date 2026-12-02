@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::positions::{byte_offset_to_position, position_to_byte_offset};
-use ry_checker::{CallFact, CalleeOrigin, UseFact};
+use ry_checker::{CallFact, CalleeOrigin, OpacityReason, UseFact};
 use ry_core::Span;
 use ry_core::presentation::{compact_hint, expanded_type};
 use ry_core::types::RType;
@@ -120,9 +120,9 @@ fn read_markdown(name: &str, ty: &RType) -> String {
 }
 
 fn call_markdown(call: &CallFact, definition: Option<&str>) -> String {
-    let signature = match call.callee {
-        CalleeOrigin::Local | CalleeOrigin::Unknown => format!("{}(...)", call.name),
-        _ => format!("{}({})", call.name, call.params.join(", ")),
+    let signature = match &call.params {
+        Some(params) => format!("{}({})", call.name, params.join(", ")),
+        None => format!("{}(...)", call.name),
     };
     let origin = match &call.callee {
         CalleeOrigin::Project { .. } => match definition {
@@ -146,9 +146,22 @@ fn call_markdown(call: &CallFact, definition: Option<&str>) -> String {
         CalleeOrigin::Unknown => "ry does not know this function.".to_owned(),
     };
     let result = if call.result.mode.is_unknown() {
-        "Result here: unknown.".to_owned()
+        match call.opacity {
+            Some(reason) => format!("Result here: unknown, because {}.", opacity_text(reason)),
+            None => "Result here: unknown.".to_owned(),
+        }
     } else {
         format!("Result here: `{}`.", compact_hint(&call.result).text)
     };
     format!("{}\n\n{origin}\n\n{result}", r_block(&signature))
+}
+
+/// Why an opaque call result is unknown, completing "because ...".
+fn opacity_text(reason: OpacityReason) -> &'static str {
+    match reason {
+        OpacityReason::NoStub => "no stub or definition covers this function",
+        OpacityReason::ImportWithoutStub => "it is a `NAMESPACE` import that no stub covers",
+        OpacityReason::S3UnknownClass => "S3 dispatch is on a value of unknown class",
+        OpacityReason::S4Uncertain => "ry cannot determine which S4 method applies",
+    }
 }

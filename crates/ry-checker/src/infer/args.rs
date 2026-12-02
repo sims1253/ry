@@ -255,10 +255,32 @@ impl ArgumentMatch {
 /// Partial and positional matching stop at `...`; exact names may still bind
 /// formals declared after it.
 pub(crate) fn match_arguments(param_names: &[&str], args: &[Arg]) -> ArgumentMatch {
-    match_argument_names(
+    match_source_names(
         param_names,
         args.iter().map(|argument| argument.name.as_deref()),
     )
+}
+
+/// [`match_argument_names`] over formals and tags as written in source:
+/// R matches a quoted tag (`` `x` = ``) or formal by its name, so both
+/// sides are unquoted once here.
+pub(crate) fn match_source_names<'a>(
+    param_names: &[&str],
+    names: impl Iterator<Item = Option<&'a str>> + Clone,
+) -> ArgumentMatch {
+    let names = names.map(|name| name.map(semantic_argument_name));
+    // Most formals are plain identifiers; borrow them as they are.
+    if param_names
+        .iter()
+        .all(|name| semantic_argument_name(name) == *name)
+    {
+        return match_argument_names(param_names, names);
+    }
+    let param_names: Vec<&str> = param_names
+        .iter()
+        .map(|name| semantic_argument_name(name))
+        .collect();
+    match_argument_names(&param_names, names)
 }
 
 pub(crate) fn match_argument_names<'a>(
@@ -1024,6 +1046,23 @@ mod argument_matching_tests {
             value: Expr::Null(Span::default()),
             span: Span::default(),
         }
+    }
+
+    #[test]
+    fn quoted_tags_and_formals_match_by_name() {
+        let args = [argument(Some("`x`")), argument(Some("'na'"))];
+        let matched = match_arguments(&["x", "na.rm"], &args);
+        assert_eq!(matched.param_for_arg, vec![Some(0), Some(1)]);
+
+        let quoted_formal = match_arguments(&["`na.rm`"], &[argument(Some("na"))]);
+        assert_eq!(quoted_formal.param_for_arg, vec![Some(0)]);
+
+        // An empty tag is a prefix of every formal, so R's psmatch binds
+        // it to a unique pre-dots formal. (R's parser rejects `"" = v`;
+        // only constructed calls carry one.)
+        let empty = match_arguments(&["x"], &[argument(Some("\"\""))]);
+        assert_eq!(empty.param_for_arg, vec![Some(0)]);
+        assert!(empty.unmatched_named.is_empty());
     }
 
     #[test]

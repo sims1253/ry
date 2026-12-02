@@ -19,11 +19,7 @@ expression: rows
 - case: length(bins) <- 1L drops the forwarded default
   diagnostics: []
 - case: "assign('bins', 1L) drops the forwarded default"
-  diagnostics:
-    - code: RY090
-      line: 46
-      message: "unknown argument ``bins`` to `callee`; did you mean `bins`?"
-      severity: warning
+  diagnostics: []
 - case: "base::assign(value = 1L, x = 'bins') drops the forwarded default"
   diagnostics: []
 - case: "delayedAssign('bins', 1L) drops the forwarded default"
@@ -83,11 +79,11 @@ expression: rows
 - case: zero-length conditions are errors
   diagnostics:
     - code: RY001
-      line: 233
+      line: 234
       message: "`if` condition is `logical<len=0>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
     - code: RY001
-      line: 234
+      line: 235
       message: "`if` condition is `logical<len=0>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: integer plus double is well typed
@@ -95,43 +91,43 @@ expression: rows
 - case: an integer if condition gets the coercion nudge
   diagnostics:
     - code: RY003
-      line: 242
+      line: 243
       message: "`if` condition is `integer`; R coerces nonzero to TRUE"
       severity: info
 - case: an integer-or-double union condition gets the coercion nudge
   diagnostics:
     - code: RY003
-      line: 247
+      line: 248
       message: "`if` condition is `union`; R coerces nonzero to TRUE"
       severity: info
 - case: a union with a list member is an invalid condition
   diagnostics:
     - code: RY001
-      line: 253
+      line: 254
       message: "`if` condition is `union[integer<len=1>, list<len=1>{[[1]]:character<len=1>}]`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: a NULL if condition is an error
   diagnostics:
     - code: RY001
-      line: 257
+      line: 258
       message: "`if` condition is `NULL<len=0>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: a non-coercible character if condition is an error
   diagnostics:
     - code: RY001
-      line: 261
+      line: 262
       message: "`if` condition is `character<len=1>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: an integer while condition gets the coercion nudge
   diagnostics:
     - code: RY003
-      line: 266
+      line: 267
       message: "loop condition is `integer`; R coerces nonzero to TRUE"
       severity: info
 - case: a length-2 logical if condition is an error
   diagnostics:
     - code: RY002
-      line: 270
+      line: 271
       message: "`if` condition has length 2; R requires a length-1 condition"
       severity: warning
 - case: "character literal \"TRUE\" is a valid condition"
@@ -181,121 +177,121 @@ expression: rows
 - case: NA_complex_ condition is a proven NA
   diagnostics:
     - code: RY001
-      line: 375
+      line: 376
       message: "`if` condition is always `NA`; R errors on an `NA` condition"
       severity: warning
 - case: length-2 logical if condition is an error
   diagnostics:
     - code: RY002
-      line: 379
+      line: 380
       message: "`if` condition has length 2; R requires a length-1 condition"
       severity: warning
 - case: length-2 integer if condition is an error
   diagnostics:
     - code: RY001
-      line: 383
+      line: 384
       message: "`if` condition is `integer<len=2>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: length-2 double if condition is an error
   diagnostics:
     - code: RY001
-      line: 387
+      line: 388
       message: "`if` condition is `double<len=2>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: length-2 logical while condition is an error
   diagnostics:
     - code: RY001
-      line: 391
+      line: 392
       message: "loop condition is `logical<len=2>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: length-2 integer while condition is an error
   diagnostics:
     - code: RY001
-      line: 395
+      line: 396
       message: "loop condition is `integer<len=2>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: length-2 double while condition is an error
   diagnostics:
     - code: RY001
-      line: 399
+      line: 400
       message: "loop condition is `double<len=2>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: non-coercible character literal condition is an error
   diagnostics:
     - code: RY001
-      line: 405
+      line: 406
       message: "`if` condition is `character<len=1>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: "mixed-case \"tRue\" condition is an error"
   diagnostics:
     - code: RY001
-      line: 409
+      line: 410
       message: "`if` condition is `character<len=1>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: "numeric-looking \"1\" condition is an error"
   diagnostics:
     - code: RY001
-      line: 413
+      line: 414
       message: "`if` condition is `character<len=1>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: empty string condition is an error
   diagnostics:
     - code: RY001
-      line: 417
+      line: 418
       message: "`if` condition is `character<len=1>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: "\"NA\" string condition is an error"
   diagnostics:
     - code: RY001
-      line: 421
+      line: 422
       message: "`if` condition is `character<len=1>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: two-element character condition is an error
   diagnostics:
     - code: RY001
-      line: 425
+      line: 426
       message: "`if` condition is `character<len=2>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: zero-length character condition is an error
   diagnostics:
     - code: RY001
-      line: 429
+      line: 430
       message: "`if` condition is `character<len=0>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: zero-length complex condition is an error
   diagnostics:
     - code: RY001
-      line: 433
+      line: 434
       message: "`if` condition is `complex<len=0>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: two-element complex condition is an error
   diagnostics:
     - code: RY001
-      line: 437
+      line: 438
       message: "`if` condition is `complex<len=2>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: list condition is an error
   diagnostics:
     - code: RY001
-      line: 441
+      line: 442
       message: "`if` condition is `list<len=1>{[[1]]:logical<len=1>}`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: NULL condition is an error
   diagnostics:
     - code: RY001
-      line: 445
+      line: 446
       message: "`if` condition is `NULL<len=0>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: an unbound variable is reported
   diagnostics:
     - code: RY010
-      line: 449
+      line: 450
       message: "variable `undefined_thing` is not bound in this scope"
       severity: warning
 - case: a local length() gets the coercion nudge
   diagnostics:
     - code: RY003
-      line: 455
+      line: 456
       message: "`if` condition is `integer`; R coerces nonzero to TRUE"
       severity: info
 - case: base length() as condition skips the coercion nudge
@@ -303,7 +299,7 @@ expression: rows
 - case: sum() over a local is.* function gets the coercion nudge
   diagnostics:
     - code: RY003
-      line: 465
+      line: 466
       message: "`if` condition is `union`; R coerces nonzero to TRUE"
       severity: info
 - case: sum() over an alias of is.na skips the coercion nudge
@@ -313,7 +309,7 @@ expression: rows
 - case: a local sum() over is.na gets the coercion nudge
   diagnostics:
     - code: RY003
-      line: 482
+      line: 483
       message: "`if` condition is `integer`; R coerces nonzero to TRUE"
       severity: info
 - case: base sum() over is.na skips the coercion nudge
@@ -321,7 +317,7 @@ expression: rows
 - case: match() as condition gets the coercion nudge
   diagnostics:
     - code: RY003
-      line: 492
+      line: 493
       message: "`if` condition is `integer`; R coerces nonzero to TRUE"
       severity: info
 - case: length() as condition skips the coercion nudge
@@ -351,17 +347,17 @@ expression: rows
 - case: a for loop read in the opposite branch arm is prebound
   diagnostics:
     - code: RY010
-      line: 571
+      line: 572
       message: "variable `tab.comp` is not bound in this scope"
       severity: warning
 - case: a while loop read in the opposite branch arm is prebound
   diagnostics:
     - code: RY010
-      line: 580
+      line: 581
       message: "variable `keep_going` is not bound in this scope"
       severity: warning
     - code: RY010
-      line: 581
+      line: 582
       message: "variable `flag` is not bound in this scope"
       severity: warning
 - case: a for loop read in the else arm of an iteration-dependent condition is prebound
@@ -369,33 +365,33 @@ expression: rows
 - case: a while loop read in the else arm of a flag condition is prebound
   diagnostics:
     - code: RY010
-      line: 600
+      line: 601
       message: "variable `keep_going` is not bound in this scope"
       severity: warning
 - case: an assignment in a nested branch binds the name for the whole loop
   diagnostics:
     - code: RY010
-      line: 611
+      line: 612
       message: "variable `groups` is not bound in this scope"
       severity: warning
     - code: RY030
-      line: 612
+      line: 613
       message: "cannot compare `function` with `integer`"
       severity: error
     - code: RY010
-      line: 613
+      line: 614
       message: "variable `conditional.x` is not bound in this scope"
       severity: warning
 - case: a read before assignment outside a loop is unbound
   diagnostics:
     - code: RY010
-      line: 628
+      line: 629
       message: "variable `n` is not bound in this scope"
       severity: warning
 - case: "&& on a length-2 logical warns"
   diagnostics:
     - code: RY032
-      line: 635
+      line: 636
       message: "`&&` applied to a length-2 operand; R requires a single logical value and raises an error"
       severity: warning
 - case: "& on a length-2 logical is fine"
@@ -405,7 +401,7 @@ expression: rows
 - case: character < numeric warns
   diagnostics:
     - code: RY033
-      line: 650
+      line: 651
       message: "comparing `character` with `double`; R coerces the `double` value to character and compares lexicographically, which is rarely intended"
       severity: warning
 - case: numeric < numeric is fine
@@ -425,19 +421,19 @@ expression: rows
 - case: a user function returning character is a character operand
   diagnostics:
     - code: RY040
-      line: 687
+      line: 688
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
 - case: an explicit return() types the user function result
   diagnostics:
     - code: RY040
-      line: 692
+      line: 693
       message: "cannot apply arithmetic op to `double` and `character`"
       severity: error
 - case: a loop over a character vector makes the loop variable character
   diagnostics:
     - code: RY040
-      line: 696
+      line: 697
       message: "cannot apply arithmetic op to `character` and `double`"
       severity: error
 - case: a magrittr pipe into a call desugars to a well-typed call
@@ -459,23 +455,23 @@ expression: rows
 - case: the magrittr dot is unbound in a native pipe
   diagnostics:
     - code: RY000
-      line: 798
+      line: 799
       message: "syntax error: function '$' not supported in RHS call of a pipe"
       severity: error
     - code: RY010
-      line: 798
+      line: 799
       message: "variable `.` is not bound in this scope"
       severity: warning
 - case: "R's parser rejects the native underscore in a magrittr pipe"
   diagnostics:
     - code: RY000
-      line: 802
+      line: 803
       message: "syntax error: invalid use of pipe placeholder"
       severity: error
 - case: an unknown column through the magrittr dot is reported
   diagnostics:
     - code: RY060
-      line: 807
+      line: 808
       message: "column `nonexistent` not found in data frame schema; available columns: am, carb, cyl, disp, drat, ..."
       severity: error
 - case: a column extracted through the magrittr dot is double
@@ -483,13 +479,13 @@ expression: rows
 - case: two integer if branches join to integer
   diagnostics:
     - code: RY040
-      line: 818
+      line: 819
       message: "cannot apply arithmetic op to `integer` and `character`"
       severity: error
 - case: arithmetic on a list-or-function if result is an error
   diagnostics:
     - code: RY040
-      line: 824
+      line: 825
       message: "cannot apply arithmetic op to `union` and `double`"
       severity: error
 - case: an if without else joins its value with NULL
@@ -497,13 +493,13 @@ expression: rows
 - case: nested integer if expressions join to integer
   diagnostics:
     - code: RY040
-      line: 834
+      line: 835
       message: "cannot apply arithmetic op to `integer` and `character`"
       severity: error
 - case: unary minus on character is an error
   diagnostics:
     - code: RY020
-      line: 838
+      line: 839
       message: "cannot apply unary `-` to `character`"
       severity: error
 - case: "-c(\"col\") in j on a possible data.table is a column drop"
@@ -519,37 +515,37 @@ expression: rows
 - case: "-c(\"x\") on a base vector is an error"
   diagnostics:
     - code: RY020
-      line: 866
+      line: 867
       message: "cannot apply unary `-` to `character`"
       severity: error
 - case: "!\"x\" on a base vector is an error"
   diagnostics:
     - code: RY021
-      line: 871
+      line: 872
       message: "cannot apply `!` to `character`"
       severity: error
 - case: "-c(\"a\") in j on a base data.frame is an error"
   diagnostics:
     - code: RY020
-      line: 876
+      line: 877
       message: "cannot apply unary `-` to `character`"
       severity: error
 - case: "!list() on a base list is an error"
   diagnostics:
     - code: RY021
-      line: 881
+      line: 882
       message: "cannot apply `!` to `list`"
       severity: error
 - case: "-c(\"a\") in the i slot is an error"
   diagnostics:
     - code: RY020
-      line: 886
+      line: 887
       message: "cannot apply unary `-` to `character`"
       severity: error
 - case: "-c(\"a\") in [[ is an error"
   diagnostics:
     - code: RY020
-      line: 890
+      line: 891
       message: "cannot apply unary `-` to `character`"
       severity: error
 - case: "a named j = -c(\"a\") argument is a column drop"
@@ -557,7 +553,7 @@ expression: rows
 - case: "-c(\"a\") passed to the unused drop argument is an error"
   diagnostics:
     - code: RY020
-      line: 900
+      line: 901
       message: "cannot apply unary `-` to `character`"
       severity: error
 - case: ".SDcols = !c(\"a\") is a selection inversion"
@@ -567,61 +563,61 @@ expression: rows
 - case: "-c(\"a\") in the by slot is an error"
   diagnostics:
     - code: RY020
-      line: 914
+      line: 915
       message: "cannot apply unary `-` to `character`"
       severity: error
 - case: "!c(\"a\") in the by slot is an error"
   diagnostics:
     - code: RY021
-      line: 918
+      line: 919
       message: "cannot apply `!` to `character`"
       severity: error
 - case: unary minus in a callback inside j is an error
   diagnostics:
     - code: RY020
-      line: 923
+      line: 924
       message: "cannot apply unary `-` to `character`"
       severity: error
 - case: unary minus in a foreach body inside j is an error
   diagnostics:
     - code: RY020
-      line: 928
+      line: 929
       message: "cannot apply unary `-` to `character`"
       severity: error
 - case: "1:10 plus character is an error"
   diagnostics:
     - code: RY040
-      line: 933
+      line: 934
       message: "cannot apply arithmetic op to `integer` and `character`"
       severity: error
 - case: rep() result plus character is an error
   diagnostics:
     - code: RY040
-      line: 938
+      line: 939
       message: "cannot apply arithmetic op to `double` and `character`"
       severity: error
 - case: seq() result plus character is an error
   diagnostics:
     - code: RY040
-      line: 943
+      line: 944
       message: "cannot apply arithmetic op to `double` and `character`"
       severity: error
 - case: "a 1:10 function result plus character is an error"
   diagnostics:
     - code: RY040
-      line: 949
+      line: 950
       message: "cannot apply arithmetic op to `integer` and `character`"
       severity: error
 - case: calling a double value is an error
   diagnostics:
     - code: RY070
-      line: 954
+      line: 955
       message: "could not find function `x` (bound here as `double`)"
       severity: error
 - case: calling a character value is an error
   diagnostics:
     - code: RY070
-      line: 959
+      line: 960
       message: "could not find function `x` (bound here as `character`)"
       severity: error
 - case: calling a function is fine
@@ -631,13 +627,13 @@ expression: rows
 - case: calling a numeric literal is an error
   diagnostics:
     - code: RY070
-      line: 972
+      line: 973
       message: "cannot call a value of mode `double`"
       severity: error
 - case: calling NULL is an error
   diagnostics:
     - code: RY070
-      line: 976
+      line: 977
       message: "cannot call a value of mode `NULL`"
       severity: error
 - case: calling an index expression stays silent
@@ -645,13 +641,13 @@ expression: rows
 - case: $ on an integer vector is an error
   diagnostics:
     - code: RY061
-      line: 987
+      line: 988
       message: "$ operator is invalid for atomic vectors of mode `integer`"
       severity: error
 - case: $ on a character vector is an error
   diagnostics:
     - code: RY061
-      line: 992
+      line: 993
       message: "$ operator is invalid for atomic vectors of mode `character`"
       severity: error
 - case: $ on a list is fine
@@ -671,13 +667,13 @@ expression: rows
 - case: $ on an unknown value stays silent
   diagnostics:
     - code: RY010
-      line: 1025
+      line: 1026
       message: "variable `some_unknown_thing` is not bound in this scope"
       severity: warning
 - case: $ on an all-atomic union is an error
   diagnostics:
     - code: RY061
-      line: 1031
+      line: 1032
       message: "$ operator is invalid for atomic vectors of mode `integer` or `character`"
       severity: error
 - case: $ on a union with a list member is fine
@@ -687,19 +683,19 @@ expression: rows
 - case: $ on an all-atomic joined return is an error
   diagnostics:
     - code: RY061
-      line: 1052
+      line: 1053
       message: "$ operator is invalid for atomic vectors of mode `logical` or `double`"
       severity: error
 - case: is.null(x) || is.na(x) on a parameter warns
   diagnostics:
     - code: RY032
-      line: 1056
+      line: 1057
       message: "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: length(x) && x == 1L on a parameter warns
   diagnostics:
     - code: RY032
-      line: 1060
+      line: 1061
       message: "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: is.na() on a reassigned scalar parameter is fine
@@ -717,67 +713,67 @@ expression: rows
 - case: "x %in% 'value' after is.null() warns"
   diagnostics:
     - code: RY032
-      line: 1088
+      line: 1089
       message: "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: length(x) > 0 does not prove x scalar
   diagnostics:
     - code: RY032
-      line: 1092
+      line: 1093
       message: "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: length(x) == 2L does not prove x scalar
   diagnostics:
     - code: RY032
-      line: 1096
+      line: 1097
       message: "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: a local length() does not prove x scalar
   diagnostics:
     - code: RY032
-      line: 1100
+      line: 1101
       message: "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: a length parameter does not prove x scalar
   diagnostics:
     - code: RY032
-      line: 1104
+      line: 1105
       message: "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: "other::length() does not prove x scalar"
   diagnostics:
     - code: RY032
-      line: 1108
+      line: 1109
       message: "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: a project length method breaks the length(x) == 1L guard
   diagnostics:
     - code: RY032
-      line: 1115
+      line: 1116
       message: "`&&` operand depends on a parameter whose length is not known to be 1; the `length(x) == 1` guard is not trusted because `length.disguised` may report 1 for a longer object"
       severity: warning
 - case: a project length method breaks the guard for is.na()
   diagnostics:
     - code: RY032
-      line: 1120
+      line: 1121
       message: "`&&` operand depends on a parameter whose length is not known to be 1; the `length(x) == 1` guard is not trusted because `length.disguised` may report 1 for a longer object"
       severity: warning
 - case: a classed parameter default breaks the length guard
   diagnostics:
     - code: RY032
-      line: 1126
+      line: 1127
       message: "`&&` operand depends on a parameter whose length is not known to be 1; the `length(x) == 1` guard is not trusted because `length.disguised` may report 1 for a longer object"
       severity: warning
 - case: an unclassed parameter default does not save the length guard
   diagnostics:
     - code: RY032
-      line: 1132
+      line: 1133
       message: "`&&` operand depends on a parameter whose length is not known to be 1; the `length(x) == 1` guard is not trusted because `length.disguised` may report 1 for a longer object"
       severity: warning
 - case: reassignment inside the guarded operand breaks the length guard
   diagnostics:
     - code: RY032
-      line: 1136
+      line: 1137
       message: "`&&` applied to a length-2 operand; R requires a single logical value and raises an error"
       severity: warning
 - case: length(x) == 1L proves x scalar without a length method
@@ -807,29 +803,29 @@ expression: rows
 - case: "`n1` does not bind n2"
   diagnostics:
     - code: RY010
-      line: 1202
+      line: 1203
       message: "variable `n2` is not bound in this scope"
       severity: warning
 - case: "a string \"`n1`\" assignment does not bind n1"
   diagnostics:
     - code: RY010
-      line: 1206
+      line: 1207
       message: "variable `n1` is not bound in this scope"
       severity: warning
 - case: "`n\\x31` does not bind n2"
   diagnostics:
     - code: RY010
-      line: 1210
+      line: 1211
       message: "variable `n2` is not bound in this scope"
       severity: warning
 - case: a length-2 condition inside abs() keeps its length
   diagnostics:
     - code: RY100
-      line: 1214
+      line: 1215
       message: comparison directly inside a numeric math function is usually a parenthesization mistake; compare the math result instead
       severity: warning
     - code: RY002
-      line: 1214
+      line: 1215
       message: "`if` condition has length 2; R requires a length-1 condition"
       severity: warning
 - case: "1:\"a\" is not typed numeric"
@@ -845,7 +841,7 @@ expression: rows
 - case: "tryCatch(e = NULL, error = h) partially matches e to expr"
   diagnostics:
     - code: RY001
-      line: 1261
+      line: 1262
       message: "`if` condition is `union[NULL<len=0>, logical<len=1>]`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: the value of finally = function() NULL is discarded
@@ -855,7 +851,7 @@ expression: rows
 - case: "tryCatch(error = h, \"b\") + 1L is character arithmetic"
   diagnostics:
     - code: RY040
-      line: 1283
+      line: 1284
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
 - case: a helper returning NULL or a function gives a callable head
@@ -865,7 +861,7 @@ expression: rows
 - case: a union with no function member is still not callable
   diagnostics:
     - code: RY070
-      line: 1308
+      line: 1309
       message: "could not find function `z` (bound here as `union`)"
       severity: error
 - case: a literal positional replacement replaces the element type
@@ -881,7 +877,7 @@ expression: rows
 - case: a literal positional replacement records the new element type
   diagnostics:
     - code: RY040
-      line: 1362
+      line: 1363
       message: "cannot apply arithmetic op to `character` and `double`"
       severity: error
 - case: a classed list keeps its own positional replacement
@@ -891,7 +887,7 @@ expression: rows
 - case: dollar on a recorded double element still reports RY061
   diagnostics:
     - code: RY061
-      line: 1392
+      line: 1393
       message: "$ operator is invalid for atomic vectors of mode `double`"
       severity: error
 - case: a value formal does not hide a package S4 generic of its name
@@ -899,7 +895,7 @@ expression: rows
 - case: a literal read in a partly named list indexes by position
   diagnostics:
     - code: RY061
-      line: 1411
+      line: 1412
       message: "$ operator is invalid for atomic vectors of mode `character`"
       severity: error
 - case: a literal read past the named elements reaches the unnamed one
@@ -909,7 +905,7 @@ expression: rows
 - case: a value formal with no function of its name is still not callable
   diagnostics:
     - code: RY070
-      line: 1433
+      line: 1434
       message: "could not find function `widen` (bound here as `logical`)"
       severity: error
 - case: "a `$` miss on a list ry only partly knows is not NULL"
@@ -919,13 +915,13 @@ expression: rows
 - case: "a `$` miss on a closed local list is still NULL"
   diagnostics:
     - code: RY001
-      line: 1480
+      line: 1481
       message: "`if` condition is `logical<len=0>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: "a `[[` on an lapply result keeps the callback's type"
   diagnostics:
     - code: RY040
-      line: 1487
+      line: 1488
       message: "cannot apply arithmetic op to `character` and `double`"
       severity: error
 - case: the loop variable after a loop that may not run is quiet
@@ -933,13 +929,13 @@ expression: rows
 - case: "a union stub return keeps its argument's length (#899)"
   diagnostics:
     - code: RY002
-      line: 1504
+      line: 1505
       message: "`if` condition has length 2; R requires a length-1 condition"
       severity: warning
 - case: "cumprod keeps its argument's length through a union return"
   diagnostics:
     - code: RY002
-      line: 1511
+      line: 1512
       message: "`if` condition has length 2; R requires a length-1 condition"
       severity: warning
 - case: a union stub return of a scalar argument stays quiet
@@ -947,6 +943,18 @@ expression: rows
 - case: a deep callback nest keeps its return type
   diagnostics:
     - code: RY040
-      line: 1526
+      line: 1527
+      message: "cannot apply arithmetic op to `character` and `integer`"
+      severity: error
+- case: "a quoted \".Data\" tag names an attribute, not the payload"
+  diagnostics: []
+- case: a quoted tag on a quoting formal still quotes the actual
+  diagnostics: []
+- case: a quoted tag forwards to a backticked quoting formal
+  diagnostics: []
+- case: a quoted tag forwards to a backticked forced formal
+  diagnostics:
+    - code: RY040
+      line: 1550
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error

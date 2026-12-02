@@ -41,7 +41,8 @@ caller <- function(bins = NULL) { length(bins) <- 1L; return(callee(bins)) }
 z <- caller()
 
 ## case: assign('bins', 1L) drops the forwarded default
-# expect: RY090
+# no-diag
+# R matches the quoted tag `bins` to formal `bins`.
 callee <- function(bins = 30) { if (bins == 1) 1L else 2L }
 caller <- function(bins = NULL) { assign('bins', 1L); callee(`bins` = bins) }
 z <- caller()
@@ -1524,3 +1525,26 @@ f <- function() {
 # closure-depth cap does not drop the fourth level (#896).
 v <- sapply(1L, function(a) sapply(1L, function(b) sapply(1L, function(c) sapply(1L, function(d) "x"))))
 v + 1L
+
+## case: a quoted ".Data" tag names an attribute, not the payload
+# no-diag
+# Only the outer backticks are syntax; R keeps `.Data = 1L` as the payload.
+x <- structure(`".Data"` = "attr", .Data = 1L)
+x + 1L
+
+## case: a quoted tag on a quoting formal still quotes the actual
+# no-diag
+f <- function(p) quote(`expr` = p)
+f("oops" + 1L)
+
+## case: a quoted tag forwards to a backticked quoting formal
+# no-diag
+capture <- function(`value`) quote(`value`)
+wrapper <- function(x) capture(`value` = x)
+wrapper("oops" + 1L)
+
+## case: a quoted tag forwards to a backticked forced formal
+# expect: RY040
+cap <- function(`x`, ...) { force(`x`); quote(...) }
+wrapper <- function(p) cap(`x` = p)
+wrapper("oops" + 1L)

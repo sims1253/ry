@@ -139,9 +139,7 @@ impl Checker {
             && !self.fn_table.may_install_bindings
             && self.fn_table.functions.has_single_definition(lookup_name)
             && function.as_ref().is_some_and(|function| {
-                (!self.enclosing_formals.is_empty()
-                    || function.source_path != self.path
-                    || function.definition_span.start < call_span.start)
+                self.definition_reaches_call(function, call_span)
                     && scope
                         .outward_function_definition(lookup_name)
                         .is_none_or(|outward| {
@@ -181,7 +179,7 @@ impl Checker {
             .map(UserFn::id);
         let generic_receiver =
             self.user_generic_receiver(name, lookup_name, function.as_ref(), args, scope);
-        let unforced_args = self.unforced_arguments(name, semantic_name, args, scope);
+        let unforced_args = self.unforced_arguments(name, semantic_name, args, scope, call_span);
         let lexical_binding = (!qualified)
             .then(|| scope.get(lookup_name).cloned())
             .flatten();
@@ -272,26 +270,49 @@ impl Checker {
         ))
     }
 
-    /// Per actual, whether it binds a formal the called definition can never
-    /// force. Only a direct, unaliased call to one exact literal qualifies,
-    /// and forwarded `...` leaves the positional binding unknown.
+    /// Whether `function` is already bound when the call at `call_span`
+    /// runs: a call inside a function body runs later, a definition in
+    /// another file is sourced first, and a same-file top-level call needs
+    /// the definition before it.
+    fn definition_reaches_call(&self, function: &UserFn, call_span: Span) -> bool {
+        !self.enclosing_formals.is_empty()
+            || function.source_path != self.path
+            || function.definition_span.start < call_span.start
+    }
+
+    /// Per actual, whether it binds a formal (`...` included) the called
+    /// definition can never force. Only a direct, unaliased call to one
+    /// exact literal qualifies, and forwarded `...` leaves the positional
+    /// binding unknown. A top-level call before the definition in the same
+    /// file reaches whatever the name named then.
     fn unforced_arguments(
         &self,
         name: &str,
         semantic_name: &str,
         args: &[Arg],
         scope: &Scope,
+        call_span: Span,
     ) -> Vec<bool> {
+        // R drops an empty actual before positional matching and decodes
+        // escaped or raw-string spellings; the matcher models neither.
         if name != semantic_name
             || name.contains("::")
-            || args
-                .iter()
-                .any(|arg| matches!(&arg.value, Expr::Ident { name, .. } if name == "..."))
+            || args.iter().any(|arg| {
+                matches!(&arg.value, Expr::Ident { name, .. }
+                if semantic_argument_name(name) == "..." || undecoded_spelling(name))
+                    || matches!(arg.value, Expr::Missing(_))
+                    || arg.name.as_deref().is_some_and(undecoded_spelling)
+            })
         {
             return Vec::new();
         }
         let Some(function) = self.declaration_helper(name, scope).filter(|function| {
             function.params.iter().any(|parameter| parameter.unforced)
+                && !function
+                    .params
+                    .iter()
+                    .any(|parameter| undecoded_spelling(&parameter.name))
+                && self.definition_reaches_call(function, call_span)
                 && !self
                     .fn_table
                     .was_rebound_after_capture(&function.source_path, function.definition_span)
@@ -304,10 +325,15 @@ impl Checker {
             .iter()
             .map(|parameter| parameter.name.as_str())
             .collect();
-        match_arguments(&names, args)
+        let matched = match_arguments(&names, args);
+        matched
             .param_for_arg
             .iter()
-            .map(|formal| formal.is_some_and(|formal| function.params[formal].unforced))
+            .map(|formal| {
+                formal
+                    .or(matched.dots)
+                    .is_some_and(|formal| function.params[formal].unforced)
+            })
             .collect()
     }
 
@@ -445,9 +471,7 @@ impl Checker {
                     // definition. An eager top-level call cannot use a function
                     // defined later in this same file; the table's future entry
                     // is not evidence about the current binding.
-                    !self.enclosing_formals.is_empty()
-                        || function.source_path != self.path
-                        || function.definition_span.start < call_span.start
+                    self.definition_reaches_call(function, call_span)
                 }
             })
             .cloned()
@@ -574,4 +598,10 @@ pub(super) enum CallHeadFunctionEvidence {
     Suppress,
     Uncertain,
     Diagnose,
+}
+
+/// Whether R may decode `name` to another spelling: an escape (`` `\x78` ``)
+/// or a raw string (`r"(x)"`).
+fn undecoded_spelling(name: &str) -> bool {
+    name.contains('\\') || matches!(name.as_bytes(), [b'r' | b'R', b'"' | b'\'', ..])
 }

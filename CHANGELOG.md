@@ -36,6 +36,14 @@ All notable changes to ry are documented in this file.
 - Internal: ry-core's `parser.rs` and `types.rs` are split into smaller
   modules by concern. Parsing and diagnostics are unchanged.
 
+### Fixed
+
+- Actuals that a project function collects in `...` but never reads are no
+  longer checked as if R evaluated them, as with a local
+  `switch <- function(...) 1L` (#323).
+- A quoted argument tag such as `` f(`x` = 1) `` now matches formal `x`, so
+  RY090 and RY091 no longer report it as unknown or missing.
+
 ## [0.13.0] - 2026-12-01
 
 This release focuses on checker and typeshed correctness, `covr` 4.0.0

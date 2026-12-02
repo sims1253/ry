@@ -64,7 +64,11 @@ All notable changes to ry are documented in this file.
 
 - `$` with a backticked or quoted name, such as ``d$`b c` ``, now reads and
   writes the column `b c`, so it no longer reports RY060 against `d[["b c"]]`
-  (#966).
+  (#966). A real quoted miss now gets the RY060 rename fix in its own
+  quoting.
+- ``.env$`b c` `` inside a data mask now finds a lexical binding however it was
+  spelled (`` `b c` <- 1 `` or `"b c" <- 1`), so it no longer reports RY010.
+  A name bound under two spellings reads as unknown (#966).
 - Actuals that a project function collects in `...` but never reads are no
   longer checked as if R evaluated them, as with a local
   `switch <- function(...) 1L` (#323).

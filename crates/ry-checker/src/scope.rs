@@ -459,19 +459,21 @@ impl Scope {
             .is_some_and(|frame| frame.columns_first)
     }
 
-    /// `.env$name` inside a data mask: `None` when the name was unbound
-    /// when the mask was entered.
+    /// `.env$name` or `.env[["name"]]` inside a data mask, for the binding
+    /// name R looks up (already unquoted, never unquoted again here): `None`
+    /// when the name was unbound when the mask was entered.
     pub(crate) fn data_mask_env_binding(&self, name: &str) -> Option<RType> {
         let frame = self.data_mask.as_ref()?;
-        // Bindings keep their source spelling (`` `b c` <- 1 ``,
-        // `"b c" <- 1`), so look the semantic name up under each of them.
-        let name = infer::semantic_argument_name(name);
-        let ty = frame.env.get(name).or_else(|| {
-            ['`', '"', '\'']
-                .into_iter()
-                .find_map(|quote| frame.env.get(&format!("{quote}{name}{quote}")))
-        })?;
-        Some(if frame.env_unknown {
+        // The env keeps each binding under its source spelling: `x <- 1` as
+        // `x`, `` `x` <- 1 `` as `` `x` ``, `"x" <- 1` as `"x"`. R binds all of
+        // them as `x`, so look `name` up plain and under each quoting. When
+        // several spellings are bound, ry cannot tell which assignment came
+        // last, so the value is unknown.
+        let mut spellings = std::iter::once(name.to_string())
+            .chain(['`', '"', '\''].map(|quote| format!("{quote}{name}{quote}")))
+            .filter_map(|spelling| frame.env.get(&spelling));
+        let ty = spellings.next()?;
+        Some(if frame.env_unknown || spellings.next().is_some() {
             RType::unknown()
         } else {
             ty.clone()

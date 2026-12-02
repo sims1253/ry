@@ -907,3 +907,28 @@ h <- function(df) {
   `my var` <- 1
   dplyr::mutate(df, y = .env$`my var`)
 }
+
+## case: `.env$` on a name bound under two spellings is unknown
+# no-diag
+# `x` and `` `x` `` are one binding in R: the later assignment wins.
+f <- function(df) {
+  x <- "text"
+  `x` <- 1
+  dplyr::mutate(df, y = .env$`x` + 1)
+}
+
+## case: `.env$` unquotes the name once
+# expect: RY010
+# `` .env$"`x`" `` names the binding `` `x` `` with backticks, not `x`.
+f <- function(df) {
+  x <- 1
+  dplyr::mutate(df, y = .env$"`x`")
+}
+
+## case: `.env[[` looks up the string content as written
+# expect: RY010
+# `.env[["'a'"]]` names the binding `'a'` with quotes, not `a`.
+f <- function(df) {
+  a <- 1
+  dplyr::mutate(df, y = .env[["'a'"]])
+}

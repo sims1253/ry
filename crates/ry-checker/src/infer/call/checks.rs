@@ -790,7 +790,7 @@ impl Checker {
                 args,
                 ..
             } => {
-                let field = args.first()?.name.as_deref()?;
+                let field = dollar_argument_name(args)?;
                 let receiver = self.peek_type(base, scope)?;
                 // A classed receiver may dispatch `$.foo` and return
                 // something other than the recorded field.

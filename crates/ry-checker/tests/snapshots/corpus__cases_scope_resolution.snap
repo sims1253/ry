@@ -404,3 +404,17 @@ expression: rows
   diagnostics: []
 - case: "`.env$` reads a lexical binding under any quoting"
   diagnostics: []
+- case: "`.env$` on a name bound under two spellings is unknown"
+  diagnostics: []
+- case: "`.env$` unquotes the name once"
+  diagnostics:
+    - code: RY010
+      line: 925
+      message: "variable ``x`` is not bound in this scope"
+      severity: warning
+- case: "`.env[[` looks up the string content as written"
+  diagnostics:
+    - code: RY010
+      line: 933
+      message: "variable `'a'` is not bound in this scope"
+      severity: warning

@@ -1,0 +1,10 @@
+# cargo-dist inserts these steps into release.yml's build-local-artifacts
+# job, before its own build (github-build-setup in dist-workspace.toml).
+# After editing, run `dist generate`; the dist-check CI job requires
+# release.yml to match.
+- name: Train a PGO profile
+  shell: bash
+  env:
+    TARGETS: ${{ join(matrix.targets, ' ') }}
+    PACKAGES_INSTALL: ${{ matrix.packages_install }}
+  run: scripts/release/pgo-profile.sh "$TARGETS"

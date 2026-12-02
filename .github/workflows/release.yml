@@ -130,6 +130,12 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
+      - name: "Train a PGO profile"
+        run: "scripts/release/pgo-profile.sh \"$TARGETS\""
+        shell: "bash"
+        env:
+          "PACKAGES_INSTALL": "${{ matrix.packages_install }}"
+          "TARGETS": "${{ join(matrix.targets, ' ') }}"
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
       # Get the dist-manifest

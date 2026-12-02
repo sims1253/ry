@@ -28,6 +28,10 @@ dispatch-releases = true
 global-artifacts-jobs = ["./binary-checksums", "./smoke-binaries"]
 install-path = ["$XDG_BIN_HOME/", "$XDG_DATA_HOME/../bin", "~/.local/bin"]
 install-updater = false
+# Release binaries are profile-guided (#854): before each native build,
+# scripts/release/pgo-profile.sh trains a profile and hands it to
+# `dist build` through RUSTFLAGS.
+github-build-setup = "../build-setup.yml"
 
 [dist.github-custom-runners]
 global = "ubuntu-latest"

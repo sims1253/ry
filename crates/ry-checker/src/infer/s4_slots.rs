@@ -24,6 +24,22 @@ impl Checker {
         }) {
             return None;
         }
+        // Any mention of these may register an initializer by another name
+        // (`register <- setMethod; register("initialize", ...)`) or write an
+        // attribute that `@` then reads (`setattr(x, "name", v)`).
+        if table.r6.probed.iter().any(|name| {
+            matches!(
+                crate::semantic_lists::bare_name(name),
+                "initialize"
+                    | "setattr"
+                    | "attr<-"
+                    | "attributes<-"
+                    | "mostattributes<-"
+                    | "slot<-"
+            )
+        }) {
+            return None;
+        }
         let s4 = table.functions.s4();
         // A project `initialize` method may accept other arguments and
         // return any object.
@@ -51,8 +67,10 @@ impl Checker {
                 continue;
             };
             let slot = semantic_argument_name(tag);
+            // A dot-name may match an `initialize` formal (`.Object`).
             if index == class_index
                 || slot.is_empty()
+                || slot.starts_with('.')
                 || slot.contains('\\')
                 || slots.contains(slot)
             {
@@ -91,9 +109,13 @@ impl Checker {
             return;
         };
         let slot = semantic_argument_name(slot);
-        // `.Data` and other dot-names may be data parts; an escape spells the
-        // slot differently from its name.
-        if slot.starts_with('.') || slot.contains('\\') || scope.has_outward_binding(object) {
+        // `.Data` and other dot-names may be data parts, `@class` reads the
+        // class, and an escape spells the slot differently from its name.
+        if slot.starts_with('.')
+            || slot == "class"
+            || slot.contains('\\')
+            || scope.has_outward_binding(object)
+        {
             return;
         }
         let Some(slots) = self.s4_class_slots(class) else {

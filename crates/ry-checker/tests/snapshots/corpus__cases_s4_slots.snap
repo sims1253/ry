@@ -56,3 +56,19 @@ expression: rows
       line: 119
       message: "unknown argument `yy` to `new(\"Pt\")`: class `Pt` has no slot `yy`"
       severity: warning
+- case: "@class reads the class"
+  diagnostics: []
+- case: prototype entries that are not slots stay readable attributes
+  diagnostics: []
+- case: structure() can add what @ reads
+  diagnostics: []
+- case: an aliased setMethod may register an initialize method
+  diagnostics: []
+- case: ".Object may replace the object new() returns"
+  diagnostics: []
+- case: an unnamed instance argument passes its attributes on
+  diagnostics: []
+- case: assignClassDef may change the slots
+  diagnostics: []
+- case: a by-reference attribute writer may add what @ reads
+  diagnostics: []

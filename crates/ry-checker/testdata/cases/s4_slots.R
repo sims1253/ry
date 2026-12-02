@@ -117,3 +117,63 @@ new("Pt", yy = 2)
 # expect: RY090
 setClass("Pt", representation(x = "numeric"), prototype(x = 0))
 new("Pt", yy = 2)
+
+## case: @class reads the class
+# no-diag
+setClass("Pt", slots = c(a = "numeric"))
+pt <- new("Pt")
+pt@class
+
+## case: prototype entries that are not slots stay readable attributes
+# no-diag
+setClass("Base", slots = c(a = "numeric"))
+setClass("Pt", contains = "Base", prototype = prototype(addon = 42))
+pt <- new("Pt")
+pt@addon
+
+## case: structure() can add what @ reads
+# no-diag
+setClass("Pt", slots = c(a = "numeric"))
+pt <- structure(new("Pt"), addon = 42)
+pt@addon
+
+## case: an aliased setMethod may register an initialize method
+# no-diag
+setClass("Pt", slots = c(a = "numeric"))
+register <- setMethod
+register("initialize", "Pt", function(.Object, ..., value = 42) {
+  structure(.Object, addon = value)
+})
+pt <- new("Pt", value = 43)
+pt@addon
+
+## case: .Object may replace the object new() returns
+# no-diag
+setClass("Pt", slots = c(a = "numeric"))
+setClass("Pt2", slots = c(addon = "numeric"), contains = "Pt")
+pt <- new("Pt", .Object = new("Pt2", addon = 42))
+pt@addon
+
+## case: an unnamed instance argument passes its attributes on
+# no-diag
+setClass("Pt", slots = c(a = "numeric"))
+seed <- new("Pt")
+attr(seed, paste0("ad", "don")) <- 42
+pt <- new("Pt", seed)
+pt@addon
+
+## case: assignClassDef may change the slots
+# no-diag
+setClass("Pt", slots = c(a = "numeric"))
+def <- getClass("Pt")
+def@slots <- list(a = "numeric", addon = "numeric")
+invisible(methods::assignClassDef("Pt", def))
+pt <- new("Pt", addon = 42)
+pt@addon
+
+## case: a by-reference attribute writer may add what @ reads
+# no-diag
+setClass("Pt", slots = c(a = "numeric"))
+pt <- new("Pt")
+data.table::setattr(pt, "addon", 42)
+pt@addon

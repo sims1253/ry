@@ -478,13 +478,15 @@ pub const S4_CLASS_DEFINERS: &[&str] = &[
     "resetClass",
     "setValidity",
     "setIs",
+    "assignClassDef",
 ];
 
 /// The first formal of an [`S4_CLASS_DEFINERS`] function: the class it
 /// defines or changes.
 pub fn s4_class_definer_formal(name: &str) -> Option<&'static str> {
     Some(match name {
-        "setClass" | "setRefClass" | "removeClass" | "resetClass" | "setValidity" => "Class",
+        "setClass" | "setRefClass" | "removeClass" | "resetClass" | "setValidity"
+        | "assignClassDef" => "Class",
         "setClassUnion" => "name",
         "setOldClass" => "Classes",
         "setIs" => "class1",

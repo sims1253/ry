@@ -177,6 +177,26 @@ fn literal_set_class(args: &[Arg]) -> Option<(String, S4Class)> {
             _ => return None,
         }
     }
+    // Prototype entries that are not slots stay on instances as attributes,
+    // which `@` reads; an unnamed entry is a data part.
+    if let Some(prototype) = argument("prototype") {
+        let Expr::Call { func, args, .. } = prototype else {
+            return None;
+        };
+        if !ident_name(func).is_some_and(|name| {
+            matches!(
+                strip_package(name, "methods").unwrap_or(name),
+                "prototype" | "list"
+            )
+        }) {
+            return None;
+        }
+        for argument in args {
+            class
+                .slots
+                .push(semantic_argument_name(argument.name.as_deref()?).to_string());
+        }
+    }
     if let Some(contains) = argument("contains") {
         class.contains.extend(literal_strings(contains)?);
     }

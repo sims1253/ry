@@ -10,6 +10,9 @@ All notable changes to ry are documented in this file.
   uncommitted side artifact (`--timings DIR`), and `ecosystem/timing.py compare`
   reports the largest slowdowns, speedups, and diagnostic-set changes between
   two ry revisions without failing on them (#821).
+- A versioned observed-profile schema in `docs/facts.md`, and the
+  `ry-observation-compare` dev tool that checks `dump-facts` against runtime
+  observations, with committed offline fixtures (#843).
 
 ### Changed
 

@@ -1,0 +1,435 @@
+{
+  "schema_version": 1,
+  "producer": {
+    "name": "hand-written",
+    "version": "0"
+  },
+  "runtime_version": "R 4.6.2",
+  "files": [
+    {
+      "path": "unicode.R",
+      "source_hash": "sha256:5e26951e209a501530e76cce49f0dcb7d854ab475e15079b136aea16809eb595",
+      "scopes": [
+        {
+          "kind": "top",
+          "span": {
+            "bytes": [
+              0,
+              50
+            ]
+          },
+          "calls": 1,
+          "bindings": [
+            {
+              "name": "f",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "function",
+                  "length": 1,
+                  "class": [],
+                  "attributes": []
+                }
+              ]
+            },
+            {
+              "name": "y",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "integer",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                }
+              ]
+            },
+            {
+              "name": "é",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "integer",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "function",
+          "span": {
+            "bytes": [
+              15,
+              40
+            ]
+          },
+          "calls": 1,
+          "bindings": [
+            {
+              "name": "x",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "integer",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "same_a/pos.R",
+      "source_hash": "sha256:d5e63d22edc2d0cd0c6bb9571edd90cb49b897da2da8cdfa420c4faf3de14787",
+      "scopes": [
+        {
+          "kind": "function",
+          "span": {
+            "bytes": [
+              5,
+              34
+            ]
+          },
+          "calls": 1,
+          "bindings": [
+            {
+              "name": "n",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "double",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                }
+              ]
+            },
+            {
+              "name": "v",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "integer",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "same_b/pos.R",
+      "source_hash": "sha256:fd3a938dc6627d6321b29ff9e68e7aef26f9fa7ec90ba5227d5f4e63213f447d",
+      "scopes": [
+        {
+          "kind": "function",
+          "span": {
+            "bytes": [
+              5,
+              34
+            ]
+          },
+          "calls": 1,
+          "bindings": [
+            {
+              "name": "n",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "double",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                }
+              ]
+            },
+            {
+              "name": "v",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "logical",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "null.R",
+      "source_hash": "sha256:e811889be3fb06a953907b2476acfa44130df5b86ab9e4eed150aeb6894f8209",
+      "scopes": [
+        {
+          "kind": "function",
+          "span": {
+            "bytes": [
+              5,
+              35
+            ]
+          },
+          "calls": 1,
+          "bindings": [
+            {
+              "name": "x",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "null",
+                  "length": 0,
+                  "class": [],
+                  "attributes": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "exits.R",
+      "source_hash": "sha256:4cf88aedda306fff16e98a879e0e8ddb086039ad897ee830525c0b4570dc7516",
+      "scopes": [
+        {
+          "kind": "function",
+          "span": {
+            "bytes": [
+              9,
+              74
+            ]
+          },
+          "calls": 2,
+          "bindings": [
+            {
+              "name": "flag",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "logical",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                },
+                {
+                  "exit": "normal",
+                  "mode": "logical",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                }
+              ]
+            },
+            {
+              "name": "x",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "integer",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                },
+                {
+                  "exit": "normal",
+                  "mode": "character",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "function",
+          "span": {
+            "bytes": [
+              84,
+              150
+            ]
+          },
+          "calls": 2,
+          "bindings": [
+            {
+              "name": "flag",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "logical",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                },
+                {
+                  "exit": "error",
+                  "mode": "logical",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                }
+              ]
+            },
+            {
+              "name": "x",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "character",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                },
+                {
+                  "exit": "error",
+                  "mode": "integer",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "active.R",
+      "source_hash": "sha256:6b7f64b0e20889f0d57928d78be91865c385fc066b5b42276c9dd95c21391895",
+      "scopes": [
+        {
+          "kind": "function",
+          "span": {
+            "bytes": [
+              7,
+              101
+            ]
+          },
+          "calls": 1,
+          "bindings": [
+            {
+              "name": "v",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "character",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false,
+                  "active_binding": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "lengths.R",
+      "source_hash": "sha256:39be24c32365d2a8685662551df0c78b27c950b870aa9eaed4ed5015cd02a193",
+      "scopes": [
+        {
+          "kind": "function",
+          "span": {
+            "bytes": [
+              8,
+              105
+            ]
+          },
+          "calls": 2,
+          "bindings": [
+            {
+              "name": "out",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "double",
+                  "length": 4,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                },
+                {
+                  "exit": "normal",
+                  "mode": "double",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                }
+              ]
+            },
+            {
+              "name": "acc",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "double",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                },
+                {
+                  "exit": "normal",
+                  "mode": "double",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                }
+              ]
+            },
+            {
+              "name": "i",
+              "observed": [
+                {
+                  "exit": "normal",
+                  "mode": "integer",
+                  "length": 1,
+                  "class": [],
+                  "attributes": [],
+                  "has_na": false
+                },
+                {
+                  "exit": "normal",
+                  "mode": "null",
+                  "length": 0,
+                  "class": [],
+                  "attributes": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

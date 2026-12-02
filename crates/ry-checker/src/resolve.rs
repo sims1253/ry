@@ -153,7 +153,9 @@ impl Checker {
                 return SpecialCallProvenance::AmbientUncertainty;
             }
         }
-        if self.user_stubs.contains_key(package) || self.user_stubs.contains_key("base") {
+        if ry_typeshed::has_user_stub(&self.user_stubs, package)
+            || ry_typeshed::has_user_stub(&self.user_stubs, "base")
+        {
             return SpecialCallProvenance::Ordinary;
         }
         SpecialCallProvenance::Proven

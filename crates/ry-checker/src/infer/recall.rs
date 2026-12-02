@@ -772,7 +772,10 @@ impl Checker {
     /// Whether the typeshed stub for `callee` declares a concrete return
     /// length of exactly 1.
     fn is_typeshed_scalar_reduction(&self, callee: &str) -> bool {
-        let Some(sig) = self.resolve_typeshed_sig(callee) else {
+        let Some(sig) = self
+            .resolve_typeshed_sig(callee)
+            .filter(|sig| !sig.degraded)
+        else {
             return false;
         };
         matches!(

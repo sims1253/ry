@@ -225,8 +225,8 @@ impl Checker {
                     && scope.lexical_definition(semantic_name).is_none()
                     && !self.fn_table.functions.binds(semantic_name)
                     && !binding_may_be_function
-                    && !self.user_stubs.contains_key(package)
-                    && !self.user_stubs.contains_key("base")
+                    && !ry_typeshed::has_user_stub(&self.user_stubs, package)
+                    && !ry_typeshed::has_user_stub(&self.user_stubs, "base")
                     && self
                         .imported_from
                         .get(semantic_name)
@@ -467,8 +467,8 @@ impl Checker {
                 // Namespace imports and whole-file attachment metadata do not yet
                 // establish call-time lookup. Do not claim RY096 proof here.
                 crate::resolve::SpecialCallProvenance::AmbientUncertainty
-                    if !self.user_stubs.contains_key(package)
-                        && !self.user_stubs.contains_key("base") =>
+                    if !ry_typeshed::has_user_stub(&self.user_stubs, package)
+                        && !ry_typeshed::has_user_stub(&self.user_stubs, "base") =>
                 {
                     Some(false)
                 }

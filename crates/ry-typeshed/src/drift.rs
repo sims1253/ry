@@ -4,14 +4,15 @@
 //! r-typeshed audits each stub against one installed release, recorded in
 //! its `upstream-versions.json` (vendored beside the stubs). A user whose
 //! installed release is far from that one may have a package whose return
-//! types changed, so ry degrades the stub: [`Typeshed::degraded`] keeps
-//! every name, formal, and evaluation rule but drops type claims, and so
-//! can only make ry check less.
+//! types changed, so ry degrades the stub: [`Typeshed::degraded`] marks
+//! every signature so the checker evaluates calls exactly as before but
+//! takes no result type and no parameter type from them, and so can only
+//! make ry check less.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use crate::{FunctionSig, JsonRType, ReturnSpec, Typeshed};
+use crate::Typeshed;
 
 /// The audited releases, `upstream-versions.json` of the vendored snapshot.
 const UPSTREAM_VERSIONS: &str = include_str!("../upstream-versions.json");
@@ -70,53 +71,22 @@ fn release(version: &str) -> Option<(u64, u64)> {
     Some((number()?, number()?))
 }
 
-/// A type that claims nothing: the stubs' own spelling of "unknown".
-fn unknown() -> JsonRType {
-    JsonRType {
-        mode: "opaque".to_string(),
-        length: "unknown".to_string(),
-        na: None,
-        class: Vec::new(),
-        columns: BTreeMap::new(),
-        note: None,
-        members: Vec::new(),
-    }
-}
-
-impl FunctionSig {
-    /// Drop what the signature claims about values: its return type and
-    /// the rules refining it, schema effects, higher-order results, and
-    /// parameter types. A typed parameter stays typed, as unknown, so
-    /// unknown-argument checks that require some declared parameter keep
-    /// working. Names, formals, evaluation, forcing, scope effects,
-    /// predicates, assertions, and `no_return` stay: dropping a narrowing
-    /// could make ry check more, not less.
-    fn degrade(&mut self) {
-        self.return_ = ReturnSpec::Concrete(unknown());
-        self.return_length = None;
-        self.return_mode = None;
-        self.higher_order = None;
-        self.schema_effect = None;
-        for param in &mut self.params {
-            if param.type_.is_some() {
-                param.type_ = Some(unknown());
-            }
-        }
-    }
-}
-
 impl Typeshed {
-    /// This stub with every function and S3 method signature degraded (see
-    /// `FunctionSig::degrade`). Names, datasets, globals, attachments, and
-    /// the partial flag are unchanged, so the same names bind.
+    /// This stub with every function and S3 method signature marked
+    /// `degraded`: a call still binds, matches formals, evaluates and
+    /// forces arguments, applies data masks and schema effects, walks
+    /// callbacks, and narrows as the stub says, but its result type is
+    /// unknown and its parameter types are not checked. The stub itself is
+    /// marked too, so it never counts as a user stub.
     pub fn degraded(&self) -> Typeshed {
         let mut stub = self.clone();
+        stub.degraded = true;
         for sig in stub
             .functions
             .values_mut()
             .chain(stub.s3_methods.values_mut())
         {
-            sig.degrade();
+            sig.degraded = true;
         }
         stub
     }
@@ -154,34 +124,29 @@ mod tests {
     }
 
     #[test]
-    fn a_degraded_stub_keeps_names_and_formals_but_claims_no_types() {
+    fn a_degraded_stub_changes_nothing_but_its_marks() {
         let stub: Typeshed = serde_json::from_str(
             r#"{"schema_version":"2","package":"p","version":"0.0.1","functions":{
                 "f":{"params":[{"name":"x","type":{"mode":"character","length":"1"}},"y"],
                      "return":{"mode":"integer","length":"1"},
-                     "eval":{"y":"data_mask"},"schema_effect":"preserve","no_return":false},
-                "g":{"params":["x"],"return":"arg0"}}}"#,
+                     "eval":{"y":"data_mask"},"schema_effect":"preserve"}}}"#,
         )
         .unwrap();
+        assert!(!stub.degraded && !stub.functions["f"].degraded);
         let degraded = stub.degraded();
+        assert!(degraded.degraded && degraded.functions["f"].degraded);
+        let mut unmarked = degraded.clone();
+        unmarked.degraded = false;
+        unmarked.functions.get_mut("f").unwrap().degraded = false;
         assert_eq!(
-            degraded.functions.keys().collect::<Vec<_>>(),
-            ["f", "g"],
-            "names stay"
+            serde_json::to_value(&unmarked).unwrap(),
+            serde_json::to_value(&stub).unwrap()
         );
-        let f = &degraded.functions["f"];
-        assert_eq!(
-            f.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
-            ["x", "y"]
-        );
-        assert_eq!(f.params[0].type_, Some(unknown()));
-        assert_eq!(f.params[1].type_, None);
-        assert_eq!(f.return_, ReturnSpec::Concrete(unknown()));
-        assert_eq!(f.schema_effect, None);
-        assert_eq!(f.eval, stub.functions["f"].eval, "evaluation stays");
-        assert_eq!(
-            degraded.functions["g"].return_,
-            ReturnSpec::Concrete(unknown())
-        );
+        assert_eq!(unmarked.functions, stub.functions);
+        // It replaces the embedded stub without counting as a user stub.
+        let stubs = BTreeMap::from([("p".to_string(), degraded), ("q".to_string(), stub.clone())]);
+        assert!(!crate::has_user_stub(&stubs, "p"));
+        assert!(crate::has_user_stub(&stubs, "q"));
+        assert!(!crate::has_user_stub(&stubs, "r"));
     }
 }

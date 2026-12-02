@@ -203,7 +203,7 @@ pub(crate) fn pure_literal_constructor(
     if scope.uncertainty.ops_environment
         || scope.data_mask_unknown
         || scope.has_open_search_path()
-        || checker.user_stubs.contains_key("base")
+        || ry_typeshed::has_user_stub(&checker.user_stubs, "base")
     {
         return false;
     }
@@ -331,7 +331,7 @@ fn pure_literal_c(checker: &Checker, func: &Expr, args: &[Arg], scope: &Scope) -
         && !scope.uncertainty.ops_environment
         && !scope.data_mask_unknown
         && !scope.has_open_search_path()
-        && !checker.user_stubs.contains_key("base")
+        && !ry_typeshed::has_user_stub(&checker.user_stubs, "base")
         && !syntax_rebound(checker, scope)
         && args.iter().all(|arg| {
             arg.name.is_none()

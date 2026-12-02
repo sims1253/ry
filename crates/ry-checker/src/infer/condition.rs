@@ -92,12 +92,15 @@ impl Checker {
                 _ => false,
             });
         }
+        // A stub degraded for version drift (#811) claims nothing, so it
+        // gets the benefit of the doubt.
         self.resolve_typeshed_sig(name).is_some_and(|signature| {
-            matches!(
-                &signature.return_,
-                ReturnSpec::Concrete(rt)
-                    if rt.mode == "integer" && rt.length == "1" && rt.na == Some(false)
-            )
+            signature.degraded
+                || matches!(
+                    &signature.return_,
+                    ReturnSpec::Concrete(rt)
+                        if rt.mode == "integer" && rt.length == "1" && rt.na == Some(false)
+                )
         })
     }
 

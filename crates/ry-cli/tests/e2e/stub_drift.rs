@@ -115,3 +115,109 @@ fn explain_typeshed_shows_the_drift() {
         "{text}"
     );
 }
+
+/// `(line, code, confidence)` of each finding for `source` with `package`
+/// (exporting `exports`) installed at `version`.
+fn findings(
+    package: &str,
+    exports: &str,
+    version: &str,
+    source: &str,
+) -> Vec<(u64, String, String)> {
+    let tmp = tempfile::tempdir().unwrap();
+    let library = tmp.path().join("library");
+    install_namespace(&library, package, exports);
+    fs::write(
+        library.join(package).join("DESCRIPTION"),
+        format!("Package: {package}\nVersion: {version}\n"),
+    )
+    .unwrap();
+    fs::write(tmp.path().join("main.R"), source).unwrap();
+    let output = check()
+        .cwd(tmp.path())
+        .args(["main.R", "--output-format", "json"])
+        .env_remove("RY_NO_INSTALLED_LIBRARIES")
+        .env("R_LIBS", &library)
+        .run();
+    output
+        .json()
+        .as_array()
+        .unwrap_or_else(|| panic!("{output:?}"))
+        .iter()
+        .map(|d| {
+            let text = |key: &str| d[key].as_str().unwrap().to_string();
+            (
+                d["line"].as_u64().unwrap(),
+                text("code"),
+                text("confidence"),
+            )
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// A degraded stub models every call as before and only forgets result
+/// and parameter types, so it never adds a finding or raises a confidence.
+/// Each case pins what the audited stub reports and what drift keeps.
+#[test]
+fn a_degraded_stub_only_ever_checks_less() {
+    let low =
+        |line: u64, code: &str, confidence: &str| (line, code.to_string(), confidence.to_string());
+    let cases = [
+        // testthat's error probe stays a probe (its finding stays low).
+        (
+            "testthat",
+            "expect_error",
+            "4.0.0",
+            "library(testthat)\nexpect_error(1 + \"a\")\n1 + \"a\"\n",
+            vec![low(2, "RY040", "low"), low(3, "RY040", "medium")],
+            vec![low(2, "RY040", "low"), low(3, "RY040", "medium")],
+        ),
+        // mutate() binds each new column for the arguments after it.
+        (
+            "dplyr",
+            "mutate",
+            "2.0.0",
+            "library(dplyr)\nd <- mutate(data.frame(x = 1L), new_col = 2L, result = new_col + 1L)\nd$result\n",
+            vec![],
+            vec![],
+        ),
+        // A data.table's columns stay in scope inside `[`.
+        (
+            "data.table",
+            "data.table",
+            "2.0.0",
+            "d <- data.table::data.table(month = 1:12)\nd[month > 6L]\n",
+            vec![],
+            vec![],
+        ),
+        // The return type goes; the formals stay.
+        (
+            "vctrs",
+            "vec_size",
+            "1.0.0",
+            SOURCE,
+            vec![low(3, "RY070", "high"), low(4, "RY090", "high")],
+            vec![low(4, "RY090", "high")],
+        ),
+    ];
+    for (package, exports, drifted, source, audited_findings, drifted_findings) in cases {
+        let audited = ry_typeshed_audited(package);
+        let trusted = findings(package, exports, &audited, source);
+        assert_eq!(trusted, audited_findings, "{package} {audited}");
+        let degraded = findings(package, exports, drifted, source);
+        assert_eq!(degraded, drifted_findings, "{package} {drifted}");
+        assert!(
+            degraded.iter().all(|finding| trusted.contains(finding)),
+            "{package}: {degraded:?} not within {trusted:?}"
+        );
+    }
+}
+
+/// The audited release of `package`, from the vendored versions file.
+fn ry_typeshed_audited(package: &str) -> String {
+    let versions: serde_json::Value =
+        serde_json::from_str(include_str!("../../../ry-typeshed/upstream-versions.json")).unwrap();
+    versions[package].as_str().unwrap().to_string()
+}

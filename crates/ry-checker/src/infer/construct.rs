@@ -262,7 +262,7 @@ impl Checker {
         {
             return SpecialCallProvenance::Unknown;
         }
-        if self.user_stubs.contains_key("base")
+        if ry_typeshed::has_user_stub(&self.user_stubs, "base")
             || !self.resolves_to_base_lenient(semantic_name, scope)
         {
             return SpecialCallProvenance::Ordinary;
@@ -1088,6 +1088,10 @@ impl Checker {
         } else {
             match_args_to_params(&sig.params, args, arg_types)
         };
+        // A stub degraded for version drift claims no result (#811).
+        if sig.degraded {
+            return RType::unknown();
+        }
         let first = matched.first().cloned().unwrap_or(RType::unknown());
         match &sig.return_ {
             ReturnSpec::Slot(slot) => {

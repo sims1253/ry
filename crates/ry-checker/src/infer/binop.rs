@@ -351,7 +351,7 @@ impl Checker {
                         // Only embedded base group methods have storage-mode
                         // models below. An opaque custom stub still wins over
                         // later classes, but its result is unknown.
-                        let modeled_base = !self.user_stubs.contains_key("base")
+                        let modeled_base = !ry_typeshed::has_user_stub(&self.user_stubs, "base")
                             && self
                                 .typeshed
                                 .s3_methods

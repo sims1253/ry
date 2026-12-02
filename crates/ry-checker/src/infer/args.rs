@@ -523,11 +523,12 @@ impl Checker {
             call_span,
         );
 
+        // A stub degraded for version drift checks no parameter type (#811).
         for (argument_index, parameter_index) in bindings.param_for_arg.iter().enumerate() {
-            let Some(parameter_index) = parameter_index else {
+            let Some(parameter_index) = (*parameter_index).filter(|_| !signature.degraded) else {
                 continue;
             };
-            let parameter = &signature.params[*parameter_index];
+            let parameter = &signature.params[parameter_index];
             let Some(expected_json) = parameter.type_.as_ref() else {
                 continue;
             };

@@ -119,9 +119,11 @@ impl Checker {
             "sapply" | "mapply" | "tapply"
         ) {
             Some(false)
-        } else if !self.user_stubs.contains_key("base") && self.resolves_to_base(name, scope) {
+        } else if !ry_typeshed::has_user_stub(&self.user_stubs, "base")
+            && self.resolves_to_base(name, scope)
+        {
             Some(true)
-        } else if name.contains("::") || self.user_stubs.contains_key("base") {
+        } else if name.contains("::") || ry_typeshed::has_user_stub(&self.user_stubs, "base") {
             Some(false)
         } else {
             None
@@ -136,6 +138,11 @@ impl Checker {
         } else {
             self.walk_callback_for_diagnostics(signature, args, arg_types, scope)
         };
+        // A stub degraded for version drift walks its callback, but claims
+        // no result (#811).
+        if signature.degraded {
+            return Some(RType::unknown());
+        }
         // A fold's initializer describes only the first invocation. Later
         // accumulators are callback results, and zero iterations return the
         // initializer/input directly. Neither one invocation nor an input

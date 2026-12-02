@@ -4,7 +4,22 @@ use crate::resolve::SchemaProvider;
 
 impl Checker {
     /// Apply schema semantics declared by the resolved package signature.
+    /// A stub degraded for version drift (#811) applies them, binding each
+    /// argument as before, but claims no result.
     pub(crate) fn infer_schema_call(
+        &mut self,
+        name: &str,
+        args: &[Arg],
+        scope: &mut Scope,
+    ) -> Option<RType> {
+        let degraded = self
+            .resolve_schema_sig(name)
+            .is_some_and(|(sig, _)| sig.degraded);
+        let result = self.infer_schema_call_typed(name, args, scope)?;
+        Some(if degraded { RType::unknown() } else { result })
+    }
+
+    fn infer_schema_call_typed(
         &mut self,
         name: &str,
         args: &[Arg],

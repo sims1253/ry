@@ -29,18 +29,25 @@ fn fixture() -> (FixtureProject, String) {
     (fixture, uri)
 }
 
-/// The CLI's JSON findings for `main.R`.
+/// The CLI's JSON findings for `main.R`. Like the in-process server, the
+/// child inherits this process's environment, reads the fixture's
+/// `ry.toml` from its root, and uses the bundled stubs.
 fn cli_findings(fixture: &FixtureProject) -> Vec<Value> {
     let output = Command::new(harness::ry_binary())
         .current_dir(fixture.root())
         .args(["check", "--output-format", "json", "--exit-zero", "main.R"])
-        .env("RY_NO_INSTALLED_LIBRARIES", "1")
         .output()
         .expect("run ry check");
+    assert!(
+        output.status.success(),
+        "CLI failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     serde_json::from_slice(&output.stdout).expect("CLI JSON output")
 }
 
-/// Byte offset of a 0-based line and a column counted in `unit`s.
+/// Byte offset of a 0-based line and a column counted in `unit`s; panics
+/// on a column past the line's end or inside a character.
 fn offset(text: &str, line: u64, column: u64, unit: fn(char) -> u64) -> usize {
     let start: usize = text
         .split_inclusive('\n')
@@ -52,8 +59,13 @@ fn offset(text: &str, line: u64, column: u64, unit: fn(char) -> u64) -> usize {
         if seen == column {
             return start + index;
         }
+        assert!(
+            seen < column && ch != '\n',
+            "{line}:{column} is not in the text"
+        );
         seen += unit(ch);
     }
+    assert_eq!(seen, column, "{line}:{column} is not in the text");
     text.len()
 }
 
@@ -154,7 +166,9 @@ fn quick_fixes_match_the_cli_and_clear_their_diagnostic() {
             let diagnostic = find(&diagnostics, code);
             let offered = actions(&mut session, &uri, &diagnostic);
             // The fix comes first, ahead of any suppression action.
-            let action = &offered[0];
+            let action = offered
+                .first()
+                .unwrap_or_else(|| panic!("{code}: no actions for {diagnostic}"));
             assert_eq!(action["title"], expected["message"], "{code}: {offered:?}");
             assert_eq!(action["kind"], "quickfix");
             assert_eq!(

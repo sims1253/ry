@@ -343,12 +343,15 @@ impl Backend {
         // (`RY112`/`RY113`) are in range (#930).
         // Machine-applicable fixes (#817) come first, and only when the
         // origin check above proved them current.
-        let mut actions: CodeActionResponse = diagnostics
-            .iter()
-            .filter(|_| required_origin.is_some())
-            .filter_map(|diag| crate::diagnostics::make_fix_action(&uri, diag))
-            .map(CodeActionOrCommand::CodeAction)
-            .collect();
+        let mut actions: CodeActionResponse = if required_origin.is_some() {
+            diagnostics
+                .iter()
+                .filter_map(|diag| crate::diagnostics::make_fix_action(&uri, diag))
+                .map(CodeActionOrCommand::CodeAction)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let has_suppressible = diagnostics.iter().any(|diag| {
             let code = crate::diagnostics::diag_code_from_lsp(diag);
             code.is_empty() || ry_checker::rules::suppressible(&code)

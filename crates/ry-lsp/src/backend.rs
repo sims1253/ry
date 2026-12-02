@@ -215,12 +215,13 @@ fn to_lsp(
     related_uri: Option<&Url>,
     origin: Option<serde_json::Value>,
 ) -> Vec<LspDiagnostic> {
+    let fixable = origin.is_some() && !crate::diagnostics::has_lone_carriage_return(source);
     diagnostics
         .iter()
         .map(|ry_diagnostic| {
             let mut diagnostic = diagnostic_to_lsp_with_source(ry_diagnostic, source, related_uri);
             diagnostic.data = origin.clone().map(|mut data| {
-                if let Some(fix) = crate::diagnostics::fix_data(ry_diagnostic, source) {
+                if fixable && let Some(fix) = crate::diagnostics::fix_data(ry_diagnostic, source) {
                     data["fix"] = fix;
                 }
                 data

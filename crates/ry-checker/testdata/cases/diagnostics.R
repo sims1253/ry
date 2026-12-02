@@ -473,3 +473,18 @@ x <- library("stats") + 1L
 # expect: RY090
 assign <- function(x) x
 assign("zz", 1L, envir = asNamespace("base"))
+
+## case: an alias of base::stopifnot still narrows (#933)
+# expect: RY040
+stopifnot <- base::stopifnot
+f <- function(x) { stopifnot(is.character(x)); x + 1 }
+
+## case: a qualified base::stopifnot narrows like the bare call (#933)
+# expect: RY040
+f <- function(x) { base::stopifnot(is.character(x)); x + 1 }
+
+## case: a project mutate wrapper does not read the data's column types (#933)
+# no-diag
+library(dplyr)
+mutate <- function(.data, ...) dplyr::mutate(.data, ...)
+x <- mutate(data.frame(b = "text"), b = 1L, c = b + 1L)

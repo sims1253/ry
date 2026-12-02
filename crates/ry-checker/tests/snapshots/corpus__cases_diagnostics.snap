@@ -440,3 +440,17 @@ expression: rows
       line: 475
       message: "unknown argument `envir` to `assign`"
       severity: warning
+- case: "an alias of base::stopifnot still narrows (#933)"
+  diagnostics:
+    - code: RY040
+      line: 480
+      message: "cannot apply arithmetic op to `character` and `double`"
+      severity: error
+- case: "a qualified base::stopifnot narrows like the bare call (#933)"
+  diagnostics:
+    - code: RY040
+      line: 484
+      message: "cannot apply arithmetic op to `character` and `double`"
+      severity: error
+- case: "a project mutate wrapper does not read the data's column types (#933)"
+  diagnostics: []

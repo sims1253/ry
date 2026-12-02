@@ -952,12 +952,19 @@ impl Checker {
         if let Some(function) = user_function {
             self.record_signature_read(function.return_slot);
         }
+        // A project or lexical callee only inherits the stub's evaluation
+        // metadata; nothing proves it evaluates its masks over the supplied
+        // data's columns, so it gets an unknown mask (#933).
+        let inherited_metadata = !matches!(head.callee(), ResolvedCallee::Stub(_));
         let supplied_data_mask_source = resolved_sig.and_then(|signature| {
             data_mask_source_arg(signature, args).map(|argument_index| {
-                (
-                    argument_index,
-                    self.infer(&args[argument_index].value, scope),
-                )
+                let data = self.infer(&args[argument_index].value, scope);
+                let mask = if inherited_metadata {
+                    RType::unknown()
+                } else {
+                    data.clone()
+                };
+                (argument_index, data, mask)
             })
         });
         let user_argument_matches = user_function.map(|function| {
@@ -983,7 +990,7 @@ impl Checker {
                 || user_function.is_some()
                 || supplied_data_mask_source
                     .as_ref()
-                    .map(|(_, data)| data)
+                    .map(|(_, data, _)| data)
                     .or_else(|| arg_types.first())
                     .is_some_and(|first| self.resolves_user_s3_dispatch(lookup_name, first));
             // The user formal this actual bound to (directly or through
@@ -1032,9 +1039,9 @@ impl Checker {
                 arg_types.push(captured);
                 continue;
             }
-            if let Some((_, data)) = supplied_data_mask_source
+            if let Some((_, data, _)) = supplied_data_mask_source
                 .as_ref()
-                .filter(|(source_index, _)| *source_index == index)
+                .filter(|(source_index, _, _)| *source_index == index)
             {
                 arg_types.push(data.clone());
                 continue;
@@ -1055,7 +1062,7 @@ impl Checker {
                         // declared data argument is absent.
                         let Some(data) = supplied_data_mask_source
                             .as_ref()
-                            .map(|(_, data)| data.clone())
+                            .map(|(_, _, mask)| mask.clone())
                             .or_else(|| {
                                 resolved_sig
                                     .as_ref()
@@ -1076,7 +1083,7 @@ impl Checker {
                     EvalMode::TidySelect => {
                         let data = supplied_data_mask_source
                             .as_ref()
-                            .map(|(_, data)| data.clone())
+                            .map(|(_, _, mask)| mask.clone())
                             .unwrap_or_else(RType::unknown);
                         let mut local = self.dplyr_data_mask_scope(scope, &data);
                         if user_dispatch {

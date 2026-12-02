@@ -120,6 +120,12 @@ impl Checker {
         args: &[Arg],
         scope: &mut Scope,
     ) {
+        // An alias such as `stopifnot <- base::stopifnot` arrives with its
+        // qualified target name.
+        let name = name
+            .strip_prefix("base::")
+            .filter(|bare| *bare == "stopifnot")
+            .unwrap_or(name);
         let assertion_predicates =
             name == "stopifnot" || name == "assert_that" || name == "assertthat::assert_that";
         if assertion_predicates {

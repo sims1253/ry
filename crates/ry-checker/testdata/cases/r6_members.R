@@ -378,3 +378,59 @@ if (has_method(obj, reset)) obj$reset()
 G <- R6::R6Class(public = list("caf\u00e9" = function() 42L))
 x <- G$new()
 x$café()
+
+## case: a generator bound through a chained assignment stays unchecked
+# no-diag
+A <- B <- R6::R6Class("A", public = list(a = 1))
+B$set("public", "answer", function() 42L)
+x <- A$new()
+x$answer()
+
+## case: a private method that replaces self's class keeps the class unchecked
+# no-diag
+G <- R6::R6Class("A",
+  public = list(initialize = function() private$wrap()),
+  private = list(wrap = function() class(self) <- c("wrapped", class(self)))
+)
+`$.wrapped` <- function(x, name) function() 42L
+run <- function() {
+  x <- G$new()
+  x$answer()
+}
+
+## case: an active binding that replaces self's class keeps the class unchecked
+# no-diag
+G <- R6::R6Class("A",
+  public = list(initialize = function() self$tag),
+  active = list(tag = function() class(self) <- c("wrapped", class(self)))
+)
+`$.wrapped` <- function(x, name) function() 42L
+run <- function() {
+  x <- G$new()
+  x$answer()
+}
+
+## case: a parent method that replaces self's class keeps subclasses unchecked
+# no-diag
+P <- R6::R6Class("P",
+  public = list(initialize = function() class(self) <- c("wrapped", class(self)))
+)
+G <- R6::R6Class("A", inherit = P)
+`$.wrapped` <- function(x, name) function() 42L
+run <- function() {
+  x <- G$new()
+  x$answer()
+}
+
+## case: a private list built by a call keeps the class unchecked
+# no-diag
+helpers <- list(wrap = function() 1)
+G <- R6::R6Class("A", private = helpers)
+x <- G$new()
+x$answer()
+
+## case: an alias in the chain may replace the shared initialize
+# no-diag
+A <- B <- R6::R6Class(public = list(initialize = function(value) value + 1))
+B$set("public", "initialize", function(extra) extra, overwrite = TRUE)
+A$new(extra = 1)

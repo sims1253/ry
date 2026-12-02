@@ -234,7 +234,10 @@ impl Checker {
                 runtime_dispatch = true;
             }
             match node {
-                AstNode::Stmt(Stmt::Assign { target, .. }) => note_r6_target(target, &mut uses),
+                AstNode::Stmt(Stmt::Assign { target, value, .. }) => {
+                    note_r6_target(target, &mut uses);
+                    note_r6_alias_chain(target, value, &mut uses);
+                }
                 AstNode::Stmt(Stmt::For { name, .. }) => {
                     uses.entry(symbol(name)).or_default().bindings += 1;
                 }
@@ -306,8 +309,12 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
         Expr::BinOp {
             op: BinOpKind::Assign,
             lhs,
+            rhs,
             ..
-        } => note_r6_target(lhs, uses),
+        } => {
+            note_r6_target(lhs, uses);
+            note_r6_alias_chain(lhs, rhs, uses);
+        }
         Expr::BinOp {
             op: BinOpKind::SuperAssign,
             lhs,
@@ -388,6 +395,42 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
             }
         }
         _ => {}
+    }
+}
+
+/// `A <- B <- R6Class(...)`: one generator reachable from several names.
+/// A write through any of them (`B$set(...)`) changes what the others
+/// construct, so every name in such a chain stays unproven.
+fn note_r6_alias_chain(target: &Expr, value: &Expr, uses: &mut FxMap<String, R6NameUses>) {
+    let Expr::BinOp {
+        op: BinOpKind::Assign | BinOpKind::SuperAssign,
+        lhs,
+        rhs,
+        ..
+    } = value
+    else {
+        return;
+    };
+    let mut names = vec![target, lhs.as_ref()];
+    let mut end = rhs.as_ref();
+    while let Expr::BinOp {
+        op: BinOpKind::Assign | BinOpKind::SuperAssign,
+        lhs,
+        rhs,
+        ..
+    } = end
+    {
+        names.push(lhs);
+        end = rhs;
+    }
+    let constructs = matches!(end, Expr::Call { func, .. } if is_r6_class_head(func).is_some());
+    if !constructs {
+        return;
+    }
+    for name in names {
+        if let Expr::Ident { name, .. } = name {
+            uses.entry(symbol(name)).or_default().modified = true;
+        }
     }
 }
 
@@ -482,6 +525,18 @@ fn r6_generator(args: &[Arg], bare_head: bool) -> Option<R6Generator> {
     let mut members = Vec::new();
     let mut initialize = None;
     let mut opaque_initialize = false;
+    // Private methods run during construction too (`initialize` may call
+    // them), so a non-literal private list, or one that replaces `self`'s
+    // attributes, keeps the class open as public and active lists do.
+    match argument("private") {
+        None | Some(Expr::Null(_)) => {}
+        Some(Expr::Call { func, args, .. }) if ident_name(func) == Some("list") => {
+            if replaces_self(args) {
+                return None;
+            }
+        }
+        Some(_) => return None,
+    }
     for (formal, methods) in [("public", true), ("active", false)] {
         let list = match argument(formal) {
             None | Some(Expr::Null(_)) => continue,

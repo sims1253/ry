@@ -132,3 +132,15 @@ expression: rows
   diagnostics: []
 - case: an escaped member declaration matches its plain spelling
   diagnostics: []
+- case: a generator bound through a chained assignment stays unchecked
+  diagnostics: []
+- case: "a private method that replaces self's class keeps the class unchecked"
+  diagnostics: []
+- case: "an active binding that replaces self's class keeps the class unchecked"
+  diagnostics: []
+- case: "a parent method that replaces self's class keeps subclasses unchecked"
+  diagnostics: []
+- case: a private list built by a call keeps the class unchecked
+  diagnostics: []
+- case: an alias in the chain may replace the shared initialize
+  diagnostics: []

@@ -54,7 +54,10 @@ All notable changes to ry are documented in this file.
 - A call whose name a local or project binding masks is now an ordinary
   call everywhere: a project `stopifnot()` or `assert_that()` no longer
   narrows its arguments, an `assign` formal no longer binds a name, and
-  RY093/RY100 no longer fire on a project `length()` or `sqrt()` (#933).
+  RY093/RY100 no longer fire on a project `length()` or `sqrt()`. A project
+  wrapper around a data-masking verb no longer reads the data's column
+  types. `base::stopifnot()`, called directly or through an alias, now
+  narrows like `stopifnot()` (#933).
 
 ## [0.13.0] - 2026-12-01
 

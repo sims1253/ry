@@ -472,7 +472,8 @@ encoding of `inputs`, with sorted object keys. Inputs include:
   successfully loaded custom stub content after overrides;
 - canonical paths and source hashes for every analyzed file in the group;
 - a hash of the resolved workspace maps and sets supplied to the checker,
-  including imports, attached packages, serialized bindings, and S3 methods;
+  including imports, attached packages, per-file package search order (whole
+  `import()`s and base-first flags), serialized bindings, and S3 methods;
 - effective built-in environment bindings for every analyzed file, including
   Shiny classification triggered by unselected `app.R`, `server.R`, or `ui.R`;
 - degraded-scope reports from workspace resolution.

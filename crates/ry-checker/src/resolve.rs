@@ -180,7 +180,7 @@ impl Checker {
         // Package-specific stubs (including user overrides for standard
         // packages like `stats` or `utils`) take precedence over the shared
         // embedded base database (#924).
-        let exact = |pkg: &str| {
+        let exact_rungs = |pkg: &str| {
             let package = self
                 .package_typeshed(pkg)
                 .map(|typeshed| (typeshed, SchemaProvider::Package));
@@ -190,10 +190,14 @@ impl Checker {
             [package, base]
         };
         let (member, exact, open) = match split_qualified(name) {
-            Some((pkg, member)) => (member, exact(pkg), false),
+            Some((pkg, member)) => (member, exact_rungs(pkg), false),
             None => {
                 let import = self.imported_from.get(name);
-                (name, import.map_or([None, None], |pkg| exact(pkg)), true)
+                (
+                    name,
+                    import.map_or([None, None], |pkg| exact_rungs(pkg)),
+                    true,
+                )
             }
         };
         exact

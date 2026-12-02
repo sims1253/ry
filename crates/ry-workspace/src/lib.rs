@@ -619,7 +619,7 @@ fn resolve_workspace_context_with_libraries(
             }
             if package_r_file || relative.is_some_and(is_testthat_runner_file) {
                 file_attached.extend(metadata.imported_packages.iter().cloned());
-                let has_namespace = root.join("NAMESPACE").is_file();
+                let has_namespace = metadata.has_namespace_file;
                 if has_namespace {
                     file_package_facts.namespace_imports = Some(metadata.whole_imports.clone());
                 }
@@ -1256,6 +1256,13 @@ fn loaded_serialized_bindings(
 /// Parse an R NAMESPACE file with the regular R parser. This handles quoted
 /// names, comments, and multiline directives without a second parser.
 fn read_namespace(path: &Path) -> NamespaceMetadata {
+    let has_namespace_file = path.is_file();
+    let mut metadata = parse_namespace(path);
+    metadata.has_namespace_file = has_namespace_file;
+    metadata
+}
+
+fn parse_namespace(path: &Path) -> NamespaceMetadata {
     let Ok(src) = read_r_source(path) else {
         return NamespaceMetadata::default();
     };

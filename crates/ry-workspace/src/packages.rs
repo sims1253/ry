@@ -66,6 +66,9 @@ pub struct NamespaceMetadata {
     /// The subset of `imported_packages` imported without `except`
     /// exclusions, whose every export may mask base.
     pub whole_imports: HashSet<String>,
+    /// Whether the package root has a `NAMESPACE` file at all. Without one,
+    /// R installs a namespace that imports every Imports/Depends package.
+    pub has_namespace_file: bool,
     /// Names made public by `export(name, ...)`.
     pub exports: HashSet<String>,
     /// Whether `exportPattern()` may make names public beyond `exports`.

@@ -14,7 +14,8 @@ fn run(observed_mode: &str) -> (Option<i32>, String, serde_json::Value) {
         "function": {"kind": "not_applicable"}
     });
     let facts = json!({"schema_version": 1, "files": [{
-        "path": dir.path().canonicalize().unwrap().join("a.R"), "source_hash": "sha256:1",
+        // As dump-facts writes it; on Windows this differs from std canonicalize.
+        "path": ry_config::canonical_path(dir.path()).unwrap().join("a.R"), "source_hash": "sha256:1",
         "scopes": [{"kind": "top", "name": null, "span": {"bytes": [0, 8]},
             "bindings": [{"name": "x", "kind": "local", "type": ty}]}]
     }]});

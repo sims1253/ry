@@ -10,10 +10,11 @@ use ry_testkit::observation::{ConflictKind, Facts, Profile, Verdict, compare};
 use ry_testkit::ry;
 
 fn fixture_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../ry-testkit/testdata/observation")
-        .canonicalize()
-        .unwrap()
+    // The same canonical form `dump-facts` writes, without `\\?\` on Windows.
+    ry_config::canonical_path(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../ry-testkit/testdata/observation"),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -21,10 +22,18 @@ fn committed_profile_has_no_unsound_conflicts() {
     let root = fixture_dir();
     let output = ry!().cwd(&root).args(["dump-facts", "."]).run();
     assert!(output.success(), "{output:?}");
-    let facts: Facts = serde_json::from_value(output.json()).unwrap();
-    let profile: Profile =
-        serde_json::from_str(&fs::read_to_string(root.join("observed.json")).unwrap()).unwrap();
-    let report = compare(&facts, profile, &root).unwrap();
+    let facts: Facts = serde_json::from_value(output.json())
+        .unwrap_or_else(|error| panic!("dump-facts output no longer parses: {error}"));
+    let fixture = root.join("observed.json");
+    let profile: Profile = serde_json::from_str(&fs::read_to_string(&fixture).unwrap())
+        .unwrap_or_else(|error| {
+            panic!(
+                "{} does not parse; see its README: {error}",
+                fixture.display()
+            )
+        });
+    let report = compare(&facts, profile, &root)
+        .unwrap_or_else(|error| panic!("{} is invalid: {error}", fixture.display()));
 
     let conflict = |conflict| Verdict::Conflict { conflict };
     let expected = [
@@ -60,5 +69,8 @@ fn committed_profile_has_no_unsound_conflicts() {
         "{}",
         report.text_summary()
     );
+    // Nothing in the fixtures is legitimately incomparable; a new enum value
+    // or a stale source_hash would show up here.
+    assert_eq!(report.summary.incomparable, 0, "{}", report.text_summary());
     assert!(!report.has_unsound(), "{}", report.text_summary());
 }

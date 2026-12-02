@@ -53,10 +53,10 @@ fn run() -> Result<bool, String> {
         return Err(USAGE.to_string());
     };
     let root = root.unwrap_or_else(|| PathBuf::from("."));
-    // dump-facts writes canonical paths, so compare against the canonical root.
-    let root = root
-        .canonicalize()
-        .map_err(|error| format!("{}: {error}", root.display()))?;
+    // Canonicalize the root exactly as dump-facts canonicalizes file paths
+    // (no `\\?\` verbatim prefix on Windows), or nothing would join.
+    let root =
+        ry_config::canonical_path(&root).map_err(|error| format!("{}: {error}", root.display()))?;
 
     let facts: Facts = read_json(&facts)?;
     let profile: Profile = read_json(&observed)?;

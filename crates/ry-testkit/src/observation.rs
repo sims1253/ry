@@ -382,7 +382,11 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
                     key.0, key.1
                 ));
             }
+            // Unrecognized scopes never join, so their bindings are not judged.
             let mut names = BTreeSet::new();
+            if scope.kind == ScopeKind::Other {
+                continue;
+            }
             if let Some(binding) = scope.bindings.iter().find(|b| !names.insert(&b.name)) {
                 return Err(format!(
                     "observed profile lists binding {} in {path} scope @{} twice",

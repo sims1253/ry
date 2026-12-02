@@ -235,3 +235,36 @@ fn fix_refuses_stdin_and_watch() {
         SOURCE
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn fix_refuses_display_paths_that_several_files_share() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let unused = "same <- 1L == 1L # ry: ignore[RY034]\n";
+    let other = "same <- 1L == 1L # ry: ignore[RY034]\nkeep <- 1\n";
+    let files = FixtureProject::empty().unwrap();
+    let root = files.root();
+    let raw = root.join(OsString::from_vec(b"bad\xff.R".to_vec()));
+    let unicode = root.join("bad\u{fffd}.R");
+    let alone = root.join(OsString::from_vec(b"solo\xff.R".to_vec()));
+    std::fs::write(&raw, unused).unwrap();
+    std::fs::write(&unicode, other).unwrap();
+    std::fs::write(&alone, unused).unwrap();
+    let fixed = ry(&files, &[".", "--fix"]);
+    // Both `bad` files display as `bad\u{fffd}.R`: neither is touched.
+    assert_eq!(std::fs::read_to_string(&raw).unwrap(), unused, "{fixed:?}");
+    assert_eq!(std::fs::read_to_string(&unicode).unwrap(), other);
+    assert!(
+        fixed
+            .stderr()
+            .contains("not fixed: more than one file has this name"),
+        "{fixed:?}"
+    );
+    // A lossy name of its own is fixed at its native path.
+    assert_eq!(
+        std::fs::read_to_string(&alone).unwrap(),
+        "same <- 1L == 1L\n",
+        "{fixed:?}"
+    );
+}

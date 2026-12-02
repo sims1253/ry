@@ -88,8 +88,16 @@ fn diag_full(
     &str,
     ry_checker::Severity,
     ry_checker::Confidence,
+    Option<&ry_checker::Fix>,
 ) {
-    (d.code, d.span, &d.message, d.severity, d.confidence)
+    (
+        d.code,
+        d.span,
+        &d.message,
+        d.severity,
+        d.confidence,
+        d.fix.as_ref(),
+    )
 }
 
 // ════════════════════════════════════════════════════════════════════════

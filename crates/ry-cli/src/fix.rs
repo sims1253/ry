@@ -36,7 +36,7 @@ impl Summary {
 pub(crate) fn apply_safe_fixes(
     diagnostics: &[Diagnostic],
     srcs: &HashMap<String, String>,
-    native_paths: &HashMap<String, PathBuf>,
+    native_paths: &HashMap<String, Option<PathBuf>>,
     summary: &mut Summary,
 ) -> Result<bool> {
     let mut by_path: BTreeMap<&str, Vec<&Fix>> = BTreeMap::new();
@@ -51,7 +51,13 @@ pub(crate) fn apply_safe_fixes(
     }
     let mut wrote = false;
     for (path, fixes) in by_path {
+        // Diagnostics name their file by display path, so a display path
+        // two native files share (lossy non-UTF-8 names) names neither.
         let (Some(source), Some(native)) = (srcs.get(path), native_paths.get(path)) else {
+            continue;
+        };
+        let Some(native) = native else {
+            crate::eprintln_safe!("ry: {path}: not fixed: more than one file has this name");
             continue;
         };
         let applied = ry_checker::fixes::apply(source, path, fixes);

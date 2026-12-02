@@ -111,12 +111,16 @@ pub(crate) fn edit_distance(left: &str, right: &str) -> usize {
 
 /// Whether R parses `name` as a plain symbol, without backticks. The
 /// parser decides, so reserved words and constants never qualify.
+/// Whether `name` is spelled with name characters only: no quotes,
+/// backticks, escapes, or raw-string syntax, so its spelling is its value.
+pub(crate) fn plain_name(name: &str) -> bool {
+    name.chars()
+        .all(|c| c.is_alphanumeric() || c == '.' || c == '_')
+}
+
 fn is_syntactic_name(name: &str) -> bool {
     use ry_core::ast::{Expr, Stmt};
-    let simple = name
-        .chars()
-        .all(|c| c.is_alphanumeric() || c == '.' || c == '_');
-    simple
+    plain_name(name)
         && ry_core::RParser::new()
             .ok()
             .and_then(|mut parser| parser.parse("<fix>", name).ok())
@@ -198,7 +202,11 @@ fn comment_removal(source: &str, comment: Range<usize>) -> Option<Range<usize>> 
         return Some(line_start..end);
     }
     let code_end = line_start + before.trim_end_matches([' ', '\t']).len();
-    Some(code_end..comment.end)
+    // Spaces after the comment go too, so the line never ends in them; a
+    // `\r` of a CRLF line ending stays.
+    let trailing = &source[comment.end..line_end];
+    let end = line_end - trailing.trim_start_matches([' ', '\t']).len();
+    Some(code_end..end)
 }
 
 /// A fix deleting the directive comment at `comment`.
@@ -461,6 +469,10 @@ mod tests {
         assert_eq!(
             removed("1L == 1L  # ry: ignore[RY034]\n", "RY034").as_deref(),
             Some("1L == 1L\n")
+        );
+        assert_eq!(
+            removed("1L == 1L  # ry: ignore[RY034]  \r\nx\n", "RY034").as_deref(),
+            Some("1L == 1L\r\nx\n")
         );
         assert_eq!(
             removed("x <- 1\n  # ry: ignore[RY034]\n1L == 1L\n", "RY034").as_deref(),

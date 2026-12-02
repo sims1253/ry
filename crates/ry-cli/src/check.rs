@@ -739,8 +739,9 @@ pub(crate) struct CheckResult {
     resolved_packages: Vec<ry_workspace::ResolvedPackage>,
     /// The checked text by display path, for rendering and `--fix`.
     srcs: HashMap<String, String>,
-    /// The file each parsed display path was read from, for `--fix`.
-    native_paths: HashMap<String, PathBuf>,
+    /// The file each parsed display path was read from, for `--fix`;
+    /// `None` when several native files share that display path.
+    native_paths: HashMap<String, Option<PathBuf>>,
 }
 
 /// Whether parser recovery indicates that a file is probably not R source.
@@ -912,7 +913,7 @@ fn run_check_once(
 ) -> Result<CheckResult> {
     let mut all_diagnostics: Vec<ry_checker::Diagnostic> = Vec::new();
     let mut srcs: HashMap<String, String> = HashMap::new();
-    let mut native_paths: HashMap<String, PathBuf> = HashMap::new();
+    let mut native_paths: HashMap<String, Option<PathBuf>> = HashMap::new();
     let mut parse_errors = 0usize;
     let mut file_count = 0usize;
     let mut synthetic_diagnostics = Vec::new();
@@ -954,7 +955,14 @@ fn run_check_once(
         file_count += 1;
         srcs.insert(parsed_file.path.clone(), parsed_file.source.clone());
         let native_path = parsed_file.native_or_display_path();
-        native_paths.insert(parsed_file.path.clone(), native_path.to_path_buf());
+        native_paths
+            .entry(parsed_file.path.clone())
+            .and_modify(|known| {
+                if known.as_deref() != Some(native_path) {
+                    *known = None;
+                }
+            })
+            .or_insert_with(|| Some(native_path.to_path_buf()));
         if !ry_workspace::reports::is_report_path(native_path)
             && is_probably_not_r_source(&parsed_file)
         {

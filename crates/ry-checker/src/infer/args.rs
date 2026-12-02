@@ -833,10 +833,6 @@ impl Checker {
                     // escaped, and raw spellings decode differently). Then
                     // the one formal in range must be unbound, so the
                     // rename cannot match twice or unbind another.
-                    let plain = |name: &str| {
-                        name.chars()
-                            .all(|c| c.is_alphanumeric() || c == '.' || c == '_')
-                    };
                     // Forwarded `...` may already supply any formal, and a
                     // quoted symbol such as `` `\x2e..` `` may spell it.
                     let quoted_symbol = args.iter().any(|other| {
@@ -844,11 +840,13 @@ impl Checker {
                     });
                     if forwards_dots
                         || quoted_symbol
-                        || !names.iter().all(|name| *name == "..." || plain(name))
+                        || !names
+                            .iter()
+                            .all(|name| *name == "..." || crate::fixes::plain_name(name))
                         || !args
                             .iter()
                             .filter_map(|other| other.name.as_deref())
-                            .all(plain)
+                            .all(crate::fixes::plain_name)
                     {
                         return None;
                     }

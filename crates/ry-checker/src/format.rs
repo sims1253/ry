@@ -116,6 +116,10 @@ fn json_fix<'a>(
 /// The 1-based line and Unicode-scalar column of byte `offset`, which
 /// must be a char boundary of `src`.
 fn position(src: &str, offset: usize) -> JsonPosition {
+    debug_assert!(
+        src.is_char_boundary(offset),
+        "offset {offset} is not a char boundary"
+    );
     let prefix = &src[..offset];
     let line_start = prefix.rfind('\n').map_or(0, |newline| newline + 1);
     JsonPosition {

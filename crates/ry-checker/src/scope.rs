@@ -459,12 +459,22 @@ impl Scope {
             .is_some_and(|frame| frame.columns_first)
     }
 
-    /// `.env$name` inside a data mask: `None` when the name was unbound
-    /// when the mask was entered.
+    /// `.env$name` or `.env[["name"]]` inside a data mask, for the binding
+    /// name R looks up (already unquoted, never unquoted again here): `None`
+    /// when the name was unbound when the mask was entered.
     pub(crate) fn data_mask_env_binding(&self, name: &str) -> Option<RType> {
         let frame = self.data_mask.as_ref()?;
-        let ty = frame.env.get(name)?;
-        Some(if frame.env_unknown {
+        // The env keeps each binding under its target spelling: `x <- 1`
+        // and `"x" <- 1` (the parser decodes string targets) as `x`, but
+        // `` `x` <- 1 `` as `` `x` ``. R binds all of them as `x`, so look
+        // `name` up plain and backticked. When both are bound, ry cannot tell
+        // which assignment came last, so the value is unknown.
+        let backticked = format!("`{name}`");
+        let mut spellings = [name, backticked.as_str()]
+            .into_iter()
+            .filter_map(|spelling| frame.env.get(spelling));
+        let ty = spellings.next()?;
+        Some(if frame.env_unknown || spellings.next().is_some() {
             RType::unknown()
         } else {
             ty.clone()

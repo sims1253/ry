@@ -790,7 +790,7 @@ impl Checker {
                 args,
                 ..
             } => {
-                let field = args.first()?.name.as_deref()?;
+                let field = dollar_argument_name(args)?;
                 let receiver = self.peek_type(base, scope)?;
                 // A classed receiver may dispatch `$.foo` and return
                 // something other than the recorded field.
@@ -1250,7 +1250,7 @@ fn proven_classed_element(base: &Expr, kind: IndexKind, args: &[Arg], scope: &Sc
         return false;
     };
     let element = match (kind, args) {
-        (IndexKind::Dollar, [arg]) => arg.name.as_deref().and_then(|field| {
+        (IndexKind::Dollar, [_]) => dollar_argument_name(args).and_then(|field| {
             schema
                 .get(field)
                 .or_else(|| schema.unique_prefix_match(field))

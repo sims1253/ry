@@ -868,3 +868,75 @@ x <- set_names(1:3, c("a", "b", "c")) + "a"
 library(purrr)
 library(magrittr)
 x <- set_names(1:3, c("a", "b", "c")) + "a"
+
+## case: `$` with a quoted name reads and writes the unquoted column
+# no-diag
+# `d$`b c`` is the column `b c`, the same one `d[["b c"]]` names (#966).
+f1 <- function() { d <- data.frame(a = 1); d$`b c` <- 2; d[["b c"]] }
+f2 <- function() { d <- data.frame(a = 1); d$`bc` <- 2; d[["bc"]] }
+f3 <- function() { d <- data.frame(a = 1); d[["b c"]] <- 2; d$`b c` }
+f4 <- function() { d <- data.frame(`b c` = 1, check.names = FALSE); d$"b c" }
+
+## case: `$` with a quoted name still flags a missing column
+# expect: RY060
+d <- data.frame(a = 1)
+d$`b c` <- 2
+d$`b d`
+
+## case: a quoted `$` element keeps its class for the RY122 self-comparison check
+# no-diag
+# `sqrt()` on a `Date` element dispatches `Math.Date`, which may run code,
+# like the bare spelling `l$bc` (#966).
+f <- function() {
+  l <- list()
+  l$`b c` <- Sys.Date()
+  testthat::expect_equal(sqrt(l$`b c`), sqrt(l$`b c`))
+}
+
+## case: `.env$` reads a lexical binding under any quoting
+# no-diag
+f <- function(df) {
+  "b c" <- 1
+  dplyr::mutate(df, y = .env$`b c`)
+}
+g <- function(df) {
+  `b c` <- 1
+  dplyr::mutate(df, y = .env$"b c")
+}
+h <- function(df) {
+  `my var` <- 1
+  dplyr::mutate(df, y = .env$`my var`)
+}
+
+## case: `.env$` on a name bound under two spellings is unknown
+# no-diag
+# `x` and `` `x` `` are one binding in R: the later assignment wins.
+f <- function(df) {
+  x <- "text"
+  `x` <- 1
+  dplyr::mutate(df, y = .env$`x` + 1)
+}
+
+## case: `.env$` unquotes the name once
+# expect: RY010
+# `` .env$"`x`" `` names the binding `` `x` `` with backticks, not `x`.
+f <- function(df) {
+  x <- 1
+  dplyr::mutate(df, y = .env$"`x`")
+}
+
+## case: `.env[[` looks up the string content as written
+# expect: RY010
+# `.env[["'a'"]]` names the binding `'a'` with quotes, not `a`.
+f <- function(df) {
+  a <- 1
+  dplyr::mutate(df, y = .env[["'a'"]])
+}
+
+## case: `.env$` does not find a binding whose name carries quotes
+# expect: RY010
+# `"'x'" <- 1` binds `'x'` with quotes; `.env$x` names `x`, which is unbound.
+f <- function(df) {
+  "'x'" <- 1
+  dplyr::mutate(df, y = .env$x)
+}

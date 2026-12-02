@@ -392,3 +392,35 @@ expression: rows
       severity: error
 - case: "the earlier attachment loses when the order flips (#933)"
   diagnostics: []
+- case: "`$` with a quoted name reads and writes the unquoted column"
+  diagnostics: []
+- case: "`$` with a quoted name still flags a missing column"
+  diagnostics:
+    - code: RY060
+      line: 884
+      message: "column `b d` not found in data frame schema; available columns: a, b c"
+      severity: error
+- case: "a quoted `$` element keeps its class for the RY122 self-comparison check"
+  diagnostics: []
+- case: "`.env$` reads a lexical binding under any quoting"
+  diagnostics: []
+- case: "`.env$` on a name bound under two spellings is unknown"
+  diagnostics: []
+- case: "`.env$` unquotes the name once"
+  diagnostics:
+    - code: RY010
+      line: 925
+      message: "variable ``x`` is not bound in this scope"
+      severity: warning
+- case: "`.env[[` looks up the string content as written"
+  diagnostics:
+    - code: RY010
+      line: 933
+      message: "variable `'a'` is not bound in this scope"
+      severity: warning
+- case: "`.env$` does not find a binding whose name carries quotes"
+  diagnostics:
+    - code: RY010
+      line: 941
+      message: "variable `x` is not bound in this scope"
+      severity: warning

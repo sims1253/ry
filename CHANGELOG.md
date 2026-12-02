@@ -23,6 +23,8 @@ All notable changes to ry are documented in this file.
   the checker's test corpus. On x86_64 Linux, `ry check` ran about 10%
   faster on five packages outside that corpus. The macOS and
   cross-compiled binaries ship without PGO for now (#854).
+- Internal: ry-core's `parser.rs` and `types.rs` are split into smaller
+  modules by concern. Parsing and diagnostics are unchanged.
 
 ## [0.13.0] - 2026-12-01
 

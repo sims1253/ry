@@ -331,7 +331,7 @@ fn production_code_tests_unknown_mode_through_predicates() {
     let mut offenders = Vec::new();
     for path in files
         .iter()
-        .filter(|path| !path.ends_with("ry-core/src/types.rs"))
+        .filter(|path| !path.ends_with("ry-core/src/types/mode.rs"))
     {
         let src = fs::read_to_string(path).expect("read source");
         let production = src.split("\n#[cfg(test)]\nmod ").next().unwrap_or_default();

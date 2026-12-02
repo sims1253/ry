@@ -464,3 +464,15 @@ expression: rows
       line: 508
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
+- case: "an alias of base:::stopifnot still narrows (#933)"
+  diagnostics:
+    - code: RY040
+      line: 513
+      message: "cannot apply arithmetic op to `character` and `double`"
+      severity: error
+- case: "a triple-colon base:::stopifnot narrows like the bare call (#933)"
+  diagnostics:
+    - code: RY040
+      line: 517
+      message: "cannot apply arithmetic op to `character` and `double`"
+      severity: error

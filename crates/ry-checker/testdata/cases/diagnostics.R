@@ -506,3 +506,12 @@ x <- with(list(b = "text"), dplyr::mutate(get("df"), c = b + 1L))
 library(dplyr)
 df <- data.frame(b = "text")
 x <- with(list(b = 1L), dplyr::mutate(df, c = b + 1L))
+
+## case: an alias of base:::stopifnot still narrows (#933)
+# expect: RY040
+stopifnot <- base:::stopifnot
+f <- function(x) { stopifnot(is.character(x)); x + 1 }
+
+## case: a triple-colon base:::stopifnot narrows like the bare call (#933)
+# expect: RY040
+f <- function(x) { base:::stopifnot(is.character(x)); x + 1 }

@@ -22,37 +22,29 @@ struct Journey {
 
 impl Journey {
     /// Replace the document text and return its next diagnostics.
-    async fn replace(&mut self, text: &str) -> Vec<Value> {
+    fn replace(&mut self, text: &str) -> Vec<Value> {
         self.version += 1;
-        let publish =
-            harness::change_published(&mut self.session, &self.uri, self.version, text).await;
+        let publish = harness::change_published(&mut self.session, &self.uri, self.version, text);
         normalize_diagnostics(&publish)
     }
 
     /// Send a configuration change and return the next diagnostics.
-    async fn configure(&mut self, settings: Value) -> Vec<Value> {
+    fn configure(&mut self, settings: Value) -> Vec<Value> {
         let mark = self.session.publication_mark();
         self.session
             .notify(
                 "workspace/didChangeConfiguration",
                 json!({"settings": settings}),
             )
-            .await
             .unwrap();
         let publish = self
             .session
             .published_diagnostics_after(&self.uri, mark)
-            .await
             .unwrap();
         normalize_diagnostics(&publish)
     }
 
-    async fn request(
-        &mut self,
-        range: &Value,
-        diagnostics: &[Value],
-        only: Option<Value>,
-    ) -> Value {
+    fn request(&mut self, range: &Value, diagnostics: &[Value], only: Option<Value>) -> Value {
         let mut params = json!({
             "textDocument": {"uri": self.uri},
             "range": range,
@@ -63,24 +55,22 @@ impl Journey {
         }
         self.session
             .request("textDocument/codeAction", params)
-            .await
             .unwrap()
     }
 
     /// The actions offered for one diagnostic over its own range.
-    async fn actions(&mut self, diagnostic: &Value) -> Value {
+    fn actions(&mut self, diagnostic: &Value) -> Value {
         let range = diagnostic["range"].clone();
         self.request(&range, std::slice::from_ref(diagnostic), None)
-            .await
     }
 
     /// The line action offered for `diagnostic`, if any.
-    async fn line_action(&mut self, diagnostic: &Value) -> Option<Value> {
+    fn line_action(&mut self, diagnostic: &Value) -> Option<Value> {
         let title = format!(
             "Ignore {} on this line",
             diagnostic["code"].as_str().unwrap()
         );
-        let actions = self.actions(diagnostic).await;
+        let actions = self.actions(diagnostic);
         actions
             .as_array()?
             .iter()
@@ -133,8 +123,8 @@ fn find(diagnostics: &[Value], code: &str, line: u64) -> Value {
         .clone()
 }
 
-#[tokio::test]
-async fn suppression_actions_follow_the_document_and_the_client_capabilities() {
+#[test]
+fn suppression_actions_follow_the_document_and_the_client_capabilities() {
     // (documentChanges, dataSupport). The one-feature rows catch a server
     // that ties one capability to the other.
     for (document_changes, data_support) in [
@@ -154,7 +144,7 @@ async fn suppression_actions_follow_the_document_and_the_client_capabilities() {
         let fixture = FixtureProject::empty().unwrap();
         let source = "x <- never_bound_here\n";
         let uri = file_uri(&fixture.write_file("main.R", source).unwrap());
-        let (session, server) = spawn_session(&[fixture.root()], capabilities, None).await;
+        let (session, server) = spawn_session(&[fixture.root()], capabilities, None);
         let mut journey = Journey {
             session,
             fixture,
@@ -164,23 +154,22 @@ async fn suppression_actions_follow_the_document_and_the_client_capabilities() {
             data: data_support == Some(true),
         };
         let publish =
-            harness::open_published(&mut journey.session, &journey.uri, journey.version, source)
-                .await;
+            harness::open_published(&mut journey.session, &journey.uri, journey.version, source);
         let diagnostics = normalize_diagnostics(&publish);
 
-        only_kinds(&mut journey, &diagnostics[0]).await;
-        repair_merge_and_withhold(&mut journey).await;
-        file_actions_follow_the_comments(&mut journey).await;
-        stale_diagnostics_get_no_actions(&mut journey).await;
-        unused_ignores_track_edits(&mut journey).await;
-        closed_and_disabled_documents_get_no_actions(&mut journey).await;
+        only_kinds(&mut journey, &diagnostics[0]);
+        repair_merge_and_withhold(&mut journey);
+        file_actions_follow_the_comments(&mut journey);
+        stale_diagnostics_get_no_actions(&mut journey);
+        unused_ignores_track_edits(&mut journey);
+        closed_and_disabled_documents_get_no_actions(&mut journey);
 
-        join_session(journey.session, server).await;
+        join_session(journey.session, server);
     }
 }
 
 /// Actions are quick fixes: an `only` filter must admit `quickfix`.
-async fn only_kinds(journey: &mut Journey, diagnostic: &Value) {
+fn only_kinds(journey: &mut Journey, diagnostic: &Value) {
     for (only, offered) in [
         (None, true),
         (Some(json!(["quickfix"])), true),
@@ -192,9 +181,7 @@ async fn only_kinds(journey: &mut Journey, diagnostic: &Value) {
         (Some(json!(["quickfix.custom"])), false),
     ] {
         let label = format!("{only:?}");
-        let actions = journey
-            .request(&diagnostic["range"], std::slice::from_ref(diagnostic), only)
-            .await;
+        let actions = journey.request(&diagnostic["range"], std::slice::from_ref(diagnostic), only);
         if offered {
             let actions = actions.as_array().unwrap();
             assert_eq!(actions.len(), 2, "{label}");
@@ -208,7 +195,7 @@ async fn only_kinds(journey: &mut Journey, diagnostic: &Value) {
 /// The line fix keeps an existing comment and reason, merges into an
 /// existing rule list, repairs an invalid code, and removes only its target.
 /// A malformed directive and a foreign diagnostic get no line fix.
-async fn repair_merge_and_withhold(journey: &mut Journey) {
+fn repair_merge_and_withhold(journey: &mut Journey) {
     let mut text = concat!(
         "x <- never_bound_here # explanation\n",
         "\"a\" + 1L # ry: ignore[RY040]]\n",
@@ -216,13 +203,13 @@ async fn repair_merge_and_withhold(journey: &mut Journey) {
         "\"b\" + 1L # ry: ignore[RX040] reason\n",
     )
     .to_string();
-    let mut diagnostics = journey.replace(&text).await;
+    let mut diagnostics = journey.replace(&text);
 
     let mut foreign = find(&diagnostics, "RY010", 0);
     foreign["source"] = json!("lintr");
-    assert!(journey.line_action(&foreign).await.is_none());
+    assert!(journey.line_action(&foreign).is_none());
     let malformed = find(&diagnostics, "RY040", 1);
-    assert!(journey.line_action(&malformed).await.is_none());
+    assert!(journey.line_action(&malformed).is_none());
 
     for (code, line, expected) in [
         ("RY010", 0, "# explanation"),
@@ -232,7 +219,6 @@ async fn repair_merge_and_withhold(journey: &mut Journey) {
         let target = find(&diagnostics, code, line);
         let action = journey
             .line_action(&target)
-            .await
             .unwrap_or_else(|| panic!("{code} on line {line}"));
         let edit = journey.edit(&action);
         let old_line = text.lines().nth(line as usize).unwrap().to_string();
@@ -248,7 +234,7 @@ async fn repair_merge_and_withhold(journey: &mut Journey) {
         assert!(new_line.contains(expected), "{new_line}");
         assert_eq!(new_line.matches("# ry: ignore[").count(), 1);
         text = text.replacen(&old_line, new_line, 1);
-        let after = journey.replace(&text).await;
+        let after = journey.replace(&text);
         // Only the target leaves, plus the RY112 of the repaired directive.
         let expected: Vec<_> = diagnostics
             .iter()
@@ -269,7 +255,7 @@ async fn repair_merge_and_withhold(journey: &mut Journey) {
 
 /// The file action is offered unless the current text already carries a
 /// file directive. Lookalikes in strings and prose are not directives.
-async fn file_actions_follow_the_comments(journey: &mut Journey) {
+fn file_actions_follow_the_comments(journey: &mut Journey) {
     for (text, offered) in [
         (
             "x <- \"# ry: ignore-file\"\ny <- never_defined_name\n",
@@ -281,11 +267,11 @@ async fn file_actions_follow_the_comments(journey: &mut Journey) {
             true,
         ),
     ] {
-        let diagnostics = journey.replace(text).await;
+        let diagnostics = journey.replace(text);
         assert_eq!(!diagnostics.is_empty(), offered);
         let range =
             json!({"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 1}});
-        let actions = journey.request(&range, &diagnostics, None).await;
+        let actions = journey.request(&range, &diagnostics, None);
         let file_action = actions
             .as_array()
             .and_then(|actions| actions.iter().find(|action| action["title"] == FILE_ACTION));
@@ -300,7 +286,7 @@ async fn file_actions_follow_the_comments(journey: &mut Journey) {
 /// older analysis gets no actions when the client returns diagnostic data,
 /// so a stale range cannot suppress an unrelated current line. Clients
 /// without data support get actions for any range.
-async fn stale_diagnostics_get_no_actions(journey: &mut Journey) {
+fn stale_diagnostics_get_no_actions(journey: &mut Journey) {
     let check_edit = |line: &str, edit: Value, action_index: usize| {
         if action_index == 0 {
             assert_eq!(edit["range"]["end"]["character"], line.len());
@@ -309,8 +295,8 @@ async fn stale_diagnostics_get_no_actions(journey: &mut Journey) {
             assert_eq!(edit["newText"], "# ry: ignore-file\n");
         }
     };
-    let old = journey.replace("x <- unknown_name\n").await.remove(0);
-    let actions = journey.actions(&old).await;
+    let old = journey.replace("x <- unknown_name\n").remove(0);
+    let actions = journey.actions(&old);
     let actions = actions.as_array().unwrap();
     assert_eq!(actions.len(), 2, "{actions:?}");
     for (index, action) in actions.iter().enumerate() {
@@ -319,9 +305,8 @@ async fn stale_diagnostics_get_no_actions(journey: &mut Journey) {
 
     let current = journey
         .replace("unrelated <- 1L\nlonger_name <- unknown_name\n")
-        .await
         .remove(0);
-    let actions = journey.actions(&current).await;
+    let actions = journey.actions(&current);
     let actions = actions.as_array().unwrap();
     assert_eq!(actions.len(), 2, "{actions:?}");
     for (index, action) in actions.iter().enumerate() {
@@ -330,9 +315,7 @@ async fn stale_diagnostics_get_no_actions(journey: &mut Journey) {
     assert_eq!(journey.edit(&actions[0])["range"]["start"]["line"], 1);
 
     let range = current["range"].clone();
-    let stale = journey
-        .request(&range, std::slice::from_ref(&old), None)
-        .await;
+    let stale = journey.request(&range, std::slice::from_ref(&old), None);
     if !journey.data {
         // Legacy clients never promised to preserve diagnostic data.
         assert_eq!(stale.as_array().unwrap().len(), 2, "{stale}");
@@ -347,38 +330,33 @@ async fn stale_diagnostics_get_no_actions(journey: &mut Journey) {
         if let Some(data) = data {
             malformed["data"] = data;
         }
-        let actions = journey.request(&range, &[malformed], None).await;
+        let actions = journey.request(&range, &[malformed], None);
         assert!(actions.is_null(), "{actions}");
     }
-    let mixed = journey.request(&range, &[old, current.clone()], None).await;
+    let mixed = journey.request(&range, &[old, current.clone()], None);
     assert_eq!(mixed.as_array().unwrap().len(), 2, "{mixed}");
     assert_eq!(journey.edit(&mixed[0])["range"]["start"]["line"], 1);
 
     // A settings reload changes the analysis without changing the text.
-    let refreshed = journey
-        .configure(json!({"ry": {"enable": true}}))
-        .await
-        .remove(0);
-    let stale = journey
-        .request(&range, std::slice::from_ref(&current), None)
-        .await;
+    let refreshed = journey.configure(json!({"ry": {"enable": true}})).remove(0);
+    let stale = journey.request(&range, std::slice::from_ref(&current), None);
     assert!(stale.is_null(), "{stale}");
     assert_eq!(refreshed["data"]["ry"]["version"], journey.version);
     assert_ne!(refreshed["data"], current["data"]);
-    let fresh = journey.actions(&refreshed).await;
+    let fresh = journey.actions(&refreshed);
     assert_eq!(fresh.as_array().unwrap().len(), 2, "{fresh}");
 }
 
 /// With RY113 enabled, an unused directive is reported on its own line as
 /// edits fix, move, and remove the finding it suppressed.
-async fn unused_ignores_track_edits(journey: &mut Journey) {
+fn unused_ignores_track_edits(journey: &mut Journey) {
     let used = "1L == NA # ry: ignore[RY034]\n";
-    journey.replace(used).await;
+    journey.replace(used);
     journey
         .fixture
         .write_file("ry.toml", "warn = [\"RY113\"]\n")
         .unwrap();
-    let diagnostics = journey.configure(json!({})).await;
+    let diagnostics = journey.configure(json!({}));
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 
     for (source, expected_line) in [
@@ -398,7 +376,7 @@ async fn unused_ignores_track_edits(journey: &mut Journey) {
             Some(1),
         ),
     ] {
-        let findings = journey.replace(source).await;
+        let findings = journey.replace(source);
         let audits: Vec<_> = findings.iter().filter(|d| d["code"] == "RY113").collect();
         assert_eq!(
             audits.len(),
@@ -413,67 +391,62 @@ async fn unused_ignores_track_edits(journey: &mut Journey) {
 
 /// Closing, disabling, or excluding the document withdraws the actions
 /// for the diagnostics it last published.
-async fn closed_and_disabled_documents_get_no_actions(journey: &mut Journey) {
+fn closed_and_disabled_documents_get_no_actions(journey: &mut Journey) {
     let source = "x <- never_bound_here\n";
-    let diagnostic = journey.replace(source).await.remove(0);
-    let actions = journey.actions(&diagnostic).await;
+    let diagnostic = journey.replace(source).remove(0);
+    let actions = journey.actions(&diagnostic);
     assert_eq!(actions.as_array().unwrap().len(), 2, "{actions}");
 
     let mark = journey.session.publication_mark();
-    journey.session.close(&journey.uri).await.unwrap();
+    journey.session.close(&journey.uri).unwrap();
     let closed = journey
         .session
         .published_diagnostics_after(&journey.uri, mark)
-        .await
         .unwrap();
     assert!(normalize_diagnostics(&closed).is_empty(), "{closed}");
-    let actions = journey.actions(&diagnostic).await;
+    let actions = journey.actions(&diagnostic);
     assert!(actions.is_null(), "closed: {actions}");
 
     journey.version += 1;
     let publish =
-        harness::open_published(&mut journey.session, &journey.uri, journey.version, source).await;
+        harness::open_published(&mut journey.session, &journey.uri, journey.version, source);
     let diagnostic = normalize_diagnostics(&publish).remove(0);
-    let actions = journey.actions(&diagnostic).await;
+    let actions = journey.actions(&diagnostic);
     assert_eq!(actions.as_array().unwrap().len(), 2, "{actions}");
-    let disabled = journey.configure(json!({"ry": {"enable": false}})).await;
+    let disabled = journey.configure(json!({"ry": {"enable": false}}));
     assert!(disabled.is_empty(), "{disabled:?}");
-    let actions = journey.actions(&diagnostic).await;
+    let actions = journey.actions(&diagnostic);
     assert!(actions.is_null(), "disabled: {actions}");
 
-    let diagnostic = journey
-        .configure(json!({"ry": {"enable": true}}))
-        .await
-        .remove(0);
+    let diagnostic = journey.configure(json!({"ry": {"enable": true}})).remove(0);
     journey
         .fixture
         .write_file("ry.toml", "exclude = [\"main.R\"]\n")
         .unwrap();
-    let excluded = journey.configure(json!({})).await;
+    let excluded = journey.configure(json!({}));
     assert!(excluded.is_empty(), "{excluded:?}");
-    let actions = journey.actions(&diagnostic).await;
+    let actions = journey.actions(&diagnostic);
     assert!(actions.is_null(), "excluded: {actions}");
 }
 
 /// RY113 configured before startup applies to the first publication: a
 /// used directive publishes nothing, and an unused one reports.
-#[tokio::test]
-async fn unused_ignore_configured_at_startup_applies_to_the_first_open() {
+#[test]
+fn unused_ignore_configured_at_startup_applies_to_the_first_open() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file("ry.toml", "warn = [\"RY113\"]\n")
         .unwrap();
     let used = "1L == NA # ry: ignore[RY034]\n";
     let uri = file_uri(&fixture.write_file("example.R", used).unwrap());
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    let first = harness::open_published(&mut session, &uri, 1, used).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    let first = harness::open_published(&mut session, &uri, 1, used);
     assert!(normalize_diagnostics(&first).is_empty(), "{first}");
-    let unused =
-        harness::change_published(&mut session, &uri, 2, "1L == 1L # ry: ignore[RY034]\n").await;
+    let unused = harness::change_published(&mut session, &uri, 2, "1L == 1L # ry: ignore[RY034]\n");
     let audits: Vec<_> = normalize_diagnostics(&unused)
         .into_iter()
         .filter(|d| d["code"] == "RY113")
         .collect();
     assert_eq!(audits.len(), 1, "{unused}");
-    join_session(session, server).await;
+    join_session(session, server);
 }

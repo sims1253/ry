@@ -1,6 +1,6 @@
-//! LSP backend: `Backend`, `State`, and the `LanguageServer` impl. Open
-//! documents live in [`documents`]; index maintenance and publication run
-//! in [`writer`].
+//! LSP backend: `Backend`, `State`, and the request and notification
+//! handlers in [`handlers`]. Open documents live in [`documents`]; index
+//! maintenance and publication run in [`writer`].
 
 mod documents;
 mod handlers;
@@ -17,21 +17,27 @@ use crate::settings::{FolderSettings, ServerSettings};
 #[cfg(feature = "test-util")]
 use crate::test_seam::Seam;
 
+use crate::server::Client;
+use lsp_types::Diagnostic as LspDiagnostic;
+use lsp_types::*;
 use ry_checker::Project;
 use ry_core::{RParser, SourceFile};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use tokio::sync::Mutex;
-use tower_lsp::jsonrpc::Result as LspResult;
-use tower_lsp::lsp_types::Diagnostic as LspDiagnostic;
-use tower_lsp::lsp_types::*;
-use tower_lsp::{Client, LanguageServer};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+pub(crate) use handlers::{handle_notification, handle_request};
 
 #[derive(Clone)]
-pub(super) struct Backend {
+pub(crate) struct Backend {
     state: Arc<Mutex<State>>,
-    writer: tokio::sync::mpsc::UnboundedSender<Work>,
+    writer: crossbeam_channel::Sender<Work>,
+}
+
+/// Lock `mutex`. A handler that panicked while holding it left the data
+/// usable, as the async mutex this replaced did.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[derive(Default)]
@@ -64,7 +70,6 @@ pub(super) struct State {
     /// Whether `workspace/didChangeWatchedFiles` can be registered dynamically.
     supports_did_change_watched_files: bool,
     supports_relative_patterns: bool,
-    watcher_paths: Arc<Mutex<Option<Vec<PathBuf>>>>,
 
     /// Per-root analysis contexts, ordered by root path length descending
     /// for longest-prefix ownership.
@@ -417,12 +422,10 @@ impl State {
 
 /// Register the workspace watchers for the current folder settings,
 /// replacing an earlier registration whose custom config paths changed.
-async fn refresh_watchers(client: Client, state: Arc<Mutex<State>>) {
-    let registered = Arc::clone(&state.lock().await.watcher_paths);
-    // Serialize replacement registrations without holding the document lock.
-    let mut registered = registered.lock().await;
+/// `registered` holds the custom paths of the live registration.
+fn refresh_watchers(client: &Client, state: &Mutex<State>, registered: &mut Option<Vec<PathBuf>>) {
     let (paths, relative) = {
-        let state = state.lock().await;
+        let state = lock(state);
         if !state.supports_did_change_watched_files {
             return;
         }
@@ -435,13 +438,12 @@ async fn refresh_watchers(client: Client, state: Arc<Mutex<State>>) {
         return;
     }
     if registered.is_some() {
-        if let Err(error) = client
-            .unregister_capability(vec![Unregistration {
+        if let Err(error) = client.request::<request::UnregisterCapability>(UnregistrationParams {
+            unregisterations: vec![Unregistration {
                 id: "ry-workspace-watcher".into(),
                 method: "workspace/didChangeWatchedFiles".into(),
-            }])
-            .await
-        {
+            }],
+        }) {
             tracing::warn!(%error, "failed to unregister workspace watcher");
             return;
         }
@@ -496,7 +498,9 @@ async fn refresh_watchers(client: Client, state: Arc<Mutex<State>>) {
         method: "workspace/didChangeWatchedFiles".into(),
         register_options: Some(serde_json::json!({"watchers": watchers})),
     };
-    match client.register_capability(vec![registration]).await {
+    match client.request::<request::RegisterCapability>(RegistrationParams {
+        registrations: vec![registration],
+    }) {
         Ok(()) => *registered = Some(paths),
         Err(error) => tracing::warn!(%error, "failed to register workspace watcher"),
     }
@@ -505,13 +509,10 @@ async fn refresh_watchers(client: Client, state: Arc<Mutex<State>>) {
 /// Return the AST of the document `path` analyzes, with the exact text it
 /// was parsed from, so position conversions always match the AST's spans.
 /// Parsing runs outside the state lock.
-async fn parsed_file(
-    state: &Mutex<State>,
-    path: &str,
-) -> Result<(Arc<SourceFile>, String), Unparsed> {
+fn parsed_file(state: &Mutex<State>, path: &str) -> Result<(Arc<SourceFile>, String), Unparsed> {
     loop {
         let (edit, text, old_tree, native) = {
-            let state = state.lock().await;
+            let state = lock(state);
             let doc = state.docs.active(path).ok_or(Unparsed::Closed)?;
             if let Some(file) = &doc.parsed {
                 return Ok((Arc::clone(file), doc.text.clone()));
@@ -526,7 +527,7 @@ async fn parsed_file(
         // A test can park here to land a newer edit before this parse
         // installs. The edit check below then rejects it.
         #[cfg(feature = "test-util")]
-        let paused_parse = crate::test_seam::pause(Seam::Parse).await;
+        let paused_parse = crate::test_seam::pause(Seam::Parse);
         let result = RParser::new().and_then(|mut parser| {
             ry_workspace::reports::parse_source_with_tree(
                 &mut parser,
@@ -540,7 +541,7 @@ async fn parsed_file(
             Err(error) => return Err(Unparsed::Failed { text, error }),
         };
         parsed.native_path = native;
-        let mut state = state.lock().await;
+        let mut state = lock(state);
         // A concurrent parse of the same edit may have landed first. Keep
         // its AST, because callers compare ASTs by pointer.
         let stored = state
@@ -577,10 +578,11 @@ enum Unparsed {
 
 impl Backend {
     /// A backend with empty state and its index writer running.
-    pub(super) fn new(client: Client) -> Self {
+    pub(crate) fn new(client: Client) -> Self {
         let state = Arc::new(Mutex::new(State::default()));
-        let (writer, work) = tokio::sync::mpsc::unbounded_channel();
-        tokio::spawn(IndexWriter::new(client, Arc::clone(&state), work).run());
+        let (writer, work) = crossbeam_channel::unbounded();
+        let index_writer = IndexWriter::new(client, Arc::clone(&state), work);
+        crate::server::spawn("ry-lsp-index-writer", move || index_writer.run());
         Backend { state, writer }
     }
 
@@ -594,14 +596,15 @@ impl Backend {
 
     /// Return inlay hints using the file's full project/workspace context
     /// (`FnTable`, `WorkspaceContext`, stubs) when eligible, or single-file
-    /// fallback for size-gated buffers; path grouping and CPU-bound inference
-    /// run on `spawn_blocking` so concurrent LSP requests do not stall (#930).
-    async fn hints_for(&self, path: &str) -> Option<Vec<InlayHint>> {
+    /// fallback for size-gated buffers. Runs on the request's own thread, so
+    /// concurrent LSP requests do not stall (#930). A checker panic yields no
+    /// hints rather than an unanswered request.
+    fn hints_for(&self, path: &str) -> Option<Vec<InlayHint>> {
         // Retry if a concurrent `publish_diagnostics` advances `diag_generation`
         // while hints are being computed, so valid hints are not dropped.
         for _attempt in 0..3 {
             let (generation, user_stubs, eligible, owner_root, candidate_open, candidate_disk) = {
-                let state = self.state.lock().await;
+                let state = lock(&self.state);
                 let generation = state.diag_generation;
                 let stubs = state.context_for_path(path).session.stubs();
                 if let Some(cached) = state.docs.active(path).and_then(|doc| doc.hints.as_ref())
@@ -658,72 +661,61 @@ impl Backend {
                 )
             };
 
-            let (file, text) = parsed_file(&self.state, path).await.ok()?;
+            let (file, text) = parsed_file(&self.state, path).ok()?;
 
             let hints = if !eligible {
                 // Over-cap buffers stay out of project-wide state while still
-                // serving local inlay hints off the async runtime.
-                let target_path = path.to_string();
-                let file_for_task = Arc::clone(&file);
-                let stubs_for_task = Arc::clone(&user_stubs);
-                let text_for_task = text;
-                tokio::task::spawn_blocking(move || {
-                    let mut checker = ry_checker::Checker::new(&target_path);
-                    checker.set_user_stubs(stubs_for_task);
+                // serving local inlay hints.
+                catch_unwind(|| {
+                    let mut checker = ry_checker::Checker::new(path);
+                    checker.set_user_stubs(Arc::clone(&user_stubs));
                     checker.enable_assignment_capture();
-                    checker.check(&file_for_task);
-                    collect_inlay_hints(&checker.take_assignment_types(), &text_for_task)
-                })
-                .await
-                .ok()?
+                    checker.check(&file);
+                    collect_inlay_hints(&checker.take_assignment_types(), &text)
+                })?
             } else {
-                // Group candidate paths on a blocking worker using
-                // `group_by_package_root` (`analysis_group_key` with per-dir
-                // caching) so reports stay isolated and no disk walks run while
-                // holding `self.state`.
-                let target_path_for_group = path.to_string();
-                let (target_key, sibling_open_paths, group_disk_files) =
-                    tokio::task::spawn_blocking(move || {
-                        let open_len = candidate_open.len();
-                        let mut all_paths: Vec<&str> =
-                            Vec::with_capacity(1 + open_len + candidate_disk.len());
-                        all_paths.push(target_path_for_group.as_str());
-                        for (p, _) in &candidate_open {
-                            all_paths.push(p.as_str());
+                // Group candidate paths using `group_by_package_root`
+                // (`analysis_group_key` with per-dir caching) so reports stay
+                // isolated and no disk walks run while holding `self.state`.
+                let (target_key, sibling_open_paths, group_disk_files) = {
+                    let open_len = candidate_open.len();
+                    let mut all_paths: Vec<&str> =
+                        Vec::with_capacity(1 + open_len + candidate_disk.len());
+                    all_paths.push(path);
+                    for (p, _) in &candidate_open {
+                        all_paths.push(p.as_str());
+                    }
+                    for (p, _) in &candidate_disk {
+                        all_paths.push(p.as_str());
+                    }
+                    let groups = ry_workspace::group_by_package_root(all_paths);
+                    let (key, indices) = groups
+                        .into_iter()
+                        .find(|(_, idxs)| idxs.contains(&0))
+                        .unwrap_or((None, vec![0]));
+                    let mut matched_open = Vec::new();
+                    let mut matched_disk = Vec::new();
+                    for idx in indices {
+                        if idx == 0 {
+                            continue;
+                        } else if idx <= open_len {
+                            matched_open.push(candidate_open[idx - 1].clone());
+                        } else {
+                            let (p, f) = &candidate_disk[idx - 1 - open_len];
+                            matched_disk.push((p.clone(), 0, Arc::clone(f)));
                         }
-                        for (p, _) in &candidate_disk {
-                            all_paths.push(p.as_str());
-                        }
-                        let groups = ry_workspace::group_by_package_root(all_paths);
-                        let (key, indices) = groups
-                            .into_iter()
-                            .find(|(_, idxs)| idxs.contains(&0))
-                            .unwrap_or((None, vec![0]));
-                        let mut matched_open = Vec::new();
-                        let mut matched_disk = Vec::new();
-                        for idx in indices {
-                            if idx == 0 {
-                                continue;
-                            } else if idx <= open_len {
-                                matched_open.push(candidate_open[idx - 1].clone());
-                            } else {
-                                let (p, f) = &candidate_disk[idx - 1 - open_len];
-                                matched_disk.push((p.clone(), 0, Arc::clone(f)));
-                            }
-                        }
-                        (key, matched_open, matched_disk)
-                    })
-                    .await
-                    .ok()?;
+                    }
+                    (key, matched_open, matched_disk)
+                };
 
                 let mut parsed_siblings = Vec::with_capacity(sibling_open_paths.len());
                 for (sibling_path, version) in sibling_open_paths {
-                    if let Ok((sibling_file, _)) = parsed_file(&self.state, &sibling_path).await {
+                    if let Ok((sibling_file, _)) = parsed_file(&self.state, &sibling_path) {
                         parsed_siblings.push((sibling_path, version, sibling_file));
                     }
                 }
                 let (cache, workspace, config, group_files, open_paths, colliding) = {
-                    let mut state = self.state.lock().await;
+                    let mut state = lock(&self.state);
                     let target_version = state.docs.active(path).map_or(0, |doc| doc.version);
                     let open_paths: HashSet<String> = state.docs.paths().into_iter().collect();
                     let colliding: HashSet<String> = open_paths
@@ -756,16 +748,13 @@ impl Backend {
                     (cache, workspace, config, group_files, open_paths, colliding)
                 };
 
-                let mut guard = cache.lock_owned().await;
+                let mut guard = lock(&cache);
                 // A request superseded while it waited for the package lock
                 // would compute a result the final guard discards.
-                if self.state.lock().await.diag_generation != generation {
+                if lock(&self.state).diag_generation != generation {
                     continue;
                 }
-                let target_path = path.to_string();
-                let stubs_for_task = Arc::clone(&user_stubs);
-                let text_for_task = text;
-                tokio::task::spawn_blocking(move || {
+                catch_unwind(|| {
                     let adoptable: Vec<Arc<SourceFile>> = group_files
                         .iter()
                         .filter(|(p, _, _)| !colliding.contains(p))
@@ -773,20 +762,18 @@ impl Backend {
                         .collect();
                     let adopted = ry_checker::frontend::adopted_records(&adoptable, &config);
                     let types = guard.assignment_types_for_with_workspace(
-                        &target_path,
+                        path,
                         group_files,
-                        stubs_for_task,
+                        Arc::clone(&user_stubs),
                         workspace,
                         adopted.records,
                         &open_paths,
                     );
-                    collect_inlay_hints(&types, &text_for_task)
-                })
-                .await
-                .ok()?
+                    collect_inlay_hints(&types, &text)
+                })?
             };
 
-            let mut state = self.state.lock().await;
+            let mut state = lock(&self.state);
             state.docs.active(path)?;
             if state.diag_generation != generation
                 || !Arc::ptr_eq(state.context_for_path(path).session.stubs(), &user_stubs)
@@ -809,6 +796,11 @@ impl Backend {
         }
         None
     }
+}
+
+/// Run `f`, turning a panic into `None`.
+fn catch_unwind<T>(f: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
 }
 
 fn custom_config_paths(state: &State) -> Vec<PathBuf> {

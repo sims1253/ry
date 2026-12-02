@@ -3,12 +3,12 @@
 
 use std::collections::HashMap;
 
-use ry_checker::{Diagnostic as RyDiagnostic, Severity};
-use ry_core::SourceFile;
-use tower_lsp::lsp_types::{
+use lsp_types::{
     CodeAction, CodeActionKind, Diagnostic as LspDiagnostic, DiagnosticRelatedInformation,
     DiagnosticSeverity, Location, NumberOrString, Position, Range, TextEdit, Url, WorkspaceEdit,
 };
+use ry_checker::{Diagnostic as RyDiagnostic, Severity};
+use ry_core::SourceFile;
 
 use crate::positions::{byte_offset_to_position, line_start};
 

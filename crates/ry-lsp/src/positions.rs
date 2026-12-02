@@ -9,8 +9,8 @@
 //! bytes for tree-sitter `Point`s ([`byte_offset_to_point`]) and the
 //! whole-line edit bounds ([`line_start`]).
 
+use lsp_types::Position;
 use ry_core::Point;
-use tower_lsp::lsp_types::Position;
 
 /// The line/UTF-16-column state of a left-to-right scan: the shared
 /// walk behind the two LSP wire-format conversions below.

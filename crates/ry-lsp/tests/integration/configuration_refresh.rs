@@ -14,8 +14,8 @@ use harness::{count_code, file_uri, join_session, notify_changed, spawn_session}
 // didChangeConfiguration refreshes the cached filter values
 // ════════════════════════════════════════════════════════════════════════════
 
-#[tokio::test]
-async fn did_change_configuration_refreshes_cached_filters() {
+#[test]
+fn did_change_configuration_refreshes_cached_filters() {
     let fixture = FixtureProject::empty().unwrap();
     // RY090 (partial argument name) is emitted at Medium confidence by
     // default, so raising `minConfidence` to "high" suppresses it.
@@ -23,13 +23,12 @@ async fn did_change_configuration_refreshes_cached_filters() {
         .write_file("R/diag.R", "z <- length(xx = 1L)\n")
         .unwrap();
 
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
 
     let diag_uri = file_uri(&fixture.path("R/diag.R"));
 
     // Open and capture the initial publication: RY090 must be present.
-    let initial =
-        harness::open_published(&mut session, &diag_uri, 1, "z <- length(xx = 1L)\n").await;
+    let initial = harness::open_published(&mut session, &diag_uri, 1, "z <- length(xx = 1L)\n");
     assert!(
         count_code(&initial, "RY090") >= 1,
         "RY090 should be present at the default confidence; got: {:?}",
@@ -45,11 +44,9 @@ async fn did_change_configuration_refreshes_cached_filters() {
             "workspace/didChangeConfiguration",
             json!({ "settings": { "ry": { "minConfidence": "high" } } }),
         )
-        .await
         .unwrap();
     let after = session
         .published_diagnostics_after(&diag_uri, mark1)
-        .await
         .unwrap();
 
     // The recomputed min_confidence must suppress RY090.
@@ -59,7 +56,7 @@ async fn did_change_configuration_refreshes_cached_filters() {
         "RY090 should be suppressed after raising minConfidence; got: {:?}",
         after["params"]["diagnostics"]
     );
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -69,8 +66,8 @@ async fn did_change_configuration_refreshes_cached_filters() {
 // context and refresh its cached values.
 // ════════════════════════════════════════════════════════════════════════════
 
-#[tokio::test]
-async fn did_change_configuration_pull_applies_per_folder_settings() {
+#[test]
+fn did_change_configuration_pull_applies_per_folder_settings() {
     let fixture = FixtureProject::empty().unwrap();
     // Same RY090/min-confidence setup as the test above.
     fixture
@@ -81,22 +78,19 @@ async fn did_change_configuration_pull_applies_per_folder_settings() {
         &[fixture.root()],
         json!({ "workspace": { "configuration": true } }),
         None,
-    )
-    .await;
+    );
     // Answer the initial `workspace/configuration` pull during
     // `initialized` with default settings (one per folder root, then a
     // root-scoped item).
     session
         .respond_to_request("workspace/configuration", json!([{}, {}]))
-        .await
         .unwrap();
 
     let diag_uri = file_uri(&fixture.path("R/diag.R"));
 
     // Open and capture the initial publication: RY090 must be present at
     // the default confidence (the initial pull returned empty settings).
-    let initial =
-        harness::open_published(&mut session, &diag_uri, 1, "z <- length(xx = 1L)\n").await;
+    let initial = harness::open_published(&mut session, &diag_uri, 1, "z <- length(xx = 1L)\n");
     assert!(
         count_code(&initial, "RY090") >= 1,
         "RY090 should be present at the default confidence; got: {:?}",
@@ -113,7 +107,6 @@ async fn did_change_configuration_pull_applies_per_folder_settings() {
             "workspace/didChangeConfiguration",
             json!({ "settings": {} }),
         )
-        .await
         .unwrap();
     session
         .respond_to_request(
@@ -123,11 +116,9 @@ async fn did_change_configuration_pull_applies_per_folder_settings() {
                 { "minConfidence": "high" },
             ]),
         )
-        .await
         .unwrap();
     let after = session
         .published_diagnostics_after(&diag_uri, mark1)
-        .await
         .unwrap();
 
     // The pull must reach the owning folder context and refresh its cached
@@ -138,15 +129,15 @@ async fn did_change_configuration_pull_applies_per_folder_settings() {
         "RY090 should be suppressed after the pull raises minConfidence; got: {:?}",
         after["params"]["diagnostics"]
     );
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 // ════════════════════════════════════════════════════════════════════════════
 // `enable: false` skips analysis and publishing for the folder
 // ════════════════════════════════════════════════════════════════════════════
 
-#[tokio::test]
-async fn enable_false_skips_diagnostics_for_the_folder() {
+#[test]
+fn enable_false_skips_diagnostics_for_the_folder() {
     let fixture = FixtureProject::empty().unwrap();
     // RY090 would fire at the default confidence when enabled.
     fixture
@@ -160,12 +151,10 @@ async fn enable_false_skips_diagnostics_for_the_folder() {
             "settings": [{"enable": false}],
             "globalSettings": {}
         })),
-    )
-    .await;
+    );
 
     let diag_uri = file_uri(&fixture.path("R/diag.R"));
-    let publish =
-        harness::open_published(&mut session, &diag_uri, 1, "z <- length(xx = 1L)\n").await;
+    let publish = harness::open_published(&mut session, &diag_uri, 1, "z <- length(xx = 1L)\n");
 
     let count = publish["params"]["diagnostics"]
         .as_array()
@@ -175,11 +164,11 @@ async fn enable_false_skips_diagnostics_for_the_folder() {
         count, 0,
         "enable: false must publish an empty diagnostics set; got: {publish}"
     );
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
-#[tokio::test]
-async fn enable_false_skips_inlay_hints_for_the_folder() {
+#[test]
+fn enable_false_skips_inlay_hints_for_the_folder() {
     let fixture = FixtureProject::empty().unwrap();
     // `x <- 1L` yields one integer hint when the folder is enabled
     // (pinned by `inlay_hint_does_not_cross_workspace_roots`).
@@ -192,11 +181,10 @@ async fn enable_false_skips_inlay_hints_for_the_folder() {
             "settings": [{"enable": false}],
             "globalSettings": {}
         })),
-    )
-    .await;
+    );
 
     let hint_uri = file_uri(&fixture.path("R/hint.R"));
-    session.open(&hint_uri, 1, "x <- 1L\n").await.unwrap();
+    session.open(&hint_uri, 1, "x <- 1L\n").unwrap();
 
     let result = session
         .request(
@@ -209,7 +197,6 @@ async fn enable_false_skips_inlay_hints_for_the_folder() {
                 }
             }),
         )
-        .await
         .unwrap();
 
     assert_eq!(
@@ -217,11 +204,11 @@ async fn enable_false_skips_inlay_hints_for_the_folder() {
         serde_json::Value::Null,
         "enable: false must return null instead of inlay hints; got: {result}"
     );
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
-#[tokio::test]
-async fn config_reload_retains_valid_settings_on_failure() {
+#[test]
+fn config_reload_retains_valid_settings_on_failure() {
     for mode in ["discovered", "relative", "absolute", "ancestor"] {
         let fixture = FixtureProject::empty().unwrap();
         let config_name = match mode {
@@ -256,10 +243,9 @@ async fn config_reload_retains_valid_settings_on_failure() {
             "absolute" => Some(json!({"settings": [{"configuration": fixture.path(config_name)}]})),
             _ => None,
         };
-        let (mut session, server) =
-            spawn_session(&[&workspace_root], json!({}), options.clone()).await;
+        let (mut session, server) = spawn_session(&[&workspace_root], json!({}), options.clone());
         let uri = file_uri(&fixture.path(source_name));
-        let initial = harness::open_published(&mut session, &uri, 1, source).await;
+        let initial = harness::open_published(&mut session, &uri, 1, source);
         assert_eq!(count_code(&initial, "RY002"), 0, "{mode}: {initial}");
 
         let mut latest = initial;
@@ -277,16 +263,13 @@ async fn config_reload_retains_valid_settings_on_failure() {
                 }
                 None => std::fs::remove_file(fixture.path(config_name)).unwrap(),
             }
-            harness::sync_barrier(&mut session, &uri).await;
+            harness::sync_barrier(&mut session, &uri);
             let mark = session.publication_mark();
             match content {
-                Some(_) => notify_changed(&mut session, &config_uri).await,
-                None => harness::notify_deleted(&mut session, &config_uri).await,
+                Some(_) => notify_changed(&mut session, &config_uri),
+                None => harness::notify_deleted(&mut session, &config_uri),
             }
-            let after = session
-                .published_diagnostics_after(&uri, mark)
-                .await
-                .unwrap();
+            let after = session.published_diagnostics_after(&uri, mark).unwrap();
             assert_eq!(
                 count_code(&after, "RY002"),
                 expected,
@@ -307,7 +290,7 @@ async fn config_reload_retains_valid_settings_on_failure() {
             }
             latest = after;
         }
-        harness::join_session(session, server).await;
+        harness::join_session(session, server);
 
         // A cold server has no previous config to retain. Failed explicit
         // overrides use defaults, even if a different ry.toml is valid.
@@ -316,20 +299,19 @@ async fn config_reload_retains_valid_settings_on_failure() {
                 .write_file("ry.toml", "ignore = ['RY002']\n")
                 .unwrap();
             fixture.write_file(config_name, content).unwrap();
-            let (mut cold, server) =
-                spawn_session(&[&workspace_root], json!({}), options.clone()).await;
-            let publish = harness::open_published(&mut cold, &uri, 1, source).await;
+            let (mut cold, server) = spawn_session(&[&workspace_root], json!({}), options.clone());
+            let publish = harness::open_published(&mut cold, &uri, 1, source);
             assert_eq!(
                 publish["params"]["diagnostics"], latest["params"]["diagnostics"],
                 "{mode}, {content:?}: cold config"
             );
-            harness::join_session(cold, server).await;
+            harness::join_session(cold, server);
         }
     }
 }
 
-#[tokio::test]
-async fn custom_configuration_is_watched_and_reloaded_after_path_changes() {
+#[test]
+fn custom_configuration_is_watched_and_reloaded_after_path_changes() {
     for relative in [true, false] {
         let fixture = FixtureProject::empty().unwrap();
         let outside = FixtureProject::empty().unwrap();
@@ -342,10 +324,14 @@ async fn custom_configuration_is_watched_and_reloaded_after_path_changes() {
         let source = "x <- never_bound_here\n";
         let path = fixture.write_file("main.R", source).unwrap();
         let uri = file_uri(&path);
-        let (mut session, server) = spawn_session(&[fixture.root()], json!({"workspace": {
-            "configuration": true,
-            "didChangeWatchedFiles": {"dynamicRegistration": true, "relativePatternSupport": relative}
-        }}), None).await;
+        let (mut session, server) = spawn_session(
+            &[fixture.root()],
+            json!({"workspace": {
+                "configuration": true,
+                "didChangeWatchedFiles": {"dynamicRegistration": true, "relativePatternSupport": relative}
+            }}),
+            None,
+        );
         // The first pull can supply a path absent from initializationOptions.
         session
             .respond_to_request(
@@ -354,11 +340,9 @@ async fn custom_configuration_is_watched_and_reloaded_after_path_changes() {
                     {"configuration":"config/../config/custom[1].toml"}, {}
                 ]),
             )
-            .await
             .unwrap();
         let request = session
             .respond_to_request("client/registerCapability", json!(null))
-            .await
             .unwrap();
         let patterns = &request["params"]["registrations"][0]["registerOptions"]["watchers"];
         let pattern = &patterns.as_array().unwrap().last().unwrap()["globPattern"];
@@ -370,7 +354,7 @@ async fn custom_configuration_is_watched_and_reloaded_after_path_changes() {
             );
             assert_eq!(pattern["pattern"], "custom[[]1[]].toml");
         } else {
-            let resolved = tower_lsp::lsp_types::Url::parse(&file_uri(&initial))
+            let resolved = lsp_types::Url::parse(&file_uri(&initial))
                 .unwrap()
                 .to_file_path()
                 .unwrap();
@@ -386,7 +370,7 @@ async fn custom_configuration_is_watched_and_reloaded_after_path_changes() {
                 &json!(resolved.replace('[', "[[]").replace("1]", "1[]]"))
             );
         }
-        let initial_diagnostics = harness::open_published(&mut session, &uri, 1, source).await;
+        let initial_diagnostics = harness::open_published(&mut session, &uri, 1, source);
         assert_eq!(count_code(&initial_diagnostics, "RY010"), 0);
 
         for (contents, expected) in [
@@ -396,17 +380,13 @@ async fn custom_configuration_is_watched_and_reloaded_after_path_changes() {
         ] {
             std::fs::write(&initial, contents).unwrap();
             let mark = session.publication_mark();
-            notify_changed(&mut session, &file_uri(&initial)).await;
-            let after = session
-                .published_diagnostics_after(&uri, mark)
-                .await
-                .unwrap();
+            notify_changed(&mut session, &file_uri(&initial));
+            let after = session.published_diagnostics_after(&uri, mark).unwrap();
             assert_eq!(count_code(&after, "RY010"), expected);
         }
         let mark = session.publication_mark();
         session
             .notify("workspace/didChangeConfiguration", json!({"settings":{}}))
-            .await
             .unwrap();
         session
             .respond_to_request(
@@ -415,22 +395,19 @@ async fn custom_configuration_is_watched_and_reloaded_after_path_changes() {
                     {"configuration":replacement}, {}
                 ]),
             )
-            .await
             .unwrap();
         session
             .respond_to_request("client/unregisterCapability", json!(null))
-            .await
             .unwrap();
         let registration = session
             .respond_to_request("client/registerCapability", json!(null))
-            .await
             .unwrap();
         let watchers = &registration["params"]["registrations"][0]["registerOptions"]["watchers"];
         let pattern = &watchers.as_array().unwrap().last().unwrap()["globPattern"];
         if relative {
             assert_eq!(
                 pattern["baseUri"],
-                tower_lsp::lsp_types::Url::from_directory_path(outside.root())
+                lsp_types::Url::from_directory_path(outside.root())
                     .unwrap()
                     .to_string()
             );
@@ -445,20 +422,14 @@ async fn custom_configuration_is_watched_and_reloaded_after_path_changes() {
             };
             assert_eq!(pattern, &json!(expected));
         }
-        let after = session
-            .published_diagnostics_after(&uri, mark)
-            .await
-            .unwrap();
+        let after = session.published_diagnostics_after(&uri, mark).unwrap();
         assert_eq!(count_code(&after, "RY010"), 1);
         std::fs::write(&replacement, "ignore = [\"RY010\"]\n").unwrap();
         let mark = session.publication_mark();
-        notify_changed(&mut session, &file_uri(&replacement)).await;
-        let after = session
-            .published_diagnostics_after(&uri, mark)
-            .await
-            .unwrap();
+        notify_changed(&mut session, &file_uri(&replacement));
+        let after = session.published_diagnostics_after(&uri, mark).unwrap();
         assert_eq!(count_code(&after, "RY010"), 0);
-        harness::join_session(session, server).await;
+        harness::join_session(session, server);
     }
 }
 
@@ -466,8 +437,8 @@ async fn custom_configuration_is_watched_and_reloaded_after_path_changes() {
 /// client reports the change under its resolved path, as for macOS's
 /// `/var` or a Windows 8.3 alias.
 #[cfg(unix)]
-#[tokio::test]
-async fn custom_configuration_reloads_when_events_name_the_resolved_path() {
+#[test]
+fn custom_configuration_reloads_when_events_name_the_resolved_path() {
     let fixture = FixtureProject::empty().unwrap();
     let outside = FixtureProject::empty().unwrap();
     let real = outside
@@ -485,31 +456,25 @@ async fn custom_configuration_reloads_when_events_name_the_resolved_path() {
             "didChangeWatchedFiles": {"dynamicRegistration": true, "relativePatternSupport": true}
         }}),
         None,
-    )
-    .await;
+    );
     session
         .respond_to_request(
             "workspace/configuration",
             json!([{"configuration": alias.join("custom.toml")}, {}]),
         )
-        .await
         .unwrap();
     session
         .respond_to_request("client/registerCapability", json!(null))
-        .await
         .unwrap();
-    let initial = harness::open_published(&mut session, &uri, 1, source).await;
+    let initial = harness::open_published(&mut session, &uri, 1, source);
     assert_eq!(count_code(&initial, "RY010"), 0);
 
     std::fs::write(&real, "ignore = []\n").unwrap();
     let mark = session.publication_mark();
-    notify_changed(&mut session, &file_uri(&real)).await;
-    let after = session
-        .published_diagnostics_after(&uri, mark)
-        .await
-        .unwrap();
+    notify_changed(&mut session, &file_uri(&real));
+    let after = session.published_diagnostics_after(&uri, mark).unwrap();
     assert_eq!(count_code(&after, "RY010"), 1);
-    harness::join_session(session, server).await;
+    harness::join_session(session, server);
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -524,8 +489,8 @@ async fn custom_configuration_reloads_when_events_name_the_resolved_path() {
 /// `if (my_func())` fires RY001 (non-logical condition) exactly while
 /// the stubs are applied — the same probe as
 /// `invalid_root_rytoml_degrades_entirely_to_defaults`.
-#[tokio::test]
-async fn stub_reload_converges_when_last_typeshed_directory_is_removed() {
+#[test]
+fn stub_reload_converges_when_last_typeshed_directory_is_removed() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file("ry.toml", "typeshed = [\"stubs\"]\n")
@@ -542,11 +507,11 @@ async fn stub_reload_converges_when_last_typeshed_directory_is_removed() {
     fixture.write_file("stubs/localdep.json", &stub).unwrap();
     let source = "library(localdep)\nif (my_func()) print(1)\n";
     fixture.write_file("main.R", source).unwrap();
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
     let uri = file_uri(&fixture.path("main.R"));
     let config_uri = file_uri(&fixture.path("ry.toml"));
 
-    let initial = harness::open_published(&mut session, &uri, 1, source).await;
+    let initial = harness::open_published(&mut session, &uri, 1, source);
     assert_eq!(count_code(&initial, "RY001"), 1, "{initial}");
 
     // Drive the watched-file reload channel through the interesting
@@ -568,37 +533,34 @@ async fn stub_reload_converges_when_last_typeshed_directory_is_removed() {
         ("typeshed = []\n", 0, "clearing again"),
     ] {
         fixture.write_file("ry.toml", config).unwrap();
-        harness::sync_barrier(&mut session, &uri).await;
+        harness::sync_barrier(&mut session, &uri);
         let mark = session.publication_mark();
-        notify_changed(&mut session, &config_uri).await;
-        let after = session
-            .published_diagnostics_after(&uri, mark)
-            .await
-            .unwrap();
+        notify_changed(&mut session, &config_uri);
+        let after = session.published_diagnostics_after(&uri, mark).unwrap();
         assert_eq!(
             count_code(&after, "RY001"),
             expected,
             "{why} ({config:?}): {after}"
         );
     }
-    harness::join_session(session, server).await;
+    harness::join_session(session, server);
 
     // Warm/cold convergence: a fresh server on the final config
     // (no typeshed directories) must agree with the warm session.
-    let (mut cold, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    let publish = harness::open_published(&mut cold, &uri, 1, source).await;
+    let (mut cold, server) = spawn_session(&[fixture.root()], json!({}), None);
+    let publish = harness::open_published(&mut cold, &uri, 1, source);
     assert_eq!(
         count_code(&publish, "RY001"),
         0,
         "cold server on the emptied config: {publish}"
     );
-    harness::join_session(cold, server).await;
+    harness::join_session(cold, server);
 }
 
 /// A configuration pull queued behind a folder addition covers the added
 /// folder: the scopes are read after the preceding folder change applied.
-#[tokio::test]
-async fn configuration_pull_covers_a_folder_added_before_it() {
+#[test]
+fn configuration_pull_covers_a_folder_added_before_it() {
     let fixture = FixtureProject::empty().unwrap();
     let added = FixtureProject::empty().unwrap();
     fixture.write_file("main.R", "w <- 1L\n").unwrap();
@@ -606,40 +568,35 @@ async fn configuration_pull_covers_a_folder_added_before_it() {
         &[fixture.root()],
         json!({ "workspace": { "configuration": true } }),
         None,
-    )
-    .await;
+    );
     session
         .respond_to_request("workspace/configuration", json!([{}, {}]))
-        .await
         .unwrap();
     let main_uri = file_uri(&fixture.path("main.R"));
-    harness::open_published(&mut session, &main_uri, 1, "w <- 1L\n").await;
+    harness::open_published(&mut session, &main_uri, 1, "w <- 1L\n");
 
     // Park a full scan, then queue a folder addition and a configuration
     // change behind it.
     ry_lsp::test_seam::arm(Seam::Scan);
     let fake = format!("{}/DESCRIPTION", file_uri(fixture.root()));
-    notify_changed(&mut session, &fake).await;
-    ry_lsp::test_seam::wait_arrived(Seam::Scan).await;
+    notify_changed(&mut session, &fake);
+    ry_lsp::test_seam::wait_arrived(Seam::Scan);
     let added_uri = file_uri(added.root());
     session
         .notify(
             "workspace/didChangeWorkspaceFolders",
             json!({"event": {"added": [{"uri": added_uri, "name": "added"}], "removed": []}}),
         )
-        .await
         .unwrap();
     session
         .notify(
             "workspace/didChangeConfiguration",
             json!({ "settings": {} }),
         )
-        .await
         .unwrap();
     ry_lsp::test_seam::release(Seam::Scan);
     let request = session
         .respond_to_request("workspace/configuration", json!([{}, {}, {}]))
-        .await
         .unwrap();
     let scopes: Vec<&str> = request["params"]["items"]
         .as_array()
@@ -653,5 +610,5 @@ async fn configuration_pull_covers_a_folder_added_before_it() {
             .any(|scope| scope.trim_end_matches('/') == added_uri.trim_end_matches('/')),
         "the pull must include the folder added before it: {scopes:?}"
     );
-    harness::join_session(session, server).await;
+    harness::join_session(session, server);
 }

@@ -39,31 +39,28 @@ fn published_ry040_lines(publish: &Value) -> Vec<u64> {
     )
 }
 
-#[tokio::test]
-async fn inline_suppression_holds_before_open_while_open_and_after_close() {
+#[test]
+fn inline_suppression_holds_before_open_while_open_and_after_close() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("a.R", SUPPRESSED_SRC).unwrap();
     fixture.write_file("other.R", OTHER_SRC).unwrap();
     let a_uri = file_uri(&fixture.path("a.R"));
     let other_uri = file_uri(&fixture.path("other.R"));
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    sync_barrier(&mut session, &other_uri).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    sync_barrier(&mut session, &other_uri);
 
     // Never opened: a.R arrives through the background index.
     let mark = session.publication_mark();
-    session.open(&other_uri, 1, OTHER_SRC).await.unwrap();
-    let publish = session
-        .published_diagnostics_after(&a_uri, mark)
-        .await
-        .unwrap();
+    session.open(&other_uri, 1, OTHER_SRC).unwrap();
+    let publish = session.published_diagnostics_after(&a_uri, mark).unwrap();
     assert_eq!(
         published_ry040_lines(&publish),
         vec![2],
         "never-opened a.R: {publish}"
     );
 
-    sync_barrier(&mut session, &other_uri).await;
-    let open_publish = harness::open_published(&mut session, &a_uri, 1, SUPPRESSED_SRC).await;
+    sync_barrier(&mut session, &other_uri);
+    let open_publish = harness::open_published(&mut session, &a_uri, 1, SUPPRESSED_SRC);
     assert_eq!(
         published_ry040_lines(&open_publish),
         vec![2],
@@ -75,15 +72,14 @@ async fn inline_suppression_holds_before_open_while_open_and_after_close() {
     // wins in the quiesce map. The idle window exceeds the 180ms debounce
     // so the republish is collected.
     let close_mark = session.publication_mark();
-    session.close(&a_uri).await.unwrap();
+    session.close(&a_uri).unwrap();
     let burst = session
         .quiesce_diagnostics(&a_uri, close_mark, std::time::Duration::from_millis(500))
-        .await
         .unwrap();
     let closed = burst
         .get(&a_uri)
         .expect("the republish must cover the closed a.R again");
     assert_eq!(ry040_lines(closed), vec![2], "closed a.R: {closed:?}");
 
-    join_session(session, server).await;
+    join_session(session, server);
 }

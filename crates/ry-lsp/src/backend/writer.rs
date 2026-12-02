@@ -1,4 +1,4 @@
-//! The index writer: the one task that writes the disk index, the folder
+//! The index writer: the one thread that writes the disk index, the folder
 //! analysis contexts, and the publication record, and the only place
 //! diagnostics are published.
 //!
@@ -8,8 +8,8 @@
 //! write needs a generation guard.
 
 use super::*;
-use tokio::sync::{mpsc, oneshot};
-use tokio::time::Instant;
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use std::time::Instant;
 
 /// Quiet period after the last publication request before a pass runs.
 const DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(180);
@@ -37,7 +37,7 @@ pub(super) enum Work {
     },
     /// Stop after the work queued before it, dropping any pending pass.
     /// The reply means nothing more will be published.
-    Shutdown(oneshot::Sender<()>),
+    Shutdown(Sender<()>),
 }
 
 pub(super) enum SettingsUpdate {
@@ -55,7 +55,9 @@ type Published = (String, HashSet<Url>, HashSet<Url>);
 pub(super) struct IndexWriter {
     client: Client,
     state: Arc<Mutex<State>>,
-    work: mpsc::UnboundedReceiver<Work>,
+    work: Receiver<Work>,
+    /// Custom config paths of the live watcher registration.
+    watcher_paths: Option<Vec<PathBuf>>,
     /// Paths requested since the last pass, and when the next pass runs.
     pending: HashSet<String>,
     deadline: Option<Instant>,
@@ -67,15 +69,12 @@ pub(super) struct IndexWriter {
 }
 
 impl IndexWriter {
-    pub(super) fn new(
-        client: Client,
-        state: Arc<Mutex<State>>,
-        work: mpsc::UnboundedReceiver<Work>,
-    ) -> Self {
+    pub(super) fn new(client: Client, state: Arc<Mutex<State>>, work: Receiver<Work>) -> Self {
         IndexWriter {
             client,
             state,
             work,
+            watcher_paths: None,
             pending: HashSet::new(),
             deadline: None,
             indexed: false,
@@ -86,46 +85,49 @@ impl IndexWriter {
     /// Process work until shutdown or until every handler is gone. A due
     /// pass runs only when no work is queued, so it never publishes a state
     /// a queued event is about to change.
-    pub(super) async fn run(mut self) {
+    pub(super) fn run(mut self) {
         loop {
             let work = match self.deadline.filter(|_| self.indexed) {
-                Some(deadline) => match tokio::time::timeout_at(deadline, self.work.recv()).await {
+                Some(deadline) => match self.work.recv_deadline(deadline) {
                     Ok(work) => work,
-                    Err(_) => {
-                        self.publish_pass().await;
+                    Err(RecvTimeoutError::Timeout) => {
+                        self.publish_pass();
                         continue;
                     }
+                    Err(RecvTimeoutError::Disconnected) => return,
                 },
-                None => self.work.recv().await,
+                None => match self.work.recv() {
+                    Ok(work) => work,
+                    Err(_) => return,
+                },
             };
-            let Some(work) = work else { return };
-            if !self.handle(work).await {
+            if !self.handle(work) {
                 return;
             }
         }
     }
 
     /// Apply one item of work; false once the writer stopped.
-    async fn handle(&mut self, work: Work) -> bool {
+    fn handle(&mut self, work: Work) -> bool {
         match work {
             Work::Configure { settings, reload } => {
                 if let Some(settings) = settings {
-                    self.apply_settings(settings).await;
+                    self.apply_settings(settings);
                 }
                 if reload {
-                    self.reload_folder_contexts().await;
+                    self.reload_folder_contexts();
                 }
                 // Registered before the scan reads, so an edit after the
                 // read produces an event.
-                refresh_watchers(self.client.clone(), Arc::clone(&self.state)).await;
-                self.rescan().await;
-                let open = self.state.lock().await.docs.paths();
-                self.request(open).await;
+                refresh_watchers(&self.client, &self.state, &mut self.watcher_paths);
+                self.rescan();
+                let open = lock(&self.state).docs.paths();
+                self.request(open);
             }
-            Work::Folders { added, removed } => self.change_folders(added, removed).await,
-            Work::Watched(changes) => self.watched_files(changes).await,
-            Work::Publish(path) => self.request([path]).await,
-            Work::Closed { uri, path, shared } => self.close(uri, path, shared).await,
+            Work::Folders { added, removed } => self.change_folders(added, removed),
+            Work::Watched(changes) => self.watched_files(changes),
+            Work::Publish(path) => self.request([path]),
+            Work::Closed { uri, path, shared } => self.close(uri, path, shared),
             Work::Shutdown(done) => {
                 let _ = done.send(());
                 return false;
@@ -134,7 +136,7 @@ impl IndexWriter {
         true
     }
 
-    async fn close(&mut self, uri: Url, path: String, shared: bool) {
+    fn close(&mut self, uri: Url, path: String, shared: bool) {
         if shared {
             if let Some(uris) = self.published_uris.get_mut(&path) {
                 uris.remove(&uri);
@@ -142,8 +144,8 @@ impl IndexWriter {
                     self.published_uris.remove(&path);
                 }
             }
-            self.clear([uri]).await;
-            self.request([path]).await;
+            self.clear([uri]);
+            self.request([path]);
             return;
         }
         self.published_uris.remove(&path);
@@ -155,26 +157,25 @@ impl IndexWriter {
         }
         // The last-saved bytes become the indexed snapshot, converging
         // with a fresh server.
-        if self.refresh_disk_entry(Path::new(&path)).await {
-            self.refresh_package_contexts(std::slice::from_ref(&path))
-                .await;
+        if self.refresh_disk_entry(Path::new(&path)) {
+            self.refresh_package_contexts(std::slice::from_ref(&path));
         }
-        self.clear([uri]).await;
+        self.clear([uri]);
         // Names the closed buffer defined can change diagnostics in the
         // documents still open.
-        let open = self.state.lock().await.docs.paths();
+        let open = lock(&self.state).docs.paths();
         if !open.is_empty() {
-            self.request(open).await;
+            self.request(open);
         }
     }
 
-    async fn apply_settings(&mut self, settings: SettingsUpdate) {
+    fn apply_settings(&mut self, settings: SettingsUpdate) {
         match settings {
             SettingsUpdate::Pull => {
-                let Some(values) = self.pull_folder_settings().await else {
+                let Some(values) = self.pull_folder_settings() else {
                     return;
                 };
-                let mut state = self.state.lock().await;
+                let mut state = lock(&self.state);
                 let state = &mut *state;
                 for (root, value) in values {
                     let parsed = serde_json::from_value::<FolderSettings>(value).ok();
@@ -196,7 +197,7 @@ impl IndexWriter {
                 }
             }
             SettingsUpdate::Inline(settings) => {
-                let mut state = self.state.lock().await;
+                let mut state = lock(&self.state);
                 let state = &mut *state;
                 for ctx in state
                     .folder_contexts
@@ -213,9 +214,9 @@ impl IndexWriter {
 
     /// Pull `ry` settings for each folder root, plus a last item for the
     /// fallback context with root `None`. `None` when the request failed.
-    async fn pull_folder_settings(&self) -> Option<Vec<(Option<PathBuf>, serde_json::Value)>> {
+    fn pull_folder_settings(&self) -> Option<Vec<(Option<PathBuf>, serde_json::Value)>> {
         let scopes: Vec<(Option<PathBuf>, PathBuf)> = {
-            let state = self.state.lock().await;
+            let state = lock(&self.state);
             state
                 .folder_contexts
                 .iter()
@@ -230,7 +231,10 @@ impl IndexWriter {
                 section: Some("ry".to_string()),
             })
             .collect();
-        match self.client.configuration(items).await {
+        match self
+            .client
+            .request::<request::WorkspaceConfiguration>(ConfigurationParams { items })
+        {
             Ok(values) => Some(
                 scopes
                     .into_iter()
@@ -245,35 +249,19 @@ impl IndexWriter {
         }
     }
 
-    /// Reload every context off the runtime; each keeps its last valid
-    /// config, baseline, and stubs on failure.
-    async fn reload_folder_contexts(&self) {
+    /// Reload every context outside the state lock; each keeps its last
+    /// valid config, baseline, and stubs on failure.
+    fn reload_folder_contexts(&self) {
         let (contexts, fallback) = {
-            let state = self.state.lock().await;
+            let state = lock(&self.state);
             (state.folder_contexts.clone(), state.fallback.clone())
         };
-        let reloaded = tokio::task::spawn_blocking(move || {
-            let reload = |ctx: &FolderAnalysisContext| {
-                FolderAnalysisContext::load(
-                    ctx.root.clone(),
-                    ctx.folder_settings.clone(),
-                    Some(ctx),
-                )
-            };
-            (
-                contexts.iter().map(reload).collect::<Vec<_>>(),
-                reload(&fallback),
-            )
-        })
-        .await;
-        let (contexts, fallback) = match reloaded {
-            Ok(reloaded) => reloaded,
-            Err(error) => {
-                tracing::warn!(%error, "folder context reload task failed; retaining previous contexts");
-                return;
-            }
+        let reload = |ctx: &FolderAnalysisContext| {
+            FolderAnalysisContext::load(ctx.root.clone(), ctx.folder_settings.clone(), Some(ctx))
         };
-        let mut state = self.state.lock().await;
+        let contexts: Vec<_> = contexts.iter().map(reload).collect();
+        let fallback = reload(&fallback);
+        let mut state = lock(&self.state);
         state.folder_contexts = contexts;
         state.fallback = fallback;
         tracing::info!("workspace config/baseline reloaded");
@@ -281,12 +269,12 @@ impl IndexWriter {
 
     /// Drop everything owned by removed roots, add the new roots, rescan,
     /// and republish what remains.
-    async fn change_folders(&mut self, added: Vec<PathBuf>, removed: Vec<PathBuf>) {
+    fn change_folders(&mut self, added: Vec<PathBuf>, removed: Vec<PathBuf>) {
         let under_removed_root =
             |path: &str| removed.iter().any(|root| Path::new(path).starts_with(root));
         // Clear every URI under a removed root, open or not.
         let (to_clear, to_republish, server_settings) = {
-            let state = self.state.lock().await;
+            let state = lock(&self.state);
             let (clear, keep): (Vec<String>, Vec<String>) = state
                 .docs
                 .paths()
@@ -308,15 +296,11 @@ impl IndexWriter {
         let added_contexts = if added.is_empty() {
             Vec::new()
         } else {
-            tokio::task::spawn_blocking(move || {
-                let added: Vec<_> = added.into_iter().map(|path| (usize::MAX, path)).collect();
-                load_folder_contexts(&added, &server_settings)
-            })
-            .await
-            .unwrap_or_default()
+            let added: Vec<_> = added.into_iter().map(|path| (usize::MAX, path)).collect();
+            load_folder_contexts(&added, &server_settings)
         };
         {
-            let mut state = self.state.lock().await;
+            let mut state = lock(&self.state);
             state.disk_files.retain(|path, _| !under_removed_root(path));
             // Replacing removed contexts drops their project caches with
             // them; surviving contexts keep theirs, new ones start fresh.
@@ -330,20 +314,20 @@ impl IndexWriter {
         }
         self.published_uris
             .retain(|path, _| !under_removed_root(path));
-        refresh_watchers(self.client.clone(), Arc::clone(&self.state)).await;
-        self.rescan().await;
-        self.clear(to_clear).await;
-        self.request(to_republish).await;
+        refresh_watchers(&self.client, &self.state, &mut self.watcher_paths);
+        self.rescan();
+        self.clear(to_clear);
+        self.request(to_republish);
     }
 
     /// Reload and rescan when package metadata, data, stub, or config files
     /// change. When only sources changed, refresh their index entries.
-    async fn watched_files(&mut self, changes: Vec<FileEvent>) {
+    fn watched_files(&mut self, changes: Vec<FileEvent>) {
         // Compare resolved identities: the client may name the configured
         // file through a symlink or a Windows 8.3 alias.
         let identity = |path: PathBuf| ry_config::scoped_path_identity(&path).unwrap_or(path);
         // Release the state lock before resolving, which touches the disk.
-        let config_paths = custom_config_paths(&*self.state.lock().await);
+        let config_paths = custom_config_paths(&lock(&self.state));
         let config_paths: Vec<PathBuf> = config_paths.into_iter().map(identity).collect();
         let config_or_baseline_changed = changes.iter().any(|change| {
             let path = change.uri.path();
@@ -383,37 +367,34 @@ impl IndexWriter {
             return;
         }
         if config_or_baseline_changed {
-            self.reload_folder_contexts().await;
+            self.reload_folder_contexts();
         }
 
         // Closed files to republish alongside every open document.
         let mut publish: Vec<String> = Vec::new();
         if resolution_changed {
-            self.rescan().await;
+            self.rescan();
             publish.extend(self.published_uris.keys().cloned());
         } else {
             for path in sources {
-                if self.refresh_disk_entry(&path).await {
+                if self.refresh_disk_entry(&path) {
                     publish.push(path.to_string_lossy().into_owned());
                 }
             }
             if publish.is_empty() {
                 return;
             }
-            self.refresh_package_contexts(&publish).await;
+            self.refresh_package_contexts(&publish);
         }
-        publish.extend(self.state.lock().await.docs.paths());
-        self.request(publish).await;
+        publish.extend(lock(&self.state).docs.paths());
+        self.request(publish);
     }
 
     /// Index every source under the workspace folders into `disk_files`
     /// and resolve each package group. The fallback root is never indexed.
-    async fn rescan(&mut self) {
+    fn rescan(&mut self) {
         self.indexed = true;
-        let roots: Vec<_> = self
-            .state
-            .lock()
-            .await
+        let roots: Vec<_> = lock(&self.state)
             .folder_contexts
             .iter()
             .map(|ctx| {
@@ -428,7 +409,7 @@ impl IndexWriter {
         if roots.is_empty() {
             return;
         }
-        let indexed = tokio::task::spawn_blocking(move || {
+        let (disk_files, contexts, truncated) = {
             let mut all_disk_files: HashMap<String, Arc<SourceFile>> = HashMap::new();
             let mut contexts = Vec::new();
             let mut all_truncated: Vec<(PathBuf, ry_workspace::TruncationReport)> = Vec::new();
@@ -458,17 +439,9 @@ impl IndexWriter {
                 all_disk_files.extend(outcome.files);
             }
             (all_disk_files, contexts, all_truncated)
-        })
-        .await;
-        let (disk_files, contexts, truncated) = match indexed {
-            Ok(indexed) => indexed,
-            Err(error) => {
-                tracing::warn!(%error, "background workspace index failed");
-                return;
-            }
         };
         #[cfg(feature = "test-util")]
-        crate::test_seam::pause(Seam::Scan).await;
+        crate::test_seam::pause(Seam::Scan);
         tracing::info!(
             files = disk_files.len(),
             "background workspace index complete"
@@ -502,7 +475,7 @@ impl IndexWriter {
             }
         }
         {
-            let mut state = self.state.lock().await;
+            let mut state = lock(&self.state);
             state.disk_files = disk_files;
             for ctx in &mut state.folder_contexts {
                 if let Some((_, wc)) = contexts.iter().find(|(root, _)| root == &ctx.root) {
@@ -510,14 +483,12 @@ impl IndexWriter {
                 }
             }
         }
-        self.notify_degraded_scopes().await;
+        self.notify_degraded_scopes();
         if !truncated.is_empty() {
-            self.client
-                .log_message(
-                    MessageType::WARNING,
-                    "ry: discovery cap reached; some R files were not indexed. See server logs for details (index.max-files / index.max-file-bytes / index.max-depth).",
-                )
-                .await;
+            self.client.log_message(
+                MessageType::WARNING,
+                "ry: discovery cap reached; some R files were not indexed. See server logs for details (index.max-files / index.max-file-bytes / index.max-depth).",
+            );
         }
     }
 
@@ -526,10 +497,10 @@ impl IndexWriter {
     /// or unreadable file, or one no folder owns, leaves the index. Returns
     /// whether the index changed. An open path is left alone, and a new
     /// entry past `index.max-files` is refused.
-    async fn refresh_disk_entry(&self, path: &Path) -> bool {
+    fn refresh_disk_entry(&self, path: &Path) -> bool {
         let path_string = path.to_string_lossy().into_owned();
         let admission = {
-            let state = self.state.lock().await;
+            let state = lock(&self.state);
             if state.docs.contains(&path_string) {
                 return false;
             }
@@ -541,17 +512,11 @@ impl IndexWriter {
         let budget = admission
             .as_ref()
             .map(|admission| (admission.root.clone(), admission.limits.max_files));
-        let read_path = path.to_path_buf();
-        let parsed = tokio::task::spawn_blocking(move || {
-            admission.filter(|admission| admission.admits(&read_path))?;
-            ry_workspace::parse_source_file(&read_path, None)
-                .ok()
-                .map(Arc::new)
-        })
-        .await
-        .ok()
-        .flatten();
-        let mut state = self.state.lock().await;
+        let parsed = admission
+            .filter(|admission| admission.admits(path))
+            .and_then(|_| ry_workspace::parse_source_file(path, None).ok())
+            .map(Arc::new);
+        let mut state = lock(&self.state);
         match (parsed, budget) {
             (Some(file), Some((budget_root, max_files))) => {
                 // `index.max-files` is not a path property: refuse a new
@@ -587,10 +552,10 @@ impl IndexWriter {
 
     /// Re-resolve the package groups owning `paths` after their disk
     /// entries changed. If one fails, a full rescan resolves every group.
-    async fn refresh_package_contexts(&mut self, paths: &[String]) {
+    fn refresh_package_contexts(&mut self, paths: &[String]) {
         let mut groups: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
         {
-            let state = self.state.lock().await;
+            let state = lock(&self.state);
             for path in paths {
                 // The fallback context stores no package contexts.
                 let Some(ctx) = state.folder_context_for_path(path) else {
@@ -606,11 +571,8 @@ impl IndexWriter {
             }
         }
         for (folder_root, package_root) in groups {
-            if !self
-                .refresh_package_context(folder_root, package_root)
-                .await
-            {
-                self.rescan().await;
+            if !self.refresh_package_context(folder_root, package_root) {
+                self.rescan();
                 return;
             }
         }
@@ -619,13 +581,9 @@ impl IndexWriter {
     /// Resolve and install one package group's context from the folder's
     /// current disk files (open buffers stay out, as in the scan). Returns
     /// false when resolution failed.
-    async fn refresh_package_context(
-        &self,
-        folder_root: PathBuf,
-        package_root: Option<PathBuf>,
-    ) -> bool {
+    fn refresh_package_context(&self, folder_root: PathBuf, package_root: Option<PathBuf>) -> bool {
         let (mut candidates, config, stubs) = {
-            let state = self.state.lock().await;
+            let state = lock(&self.state);
             let Some(ctx) = state
                 .folder_contexts
                 .iter()
@@ -647,8 +605,8 @@ impl IndexWriter {
         };
         candidates.sort_by(|a, b| a.0.cmp(&b.0));
         let (key, root) = (package_root.clone(), folder_root.clone());
-        // Grouping probes the filesystem, so it runs in the blocking task.
-        let resolved = tokio::task::spawn_blocking(move || {
+        // Grouping probes the filesystem, so it runs outside the state lock.
+        let resolved = {
             // The full scan's grouping, so a report stays its own group.
             let groups = ry_workspace::group_by_package_root(
                 candidates.iter().map(|(path, _)| path.as_str()),
@@ -660,83 +618,72 @@ impl IndexWriter {
                 .map(|&index| candidates[index].1.as_ref())
                 .collect();
             ry_workspace::resolve_group(key.as_deref(), files, &config, &stubs, &root)
-        })
-        .await;
+        };
         let context = match resolved {
-            Ok(Ok(context)) => context,
-            Ok(Err(error)) => {
+            Ok(context) => context,
+            Err(error) => {
                 tracing::warn!(%error, "incremental workspace resolution degraded");
                 return false;
             }
-            Err(error) => {
-                tracing::warn!(%error, "incremental workspace resolution task failed");
-                return false;
-            }
         };
-        if let Some(ctx) = self
-            .state
-            .lock()
-            .await
+        if let Some(ctx) = lock(&self.state)
             .folder_contexts
             .iter_mut()
             .find(|ctx| ctx.root == folder_root)
         {
             ctx.workspace_contexts.insert(package_root, context);
         }
-        self.notify_degraded_scopes().await;
+        self.notify_degraded_scopes();
         true
     }
 
     /// Log each inventory failure the installed contexts newly report.
-    async fn notify_degraded_scopes(&self) {
-        let newly_degraded = self.state.lock().await.newly_degraded_scopes();
+    fn notify_degraded_scopes(&self) {
+        let newly_degraded = lock(&self.state).newly_degraded_scopes();
         for (path, reason) in &newly_degraded {
             self.client
-                .log_message(MessageType::WARNING, reason.notice(path))
-                .await;
+                .log_message(MessageType::WARNING, reason.notice(path));
         }
     }
 
     /// Schedule a debounced pass covering `paths`. Every pass publishes all
     /// checked files, so a burst coalesces. With nothing requested, only
     /// dropped URIs are reconciled.
-    async fn request(&mut self, paths: impl IntoIterator<Item = String>) {
+    fn request(&mut self, paths: impl IntoIterator<Item = String>) {
         self.pending.extend(paths);
         if self.pending.is_empty() {
-            self.reconcile(&HashSet::new(), Vec::new()).await;
+            self.reconcile(&HashSet::new(), Vec::new());
             return;
         }
         self.deadline = Some(Instant::now() + DEBOUNCE);
     }
 
-    async fn publish_pass(&mut self) {
+    fn publish_pass(&mut self) {
         self.deadline = None;
         let requested = std::mem::take(&mut self.pending);
-        match self.publish_diagnostics().await {
+        match self.publish_diagnostics() {
             Some(published) => {
-                self.reconcile(&requested, published).await;
+                self.reconcile(&requested, published);
                 // A pass follows every change to the index or to an open
                 // document, and either can change another file's types.
                 // The pass advanced `diag_generation`, so a re-pull misses
                 // the hint cache and sees the current state.
-                if self.state.lock().await.supports_inlay_hint_refresh {
-                    // Spawned: the writer must not wait on the client.
-                    let client = self.client.clone();
-                    tokio::spawn(async move {
-                        let _ = client.inlay_hint_refresh().await;
-                    });
+                if lock(&self.state).supports_inlay_hint_refresh {
+                    // Detached: the writer must not wait on the client.
+                    self.client
+                        .request_detached::<request::InlayHintRefreshRequest>(());
                 }
             }
             // A document changed while the pass ran; the next pass covers
             // these paths too.
-            None => self.request(requested).await,
+            None => self.request(requested),
         }
     }
 
     /// Check incrementally and publish every checked file, since an edit
     /// can change its cross-file callers. Returns what was published, or
     /// `None` when an edit or queued work made the snapshot stale.
-    async fn publish_diagnostics(&self) -> Option<Vec<Published>> {
+    fn publish_diagnostics(&self) -> Option<Vec<Published>> {
         // Snapshot under the lock, then check without it so a slow check
         // does not block other requests.
         let (
@@ -747,7 +694,7 @@ impl IndexWriter {
             open_uris,
             collision_sources,
         ) = {
-            let mut state = self.state.lock().await;
+            let mut state = lock(&self.state);
             // Handlers queue their work under the lock that applied the
             // document change, so an empty queue means nothing pending
             // can change what this snapshot sees.
@@ -801,7 +748,7 @@ impl IndexWriter {
         // Buffers ry cannot parse publish one RY000 each, as in `ry check`.
         let mut unparsed = Vec::new();
         for (doc_path, version) in &doc_versions {
-            match parsed_file(&self.state, doc_path).await {
+            match parsed_file(&self.state, doc_path) {
                 Ok((file, _)) => open_files.push((doc_path.clone(), *version, file)),
                 Err(Unparsed::Failed { text, error }) => {
                     unparsed.push((doc_path.clone(), *version, text, error));
@@ -813,7 +760,7 @@ impl IndexWriter {
         // never contributes. Sorting by path gives the CLI's order, which
         // decides same-name shadowing. The grouping below keeps it.
         let mut project_files: Vec<(Option<PathBuf>, PackageFile)> = {
-            let state = self.state.lock().await;
+            let state = lock(&self.state);
             let disk = state
                 .disk_files
                 .iter()
@@ -901,7 +848,7 @@ impl IndexWriter {
         }
         let mut jobs: Vec<PackageCheckJob> = Vec::with_capacity(partitions.len());
         {
-            let mut state = self.state.lock().await;
+            let mut state = lock(&self.state);
             let mut snapshots: HashMap<Option<PathBuf>, Arc<FolderAnalysisContext>> =
                 HashMap::new();
             for (owner, package_root, files) in partitions {
@@ -946,15 +893,13 @@ impl IndexWriter {
             .collect();
         let mut all_results: Vec<(Arc<FolderAnalysisContext>, ProjectCheckResult)> = Vec::new();
         for job in jobs {
-            let mut project = Arc::clone(&job.cache).lock_owned().await;
-            let open_paths_for_task = open_paths.clone();
-            let colliding_for_task = colliding_paths.clone();
-            let (ctx, result) = tokio::task::spawn_blocking(move || {
+            let mut project = lock(&job.cache);
+            let (ctx, result) = {
                 // Colliding paths get their RY117 from the per-URI pass above.
                 let adoptable: Vec<Arc<SourceFile>> = job
                     .files
                     .iter()
-                    .filter(|(path, _, _)| !colliding_for_task.contains(path))
+                    .filter(|(path, _, _)| !colliding_paths.contains(path))
                     .map(|(_, _, file)| Arc::clone(file))
                     .collect();
                 let adopted =
@@ -964,7 +909,7 @@ impl IndexWriter {
                     Arc::clone(job.ctx.session.stubs()),
                     job.workspace,
                     adopted.records,
-                    &open_paths_for_task,
+                    &open_paths,
                 );
                 for diagnostic in adopted.diagnostics {
                     if let Some((_, diagnostics)) = result
@@ -976,14 +921,13 @@ impl IndexWriter {
                     }
                 }
                 (job.ctx, result)
-            })
-            .await
-            .expect("project checker worker panicked");
+            };
+            drop(project);
             all_results.push((ctx, result));
         }
 
         // An edit during the check invalidates the whole result.
-        if self.state.lock().await.diag_generation != generation {
+        if lock(&self.state).diag_generation != generation {
             return None;
         }
 
@@ -1035,7 +979,7 @@ impl IndexWriter {
             // Snapshot the contexts so post-processing runs without the lock,
             // as it does for checked files.
             let contexts: Vec<FolderAnalysisContext> = {
-                let state = self.state.lock().await;
+                let state = lock(&self.state);
                 unparsed
                     .iter()
                     .map(|(path, ..)| state.context_for_path(path).clone())
@@ -1083,8 +1027,7 @@ impl IndexWriter {
                     .copied()
                     .filter(|_| owner && checked);
                 self.client
-                    .publish_diagnostics(uri.clone(), for_uri, version)
-                    .await;
+                    .publish_diagnostics(uri.clone(), for_uri, version);
             }
             published.push((path, uris.into_iter().collect(), non_empty));
         }
@@ -1095,7 +1038,7 @@ impl IndexWriter {
     /// pass stopped publishing to, requested paths that are not analyzed
     /// (acknowledging a document opened into a disabled folder or past a
     /// cap), and tracked paths that are no longer eligible, open, or indexed.
-    async fn reconcile(&mut self, requested: &HashSet<String>, published: Vec<Published>) {
+    fn reconcile(&mut self, requested: &HashSet<String>, published: Vec<Published>) {
         let mut stale: HashSet<Url> = HashSet::new();
         for (path, destinations, non_empty) in published {
             let previous = self.published_uris.remove(&path).unwrap_or_default();
@@ -1105,7 +1048,7 @@ impl IndexWriter {
             }
         }
         {
-            let state = self.state.lock().await;
+            let state = lock(&self.state);
             for path in requested {
                 if !state.any_open_source_eligible(path) {
                     stale.extend(state.docs.uris(path));
@@ -1125,12 +1068,12 @@ impl IndexWriter {
                 stale.extend(self.published_uris.remove(&path).unwrap_or_default());
             }
         }
-        self.clear(stale).await;
+        self.clear(stale);
     }
 
-    async fn clear(&self, uris: impl IntoIterator<Item = Url>) {
+    fn clear(&self, uris: impl IntoIterator<Item = Url>) {
         for uri in uris {
-            self.client.publish_diagnostics(uri, Vec::new(), None).await;
+            self.client.publish_diagnostics(uri, Vec::new(), None);
         }
     }
 }

@@ -21,8 +21,8 @@ fn colliding_paths(fixture: &FixtureProject) -> [std::path::PathBuf; 2] {
     })
 }
 
-#[tokio::test]
-async fn annotation_only_editor_edits_retract_and_restore_mismatch() {
+#[test]
+fn annotation_only_editor_edits_retract_and_restore_mismatch() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("ry.toml", ADOPT).unwrap();
     let source = |annotation: &str| {
@@ -33,14 +33,11 @@ async fn annotation_only_editor_edits_retract_and_restore_mismatch() {
     let first = source("#| x integer");
     let path = fixture.write_file("R/main.R", &first).unwrap();
     let uri = file_uri(&path).unwrap();
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
 
     let mark = session.publication_mark();
-    session.open(&uri, 1, &first).await.unwrap();
-    let initial = session
-        .published_diagnostics_after(&uri, mark)
-        .await
-        .unwrap();
+    session.open(&uri, 1, &first).unwrap();
+    let initial = session.published_diagnostics_after(&uri, mark).unwrap();
     assert_eq!(count_code(&initial, "RY114"), 1, "{initial}");
     let mismatch = initial["params"]["diagnostics"]
         .as_array()
@@ -63,12 +60,8 @@ async fn annotation_only_editor_edits_retract_and_restore_mismatch() {
         let mark = session.publication_mark();
         session
             .change(&uri, version, json!([{"text": source(annotation)}]))
-            .await
             .unwrap();
-        let publish = session
-            .published_diagnostics_after(&uri, mark)
-            .await
-            .unwrap();
+        let publish = session.published_diagnostics_after(&uri, mark).unwrap();
         assert_eq!(count_code(&publish, "RY114"), expected, "{publish}");
     }
     let config_uri = file_uri(&fixture.path("ry.toml")).unwrap();
@@ -87,28 +80,24 @@ async fn annotation_only_editor_edits_retract_and_restore_mismatch() {
         ),
     ] {
         fixture.write_file("ry.toml", config).unwrap();
-        sync_barrier(&mut session, &uri).await;
+        sync_barrier(&mut session, &uri);
         let mark = session.publication_mark();
         session
             .notify(
                 "workspace/didChangeWatchedFiles",
                 json!({"changes": [{"uri": config_uri, "type": 2}]}),
             )
-            .await
             .unwrap();
-        let publish = session
-            .published_diagnostics_after(&uri, mark)
-            .await
-            .unwrap();
+        let publish = session.published_diagnostics_after(&uri, mark).unwrap();
         assert_eq!(count_code(&publish, "RY114"), expected, "{publish}");
     }
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 // APFS rejects non-UTF-8 filenames (EILSEQ), so the fixture cannot exist on macOS.
 #[cfg(all(unix, not(target_os = "macos")))]
-#[tokio::test]
-async fn native_filename_and_unicode_collision_never_adopt_the_wrong_contract() {
+#[test]
+fn native_filename_and_unicode_collision_never_adopt_the_wrong_contract() {
     use std::os::unix::ffi::OsStringExt;
 
     let fixture = FixtureProject::empty().unwrap();
@@ -121,13 +110,10 @@ async fn native_filename_and_unicode_collision_never_adopt_the_wrong_contract() 
     std::fs::write(&raw, source).unwrap();
     let raw_uri = file_uri(&raw).unwrap();
 
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
     let mark = session.publication_mark();
-    session.open(&raw_uri, 1, source).await.unwrap();
-    let native_only = session
-        .published_diagnostics_after(&raw_uri, mark)
-        .await
-        .unwrap();
+    session.open(&raw_uri, 1, source).unwrap();
+    let native_only = session.published_diagnostics_after(&raw_uri, mark).unwrap();
     assert_eq!(count_code(&native_only, "RY114"), 0, "{native_only}");
     assert_eq!(count_code(&native_only, "RY117"), 1, "{native_only}");
     assert_eq!(native_only["params"]["uri"], raw_uri);
@@ -135,46 +121,34 @@ async fn native_filename_and_unicode_collision_never_adopt_the_wrong_contract() 
     let mark = session.publication_mark();
     session
         .change(&raw_uri, 2, json!([{"text": without_annotation}]))
-        .await
         .unwrap();
-    let cleared = session
-        .published_diagnostics_after(&raw_uri, mark)
-        .await
-        .unwrap();
+    let cleared = session.published_diagnostics_after(&raw_uri, mark).unwrap();
     assert_eq!(count_code(&cleared, "RY117"), 0, "{cleared}");
     let mark = session.publication_mark();
     session
         .change(&raw_uri, 3, json!([{"text": source}]))
-        .await
         .unwrap();
-    let restored_warning = session
-        .published_diagnostics_after(&raw_uri, mark)
-        .await
-        .unwrap();
+    let restored_warning = session.published_diagnostics_after(&raw_uri, mark).unwrap();
     assert_eq!(count_code(&restored_warning, "RY117"), 1);
-    join_session(session, server).await;
+    join_session(session, server);
 
     let unicode = fixture.path("R/bad\u{fffd}.R");
     std::fs::write(&unicode, source).unwrap();
     let unicode_uri = file_uri(&unicode).unwrap();
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
     let mark = session.publication_mark();
-    session.open(&raw_uri, 1, source).await.unwrap();
-    let collision_native = session
-        .published_diagnostics_after(&raw_uri, mark)
-        .await
-        .unwrap();
+    session.open(&raw_uri, 1, source).unwrap();
+    let collision_native = session.published_diagnostics_after(&raw_uri, mark).unwrap();
     assert_eq!(count_code(&collision_native, "RY114"), 0);
     assert_eq!(count_code(&collision_native, "RY117"), 1);
     assert_eq!(collision_native["params"]["uri"], raw_uri);
-    join_session(session, server).await;
+    join_session(session, server);
 
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
     let mark = session.publication_mark();
-    session.open(&unicode_uri, 1, source).await.unwrap();
+    session.open(&unicode_uri, 1, source).unwrap();
     let collision_unicode = session
         .published_diagnostics_after(&unicode_uri, mark)
-        .await
         .unwrap();
     assert_eq!(count_code(&collision_unicode, "RY114"), 0);
     assert_eq!(count_code(&collision_unicode, "RY117"), 1);
@@ -187,14 +161,12 @@ async fn native_filename_and_unicode_collision_never_adopt_the_wrong_contract() 
         .unwrap();
     session
         .notify("workspace/didChangeConfiguration", json!({"settings": {}}))
-        .await
         .unwrap();
-    sync_barrier(&mut session, &unicode_uri).await;
+    sync_barrier(&mut session, &unicode_uri);
     let mark = session.publication_mark();
-    session.open(&raw_uri, 1, source).await.unwrap();
+    session.open(&raw_uri, 1, source).unwrap();
     let scoped = session
         .quiesce_diagnostics(&raw_uri, mark, std::time::Duration::from_millis(200))
-        .await
         .unwrap();
     assert_eq!(
         scoped[&unicode_uri]
@@ -215,27 +187,24 @@ async fn native_filename_and_unicode_collision_never_adopt_the_wrong_contract() 
             "textDocument/didClose",
             json!({"textDocument": {"uri": raw_uri}}),
         )
-        .await
         .unwrap();
     std::fs::remove_file(&raw).unwrap();
     let mark = session.publication_mark();
     session
         .change(&unicode_uri, 2, json!([{"text": source}]))
-        .await
         .unwrap();
     let restored = session
         .published_diagnostics_after(&unicode_uri, mark)
-        .await
         .unwrap();
     assert_eq!(count_code(&restored, "RY114"), 1, "{restored}");
     assert_eq!(count_code(&restored, "RY117"), 0, "{restored}");
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 // APFS rejects non-UTF-8 filenames (EILSEQ), so the fixture cannot exist on macOS.
 #[cfg(all(unix, not(target_os = "macos")))]
-#[tokio::test]
-async fn change_transition_to_collision_keeps_the_edit_with_its_original_uri() {
+#[test]
+fn change_transition_to_collision_keeps_the_edit_with_its_original_uri() {
     use std::time::Duration;
 
     let fixture = FixtureProject::empty().unwrap();
@@ -248,18 +217,15 @@ async fn change_transition_to_collision_keeps_the_edit_with_its_original_uri() {
         std::fs::write(path, source).unwrap();
     }
     let uris = paths.map(|path| file_uri(&path).unwrap());
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
     let mark = session.publication_mark();
-    session.open(&uris[0], 1, first).await.unwrap();
-    let initial = session
-        .published_diagnostics_after(&uris[0], mark)
-        .await
-        .unwrap();
+    session.open(&uris[0], 1, first).unwrap();
+    let initial = session.published_diagnostics_after(&uris[0], mark).unwrap();
     assert_eq!(count_code(&initial, "RY117"), 1, "{initial}");
 
-    // A's edit waits after the handler has received it. B opens at
-    // the same display key before A's edit commits.
-    ry_lsp::test_seam::arm(Seam::ChangeTransition);
+    // A's edit and B's open at the same display key arrive back to back.
+    // Notifications apply in arrival order, so the edit commits to A
+    // before B shares the key.
     session
         .change(
             &uris[0],
@@ -269,19 +235,11 @@ async fn change_transition_to_collision_keeps_the_edit_with_its_original_uri() {
                 "end": {"line": 0, "character": 0}
             }, "text": "# ry: ignore-file\n"}]),
         )
-        .await
         .unwrap();
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        ry_lsp::test_seam::wait_arrived(Seam::ChangeTransition),
-    )
-    .await
-    .unwrap();
     let mark = session.publication_mark();
-    session.open(&uris[1], 2, second).await.unwrap();
+    session.open(&uris[1], 2, second).unwrap();
     let both = session
         .quiesce_diagnostics(&uris[1], mark, Duration::from_millis(200))
-        .await
         .unwrap();
     assert_eq!(
         both[&uris[1]]
@@ -290,79 +248,46 @@ async fn change_transition_to_collision_keeps_the_edit_with_its_original_uri() {
             .count(),
         1
     );
-    ry_lsp::test_seam::release(Seam::ChangeTransition);
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        ry_lsp::test_seam::wait_landed(Seam::ChangeTransition),
-    )
-    .await
-    .unwrap();
     let mark = session.publication_mark();
     session
         .notify(
             "textDocument/didClose",
             json!({"textDocument": {"uri": uris[1]}}),
         )
-        .await
         .unwrap();
-    let survivor = session
-        .published_diagnostics_after(&uris[0], mark)
-        .await
-        .unwrap();
+    let survivor = session.published_diagnostics_after(&uris[0], mark).unwrap();
     assert_eq!(count_code(&survivor, "RY117"), 0, "{survivor}");
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
-#[tokio::test]
-async fn change_waiting_on_a_close_cannot_recreate_the_closed_document() {
-    use std::time::Duration;
-
+#[test]
+fn close_after_a_change_cannot_recreate_the_closed_document() {
     let fixture = FixtureProject::empty().unwrap();
     let path = fixture.write_file("main.R", "x <- 1L\n").unwrap();
     let uri = file_uri(&path).unwrap();
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
     let mark = session.publication_mark();
-    session.open(&uri, 1, "x <- 1L\n").await.unwrap();
-    let _ = session
-        .published_diagnostics_after(&uri, mark)
-        .await
-        .unwrap();
+    session.open(&uri, 1, "x <- 1L\n").unwrap();
+    let _ = session.published_diagnostics_after(&uri, mark).unwrap();
 
-    ry_lsp::test_seam::arm(Seam::ChangeTransition);
+    // The close directly follows the change; neither may resurrect the
+    // document for a later request.
     session
         .change(&uri, 2, json!([{"text": "x <- FALSE\n"}]))
-        .await
         .unwrap();
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        ry_lsp::test_seam::wait_arrived(Seam::ChangeTransition),
-    )
-    .await
-    .unwrap();
     let mark = session.publication_mark();
     session
         .notify(
             "textDocument/didClose",
             json!({"textDocument": {"uri": uri}}),
         )
-        .await
         .unwrap();
-    let cleared = session
-        .published_diagnostics_after(&uri, mark)
-        .await
-        .unwrap();
+    let cleared = session.published_diagnostics_after(&uri, mark).unwrap();
     assert!(
         cleared["params"]["diagnostics"]
             .as_array()
             .is_some_and(Vec::is_empty)
     );
-    ry_lsp::test_seam::release(Seam::ChangeTransition);
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        ry_lsp::test_seam::wait_landed(Seam::ChangeTransition),
-    )
-    .await
-    .unwrap();
     let hints = session
         .request(
             "textDocument/inlayHint",
@@ -371,18 +296,15 @@ async fn change_waiting_on_a_close_cannot_recreate_the_closed_document() {
                 "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 20}}
             }),
         )
-        .await
         .unwrap();
     assert!(hints.is_null(), "closed source reappeared: {hints}");
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 // APFS rejects non-UTF-8 filenames (EILSEQ), so the fixture cannot exist on macOS.
 #[cfg(all(unix, not(target_os = "macos")))]
-#[tokio::test]
-async fn same_version_collision_rejects_a_parse_from_the_previous_uri() {
-    use std::time::Duration;
-
+#[test]
+fn same_version_collision_rejects_a_parse_from_the_previous_uri() {
     let fixture = FixtureProject::empty().unwrap();
     std::fs::create_dir(fixture.path("R")).unwrap();
     let sources = ["a <- 1L\n", "b <- TRUE\n"];
@@ -391,20 +313,15 @@ async fn same_version_collision_rejects_a_parse_from_the_previous_uri() {
         std::fs::write(path, source).unwrap();
     }
     let uris = paths.map(|path| file_uri(&path).unwrap());
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
     ry_lsp::test_seam::arm(Seam::Parse);
     ry_lsp::test_seam::arm(Seam::DidChange);
-    session.open(&uris[0], 1, sources[0]).await.unwrap();
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        ry_lsp::test_seam::wait_arrived(Seam::Parse),
-    )
-    .await
-    .unwrap();
+    session.open(&uris[0], 1, sources[0]).unwrap();
+    ry_lsp::test_seam::wait_arrived(Seam::Parse);
 
     // Both native buffers carry version 1, but have different ASTs.
     // B's inlay-hint request parses B while A's earlier parse is parked.
-    session.open(&uris[1], 1, sources[1]).await.unwrap();
+    session.open(&uris[1], 1, sources[1]).unwrap();
     let hints = session
         .request(
             "textDocument/inlayHint",
@@ -413,16 +330,10 @@ async fn same_version_collision_rejects_a_parse_from_the_previous_uri() {
                 "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 20}}
             }),
         )
-        .await
         .unwrap();
     assert_eq!(hints[0]["label"], ": logical<len=1>", "{hints}");
     ry_lsp::test_seam::release(Seam::Parse);
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        ry_lsp::test_seam::wait_landed(Seam::Parse),
-    )
-    .await
-    .unwrap();
+    ry_lsp::test_seam::wait_landed(Seam::Parse);
 
     let hints = session
         .request(
@@ -432,49 +343,42 @@ async fn same_version_collision_rejects_a_parse_from_the_previous_uri() {
                 "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 20}}
             }),
         )
-        .await
         .unwrap();
     assert_eq!(hints[0]["label"], ": logical<len=1>", "{hints}");
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn sole_genuine_unicode_replacement_filename_adopts_normally() {
+#[test]
+fn sole_genuine_unicode_replacement_filename_adopts_normally() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("ry.toml", ADOPT).unwrap();
     let source = "f <- function(x) {\n #| x integer\n x\n}\nf(\"bad\")\n";
     let path = fixture.write_file("R/bad\u{fffd}.R", source).unwrap();
     let uri = file_uri(&path).unwrap();
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
     let mark = session.publication_mark();
-    session.open(&uri, 1, source).await.unwrap();
-    let publish = session
-        .published_diagnostics_after(&uri, mark)
-        .await
-        .unwrap();
+    session.open(&uri, 1, source).unwrap();
+    let publish = session.published_diagnostics_after(&uri, mark).unwrap();
     assert_eq!(count_code(&publish, "RY114"), 1, "{publish}");
     assert_eq!(count_code(&publish, "RY117"), 0, "{publish}");
-    join_session(session, server).await;
+    join_session(session, server);
 
     // An editor buffer may be new and have no on-disk twin yet.
     std::fs::remove_file(&path).unwrap();
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
     let mark = session.publication_mark();
-    session.open(&uri, 1, source).await.unwrap();
-    let unsaved = session
-        .published_diagnostics_after(&uri, mark)
-        .await
-        .unwrap();
+    session.open(&uri, 1, source).unwrap();
+    let unsaved = session.published_diagnostics_after(&uri, mark).unwrap();
     assert_eq!(count_code(&unsaved, "RY114"), 1, "{unsaved}");
     assert_eq!(count_code(&unsaved, "RY117"), 0, "{unsaved}");
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 // APFS rejects non-UTF-8 filenames (EILSEQ), so the fixture cannot exist on macOS.
 #[cfg(all(unix, not(target_os = "macos")))]
-#[tokio::test]
-async fn two_native_uris_keep_distinct_publication_and_survivor_ownership() {
+#[test]
+fn two_native_uris_keep_distinct_publication_and_survivor_ownership() {
     use std::time::Duration;
 
     for (reverse_open, close_second) in [(false, false), (false, true), (true, false), (true, true)]
@@ -491,23 +395,19 @@ async fn two_native_uris_keep_distinct_publication_and_survivor_ownership() {
         if reverse_open {
             uris.swap(0, 1);
         }
-        let invented = tower_lsp::lsp_types::Url::from_file_path(fixture.path("R/bad\u{fffd}.R"))
+        let invented = lsp_types::Url::from_file_path(fixture.path("R/bad\u{fffd}.R"))
             .unwrap()
             .to_string();
-        let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+        let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
         let mark = session.publication_mark();
-        session.open(&uris[0], 1, source).await.unwrap();
-        let first = session
-            .published_diagnostics_after(&uris[0], mark)
-            .await
-            .unwrap();
+        session.open(&uris[0], 1, source).unwrap();
+        let first = session.published_diagnostics_after(&uris[0], mark).unwrap();
         assert_eq!(count_code(&first, "RY117"), 1, "{first}");
 
         let mark = session.publication_mark();
-        session.open(&uris[1], 1, source).await.unwrap();
+        session.open(&uris[1], 1, source).unwrap();
         let both = session
             .quiesce_diagnostics(&uris[1], mark, Duration::from_millis(200))
-            .await
             .unwrap();
         assert!(!both.contains_key(&invented), "{both:?}");
         for uri in &uris {
@@ -530,11 +430,9 @@ async fn two_native_uris_keep_distinct_publication_and_survivor_ownership() {
                 "textDocument/didClose",
                 json!({"textDocument": {"uri": uris[closing]}}),
             )
-            .await
             .unwrap();
         let after_close = session
             .quiesce_diagnostics(&uris[survivor], mark, Duration::from_millis(200))
-            .await
             .unwrap();
         assert!(after_close.get(&uris[closing]).is_some_and(Vec::is_empty));
         assert_eq!(
@@ -557,11 +455,9 @@ async fn two_native_uris_keep_distinct_publication_and_survivor_ownership() {
                     "end": {"line": 1, "character": 13}
                 }, "text": "# ordinary"}]),
             )
-            .await
             .unwrap();
         let edited = session
             .published_diagnostics_after(&uris[survivor], mark)
-            .await
             .unwrap();
         assert_eq!(count_code(&edited, "RY117"), 0, "{edited}");
 
@@ -575,11 +471,9 @@ async fn two_native_uris_keep_distinct_publication_and_survivor_ownership() {
                     "end": {"line": 1, "character": 11}
                 }, "text": "#| x integer"}]),
             )
-            .await
             .unwrap();
         let restored = session
             .published_diagnostics_after(&uris[survivor], mark)
-            .await
             .unwrap();
         assert_eq!(count_code(&restored, "RY117"), 1, "{restored}");
 
@@ -589,25 +483,23 @@ async fn two_native_uris_keep_distinct_publication_and_survivor_ownership() {
                 "textDocument/didClose",
                 json!({"textDocument": {"uri": uris[survivor]}}),
             )
-            .await
             .unwrap();
         let final_clear = session
             .published_diagnostics_after(&uris[survivor], mark)
-            .await
             .unwrap();
         assert!(
             final_clear["params"]["diagnostics"]
                 .as_array()
                 .is_some_and(Vec::is_empty)
         );
-        join_session(session, server).await;
+        join_session(session, server);
     }
 }
 
 // APFS rejects non-UTF-8 filenames (EILSEQ), so the fixture cannot exist on macOS.
 #[cfg(all(unix, not(target_os = "macos")))]
-#[tokio::test]
-async fn ineligible_collision_clears_all_actual_open_uris() {
+#[test]
+fn ineligible_collision_clears_all_actual_open_uris() {
     use std::os::unix::ffi::OsStringExt;
     use std::time::Duration;
 
@@ -622,16 +514,15 @@ async fn ineligible_collision_clears_all_actual_open_uris() {
         std::fs::write(&path, source).unwrap();
         file_uri(&path).unwrap()
     });
-    let invented = tower_lsp::lsp_types::Url::from_file_path(fixture.path("R/bad\u{fffd}.R"))
+    let invented = lsp_types::Url::from_file_path(fixture.path("R/bad\u{fffd}.R"))
         .unwrap()
         .to_string();
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    session.open(&uris[0], 1, source).await.unwrap();
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    session.open(&uris[0], 1, source).unwrap();
     let mark = session.publication_mark();
-    session.open(&uris[1], 1, source).await.unwrap();
+    session.open(&uris[1], 1, source).unwrap();
     let _ = session
         .quiesce_diagnostics(&uris[1], mark, Duration::from_millis(200))
-        .await
         .unwrap();
 
     fixture
@@ -643,23 +534,21 @@ async fn ineligible_collision_clears_all_actual_open_uris() {
     let mark = session.publication_mark();
     session
         .notify("workspace/didChangeConfiguration", json!({"settings": {}}))
-        .await
         .unwrap();
     let cleared = session
         .quiesce_diagnostics(&uris[1], mark, Duration::from_millis(200))
-        .await
         .unwrap();
     for uri in &uris {
         assert!(cleared.get(uri).is_some_and(Vec::is_empty), "{cleared:?}");
     }
     assert!(!cleared.contains_key(&invented), "{cleared:?}");
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 // APFS rejects non-UTF-8 filenames (EILSEQ), so the fixture cannot exist on macOS.
 #[cfg(all(unix, not(target_os = "macos")))]
-#[tokio::test]
-async fn mixed_content_collision_reports_only_the_uri_with_a_clause() {
+#[test]
+fn mixed_content_collision_reports_only_the_uri_with_a_clause() {
     use std::time::Duration;
 
     let annotated = "f <- function(x) {\n #| x integer\n x\n}\nf(\"bad\")\n";
@@ -681,18 +570,14 @@ async fn mixed_content_collision_reports_only_the_uri_with_a_clause() {
             std::fs::write(path, source).unwrap();
         }
         let uris = paths.map(|path| file_uri(&path).unwrap());
-        let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+        let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
         let mark = session.publication_mark();
-        session.open(&uris[0], 1, sources[0]).await.unwrap();
-        let _ = session
-            .published_diagnostics_after(&uris[0], mark)
-            .await
-            .unwrap();
+        session.open(&uris[0], 1, sources[0]).unwrap();
+        let _ = session.published_diagnostics_after(&uris[0], mark).unwrap();
         let mark = session.publication_mark();
-        session.open(&uris[1], 7, sources[1]).await.unwrap();
+        session.open(&uris[1], 7, sources[1]).unwrap();
         let both = session
             .quiesce_diagnostics(&uris[1], mark, Duration::from_millis(200))
-            .await
             .unwrap();
         for index in 0..2 {
             let expected =
@@ -726,12 +611,8 @@ async fn mixed_content_collision_reports_only_the_uri_with_a_clause() {
         let mark = session.publication_mark();
         session
             .change(&uris[1], 8, json!([{"text": annotated}]))
-            .await
             .unwrap();
-        let changed = session
-            .published_diagnostics_after(&uris[1], mark)
-            .await
-            .unwrap();
+        let changed = session.published_diagnostics_after(&uris[1], mark).unwrap();
         assert_eq!(count_code(&changed, "RY117"), 1, "{changed}");
         let mark = session.publication_mark();
         session
@@ -739,12 +620,8 @@ async fn mixed_content_collision_reports_only_the_uri_with_a_clause() {
                 "textDocument/didClose",
                 json!({"textDocument": {"uri": uris[1]}}),
             )
-            .await
             .unwrap();
-        let survivor = session
-            .published_diagnostics_after(&uris[0], mark)
-            .await
-            .unwrap();
+        let survivor = session.published_diagnostics_after(&uris[0], mark).unwrap();
         assert_eq!(
             count_code(&survivor, "RY117"),
             usize::from(first_annotated),
@@ -753,21 +630,17 @@ async fn mixed_content_collision_reports_only_the_uri_with_a_clause() {
         let mark = session.publication_mark();
         session
             .change(&uris[0], 2, json!([{"text": annotated}]))
-            .await
             .unwrap();
-        let restored = session
-            .published_diagnostics_after(&uris[0], mark)
-            .await
-            .unwrap();
+        let restored = session.published_diagnostics_after(&uris[0], mark).unwrap();
         assert_eq!(count_code(&restored, "RY117"), 1, "{restored}");
-        join_session(session, server).await;
+        join_session(session, server);
     }
 }
 
 // APFS rejects non-UTF-8 filenames (EILSEQ), so the fixture cannot exist on macOS.
 #[cfg(all(unix, not(target_os = "macos")))]
-#[tokio::test]
-async fn colliding_buffers_apply_size_cap_to_each_original_source() {
+#[test]
+fn colliding_buffers_apply_size_cap_to_each_original_source() {
     use std::time::Duration;
 
     let annotated = "f <- function(x) {\n #| x integer\n x\n}\n";
@@ -796,13 +669,12 @@ async fn colliding_buffers_apply_size_cap_to_each_original_source() {
             std::fs::write(path, text).unwrap();
         }
         let uris = paths.map(|path| file_uri(&path).unwrap());
-        let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-        session.open(&uris[0], 1, &first).await.unwrap();
+        let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+        session.open(&uris[0], 1, &first).unwrap();
         let mark = session.publication_mark();
-        session.open(&uris[1], 2, &second).await.unwrap();
+        session.open(&uris[1], 2, &second).unwrap();
         let both = session
             .quiesce_diagnostics(&uris[1], mark, Duration::from_millis(200))
-            .await
             .unwrap();
         assert_eq!(
             both[&uris[0]]
@@ -817,11 +689,9 @@ async fn colliding_buffers_apply_size_cap_to_each_original_source() {
         let mark = session.publication_mark();
         session
             .change(&uris[1], 4, json!([{"text": annotated}]))
-            .await
             .unwrap();
         let active_edit = session
             .quiesce_diagnostics(&uris[1], mark, Duration::from_millis(200))
-            .await
             .unwrap();
         assert_eq!(
             active_edit[&uris[1]]
@@ -834,11 +704,9 @@ async fn colliding_buffers_apply_size_cap_to_each_original_source() {
         let mark = session.publication_mark();
         session
             .change(&uris[1], 5, json!([{"text": second}]))
-            .await
             .unwrap();
         let active_restored = session
             .quiesce_diagnostics(&uris[1], mark, Duration::from_millis(200))
-            .await
             .unwrap();
         assert!(
             !active_restored[&uris[1]]
@@ -851,11 +719,9 @@ async fn colliding_buffers_apply_size_cap_to_each_original_source() {
         let mark = session.publication_mark();
         session
             .change(&uris[0], 3, json!([{"text": annotated}]))
-            .await
             .unwrap();
         let edited = session
             .quiesce_diagnostics(&uris[0], mark, Duration::from_millis(200))
-            .await
             .unwrap();
         assert_eq!(
             edited[&uris[0]]
@@ -872,21 +738,17 @@ async fn colliding_buffers_apply_size_cap_to_each_original_source() {
                 "textDocument/didClose",
                 json!({"textDocument": {"uri": uris[1]}}),
             )
-            .await
             .unwrap();
-        let restored = session
-            .published_diagnostics_after(&uris[0], mark)
-            .await
-            .unwrap();
+        let restored = session.published_diagnostics_after(&uris[0], mark).unwrap();
         assert_eq!(count_code(&restored, "RY117"), 1, "{restored}");
-        join_session(session, server).await;
+        join_session(session, server);
     }
 }
 
 // APFS rejects non-UTF-8 filenames (EILSEQ), so the fixture cannot exist on macOS.
 #[cfg(all(unix, not(target_os = "macos")))]
-#[tokio::test]
-async fn colliding_buffers_keep_independent_suppression_and_version() {
+#[test]
+fn colliding_buffers_keep_independent_suppression_and_version() {
     use std::time::Duration;
 
     let fixture = FixtureProject::empty().unwrap();
@@ -903,14 +765,12 @@ async fn colliding_buffers_keep_independent_suppression_and_version() {
         &[fixture.root()],
         json!({"textDocument": {"publishDiagnostics": {"dataSupport": true}}}),
         None,
-    )
-    .await;
-    session.open(&uris[0], 1, &ignored).await.unwrap();
+    );
+    session.open(&uris[0], 1, &ignored).unwrap();
     let mark = session.publication_mark();
-    session.open(&uris[1], 7, plain).await.unwrap();
+    session.open(&uris[1], 7, plain).unwrap();
     let both = session
         .quiesce_diagnostics(&uris[1], mark, Duration::from_millis(200))
-        .await
         .unwrap();
     assert!(!both[&uris[0]].iter().any(|d| d["code"] == "RY117"));
     let second = both[&uris[1]]
@@ -922,11 +782,9 @@ async fn colliding_buffers_keep_independent_suppression_and_version() {
     let mark = session.publication_mark();
     session
         .change(&uris[1], 8, json!([{"text": ignored}]))
-        .await
         .unwrap();
     let both = session
         .quiesce_diagnostics(&uris[1], mark, Duration::from_millis(200))
-        .await
         .unwrap();
     assert!(!both[&uris[0]].iter().any(|d| d["code"] == "RY117"));
     assert!(!both[&uris[1]].iter().any(|d| d["code"] == "RY117"));
@@ -934,11 +792,9 @@ async fn colliding_buffers_keep_independent_suppression_and_version() {
     let mark = session.publication_mark();
     session
         .change(&uris[0], 3, json!([{"text": plain}]))
-        .await
         .unwrap();
     let both = session
         .quiesce_diagnostics(&uris[0], mark, Duration::from_millis(200))
-        .await
         .unwrap();
     let first = both[&uris[0]]
         .iter()
@@ -946,13 +802,13 @@ async fn colliding_buffers_keep_independent_suppression_and_version() {
         .unwrap();
     assert_eq!(first["data"]["ry"]["version"], 3);
     assert!(!both[&uris[1]].iter().any(|d| d["code"] == "RY117"));
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 // APFS rejects non-UTF-8 filenames (EILSEQ), so the fixture cannot exist on macOS.
 #[cfg(all(unix, not(target_os = "macos")))]
-#[tokio::test]
-async fn aborted_collision_edits_keep_active_uri_and_valid_prefix_still_commits() {
+#[test]
+fn aborted_collision_edits_keep_active_uri_and_valid_prefix_still_commits() {
     use std::time::Duration;
 
     let fixture = FixtureProject::empty().unwrap();
@@ -961,17 +817,13 @@ async fn aborted_collision_edits_keep_active_uri_and_valid_prefix_still_commits(
     std::fs::write(&paths[0], "x <- 1L\n").unwrap();
     std::fs::write(&paths[1], "b <- genuinely_missing_name\n").unwrap();
     let uris = paths.map(|path| file_uri(&path).unwrap());
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    session.open(&uris[0], 1, "x <- 1L\n").await.unwrap();
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    session.open(&uris[0], 1, "x <- 1L\n").unwrap();
     let mark = session.publication_mark();
     session
         .open(&uris[1], 1, "b <- genuinely_missing_name\n")
-        .await
         .unwrap();
-    let active = session
-        .published_diagnostics_after(&uris[1], mark)
-        .await
-        .unwrap();
+    let active = session.published_diagnostics_after(&uris[1], mark).unwrap();
     assert_eq!(count_code(&active, "RY010"), 1, "{active}");
 
     let invalid = json!({"start": {"line": 99, "character": 0},
@@ -980,16 +832,13 @@ async fn aborted_collision_edits_keep_active_uri_and_valid_prefix_still_commits(
         (2, json!([{"range": invalid, "text": "changed"}])),
         (3, json!([])),
     ] {
-        sync_barrier(&mut session, &uris[1]).await;
+        sync_barrier(&mut session, &uris[1]);
         let mark = session.publication_mark();
-        session.change(&uris[0], version, batch).await.unwrap();
+        session.change(&uris[0], version, batch).unwrap();
         assert!(
-            tokio::time::timeout(
-                Duration::from_millis(400),
-                session.published_diagnostics_after(&uris[1], mark)
-            )
-            .await
-            .is_err(),
+            session
+                .published_diagnostics_within(&uris[1], mark, Duration::from_millis(400))
+                .is_err(),
             "inactive aborted edit cleared active diagnostics"
         );
     }
@@ -1004,12 +853,8 @@ async fn aborted_collision_edits_keep_active_uri_and_valid_prefix_still_commits(
                 {"range": invalid, "text": "discarded"}
             ]),
         )
-        .await
         .unwrap();
-    let prefix = session
-        .published_diagnostics_after(&uris[0], mark)
-        .await
-        .unwrap();
+    let prefix = session.published_diagnostics_after(&uris[0], mark).unwrap();
     assert_eq!(count_code(&prefix, "RY010"), 1, "{prefix}");
     assert!(prefix.to_string().contains("another_missing"), "{prefix}");
 
@@ -1019,20 +864,16 @@ async fn aborted_collision_edits_keep_active_uri_and_valid_prefix_still_commits(
             "textDocument/didClose",
             json!({"textDocument": {"uri": uris[0]}}),
         )
-        .await
         .unwrap();
-    let restored = session
-        .published_diagnostics_after(&uris[1], mark)
-        .await
-        .unwrap();
+    let restored = session.published_diagnostics_after(&uris[1], mark).unwrap();
     assert_eq!(count_code(&restored, "RY010"), 1, "{restored}");
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 // APFS rejects non-UTF-8 filenames (EILSEQ), so the fixture cannot exist on macOS.
 #[cfg(all(unix, not(target_os = "macos")))]
-#[tokio::test]
-async fn colliding_sources_cannot_offer_other_buffers_quickfix() {
+#[test]
+fn colliding_sources_cannot_offer_other_buffers_quickfix() {
     use std::time::Duration;
 
     let fixture = FixtureProject::empty().unwrap();
@@ -1053,14 +894,12 @@ async fn colliding_sources_cannot_offer_other_buffers_quickfix() {
         json!({"workspace": {"workspaceEdit": {"documentChanges": true}},
                "textDocument": {"publishDiagnostics": {"dataSupport": true}}}),
         None,
-    )
-    .await;
-    session.open(&uris[0], 1, &sources[0]).await.unwrap();
+    );
+    session.open(&uris[0], 1, &sources[0]).unwrap();
     let mark = session.publication_mark();
-    session.open(&uris[1], 1, &sources[1]).await.unwrap();
+    session.open(&uris[1], 1, &sources[1]).unwrap();
     let both = session
         .quiesce_diagnostics(&uris[1], mark, Duration::from_millis(200))
-        .await
         .unwrap();
     let first = both[&uris[0]]
         .iter()
@@ -1072,7 +911,6 @@ async fn colliding_sources_cannot_offer_other_buffers_quickfix() {
             json!({"textDocument": {"uri": uris[0]}, "range": first["range"],
                    "context": {"diagnostics": [first]}}),
         )
-        .await
         .unwrap();
     assert!(response.is_null(), "{response}");
 
@@ -1082,12 +920,8 @@ async fn colliding_sources_cannot_offer_other_buffers_quickfix() {
             "textDocument/didClose",
             json!({"textDocument": {"uri": uris[1]}}),
         )
-        .await
         .unwrap();
-    let single = session
-        .published_diagnostics_after(&uris[0], mark)
-        .await
-        .unwrap();
+    let single = session.published_diagnostics_after(&uris[0], mark).unwrap();
     let diag = single["params"]["diagnostics"]
         .as_array()
         .unwrap()
@@ -1100,7 +934,6 @@ async fn colliding_sources_cannot_offer_other_buffers_quickfix() {
             json!({"textDocument": {"uri": uris[0]}, "range": diag["range"],
                    "context": {"diagnostics": [diag]}}),
         )
-        .await
         .unwrap();
     assert!(
         response
@@ -1108,5 +941,5 @@ async fn colliding_sources_cannot_offer_other_buffers_quickfix() {
             .is_some_and(|actions| !actions.is_empty()),
         "{response}"
     );
-    join_session(session, server).await;
+    join_session(session, server);
 }

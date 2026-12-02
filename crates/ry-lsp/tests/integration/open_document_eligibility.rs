@@ -33,8 +33,8 @@ fn ry040_in(store: &BTreeMap<String, Vec<Value>>, uri: &str) -> bool {
 
 /// Opening a file the closed index omits does not admit it either. A file
 /// whose parent sits exactly at `max-depth` is admitted.
-#[tokio::test]
-async fn open_buffers_pass_the_index_gates() {
+#[test]
+fn open_buffers_pass_the_index_gates() {
     // (index config, definition path, whether its `f` takes part)
     for (config, def_path, eligible) in [
         ("max-file-bytes = 32", "def.R", false),
@@ -49,16 +49,13 @@ async fn open_buffers_pass_the_index_gates() {
         fixture.write_file("use.R", USE).unwrap();
         let def_uri = file_uri(&fixture.path(def_path));
         let use_uri = file_uri(&fixture.path("use.R"));
-        let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-        sync_barrier(&mut session, &use_uri).await;
+        let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+        sync_barrier(&mut session, &use_uri);
 
         let mark = session.publication_mark();
-        session.open(&use_uri, 1, USE).await.unwrap();
-        session.open(&def_uri, 1, DEF_CHAR).await.unwrap();
-        let publish = session
-            .published_diagnostics_after(&use_uri, mark)
-            .await
-            .unwrap();
+        session.open(&use_uri, 1, USE).unwrap();
+        session.open(&def_uri, 1, DEF_CHAR).unwrap();
+        let publish = session.published_diagnostics_after(&use_uri, mark).unwrap();
         assert_eq!(
             has_ry040(&publish),
             eligible,
@@ -67,23 +64,20 @@ async fn open_buffers_pass_the_index_gates() {
         // Every open document is acknowledged with a publication. An
         // ineligible one stays out of project state with no diagnostics
         // from it.
-        let def_publish = session
-            .published_diagnostics_after(&def_uri, mark)
-            .await
-            .unwrap();
+        let def_publish = session.published_diagnostics_after(&def_uri, mark).unwrap();
         assert!(
             !has_ry040(&def_publish),
             "{config}, {def_path}: {def_publish}"
         );
-        join_session(session, server).await;
+        join_session(session, server);
     }
 }
 
 /// Edits and config reloads move an open buffer across the size cap in
 /// both directions. An ejected buffer ends with an empty publication, and
 /// `use.R` loses the RY040 that the buffer's `f` caused.
-#[tokio::test]
-async fn crossing_the_size_cap_ejects_and_readmits_an_open_buffer() {
+#[test]
+fn crossing_the_size_cap_ejects_and_readmits_an_open_buffer() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file("ry.toml", "[index]\nmax-file-bytes = 64\n")
@@ -92,16 +86,13 @@ async fn crossing_the_size_cap_ejects_and_readmits_an_open_buffer() {
     fixture.write_file("use.R", USE).unwrap();
     let def_uri = file_uri(&fixture.path("def.R"));
     let use_uri = file_uri(&fixture.path("use.R"));
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    sync_barrier(&mut session, &use_uri).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    sync_barrier(&mut session, &use_uri);
 
     let mark = session.publication_mark();
-    session.open(&use_uri, 1, USE).await.unwrap();
-    session.open(&def_uri, 1, DEF_CHAR).await.unwrap();
-    let initial = session
-        .quiesce_diagnostics(&use_uri, mark, DRAIN)
-        .await
-        .unwrap();
+    session.open(&use_uri, 1, USE).unwrap();
+    session.open(&def_uri, 1, DEF_CHAR).unwrap();
+    let initial = session.quiesce_diagnostics(&use_uri, mark, DRAIN).unwrap();
     assert!(ry040_in(&initial, &use_uri), "under the cap: {initial:?}");
 
     // A trailing comment grows the buffer past the cap and keeps one
@@ -119,7 +110,6 @@ async fn crossing_the_size_cap_ejects_and_readmits_an_open_buffer() {
         if let Some(text) = text {
             session
                 .change(&def_uri, version, json!([{"text": text}]))
-                .await
                 .unwrap();
         }
         if let Some(cap) = cap {
@@ -128,13 +118,9 @@ async fn crossing_the_size_cap_ejects_and_readmits_an_open_buffer() {
                 .unwrap();
             session
                 .notify("workspace/didChangeConfiguration", json!({"settings": {}}))
-                .await
                 .unwrap();
         }
-        let store = session
-            .quiesce_diagnostics(&use_uri, mark, DRAIN)
-            .await
-            .unwrap();
+        let store = session.quiesce_diagnostics(&use_uri, mark, DRAIN).unwrap();
         assert_eq!(ry040_in(&store, &use_uri), eligible, "{step}: {store:?}");
         if !eligible {
             assert!(
@@ -144,13 +130,13 @@ async fn crossing_the_size_cap_ejects_and_readmits_an_open_buffer() {
         }
     }
 
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 /// A buffer opened over the cap was never admitted. Raising the cap admits
 /// it on the reload, without reopening it.
-#[tokio::test]
-async fn raising_the_cap_admits_a_buffer_opened_over_it() {
+#[test]
+fn raising_the_cap_admits_a_buffer_opened_over_it() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file("ry.toml", "[index]\nmax-file-bytes = 32\n")
@@ -159,16 +145,13 @@ async fn raising_the_cap_admits_a_buffer_opened_over_it() {
     fixture.write_file("use.R", USE).unwrap();
     let def_uri = file_uri(&fixture.path("def.R"));
     let use_uri = file_uri(&fixture.path("use.R"));
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    sync_barrier(&mut session, &use_uri).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    sync_barrier(&mut session, &use_uri);
 
     let mark = session.publication_mark();
-    session.open(&use_uri, 1, USE).await.unwrap();
-    session.open(&def_uri, 1, DEF_CHAR).await.unwrap();
-    let excluded = session
-        .quiesce_diagnostics(&use_uri, mark, DRAIN)
-        .await
-        .unwrap();
+    session.open(&use_uri, 1, USE).unwrap();
+    session.open(&def_uri, 1, DEF_CHAR).unwrap();
+    let excluded = session.quiesce_diagnostics(&use_uri, mark, DRAIN).unwrap();
     assert!(!ry040_in(&excluded, &use_uri), "over the cap: {excluded:?}");
 
     fixture
@@ -177,17 +160,13 @@ async fn raising_the_cap_admits_a_buffer_opened_over_it() {
     let mark = session.publication_mark();
     session
         .notify("workspace/didChangeConfiguration", json!({"settings": {}}))
-        .await
         .unwrap();
-    let readmitted = session
-        .published_diagnostics_after(&use_uri, mark)
-        .await
-        .unwrap();
+    let readmitted = session.published_diagnostics_after(&use_uri, mark).unwrap();
     assert!(
         has_ry040(&readmitted),
         "after raising the cap: {readmitted}"
     );
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 /// Ineligible open documents keep lightweight editor features: inlay
@@ -195,8 +174,8 @@ async fn raising_the_cap_admits_a_buffer_opened_over_it() {
 /// enter project-wide state, so they still serve a size-gated buffer
 /// (while `enable: false` keeps returning null — the editor
 /// intentionally disabled ry there).
-#[tokio::test]
-async fn ineligible_open_buffer_keeps_inlay_hints() {
+#[test]
+fn ineligible_open_buffer_keeps_inlay_hints() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file("ry.toml", "[index]\nmax-file-bytes = 32\n")
@@ -205,10 +184,10 @@ async fn ineligible_open_buffer_keeps_inlay_hints() {
     assert!(source.len() > 32);
     fixture.write_file("big.R", &source).unwrap();
     let uri = file_uri(&fixture.path("big.R"));
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    sync_barrier(&mut session, &uri).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    sync_barrier(&mut session, &uri);
 
-    let publish = harness::open_published(&mut session, &uri, 1, &source).await;
+    let publish = harness::open_published(&mut session, &uri, 1, &source);
     assert!(
         publish["params"]["diagnostics"]
             .as_array()
@@ -223,7 +202,6 @@ async fn ineligible_open_buffer_keeps_inlay_hints() {
                 "range": {"start": {"line": 0, "character": 0}, "end": {"line": 2, "character": 0}},
             }),
         )
-        .await
         .unwrap();
     assert!(
         hints
@@ -235,5 +213,5 @@ async fn ineligible_open_buffer_keeps_inlay_hints() {
         "single-document hints must still serve the ineligible buffer: {hints}"
     );
 
-    join_session(session, server).await;
+    join_session(session, server);
 }

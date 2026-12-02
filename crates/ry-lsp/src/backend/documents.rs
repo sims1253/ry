@@ -8,11 +8,11 @@
 
 use super::{path_to_uri, uri_to_path};
 use crate::positions::{byte_offset_to_point, position_to_byte_offset};
+use lsp_types::{InlayHint, Range, TextDocumentContentChangeEvent, Url};
 use ry_core::SourceFile;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tower_lsp::lsp_types::{InlayHint, Range, TextDocumentContentChangeEvent, Url};
 
 pub(super) struct CachedHints {
     pub generation: u64,
@@ -200,10 +200,10 @@ fn input_edit(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{State, parsed_file};
+    use super::super::{State, lock, parsed_file};
     use super::*;
+    use lsp_types::Position;
     use ry_core::RParser;
-    use tower_lsp::lsp_types::Position;
 
     /// A file URI under a workspace root and the display path ry keys it
     /// by. A drive keeps the URI a valid file path on Windows.
@@ -305,17 +305,17 @@ mod tests {
         assert_eq!(docs.uris(&path), [path_to_uri(&path)]);
     }
 
-    #[tokio::test]
-    async fn an_edit_reparses_only_the_edited_document() {
+    #[test]
+    fn an_edit_reparses_only_the_edited_document() {
         let mut state = State::default();
         let files: Vec<_> = (0..3).map(|i| ws_uri(&format!("file{i}.R"))).collect();
         for (i, (uri, _)) in files.iter().enumerate() {
             state.docs.open(uri.clone(), format!("x{i} <- {i}L\n"), 1);
         }
-        let state = tokio::sync::Mutex::new(state);
+        let state = std::sync::Mutex::new(state);
         let mut parses = Vec::new();
         for (_, path) in &files {
-            let (file, _) = parsed_file(&state, path).await.unwrap();
+            let (file, _) = parsed_file(&state, path).unwrap();
             parses.push(file);
         }
 
@@ -325,9 +325,9 @@ mod tests {
             range_length: None,
             text: "x1 <- \"edited\"\n".to_string(),
         };
-        assert!(state.lock().await.docs.change(&edited, vec![change], 2));
+        assert!(lock(&state).docs.change(&edited, vec![change], 2));
         for (i, before) in parses.iter().enumerate() {
-            let (after, text) = parsed_file(&state, &files[i].1).await.unwrap();
+            let (after, text) = parsed_file(&state, &files[i].1).unwrap();
             assert_eq!(Arc::ptr_eq(before, &after), i != 1, "file{i}.R");
             assert_eq!(after.source, text);
         }
@@ -336,27 +336,27 @@ mod tests {
     /// Two parses of one edit must agree on one AST: code actions compare
     /// their parse to the stored one by pointer and give up on a mismatch.
     #[cfg(feature = "test-util")]
-    #[tokio::test]
-    async fn concurrent_parses_of_one_edit_keep_the_first_stored_ast() {
+    #[test]
+    fn concurrent_parses_of_one_edit_keep_the_first_stored_ast() {
         use crate::test_seam::{self, Seam};
 
         let (uri, path) = ws_uri("main.R");
-        let path = path.as_str();
         let mut state = State::default();
         state.docs.open(uri, "x <- 1L\n".to_string(), 1);
-        let state = tokio::sync::Mutex::new(state);
+        let state = Arc::new(std::sync::Mutex::new(state));
 
         test_seam::arm(Seam::Parse);
-        let parked = async { parsed_file(&state, path).await.unwrap().0 };
-        let first = async {
-            test_seam::wait_arrived(Seam::Parse).await;
-            let (first, _) = parsed_file(&state, path).await.unwrap();
-            test_seam::release(Seam::Parse);
-            first
-        };
-        let (late, first) = tokio::join!(parked, first);
+        let parked = crate::server::spawn("parked-parse", {
+            let (state, path) = (Arc::clone(&state), path.clone());
+            move || parsed_file(&state, &path).unwrap().0
+        });
+        test_seam::wait_arrived(Seam::Parse);
+        let (first, _) = parsed_file(&state, &path).unwrap();
+        test_seam::release(Seam::Parse);
+        let late = parked.join().unwrap();
 
-        let state = state.lock().await;
+        let path = path.as_str();
+        let state = lock(&state);
         let stored = state.docs.active(path).unwrap().parsed.clone().unwrap();
         assert!(
             Arc::ptr_eq(&stored, &first),

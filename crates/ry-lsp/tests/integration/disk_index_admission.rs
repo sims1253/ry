@@ -21,16 +21,16 @@ const DEFS: &str = "foo <- function() 1\n";
 
 /// A session on `fixture` with `main.R` open after the initial index, and
 /// its first publication.
-async fn open_main(fixture: &FixtureProject) -> (harness::ClientSession, harness::Server, Value) {
+fn open_main(fixture: &FixtureProject) -> (harness::ClientSession, harness::Server, Value) {
     let main_uri = file_uri(&fixture.path("main.R"));
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    sync_barrier(&mut session, &main_uri).await;
-    let publish = harness::open_published(&mut session, &main_uri, 1, MAIN).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    sync_barrier(&mut session, &main_uri);
+    let publish = harness::open_published(&mut session, &main_uri, 1, MAIN);
     (session, server, publish)
 }
 
-#[tokio::test]
-async fn watched_creation_follows_discovery_admission() {
+#[test]
+fn watched_creation_follows_discovery_admission() {
     let package = [
         ("DESCRIPTION", "Package: example\n"),
         (".Rbuildignore", "^vignettes$\n"),
@@ -58,7 +58,7 @@ async fn watched_creation_follows_discovery_admission() {
         }
         fixture.write_file("main.R", MAIN).unwrap();
         let main_uri = file_uri(&fixture.path("main.R"));
-        let (mut session, server, first) = open_main(&fixture).await;
+        let (mut session, server, first) = open_main(&fixture);
         assert_eq!(
             count_code(&first, "RY010"),
             1,
@@ -67,16 +67,15 @@ async fn watched_creation_follows_discovery_admission() {
 
         fixture.write_file(created, DEFS).unwrap();
         let event_mark = session.publication_mark();
-        notify_created(&mut session, &file_uri(&fixture.path(created))).await;
+        notify_created(&mut session, &file_uri(&fixture.path(created)));
         let after = session
             .published_diagnostics_after(&main_uri, event_mark)
-            .await
             .unwrap();
         assert_eq!(count_code(&after, "RY010"), expected, "{created}: {after}");
-        let (fresh, fresh_server, fresh_publish) = open_main(&fixture).await;
-        join_session(fresh, fresh_server).await;
+        let (fresh, fresh_server, fresh_publish) = open_main(&fixture);
+        join_session(fresh, fresh_server);
         assert_converges(&after, &fresh_publish, created);
-        join_session(session, server).await;
+        join_session(session, server);
     }
 }
 
@@ -89,12 +88,12 @@ async fn watched_creation_follows_discovery_admission() {
 /// RY010 survives because the through-link spelling never lands — is
 /// what the refusal guarantees.
 #[cfg(unix)]
-#[tokio::test]
-async fn through_symlink_directory_stays_out_of_the_watched_index() {
+#[test]
+fn through_symlink_directory_stays_out_of_the_watched_index() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("main.R", MAIN).unwrap();
     let main_uri = file_uri(&fixture.path("main.R"));
-    let (mut session, server, first) = open_main(&fixture).await;
+    let (mut session, server, first) = open_main(&fixture);
     assert_eq!(
         count_code(&first, "RY010"),
         1,
@@ -108,10 +107,9 @@ async fn through_symlink_directory_stays_out_of_the_watched_index() {
     std::os::unix::fs::symlink(fixture.path("real"), fixture.path("link")).unwrap();
     let link_uri = format!("{}/link/defs.R", file_uri(fixture.root()).as_str());
     let event_mark = session.publication_mark();
-    notify_created(&mut session, &link_uri).await;
+    notify_created(&mut session, &link_uri);
     let after = session
         .published_diagnostics_after(&main_uri, event_mark)
-        .await
         .unwrap();
     assert_eq!(
         count_code(&after, "RY010"),
@@ -119,5 +117,5 @@ async fn through_symlink_directory_stays_out_of_the_watched_index() {
         "link/defs.R is skipped by the walk and must stay out of the index: {after}"
     );
 
-    join_session(session, server).await;
+    join_session(session, server);
 }

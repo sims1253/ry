@@ -1,8 +1,8 @@
 //! Inlay hints from types captured at assignment sites.
 
+use lsp_types::{InlayHint, InlayHintKind, InlayHintLabel, InlayHintTooltip};
 use ry_core::presentation::{compact_hint, expanded_type};
 use ry_core::{RType, Span};
-use tower_lsp::lsp_types::{InlayHint, InlayHintKind, InlayHintLabel, InlayHintTooltip};
 
 use crate::positions::byte_offset_to_position;
 

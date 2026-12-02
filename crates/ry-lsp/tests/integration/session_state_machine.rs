@@ -447,14 +447,13 @@ fn write_baseline(fixture: &FixtureProject, model: &SessionModel) {
 
 /// Collect the full diagnostic snapshot from a quiesced session: wait for
 /// the target URI's publication, then drain all remaining publications.
-async fn collect_snapshot(
+fn collect_snapshot(
     session: &mut ClientSession,
     target_uri: &str,
     mark: u64,
 ) -> BTreeMap<String, Vec<Value>> {
     let raw = session
         .quiesce_diagnostics(target_uri, mark, DRAIN_IDLE)
-        .await
         .unwrap_or_default();
     raw.into_iter()
         .map(|(uri, diags)| (uri, sorted_diagnostics(&diags)))
@@ -463,7 +462,7 @@ async fn collect_snapshot(
 
 /// Spawn a fresh server on the model's current workspace state, open the
 /// same documents, and return the diagnostic snapshot.
-async fn fresh_server_snapshot(
+fn fresh_server_snapshot(
     fixture: &FixtureProject,
     model: &SessionModel,
     target_slot: u8,
@@ -473,29 +472,26 @@ async fn fresh_server_snapshot(
         roots.push(fixture.path(SECOND));
     }
     let root_refs: Vec<&Path> = roots.iter().map(|p| p.as_path()).collect();
-    let (mut session, server) = spawn_session(&root_refs, json!({}), None).await;
+    let (mut session, server) = spawn_session(&root_refs, json!({}), None);
 
     // Sync barrier: drain the initialize/index cycle.
     let target_uri = file_uri_str(fixture, target_slot);
-    let _ = session
-        .request(
-            "textDocument/inlayHint",
-            json!({
-                "textDocument": {"uri": &target_uri},
-                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
-            }),
-        )
-        .await;
+    let _ = session.request(
+        "textDocument/inlayHint",
+        json!({
+            "textDocument": {"uri": &target_uri},
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
+        }),
+    );
 
     let mark = session.publication_mark();
     for (&slot, text) in &model.open_docs {
         session
             .open(&file_uri_str(fixture, slot), model.version, text)
-            .await
             .unwrap();
     }
-    let snapshot = collect_snapshot(&mut session, &target_uri, mark).await;
-    join_session(session, server).await;
+    let snapshot = collect_snapshot(&mut session, &target_uri, mark);
+    join_session(session, server);
     snapshot
 }
 
@@ -506,13 +502,13 @@ async fn fresh_server_snapshot(
 /// Core property: after each quiescent step, the live server's diagnostic
 /// snapshot (every URI + discovered-file set) equals a fresh server on the
 /// same workspace.
-async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError> {
+fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError> {
     let fixture = build_fixture();
     write_config(&fixture, &SessionModel::default());
     write_baseline(&fixture, &SessionModel::default());
 
     let roots: Vec<&Path> = vec![fixture.root()];
-    let (mut live, mut live_server) = spawn_session(&roots, json!({}), None).await;
+    let (mut live, mut live_server) = spawn_session(&roots, json!({}), None);
     let mut model = SessionModel::default();
 
     for (step, operation) in operations.into_iter().enumerate() {
@@ -546,7 +542,6 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
                 }
                 let text = source.text();
                 live.open(&file_uri_str(&fixture, *file), model.version, text)
-                    .await
                     .unwrap();
                 model.version += 1;
                 model.open_docs.insert(*file, text.to_string());
@@ -560,7 +555,6 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
                     model.version,
                     json!([{ "text": source.text() }]),
                 )
-                .await
                 .unwrap();
                 model.version += 1;
                 model.open_docs.insert(*file, source.text().to_string());
@@ -582,7 +576,6 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
                         "text": source.first_line()
                     }]),
                 )
-                .await
                 .unwrap();
                 model.version += 1;
                 let new_text = apply_incremental_edit(old_text, *source);
@@ -593,21 +586,20 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
                     continue;
                 }
                 model.open_docs.remove(file);
-                live.close(&file_uri_str(&fixture, *file)).await.unwrap();
+                live.close(&file_uri_str(&fixture, *file)).unwrap();
             }
             Operation::Restart => {
-                join_session(live, live_server).await;
+                join_session(live, live_server);
                 let mut roots: Vec<PathBuf> = vec![fixture.root().to_path_buf()];
                 if model.second_folder {
                     roots.push(fixture.path(SECOND));
                 }
                 let root_refs: Vec<&Path> = roots.iter().map(|p| p.as_path()).collect();
-                let (new_live, new_server) = spawn_session(&root_refs, json!({}), None).await;
+                let (new_live, new_server) = spawn_session(&root_refs, json!({}), None);
                 live = new_live;
                 live_server = new_server;
                 for (&file, text) in &model.open_docs {
                     live.open(&file_uri_str(&fixture, file), model.version, text)
-                        .await
                         .unwrap();
                     model.version += 1;
                 }
@@ -635,7 +627,6 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
                         {"uri": ry_toml_uri, "type": 2},
                     ]}),
                 )
-                .await
                 .unwrap();
             }
             Operation::DeleteFile { file } => {
@@ -652,7 +643,7 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
                 };
                 if let Some(uri) = close_uri {
                     model.open_docs.remove(file);
-                    live.close(&uri).await.unwrap();
+                    live.close(&uri).unwrap();
                 }
                 let path = file_path(&fixture, *file);
                 let deleted_uri = file_uri(&path);
@@ -666,7 +657,6 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
                         {"uri": ry_toml_uri, "type": 2},
                     ]}),
                 )
-                .await
                 .unwrap();
             }
             Operation::RenameFile { from, to } => {
@@ -699,7 +689,6 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
                         {"uri": ry_toml_uri, "type": 2},
                     ]}),
                 )
-                .await
                 .unwrap();
             }
             Operation::EditConfig { ignore_diagnostic } => {
@@ -710,13 +699,13 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
                 };
                 write_config(&fixture, &model);
                 let ry_toml_uri = file_uri(&fixture.path("ry.toml"));
-                harness::notify_changed(&mut live, &ry_toml_uri).await;
+                harness::notify_changed(&mut live, &ry_toml_uri);
             }
             Operation::EditBaseline { suppress } => {
                 model.baseline_suppress = *suppress;
                 write_baseline(&fixture, &model);
                 let baseline_uri = file_uri(&fixture.path("baseline.json"));
-                harness::notify_changed(&mut live, &baseline_uri).await;
+                harness::notify_changed(&mut live, &baseline_uri);
             }
             Operation::EditNamespace => {
                 let content =
@@ -725,7 +714,7 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
                     .write_file(format!("{SECOND}/NAMESPACE"), content)
                     .unwrap();
                 let ns_uri = file_uri(&fixture.path(format!("{SECOND}/NAMESPACE")));
-                harness::notify_changed(&mut live, &ns_uri).await;
+                harness::notify_changed(&mut live, &ns_uri);
             }
             Operation::EditDescription => {
                 let content = "Package: second\nVersion: 0.0.2\nImports: localdep\n";
@@ -733,7 +722,7 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
                     .write_file(format!("{SECOND}/DESCRIPTION"), content)
                     .unwrap();
                 let desc_uri = file_uri(&fixture.path(format!("{SECOND}/DESCRIPTION")));
-                harness::notify_changed(&mut live, &desc_uri).await;
+                harness::notify_changed(&mut live, &desc_uri);
             }
             Operation::EditTypeshed => {
                 let stub = serde_json::to_string(&json!({
@@ -752,13 +741,13 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
                     .write_file(format!("{SECOND}/typesheds/localdep.json"), &stub)
                     .unwrap();
                 let ts_uri = file_uri(&fixture.path(format!("{SECOND}/typesheds/localdep.json")));
-                harness::notify_changed(&mut live, &ts_uri).await;
+                harness::notify_changed(&mut live, &ts_uri);
             }
             Operation::EditDiscoveryCaps { max_files } => {
                 model.max_files = *max_files as u64;
                 write_config(&fixture, &model);
                 let ry_toml_uri = file_uri(&fixture.path("ry.toml"));
-                harness::notify_changed(&mut live, &ry_toml_uri).await;
+                harness::notify_changed(&mut live, &ry_toml_uri);
             }
             Operation::RapidEdit { file, source } => {
                 if !model.is_open(*file) {
@@ -773,7 +762,6 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
                         model.version,
                         json!([{ "text": source.text() }]),
                     )
-                    .await
                     .unwrap();
                     model.version += 1;
                 }
@@ -793,7 +781,6 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
                         }
                     }),
                 )
-                .await
                 .unwrap();
                 model.second_folder = true;
             }
@@ -811,7 +798,6 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
                         }
                     }),
                 )
-                .await
                 .unwrap();
                 model.second_folder = false;
             }
@@ -829,10 +815,10 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
         let target_slot = target_for(&operation, &model);
         if let Some(slot) = target_slot {
             let target_uri = file_uri_str(&fixture, slot);
-            sync_barrier(&mut live, &target_uri).await;
+            sync_barrier(&mut live, &target_uri);
             let mark = live.publication_mark();
-            let live_snap = collect_snapshot(&mut live, &target_uri, mark).await;
-            let fresh_snap = fresh_server_snapshot(&fixture, &model, slot).await;
+            let live_snap = collect_snapshot(&mut live, &target_uri, mark);
+            let fresh_snap = fresh_server_snapshot(&fixture, &model, slot);
             // Filter empty diagnostics: a URI with [] is equivalent to an
             // absent URI. This handles the didClose empty-publish for
             // deleted files and clean files that the fresh server
@@ -859,7 +845,7 @@ async fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCase
         }
     }
 
-    join_session(live, live_server).await;
+    join_session(live, live_server);
     Ok(())
 }
 
@@ -920,13 +906,7 @@ fn run_deterministic_seed(seed: u64) {
     };
     let rng = TestRng::from_seed(RngAlgorithm::ChaCha, &seed_bytes(seed));
     let mut runner = TestRunner::new_with_rng(config, rng);
-    let result = runner.run(&operation_sequence_strategy(), |operations| {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(convergence_property(operations))
-    });
+    let result = runner.run(&operation_sequence_strategy(), convergence_property);
     match result {
         Ok(()) => {}
         Err(e) => panic!("seed {seed:#018x} failed:\n{e}"),
@@ -1099,14 +1079,8 @@ fn regression_sequences_converge() {
             ],
         ),
     ];
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
     for (name, operations) in sequences {
-        runtime
-            .block_on(convergence_property(operations))
-            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        convergence_property(operations).unwrap_or_else(|e| panic!("{name}: {e:?}"));
     }
 }
 
@@ -1318,7 +1292,7 @@ fn assert_position(actual: &Value, name: &str) {
 /// uses this as its state-observable probe: a response is produced from
 /// the cached parse and the checked scope, so it reflects exactly what
 /// the server currently believes the document contains.
-async fn hints_for_line(session: &mut ClientSession, uri: &str, line: u32) -> Value {
+fn hints_for_line(session: &mut ClientSession, uri: &str, line: u32) -> Value {
     session
         .request(
             "textDocument/inlayHint",
@@ -1330,7 +1304,6 @@ async fn hints_for_line(session: &mut ClientSession, uri: &str, line: u32) -> Va
                 }
             }),
         )
-        .await
         .unwrap()
 }
 
@@ -1352,12 +1325,12 @@ fn assert_hint_at(hints: &Value, line: u32, character: u32) {
     );
 }
 
-#[tokio::test]
-async fn utf16_contract_holds_across_one_real_lsp_transcript() {
-    utf16_transcript().await;
+#[test]
+fn utf16_contract_holds_across_one_real_lsp_transcript() {
+    utf16_transcript();
 }
 
-async fn utf16_transcript() {
+fn utf16_transcript() {
     for anchor in ANCHORS {
         assert!(
             SOURCE.as_bytes()[anchor.byte..].starts_with(anchor.following.as_bytes()),
@@ -1391,20 +1364,19 @@ async fn utf16_transcript() {
     let other_uri = file_uri(&fixture.path("other.R"));
     let disk_uri = file_uri(&fixture.path("disk.R"));
     let (mut session, server) = spawn_server();
-    let initialize = session.initialize(fixture.root()).await.unwrap();
+    let initialize = session.initialize(fixture.root()).unwrap();
     assert_eq!(
         initialize.pointer("/capabilities/positionEncoding"),
         Some(&json!("utf-16"))
     );
     let open_mark = session.publication_mark();
-    session.open(&main_uri, 1, SOURCE).await.unwrap();
-    session.open(&other_uri, 1, OTHER_SOURCE).await.unwrap();
+    session.open(&main_uri, 1, SOURCE).unwrap();
+    session.open(&other_uri, 1, OTHER_SOURCE).unwrap();
 
     // Byte -> UTF-16: diagnostics publish the exact range after BMP,
     // combining, astral, and CRLF prefixes.
     let publish = session
         .published_diagnostics_after(&main_uri, open_mark)
-        .await
         .unwrap();
     let diagnostic = publish["params"]["diagnostics"]
         .as_array()
@@ -1419,7 +1391,6 @@ async fn utf16_transcript() {
     // byte columns leak into LSP ranges.
     let disk_publish = session
         .published_diagnostics_after(&disk_uri, open_mark)
-        .await
         .unwrap();
     let disk_diagnostic = disk_publish["params"]["diagnostics"]
         .as_array()
@@ -1439,7 +1410,7 @@ async fn utf16_transcript() {
     // binding places a type hint right after its identifier. The
     // change-path tests below reuse this probe to observe what the
     // server's cached parse contains after each edit.
-    let initial_hints = hints_for_line(&mut session, &main_uri, 0).await;
+    let initial_hints = hints_for_line(&mut session, &main_uri, 0);
     assert_hint_at(&initial_hints, 0, 5);
 
     // The document-change path must reject the same invalid position rather
@@ -1457,20 +1428,20 @@ async fn utf16_transcript() {
                 "text": "BROKEN"
             }]),
         )
-        .await
         .unwrap();
     assert!(
-        tokio::time::timeout(
-            Duration::from_millis(400),
-            session.published_diagnostics_after(&main_uri, invalid_change_mark),
-        )
-        .await
-        .is_err(),
+        session
+            .published_diagnostics_within(
+                &main_uri,
+                invalid_change_mark,
+                Duration::from_millis(400)
+            )
+            .is_err(),
         "invalid-only change must not republish unchanged diagnostics"
     );
     // The rejected edit must leave the last-good parse serving content
     // requests unchanged.
-    let hints_after_invalid_change = hints_for_line(&mut session, &main_uri, 0).await;
+    let hints_after_invalid_change = hints_for_line(&mut session, &main_uri, 0);
     assert_hint_at(&hints_after_invalid_change, 0, 5);
 
     let out_of_range_change_mark = session.publication_mark();
@@ -1486,18 +1457,18 @@ async fn utf16_transcript() {
                 "text": "BROKEN"
             }]),
         )
-        .await
         .unwrap();
     assert!(
-        tokio::time::timeout(
-            Duration::from_millis(400),
-            session.published_diagnostics_after(&main_uri, out_of_range_change_mark),
-        )
-        .await
-        .is_err(),
+        session
+            .published_diagnostics_within(
+                &main_uri,
+                out_of_range_change_mark,
+                Duration::from_millis(400)
+            )
+            .is_err(),
         "out-of-range change must not republish unchanged diagnostics"
     );
-    let hints_after_out_of_range_change = hints_for_line(&mut session, &main_uri, 0).await;
+    let hints_after_out_of_range_change = hints_for_line(&mut session, &main_uri, 0);
     assert_hint_at(&hints_after_out_of_range_change, 0, 5);
 
     // A valid incremental edit after BMP, decomposed combining, and astral
@@ -1515,11 +1486,9 @@ async fn utf16_transcript() {
                 "text": "changed"
             }]),
         )
-        .await
         .unwrap();
     let changed_publish = session
         .published_diagnostics_after(&main_uri, valid_change_mark)
-        .await
         .unwrap();
     assert!(
         changed_publish["params"]["diagnostics"]
@@ -1532,41 +1501,40 @@ async fn utf16_transcript() {
     // The re-parse is visible through the kept surface: the edited
     // line-2 binding is now `changed`, so its hint moves to the new
     // identifier's UTF-16 end column.
-    let hints_after_valid_change = hints_for_line(&mut session, &main_uri, 2).await;
+    let hints_after_valid_change = hints_for_line(&mut session, &main_uri, 2);
     assert_hint_at(&hints_after_valid_change, 2, 28);
 
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 /// After a close and reopen the server publishes the reopened document's
 /// diagnostics, distinct from the close's clearing `[]`.
-#[tokio::test]
-async fn close_reopen_publishes_diagnostics_again() {
-    close_reopen_republishes().await;
+#[test]
+fn close_reopen_publishes_diagnostics_again() {
+    close_reopen_republishes();
 }
 
-async fn close_reopen_republishes() {
+fn close_reopen_republishes() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("a.R", INITIAL_DISK).unwrap();
     let uri = file_uri(&fixture.path("a.R"));
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
 
     // Barrier + mark before the open, the same pattern
     // `fresh_server_snapshot` uses to drain the initialize cycle's
     // background-index publications.
-    sync_barrier(&mut session, &uri).await;
+    sync_barrier(&mut session, &uri);
     let first =
-        harness::open_published(&mut session, &uri, 1, SourceVariant::AsciiDiagnostic.text()).await;
+        harness::open_published(&mut session, &uri, 1, SourceVariant::AsciiDiagnostic.text());
     assert!(
         !normalize_diagnostics(&first).is_empty(),
         "initial open must publish diagnostics"
     );
 
     let close_mark = session.publication_mark();
-    session.close(&uri).await.unwrap();
+    session.close(&uri).unwrap();
     let cleared = session
         .published_diagnostics_after(&uri, close_mark)
-        .await
         .unwrap();
     assert!(
         normalize_diagnostics(&cleared).is_empty(),
@@ -1578,35 +1546,30 @@ async fn close_reopen_republishes() {
         &uri,
         2,
         SourceVariant::AstralDiagnostic.text(),
-    )
-    .await;
+    );
     assert!(
         !normalize_diagnostics(&republish).is_empty(),
         "reopen must publish diagnostics again, not the close's clearing []"
     );
 
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 /// An analysis publication carries the document version; the clear sent on
 /// close does not, since no version of a closed document exists.
-#[tokio::test]
-async fn analysis_clear_carries_version_but_close_clear_does_not() {
+#[test]
+fn analysis_clear_carries_version_but_close_clear_does_not() {
     let fixture = FixtureProject::empty().unwrap();
     let path = fixture
         .write_file("R/a.R", "value <- missing_name\n")
         .unwrap();
     let uri = harness::file_uri(&path);
-    let (mut session, server) = harness::spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = harness::spawn_session(&[fixture.root()], json!({}), None);
 
     let mark = session.publication_mark();
-    session
-        .open(&uri, 1, "value <- missing_name\n")
-        .await
-        .unwrap();
+    session.open(&uri, 1, "value <- missing_name\n").unwrap();
     let opened = session
         .quiesce_diagnostics_timed(&uri, mark, DRAIN_IDLE)
-        .await
         .unwrap();
     assert_eq!(opened.first.pointer("/params/version"), Some(&json!(1)));
     assert!(
@@ -1618,22 +1581,17 @@ async fn analysis_clear_carries_version_but_close_clear_does_not() {
     let mark = session.publication_mark();
     session
         .change(&uri, 2, json!([{"text": "value <- 1L\n"}]))
-        .await
         .unwrap();
     let cleared = session
         .quiesce_diagnostics_timed(&uri, mark, DRAIN_IDLE)
-        .await
         .unwrap();
     assert_eq!(cleared.first.pointer("/params/version"), Some(&json!(2)));
     assert_eq!(cleared.first["params"]["diagnostics"], json!([]));
 
     let mark = session.publication_mark();
-    session.close(&uri).await.unwrap();
-    let closed = session
-        .published_diagnostics_after(&uri, mark)
-        .await
-        .unwrap();
+    session.close(&uri).unwrap();
+    let closed = session.published_diagnostics_after(&uri, mark).unwrap();
     assert!(closed.pointer("/params/version").is_none_or(Value::is_null));
     assert_eq!(closed["params"]["diagnostics"], json!([]));
-    harness::join_session(session, server).await;
+    harness::join_session(session, server);
 }

@@ -10,6 +10,14 @@ All notable changes to ry are documented in this file.
   smaller modules by concern. Diagnostics are unchanged.
 - Internal: the checker's `lib.rs` and `collect.rs` are split into smaller
   modules by concern. Diagnostics are unchanged.
+- `ry check` and the language server now assemble their analysis session
+  (config, user stubs, baseline, excludes) in one shared `ry-workspace`
+  module, so their startup context cannot drift. When the language server reloads, it
+  now drops a `ry.toml` baseline whose file was deleted, as `ry check`
+  does, instead of subtracting its stale entries until restart. Both keep
+  a baseline whose directory became unreadable instead of treating it as
+  deleted, and `--watch` no longer keeps baseline entries across a move to
+  a different `ry.toml` (#933).
 
 ## [0.13.0] - 2026-12-01
 

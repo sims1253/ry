@@ -1,6 +1,5 @@
 //! The `check` command: configuration, discovery, watch mode, and diagnostic output.
 
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -15,9 +14,8 @@ use miette::Result;
 use ry_config as config;
 
 use crate::CheckArgs;
-use crate::pipeline::{
-    self, SourceOverlay, check_project, load_user_stubs, sort_and_deduplicate_paths,
-};
+use crate::pipeline::{self, SourceOverlay, check_project, sort_and_deduplicate_paths};
+use ry_workspace::SessionProblem;
 
 /// Drive `ry check`: merge the CLI flags with `ry.toml`, discover the
 /// R files, check them once, and keep re-checking in watch mode.
@@ -83,16 +81,10 @@ pub(crate) fn run_check(
         })
         .unwrap_or_else(|| PathBuf::from("."));
 
-    let (config_root, base_cfg) = match pipeline::discover_config(&search_start) {
-        Ok(found) => found,
-        Err(code) => return Ok(code),
-    };
-
     // Forward `None` for scalars the CLI did not set explicitly, so the
     // config file's value wins. The overrides are retained for watch
     // mode, which re-merges them over every reloaded `ry.toml`.
     let m = check_matches;
-    let baseline_from_cli = flag_set(m, "baseline");
 
     let overrides = config::CliOverrides {
         error,
@@ -107,31 +99,43 @@ pub(crate) fn run_check(
         verbose: cli_verbose,
         quiet: cli_quiet,
     };
-    let cfg = base_cfg.merge_cli(overrides.clone());
 
     // Regeneration snapshots what the run reports as it stands, so the
     // configured baseline is neither loaded nor subtracted: subtracting
     // first would empty the file on an unchanged project and resurrect
     // every accepted finding on the next plain check. This
     // mirrors at the config level the clap conflict between
-    // `--write-baseline` and `--baseline` (`baseline_from_cli` is
+    // `--write-baseline` and `--baseline` (an explicit baseline failure is
     // therefore unreachable here); a genuinely fixed finding still drops
     // out because the snapshot is rebuilt from the current diagnostics.
-    let baseline = if write_baseline.is_some() {
-        None
-    } else {
-        match cfg.baseline.as_deref() {
-            Some(path) => match config::load_baseline(path) {
-                Ok(value) => Some(value),
-                Err(error) if baseline_from_cli => return Err(error),
-                Err(error) => {
-                    crate::eprintln_safe!("ry: warning: {error}");
-                    None
+    let loaded = ry_workspace::AnalysisSession::load(
+        &session_spec(&search_start, &overrides, write_baseline.is_none()),
+        None,
+    );
+    // A malformed config aborts so the user notices the typo rather than
+    // silently running with defaults. A configured baseline that fails
+    // only warns; `--baseline` fails the run.
+    let mut stub_warnings = Vec::new();
+    for problem in loaded.problems {
+        match problem {
+            SessionProblem::Config(error) => {
+                crate::eprintln_safe!("ry: {error}");
+                return Ok(ExitCode::FAILURE);
+            }
+            SessionProblem::Stubs(warning) => stub_warnings.push(warning),
+            // Never reported here: startup has no previous session to keep
+            // stubs from.
+            SessionProblem::StubsRetained => {}
+            SessionProblem::Baseline { error, explicit } => {
+                if explicit {
+                    return Err(error);
                 }
-            },
-            None => None,
+                crate::eprintln_safe!("ry: warning: {error}");
+            }
         }
-    };
+    }
+    let session = loaded.session;
+    let cfg = session.config();
 
     // Initialize after config discovery so ry.toml verbosity takes effect.
     init_tracing(cfg.verbose, cfg.quiet);
@@ -148,8 +152,10 @@ pub(crate) fn run_check(
     let print_empty_report = || -> Result<()> {
         crate::output::write_stdout(&render_diagnostics(&[], format, &HashMap::new(), color))
     };
-    let filter = ry_checker::filter_from_config(&cfg);
-    let user_stubs = load_user_stubs(&cfg.typeshed);
+    let filter = ry_checker::filter_from_config(cfg);
+    for warning in stub_warnings {
+        crate::eprintln_safe!("ry: warning: {warning}");
+    }
 
     // Collect the initial file set via the shared bounded discovery
     // module. CLI and LSP use the same eligibility, extension,
@@ -171,13 +177,13 @@ pub(crate) fn run_check(
             crate::eprintln_safe!("ry: {}: no such file or directory", root.display());
         }
         print_empty_report()?;
-        return Ok(discovery_exit_code(&cfg));
+        return Ok(discovery_exit_code(cfg));
     }
 
     let scan = rescan(
         &search_roots,
-        config_root.as_deref(),
-        &cfg,
+        session.config_root(),
+        cfg,
         true,
         explain_files,
     );
@@ -196,7 +202,7 @@ pub(crate) fn run_check(
             )?
             else {
                 print_empty_report()?;
-                return Ok(discovery_exit_code(&cfg));
+                return Ok(discovery_exit_code(cfg));
             };
             if explain_files {
                 crate::eprintln_safe!("ry: include {} (stdin overlay)", overlay.path.display());
@@ -227,21 +233,17 @@ pub(crate) fn run_check(
         // the errors above already say why. The informational "no files
         // found" note would mislabel that I/O failure as an intentional
         // empty set.
-        return Ok(discovery_exit_code(&cfg));
+        return Ok(discovery_exit_code(cfg));
     }
 
     // Watch mode reloads these when a config input changes.
     let mut state = WatchState::new(
         &search_start,
-        config_root,
-        cfg,
+        session,
         filter,
         format,
         color_choice,
-        user_stubs,
-        baseline,
         overrides,
-        baseline_from_cli,
     );
 
     // Snapshot the watched inputs before a pass reads them, so an edit
@@ -369,21 +371,15 @@ fn mtime(path: &Path) -> Option<SystemTime> {
 struct WatchState {
     /// Anchor for config re-discovery (first CLI path, or `.`).
     search_start: PathBuf,
-    /// Directory of the active `ry.toml`. Also the baseline-relative repo
-    /// root and the resolution fallback.
-    config_root: Option<PathBuf>,
-    cfg: config::Config,
+    /// Config, stubs, and baseline. The config root is also the
+    /// baseline-relative repo root and the resolution fallback.
+    session: ry_workspace::AnalysisSession,
     filter: ry_checker::SeverityFilter,
     scoped_policy: ry_checker::ScopedRulePolicy,
     format: ry_checker::format::OutputFormat,
     color_choice: crate::ColorChoice,
-    user_stubs: Arc<BTreeMap<String, ry_typeshed::Typeshed>>,
-    baseline: Option<config::Baseline>,
     /// Re-merged over every reloaded config so flags keep winning.
     overrides: config::CliOverrides,
-    /// Startup aborts on `--baseline` load errors, so reloads report them
-    /// too.
-    baseline_from_cli: bool,
     /// A broken `ry.toml` or baseline keeps the last good inputs and warns
     /// once until the file loads again.
     config_broken: bool,
@@ -391,43 +387,34 @@ struct WatchState {
 }
 
 impl WatchState {
-    #[allow(clippy::too_many_arguments)]
     fn new(
         search_start: &Path,
-        config_root: Option<PathBuf>,
-        cfg: config::Config,
+        session: ry_workspace::AnalysisSession,
         filter: ry_checker::SeverityFilter,
         format: ry_checker::format::OutputFormat,
         color_choice: crate::ColorChoice,
-        user_stubs: Arc<BTreeMap<String, ry_typeshed::Typeshed>>,
-        baseline: Option<config::Baseline>,
         overrides: config::CliOverrides,
-        baseline_from_cli: bool,
     ) -> Self {
-        let scoped_policy = scoped_policy(&cfg, &overrides);
+        let scoped_policy = scoped_policy(session.config(), &overrides);
         Self {
             search_start: search_start.to_path_buf(),
-            config_root,
-            cfg,
+            session,
             filter,
             scoped_policy,
             format,
             color_choice,
-            user_stubs,
-            baseline,
             overrides,
-            baseline_from_cli,
             config_broken: false,
             baseline_broken: false,
         }
     }
 
     fn config(&self) -> &config::Config {
-        &self.cfg
+        self.session.config()
     }
 
     fn config_root(&self) -> Option<&Path> {
-        self.config_root.as_deref()
+        self.session.config_root()
     }
 
     fn format(&self) -> ry_checker::format::OutputFormat {
@@ -439,11 +426,11 @@ impl WatchState {
             filter: &self.filter,
             scoped_policy: &self.scoped_policy,
             format: self.format,
-            resolution_config: &self.cfg,
-            user_stubs: Arc::clone(&self.user_stubs),
+            resolution_config: self.session.config(),
+            user_stubs: Arc::clone(self.session.stubs()),
             color: self.color_choice.enabled(self.format),
-            baseline: self.baseline.as_ref(),
-            repo_root: self.config_root.as_deref(),
+            baseline: self.session.baseline(),
+            repo_root: self.session.config_root(),
             min_confidence,
         }
     }
@@ -453,8 +440,8 @@ impl WatchState {
     /// so a nearer `ry.toml` created mid-watch wins, as in a fresh run.
     fn config_inputs(&self) -> Stamps {
         let mut paths = config::config_candidates(&self.search_start);
-        paths.extend(self.cfg.baseline.clone());
-        paths.extend(stub_files(&self.cfg.typeshed));
+        paths.extend(self.config().baseline.clone());
+        paths.extend(stub_files(&self.config().typeshed));
         stamps(paths)
     }
 
@@ -475,38 +462,49 @@ impl WatchState {
     /// `output_format` counts as a failure because startup rejects it for
     /// watch mode.
     fn reload(&mut self) {
-        match config::Config::discover(&self.search_start) {
-            Ok(found) => {
-                let (root, base) = match found {
-                    Some((path, cfg)) => (path.parent().map(PathBuf::from), cfg),
-                    None => (None, config::Config::default()),
-                };
-                let cfg = base.merge_cli(self.overrides.clone());
-                match ry_checker::format::OutputFormat::parse(&cfg.output_format) {
-                    Some(format) if !format.is_human() => self.warn_config_broken(&format!(
-                        "--watch requires the full or concise output format, not `{}`",
-                        cfg.output_format
-                    )),
-                    Some(format) => {
-                        if self.config_broken {
-                            self.config_broken = false;
-                            crate::eprintln_safe!("ry: ry.toml parses again; reloaded configuration");
-                        }
-                        self.config_root = root;
-                        self.cfg = cfg;
-                        self.format = format;
-                        self.filter = ry_checker::filter_from_config(&self.cfg);
-                        self.scoped_policy = scoped_policy(&self.cfg, &self.overrides);
-                        self.user_stubs = load_user_stubs(&self.cfg.typeshed);
-                        self.reload_baseline();
-                    }
-                    None => self.warn_config_broken(&format!(
-                        "unknown --output-format `{}`; expected one of: full, concise, json, github, gitlab, junit",
-                        cfg.output_format
-                    )),
+        // The baseline reloads below, with watch mode's own warn-once rules.
+        let spec = session_spec(&self.search_start, &self.overrides, false);
+        let loaded = ry_workspace::AnalysisSession::load(&spec, None);
+        let mut stub_warnings = Vec::new();
+        for problem in loaded.problems {
+            match problem {
+                SessionProblem::Config(error) => {
+                    return self.warn_config_broken(&error.to_string());
                 }
+                SessionProblem::Stubs(warning) => stub_warnings.push(warning),
+                // Never reported here: there is no previous session, and the
+                // baseline is skipped for `reload_baseline` below.
+                SessionProblem::StubsRetained | SessionProblem::Baseline { .. } => {}
             }
-            Err(error) => self.warn_config_broken(&error.to_string()),
+        }
+        let mut session = loaded.session;
+        let output_format = &session.config().output_format;
+        match ry_checker::format::OutputFormat::parse(output_format) {
+            Some(format) if !format.is_human() => self.warn_config_broken(&format!(
+                "--watch requires the full or concise output format, not `{output_format}`"
+            )),
+            Some(format) => {
+                if self.config_broken {
+                    self.config_broken = false;
+                    crate::eprintln_safe!("ry: ry.toml parses again; reloaded configuration");
+                }
+                // Baseline keys are relative to the config root, so the last
+                // good entries carry over only while it stays put.
+                if session.config_root() == self.session.config_root() {
+                    session.set_baseline(self.session.baseline().cloned());
+                }
+                self.session = session;
+                self.format = format;
+                self.filter = ry_checker::filter_from_config(self.session.config());
+                self.scoped_policy = scoped_policy(self.session.config(), &self.overrides);
+                for warning in stub_warnings {
+                    crate::eprintln_safe!("ry: warning: {warning}");
+                }
+                self.reload_baseline();
+            }
+            None => self.warn_config_broken(&format!(
+                "unknown --output-format `{output_format}`; expected one of: full, concise, json, github, gitlab, junit"
+            )),
         }
     }
 
@@ -515,7 +513,11 @@ impl WatchState {
     /// fresh run does. A deleted `--baseline` keeps the previous entries
     /// because startup aborts on it.
     fn reload_baseline(&mut self) {
-        match self.cfg.baseline.as_deref() {
+        // Startup aborts on `--baseline` load errors, so reloads report them
+        // too.
+        let explicit = self.overrides.baseline.is_some();
+        let path = self.config().baseline.clone();
+        match path.as_deref() {
             Some(path) => match config::load_baseline(path) {
                 Ok(value) => {
                     if self.baseline_broken {
@@ -525,19 +527,18 @@ impl WatchState {
                             path.display()
                         );
                     }
-                    self.baseline = Some(value);
+                    self.session.set_baseline(Some(value));
                 }
                 Err(error) => {
-                    // `load_baseline` wraps the I/O error in a message
-                    // report, so test for the missing file directly.
-                    if !path.exists() && !self.baseline_from_cli {
-                        if self.baseline.take().is_some() {
+                    if ry_workspace::baseline_removed(path) && !explicit {
+                        if self.session.baseline().is_some() {
+                            self.session.set_baseline(None);
                             crate::eprintln_safe!("ry: warning: {error}");
                         }
                         self.baseline_broken = false;
                     } else if !self.baseline_broken {
                         self.baseline_broken = true;
-                        if self.baseline_from_cli {
+                        if explicit {
                             crate::eprintln_safe!(
                                 "ry: warning: {error}; keeping the previous baseline"
                             );
@@ -548,7 +549,7 @@ impl WatchState {
                 }
             },
             None => {
-                self.baseline = None;
+                self.session.set_baseline(None);
                 self.baseline_broken = false;
             }
         }
@@ -559,6 +560,22 @@ impl WatchState {
             self.config_broken = true;
             crate::eprintln_safe!("ry: warning: {error}; keeping the last good configuration");
         }
+    }
+}
+
+/// The session `ry check` runs under: the `ry.toml` nearest `search_start`
+/// with the command-line flags over it. Excludes and baseline keys anchor
+/// at the config's directory, else the working directory.
+pub(crate) fn session_spec(
+    search_start: &Path,
+    overrides: &config::CliOverrides,
+    load_baseline: bool,
+) -> ry_workspace::SessionSpec {
+    ry_workspace::SessionSpec {
+        config: ry_workspace::ConfigSource::Discover(search_start.to_path_buf()),
+        overrides: overrides.clone(),
+        default_anchor: None,
+        load_baseline,
     }
 }
 
@@ -1285,6 +1302,184 @@ fn report_read_errors(read_errors: &[(PathBuf, String)]) {
 mod tests {
     use super::*;
     use ry_core::Span;
+
+    /// Watch mode keeps a configured baseline whose directory became
+    /// unreadable; only a confirmed deletion drops it.
+    #[cfg(unix)]
+    #[test]
+    fn watch_keeps_a_baseline_behind_an_unreadable_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let locked = root.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(
+            locked.join("base.json"),
+            r#"{"version":1,"entries":[{"path":"a.R","code":"RY003","message":"m","count":1}]}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("ry.toml"), "baseline = \"locked/base.json\"\n").unwrap();
+        let overrides = config::CliOverrides::default();
+        let session =
+            ry_workspace::AnalysisSession::load(&session_spec(root, &overrides, true), None)
+                .session;
+        assert!(session.baseline().is_some());
+        let mut state = WatchState::new(
+            root,
+            session,
+            ry_checker::SeverityFilter::default(),
+            ry_checker::format::OutputFormat::Full,
+            crate::ColorChoice::Never,
+            overrides,
+        );
+        // Restores the mode even on panic, so the temp dir can be removed.
+        struct Unlock<'a>(&'a Path);
+        impl Drop for Unlock<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        let unlock = Unlock(&locked);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // A privileged runner reads through the mode bits; nothing to test.
+        let unreadable = std::fs::read_dir(&locked).is_err();
+        state.reload_baseline();
+        let kept = state.session.baseline().is_some();
+        drop(unlock);
+        if unreadable {
+            assert!(kept, "an unreadable directory is not a deleted baseline");
+        }
+        std::fs::remove_file(locked.join("base.json")).unwrap();
+        state.reload_baseline();
+        assert!(state.session.baseline().is_none());
+    }
+
+    /// Baseline keys are relative to the config root, so a reload that
+    /// moves it never keeps the old entries, even when the new baseline is
+    /// unreadable.
+    #[cfg(unix)]
+    #[test]
+    fn watch_drops_the_baseline_when_the_config_root_moves() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let sub = root.join("sub");
+        let locked = sub.join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        let baseline =
+            r#"{"version":1,"entries":[{"path":"a.R","code":"RY003","message":"m","count":1}]}"#;
+        std::fs::write(root.join("base.json"), baseline).unwrap();
+        std::fs::write(locked.join("base.json"), baseline).unwrap();
+        std::fs::write(root.join("ry.toml"), "baseline = \"base.json\"\n").unwrap();
+        let overrides = config::CliOverrides::default();
+        let session =
+            ry_workspace::AnalysisSession::load(&session_spec(&sub, &overrides, true), None)
+                .session;
+        assert_eq!(session.config_root(), Some(root));
+        assert!(session.baseline().is_some());
+        let mut state = WatchState::new(
+            &sub,
+            session,
+            ry_checker::SeverityFilter::default(),
+            ry_checker::format::OutputFormat::Full,
+            crate::ColorChoice::Never,
+            overrides,
+        );
+        std::fs::write(sub.join("ry.toml"), "baseline = \"locked/base.json\"\n").unwrap();
+        // Restores the mode even on panic, so the temp dir can be removed.
+        struct Unlock<'a>(&'a Path);
+        impl Drop for Unlock<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        let _unlock = Unlock(&locked);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // A privileged runner reads through the mode bits; nothing to test.
+        if std::fs::read_dir(&locked).is_ok() {
+            return;
+        }
+        state.reload();
+        assert_eq!(state.config_root(), Some(sub.as_path()));
+        assert!(state.session.baseline().is_none());
+    }
+
+    /// `ry check` and the language server build the same session for one
+    /// project: config, config root, baseline, stubs, and excludes. The
+    /// editor's `baseline` setting matches `--baseline`.
+    #[test]
+    fn cli_and_lsp_build_the_same_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "ry.toml",
+            "exclude = [\"vendor/*\"]\nbaseline = \"ry-baseline.json\"\n\
+             typeshed = [\"stubs\"]\nignore = [\"RY001\"]\n\
+             [[rule-overrides]]\npaths = [\"tests/**\"]\nignore = [\"RY002\"]\n",
+        );
+        let baseline = |path: &str| {
+            format!(
+                r#"{{"version":1,"entries":[{{"path":"{path}","code":"RY003","message":"m","count":1}}]}}"#
+            )
+        };
+        write("ry-baseline.json", &baseline("R/a.R"));
+        write("explicit.json", &baseline("R/b.R"));
+        write(
+            "stubs/localdep.json",
+            r#"{"schema_version":"1","package":"localdep","version":"test","functions":{}}"#,
+        );
+        write("R/a.R", "x <- 1\n");
+        write("vendor/v.R", "x <- 1\n");
+
+        let cli = |overrides: config::CliOverrides| {
+            let loaded =
+                ry_workspace::AnalysisSession::load(&session_spec(root, &overrides, true), None);
+            assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+            loaded.session
+        };
+        let explicit = config::CliOverrides {
+            baseline: Some(root.join("explicit.json")),
+            ..Default::default()
+        };
+        for (cli, lsp, selected) in [
+            (
+                cli(Default::default()),
+                ry_lsp::folder_session(root, serde_json::json!({})),
+                "R/a.R",
+            ),
+            (
+                cli(explicit),
+                ry_lsp::folder_session(root, serde_json::json!({"baseline": "explicit.json"})),
+                "R/b.R",
+            ),
+        ] {
+            assert_eq!(cli.config_root(), Some(root));
+            assert_eq!(cli.config_root(), lsp.config_root());
+            assert_eq!(cli.config(), lsp.config());
+            assert_eq!(
+                cli.baseline().map(|baseline| &baseline.entries),
+                lsp.baseline().map(|baseline| &baseline.entries)
+            );
+            assert_eq!(cli.baseline().unwrap().entries[0].path, selected);
+            assert_eq!(
+                cli.stubs().keys().collect::<Vec<_>>(),
+                lsp.stubs().keys().collect::<Vec<_>>()
+            );
+            assert!(cli.stubs().contains_key("localdep"));
+            assert_eq!(cli.anchor(), lsp.anchor());
+            for (path, excluded) in [("vendor/v.R", true), ("R/a.R", false)] {
+                let path = root.join(path);
+                let path = path.to_str().unwrap();
+                assert_eq!(cli.is_excluded(path), excluded, "{path}");
+                assert_eq!(lsp.is_excluded(path), excluded, "{path}");
+            }
+        }
+    }
 
     fn diag(path: &str, line: usize, col: usize, code: &'static str) -> ry_checker::Diagnostic {
         ry_checker::Diagnostic::new(

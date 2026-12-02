@@ -165,3 +165,48 @@ fn opacity_text(reason: OpacityReason) -> &'static str {
         OpacityReason::S4Uncertain => "ry cannot determine which S4 method applies",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opaque_call(opacity: OpacityReason) -> CallFact {
+        CallFact {
+            name: "f".to_owned(),
+            callee: CalleeOrigin::Unknown,
+            params: None,
+            result: RType::unknown(),
+            opacity: Some(opacity),
+        }
+    }
+
+    #[test]
+    fn every_opacity_reason_completes_the_result_sentence() {
+        let expected = [
+            (
+                OpacityReason::NoStub,
+                "no stub or definition covers this function",
+            ),
+            (
+                OpacityReason::ImportWithoutStub,
+                "it is a `NAMESPACE` import that no stub covers",
+            ),
+            (
+                OpacityReason::S3UnknownClass,
+                "S3 dispatch is on a value of unknown class",
+            ),
+            (
+                OpacityReason::S4Uncertain,
+                "ry cannot determine which S4 method applies",
+            ),
+        ];
+        assert_eq!(expected.len(), OpacityReason::ALL.len());
+        for (reason, text) in expected {
+            let markdown = call_markdown(&opaque_call(reason), None);
+            assert!(
+                markdown.ends_with(&format!("Result here: unknown, because {text}.")),
+                "{markdown}"
+            );
+        }
+    }
+}

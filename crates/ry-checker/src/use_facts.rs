@@ -242,16 +242,19 @@ impl Checker {
         lookup_name: &str,
         scope: &Scope,
     ) -> (CalleeOrigin, Option<Vec<String>>) {
-        let formals = |function: &crate::fn_table::UserFn| {
-            let names = function.params.iter().map(|param| param.name.clone());
-            Some(names.collect())
+        let formals = |function: &crate::fn_table::UserFn| -> Vec<String> {
+            function
+                .params
+                .iter()
+                .map(|param| param.name.clone())
+                .collect()
         };
         if let Some(function) = self.call_head_project_function(semantic_name, lookup_name, scope) {
             let callee = CalleeOrigin::Project {
                 path: function.source_path.clone(),
                 definition: function.definition_span,
             };
-            return (callee, formals(function));
+            return (callee, Some(formals(function)));
         }
         let qualified = crate::definitions::Callee::parse(semantic_name).is_qualified();
         if !qualified
@@ -266,7 +269,7 @@ impl Checker {
                 .fn_table
                 .functions
                 .get(&crate::definitions::FunctionId::new(&self.path, definition))
-                .and_then(formals);
+                .map(formals);
             let callee = CalleeOrigin::Project {
                 path: self.path.clone(),
                 definition,

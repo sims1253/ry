@@ -946,3 +946,5 @@ expression: rows
       line: 1527
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
+- case: "a quoted \".Data\" tag names an attribute, not the payload"
+  diagnostics: []

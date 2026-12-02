@@ -1,4 +1,4 @@
-# expect: RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY010
+# expect: RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY010
 # Actuals stay eagerly checked unless the exact callee provably never
 # forces their formal.
 use <- function(x) x + 1L
@@ -59,6 +59,12 @@ dots_quoted_index("oops" + 1L)
 # A quoted tag binds the formal after dots by name.
 named_after_dots <- function(..., x) x
 named_after_dots(`x` = "oops" + 1L)
+# R drops an empty actual, so the next one binds `x`.
+empty_then_forced <- function(x = 1L, ...) x
+empty_then_forced(x = , "oops" + 1L)
+# R decodes an escaped tag to `x`.
+escaped_tag <- function(..., x = 1L) x
+escaped_tag(`\x78` = "oops" + 1L)
 # A quoted `...` forwards dots too.
 quoted_forward <- function(...) first_formal(`...`, "oops" + 1L)
 first_formal <- function(x, ...) x

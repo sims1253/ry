@@ -2080,161 +2080,177 @@ expression: snapshots
       severity: error
       span:
         column: 4
-        end: 283
+        end: 297
         line: 4
-        start: 272
+        start: 286
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 16
-        end: 376
+        end: 390
         line: 8
-        start: 365
+        start: 379
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 17
-        end: 519
+        end: 533
         line: 11
-        start: 508
+        start: 522
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 12
-        end: 650
+        end: 664
         line: 15
-        start: 639
+        start: 653
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 10
-        end: 715
+        end: 729
         line: 18
-        start: 704
+        start: 718
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 11
-        end: 789
+        end: 803
         line: 21
-        start: 778
+        start: 792
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 7
-        end: 899
+        end: 913
         line: 27
-        start: 888
+        start: 902
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 11
-        end: 1065
+        end: 1079
         line: 32
-        start: 1054
+        start: 1068
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 13
-        end: 1308
+        end: 1322
         line: 37
-        start: 1297
+        start: 1311
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 34
-        end: 1449
+        end: 1463
         line: 41
-        start: 1438
+        start: 1452
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 8
-        end: 1527
+        end: 1541
         line: 45
-        start: 1516
+        start: 1530
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 12
-        end: 1636
+        end: 1650
         line: 49
-        start: 1625
+        start: 1639
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 13
-        end: 1696
+        end: 1710
         line: 51
-        start: 1685
+        start: 1699
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 13
-        end: 1763
+        end: 1777
         line: 53
-        start: 1752
+        start: 1766
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 15
-        end: 1832
+        end: 1846
         line: 55
-        start: 1821
+        start: 1835
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 18
-        end: 1904
+        end: 1918
         line: 57
-        start: 1893
+        start: 1907
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 23
-        end: 2031
+        end: 2045
         line: 60
-        start: 2020
+        start: 2034
+    - code: RY040
+      message: "cannot apply arithmetic op to `character` and `integer`"
+      severity: error
+      span:
+        column: 24
+        end: 2181
+        line: 63
+        start: 2170
+    - code: RY040
+      message: "cannot apply arithmetic op to `character` and `integer`"
+      severity: error
+      span:
+        column: 21
+        end: 2289
+        line: 66
+        start: 2278
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 52
-        end: 2132
-        line: 62
-        start: 2121
+        end: 2390
+        line: 68
+        start: 2379
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 4
-        end: 2245
-        line: 65
-        start: 2234
+        end: 2503
+        line: 71
+        start: 2492
     - code: RY010
       message: "variable `assigned` is not bound in this scope"
       severity: warning
       span:
         column: 0
-        end: 2371
-        line: 70
-        start: 2363
+        end: 2629
+        line: 76
+        start: 2621
   fixture: err_unforced_user_argument_controls.R
 - diagnostics:
     - code: RY040

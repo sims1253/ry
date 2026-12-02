@@ -285,12 +285,13 @@ impl Checker {
         scope: &Scope,
         call_span: Span,
     ) -> Vec<bool> {
-        if name != semantic_name
-            || name.contains("::")
-            || args.iter().any(|arg| {
-                matches!(&arg.value, Expr::Ident { name, .. } if semantic_argument_name(name) == "...")
-            })
-        {
+        if name != semantic_name || name.contains("::") || args.iter().any(|arg| {
+            matches!(&arg.value, Expr::Ident { name, .. } if semantic_argument_name(name) == "...")
+                    // R drops an empty actual before positional matching,
+                    // and decodes an escaped tag; the matcher models neither.
+                    || matches!(arg.value, Expr::Missing(_))
+                    || arg.name.as_deref().is_some_and(|name| name.contains('\\'))
+        }) {
             return Vec::new();
         }
         let Some(function) = self.declaration_helper(name, scope).filter(|function| {

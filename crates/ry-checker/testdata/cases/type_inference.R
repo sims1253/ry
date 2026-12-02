@@ -1525,3 +1525,9 @@ f <- function() {
 # closure-depth cap does not drop the fourth level (#896).
 v <- sapply(1L, function(a) sapply(1L, function(b) sapply(1L, function(c) sapply(1L, function(d) "x"))))
 v + 1L
+
+## case: a quoted ".Data" tag names an attribute, not the payload
+# no-diag
+# Only the outer backticks are syntax; R keeps `.Data = 1L` as the payload.
+x <- structure(`".Data"` = "attr", .Data = 1L)
+x + 1L

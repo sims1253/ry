@@ -423,6 +423,9 @@ impl State {
 /// Register the workspace watchers for the current folder settings,
 /// replacing an earlier registration whose custom config paths changed.
 /// `registered` holds the custom paths of the live registration.
+///
+/// Runs on the index writer and blocks it for each client round trip, up
+/// to the client's reply limit per call when the client does not answer.
 fn refresh_watchers(client: &Client, state: &Mutex<State>, registered: &mut Option<Vec<PathBuf>>) {
     let (paths, relative) = {
         let state = lock(state);
@@ -578,12 +581,12 @@ enum Unparsed {
 
 impl Backend {
     /// A backend with empty state and its index writer running.
-    pub(crate) fn new(client: Client) -> Self {
+    pub(crate) fn new(client: Client) -> std::io::Result<Self> {
         let state = Arc::new(Mutex::new(State::default()));
         let (writer, work) = crossbeam_channel::unbounded();
         let index_writer = IndexWriter::new(client, Arc::clone(&state), work);
-        crate::server::spawn("ry-lsp-index-writer", move || index_writer.run());
-        Backend { state, writer }
+        crate::server::try_spawn("ry-lsp-index-writer", move || index_writer.run())?;
+        Ok(Backend { state, writer })
     }
 
     /// Queue work for the index writer. Handlers that changed document
@@ -798,9 +801,9 @@ impl Backend {
     }
 }
 
-/// Run `f`, turning a panic into `None`.
+/// Run a hint computation, turning a panic into `None` after logging it.
 fn catch_unwind<T>(f: impl FnOnce() -> T) -> Option<T> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
+    crate::server::contain("textDocument/inlayHint", f)
 }
 
 fn custom_config_paths(state: &State) -> Vec<PathBuf> {

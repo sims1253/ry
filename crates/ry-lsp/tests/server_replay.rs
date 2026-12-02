@@ -238,6 +238,11 @@ impl Replay {
 }
 
 /// The server child, killed if the replay ends without a clean exit.
+///
+/// Kill-on-drop is right only once every session holding the child's
+/// stdio pipes has dropped: `Replay` declares `session` before `child`
+/// (fields drop in declaration order), and `start` and `finish` must drop
+/// their session before this wrapper.
 struct ServerProcess(Child);
 
 impl Drop for ServerProcess {

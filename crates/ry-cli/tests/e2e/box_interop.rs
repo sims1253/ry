@@ -135,7 +135,7 @@ fn package_local_module_and_dplyr_import_reach_lsp_pipeline() {
         diagnostics.iter().all(|d| d["code"] != "RY010"),
         "{diagnostics:#?}"
     );
-    let shutdown = client.request("shutdown", Value::Null).unwrap();
+    let shutdown = client.request_without_params("shutdown").unwrap();
     client
         .receive_until(|message| message.get("id") == Some(&json!(shutdown)), 16)
         .unwrap();

@@ -13,7 +13,7 @@ use std::time::Duration;
 const REPLY_LIMIT: Duration = Duration::from_secs(10);
 
 /// What the transport's writer thread receives.
-pub(super) enum Outgoing {
+pub(crate) enum Outgoing {
     Message(Message),
     /// An error reply whose id is `null`, for input that has none.
     Unidentified(serde_json::Value),
@@ -39,8 +39,8 @@ struct Inner {
 pub(crate) enum ClientError {
     /// The connection closed before the client replied.
     Closed,
-    /// The client did not reply in time.
-    TimedOut,
+    /// The client did not reply within this limit.
+    TimedOut(Duration),
     /// The client answered with an error.
     Response(ResponseError),
     /// The client's result does not have the expected shape.
@@ -51,7 +51,7 @@ impl std::fmt::Display for ClientError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ClientError::Closed => f.write_str("connection closed before the client replied"),
-            ClientError::TimedOut => write!(f, "no reply within {}s", REPLY_LIMIT.as_secs()),
+            ClientError::TimedOut(limit) => write!(f, "no reply within {limit:?}"),
             ClientError::Response(error) => write!(f, "{} (code {})", error.message, error.code),
             ClientError::Decode(error) => write!(f, "malformed reply: {error}"),
         }
@@ -59,7 +59,7 @@ impl std::fmt::Display for ClientError {
 }
 
 impl Client {
-    pub(super) fn new(outgoing: Sender<Outgoing>) -> Self {
+    pub(crate) fn new(outgoing: Sender<Outgoing>) -> Self {
         Client {
             inner: Arc::new(Inner {
                 outgoing,
@@ -69,9 +69,13 @@ impl Client {
         }
     }
 
-    fn send(&self, message: impl Into<Message>) {
-        // The writer stops only after `exit`, when nothing more is owed.
-        let _ = self.inner.outgoing.send(Outgoing::Message(message.into()));
+    /// Queue `message`; false once the writer stopped, after `exit` or a
+    /// write error.
+    fn send(&self, message: impl Into<Message>) -> bool {
+        self.inner
+            .outgoing
+            .send(Outgoing::Message(message.into()))
+            .is_ok()
     }
 
     pub(crate) fn notify<N: lsp_types::notification::Notification>(&self, params: N::Params) {
@@ -84,6 +88,11 @@ impl Client {
 
     /// Send a request and block until the client replies, for at most
     /// [`REPLY_LIMIT`]. Callers fall back to what they had.
+    ///
+    /// Only the main loop routes replies, so a call from the main loop
+    /// (`initialize`, notification handlers) could never see its reply and
+    /// would always wait out the limit. Call it from a request worker or
+    /// the index writer.
     pub(crate) fn request<R: lsp_types::request::Request>(
         &self,
         params: R::Params,
@@ -96,6 +105,10 @@ impl Client {
         params: R::Params,
         limit: Duration,
     ) -> Result<R::Result, ClientError> {
+        debug_assert!(
+            !super::on_main_loop(),
+            "a request from the main loop can never see its reply"
+        );
         let (id, reply) = self
             .send_request::<R>(params, true)
             .ok_or(ClientError::Closed)?;
@@ -107,7 +120,7 @@ impl Client {
                 if let Some(pending) = self.pending().as_mut() {
                     pending.remove(&id);
                 }
-                return Err(ClientError::TimedOut);
+                return Err(ClientError::TimedOut(limit));
             }
         };
         match response.response_result {
@@ -134,7 +147,13 @@ impl Client {
         } else {
             None
         };
-        self.send(Request::new(id, R::METHOD.to_owned(), params));
+        if !self.send(Request::new(id.clone(), R::METHOD.to_owned(), params)) {
+            // No reply can come; fail now instead of at the time limit.
+            if let Some(pending) = self.pending().as_mut() {
+                pending.remove(&id);
+            }
+            return None;
+        }
         reply
     }
 
@@ -204,7 +223,10 @@ mod tests {
             lsp_types::ConfigurationParams { items: Vec::new() },
             Duration::from_millis(10),
         );
-        assert!(matches!(result, Err(ClientError::TimedOut)), "{result:?}");
+        assert!(
+            matches!(result, Err(ClientError::TimedOut(_))),
+            "{result:?}"
+        );
         assert!(client.pending().as_ref().is_some_and(HashMap::is_empty));
         let Ok(Outgoing::Message(Message::Request(request))) = sent.try_recv() else {
             panic!("the request was not sent");

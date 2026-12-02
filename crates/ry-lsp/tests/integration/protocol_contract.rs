@@ -713,7 +713,7 @@ fn cli_lsp_discovery_set_equality() {
         }
     }
 
-    let shutdown_id = client.request("shutdown", Value::Null).unwrap();
+    let shutdown_id = client.request_without_params("shutdown").unwrap();
     client
         .receive_until(|m| m.get("id") == Some(&json!(shutdown_id)), 16)
         .unwrap();
@@ -758,14 +758,16 @@ fn exit_answers_shutdown_while_a_configuration_pull_is_unanswered() {
     assert_eq!(code, std::process::ExitCode::SUCCESS);
 }
 
-/// A `shutdown` carrying params is refused and leaves the server running:
+/// A `shutdown` carrying params, even `null`, is refused and leaves the server running:
 /// a later valid `shutdown` succeeds and `exit` then reports success.
 #[test]
 fn shutdown_with_params_is_refused_without_shutting_down() {
     let fixture = FixtureProject::empty().unwrap();
     let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
-    let refused = session.request("shutdown", json!({"now": true}));
-    let error = refused.expect_err("shutdown with params must fail");
-    assert!(error.to_string().contains("-32602"), "{error}");
+    for params in [json!({"now": true}), Value::Null] {
+        let refused = session.request("shutdown", params);
+        let error = refused.expect_err("shutdown with params must fail");
+        assert!(error.to_string().contains("-32602"), "{error}");
+    }
     harness::join_session(session, server);
 }

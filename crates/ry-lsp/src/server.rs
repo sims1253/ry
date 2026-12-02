@@ -28,6 +28,10 @@ use std::time::{Duration, Instant};
 const EXIT_DRAIN_LIMIT: Duration = Duration::from_secs(2);
 const EXIT_FLUSH_LIMIT: Duration = Duration::from_millis(500);
 
+/// The largest frame the server reads, far above any real message. A
+/// larger `Content-Length` closes the connection.
+const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
+
 /// How many requests run at once; tower-lsp's default concurrency level.
 const REQUEST_WORKERS: usize = 4;
 
@@ -43,7 +47,7 @@ pub(crate) fn spawn<T: Send + 'static>(
     try_spawn(name, f).expect("spawn a language server thread")
 }
 
-fn try_spawn<T: Send + 'static>(
+pub(crate) fn try_spawn<T: Send + 'static>(
     name: &str,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> std::io::Result<std::thread::JoinHandle<T>> {
@@ -77,14 +81,9 @@ fn start(
 ) -> std::io::Result<ExitCode> {
     let (outgoing, outgoing_receiver) = unbounded();
     let (written_sender, written) = crossbeam_channel::bounded::<()>(0);
-    try_spawn("ry-lsp-writer", move || {
+    let writer_thread = try_spawn("ry-lsp-writer", move || {
         write_messages(writer, &outgoing_receiver);
         drop(written_sender);
-    })?;
-    let (incoming_sender, incoming) = unbounded();
-    let rejected = outgoing.clone();
-    try_spawn("ry-lsp-reader", move || {
-        read_messages(BufReader::new(reader), &incoming_sender, &rejected);
     })?;
     let (jobs, queued) = unbounded::<Job>();
     for _ in 0..REQUEST_WORKERS {
@@ -96,15 +95,20 @@ fn start(
         })?;
     }
 
-    let client = Client::new(outgoing);
+    let client = Client::new(outgoing.clone());
     let mut server = Server {
-        backend: Backend::new(client.clone()),
+        backend: Backend::new(client.clone())?,
         client: client.clone(),
         requests: Arc::default(),
         jobs,
         phase: Phase::Uninitialized,
     };
-    let code = server.run(&incoming);
+    // Last, so an earlier failure never leaves a reader blocked on input.
+    let (incoming_sender, incoming) = unbounded();
+    let reader_thread = try_spawn("ry-lsp-reader", move || {
+        read_messages(BufReader::new(reader), &incoming_sender, &outgoing);
+    })?;
+    let mut code = server.run(&incoming);
 
     // No client reply can arrive now, so handlers awaiting one fail at
     // once. The rest may finish within a bound; what is still running is
@@ -116,38 +120,58 @@ fn start(
     if written.recv_timeout(EXIT_FLUSH_LIMIT) == Err(crossbeam_channel::RecvTimeoutError::Timeout) {
         tracing::warn!("the final output did not drain in time; it may end mid-message");
     }
+    // A panicked transport thread looks like end of input or a finished
+    // flush; it is a failure.
+    for (name, thread) in [("reader", reader_thread), ("writer", writer_thread)] {
+        if thread.is_finished() && thread.join().is_err() {
+            tracing::error!("the transport {name} thread panicked");
+            code = ExitCode::FAILURE;
+        }
+    }
     Ok(code)
 }
 
+thread_local! {
+    /// Set on the thread that runs the main loop.
+    static MAIN_LOOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the calling thread runs the main loop, which routes client
+/// replies and so must never wait for one.
+fn on_main_loop() -> bool {
+    MAIN_LOOP.get()
+}
+
+/// A decoded client message.
+struct Incoming {
+    message: Message,
+    /// Whether the message carried a `params` member. `lsp-server` reads
+    /// an absent member and `"params": null` alike.
+    has_params: bool,
+}
+
 /// Frame client input into messages until end of input, an unreadable
-/// frame, or `exit`. A frame whose body is not a JSON-RPC message is
-/// answered with an error whose id is `null`, as JSON-RPC requires, and
-/// skipped.
+/// frame, or `exit`. A frame that is not a JSON-RPC 2.0 message in UTF-8
+/// is answered with an error whose id is `null`, as JSON-RPC requires
+/// and tower-lsp did, and skipped.
 fn read_messages(
     mut reader: impl BufRead,
-    incoming: &Sender<Message>,
+    incoming: &Sender<Incoming>,
     rejected: &Sender<Outgoing>,
 ) {
     loop {
-        let body = match read_frame(&mut reader) {
-            Ok(Some(body)) => body,
+        let frame = match read_frame(&mut reader) {
+            Ok(Some(frame)) => frame,
             Ok(None) => return,
             Err(error) => {
                 tracing::error!(%error, "unreadable client input; closing the connection");
                 return;
             }
         };
-        let message: Message = match serde_json::from_slice(&body) {
+        let incoming_message = match decode(frame) {
             Ok(message) => message,
-            Err(error) => {
+            Err((code, message, error)) => {
                 tracing::error!(%error, "skipping a malformed JSON-RPC message");
-                // Valid JSON of the wrong shape is an invalid request; tower-lsp
-                // made the same split.
-                let (code, message) = if error.is_data() {
-                    (ErrorCode::InvalidRequest, "Invalid request")
-                } else {
-                    (ErrorCode::ParseError, "Parse error")
-                };
                 let _ = rejected.send(Outgoing::Unidentified(serde_json::json!({
                     "jsonrpc": "2.0",
                     "id": null,
@@ -156,18 +180,51 @@ fn read_messages(
                 continue;
             }
         };
-        let exit = matches!(&message, Message::Notification(n) if n.method == "exit");
+        let message = &incoming_message.message;
+        let exit = matches!(message, Message::Notification(n) if n.method == "exit");
         // After `exit` the client may keep the stream open; stop reading so
         // the server can wind down without waiting on it.
-        if incoming.send(message).is_err() || exit {
+        if incoming.send(incoming_message).is_err() || exit {
             return;
         }
     }
 }
 
+/// Decode one frame, or say why it is refused: valid JSON of the wrong
+/// shape is an invalid request, anything else a parse error.
+fn decode(frame: Frame) -> Result<Incoming, (ErrorCode, &'static str, String)> {
+    let parse_error = |error: String| (ErrorCode::ParseError, "Parse error", error);
+    let invalid = |error: String| (ErrorCode::InvalidRequest, "Invalid request", error);
+    if !frame.utf8 {
+        return Err(parse_error(
+            "the frame declares a charset other than UTF-8".to_owned(),
+        ));
+    }
+    let value: serde_json::Value =
+        serde_json::from_slice(&frame.body).map_err(|error| parse_error(error.to_string()))?;
+    if value.get("jsonrpc").and_then(serde_json::Value::as_str) != Some("2.0") {
+        return Err(invalid("expected JSON-RPC version \"2.0\"".to_owned()));
+    }
+    let has_params = value.get("params").is_some();
+    let message = serde_json::from_value(value).map_err(|error| invalid(error.to_string()))?;
+    Ok(Incoming {
+        message,
+        has_params,
+    })
+}
+
+/// One framed body.
+struct Frame {
+    body: Vec<u8>,
+    /// False when a `Content-Type` header names a charset other than
+    /// UTF-8. An absent charset means UTF-8.
+    utf8: bool,
+}
+
 /// One `Content-Length` framed body, or `None` at end of input.
-fn read_frame(reader: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>> {
+fn read_frame(reader: &mut impl BufRead) -> std::io::Result<Option<Frame>> {
     let mut length = None;
+    let mut utf8 = true;
     let mut line = String::new();
     loop {
         line.clear();
@@ -178,25 +235,42 @@ fn read_frame(reader: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>> {
         if header.is_empty() {
             break;
         }
-        if let Some((name, value)) = header.split_once(':')
-            && name.trim().eq_ignore_ascii_case("content-length")
-        {
+        let Some((name, value)) = header.split_once(':') else {
+            continue;
+        };
+        if name.trim().eq_ignore_ascii_case("content-length") {
             length =
                 Some(value.trim().parse::<usize>().map_err(|error| {
                     std::io::Error::new(std::io::ErrorKind::InvalidData, error)
                 })?);
+        } else if name.trim().eq_ignore_ascii_case("content-type") {
+            utf8 = value
+                .split(';')
+                .skip(1)
+                .filter_map(|parameter| parameter.trim().split_once('='))
+                .filter(|(key, _)| key.trim().eq_ignore_ascii_case("charset"))
+                .all(|(_, charset)| {
+                    let charset = charset.trim().trim_matches('"');
+                    charset.eq_ignore_ascii_case("utf-8") || charset.eq_ignore_ascii_case("utf8")
+                });
         }
     }
     let length = length.ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidData, "missing Content-Length")
     })?;
+    if length > MAX_FRAME_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("Content-Length {length} exceeds the {MAX_FRAME_BYTES}-byte limit"),
+        ));
+    }
     // Grow the buffer as bytes arrive rather than trusting the header.
     let mut body = Vec::new();
     reader.take(length as u64).read_to_end(&mut body)?;
     if body.len() < length {
         return Err(std::io::ErrorKind::UnexpectedEof.into());
     }
-    Ok(Some(body))
+    Ok(Some(Frame { body, utf8 }))
 }
 
 fn write_messages(mut writer: impl Write, outgoing: &Receiver<Outgoing>) {
@@ -236,10 +310,15 @@ struct Server {
 impl Server {
     /// Handle messages until `exit` or end of input, and return the exit
     /// code. End of input without `exit` is not a failure.
-    fn run(&mut self, incoming: &Receiver<Message>) -> ExitCode {
-        for message in incoming {
+    fn run(&mut self, incoming: &Receiver<Incoming>) -> ExitCode {
+        MAIN_LOOP.set(true);
+        for Incoming {
+            message,
+            has_params,
+        } in incoming
+        {
             match message {
-                Message::Request(request) => self.request(request),
+                Message::Request(request) => self.request(request, has_params),
                 Message::Response(response) => self.client.complete(response),
                 Message::Notification(notification) if notification.method == "exit" => {
                     return if self.phase == Phase::ShutDown {
@@ -254,7 +333,7 @@ impl Server {
         ExitCode::SUCCESS
     }
 
-    fn request(&mut self, request: Request) {
+    fn request(&mut self, request: Request, has_params: bool) {
         let id = request.id.clone();
         let refuse = |code: ErrorCode, message: &str| {
             self.client.respond(Response::new_err(
@@ -266,13 +345,10 @@ impl Server {
         match (self.phase, request.method.as_str()) {
             (Phase::Uninitialized, "initialize") => match serde_json::from_value(request.params) {
                 Ok(params) => {
-                    let backend = &self.backend;
-                    let response = respond_with("initialize", id, || backend.initialize(params));
-                    // A failed `initialize` leaves the server uninitialized.
-                    if response.response_result.is_ok() {
+                    let initialize = |backend: &Backend| backend.initialize(params);
+                    if answer_initialize(&self.backend, &self.client, id, initialize) {
                         self.phase = Phase::Initialized;
                     }
-                    self.client.respond(response);
                 }
                 Err(error) => refuse(ErrorCode::InvalidParams, &error.to_string()),
             },
@@ -282,10 +358,19 @@ impl Server {
             (Phase::ShutDown, _) | (Phase::Initialized, "initialize") => {
                 refuse(ErrorCode::InvalidRequest, "Invalid request");
             }
+            (Phase::Initialized, _) if self.requests.running(&id) => {
+                refuse(
+                    ErrorCode::InvalidRequest,
+                    "a request with this id is still running",
+                );
+            }
+            // `shutdown` takes no params, not even `null`, as with
+            // tower-lsp; a refused one leaves the server running.
+            (Phase::Initialized, "shutdown") if has_params => {
+                refuse(ErrorCode::InvalidParams, "Unexpected params");
+            }
             (Phase::Initialized, method) => {
-                // `shutdown` takes no params; with any, the dispatcher
-                // refuses it and the server stays up.
-                if method == "shutdown" && request.params.is_null() {
+                if method == "shutdown" {
                     self.phase = Phase::ShutDown;
                 }
                 crate::backend::handle_request(RequestDispatcher {
@@ -329,6 +414,20 @@ impl Server {
     }
 }
 
+/// Answer `initialize` with `handler`'s result, and say whether it
+/// succeeded. A failed `initialize` leaves the server uninitialized.
+fn answer_initialize<T: serde::Serialize>(
+    backend: &Backend,
+    client: &Client,
+    id: RequestId,
+    handler: impl FnOnce(&Backend) -> T,
+) -> bool {
+    let response = respond_with("initialize", id, || handler(backend));
+    let succeeded = response.response_result.is_ok();
+    client.respond(response);
+    succeeded
+}
+
 fn cancelled(id: RequestId) -> Response {
     Response::new_err(
         id,
@@ -364,6 +463,11 @@ impl InFlight {
         let ticket = tickets.next;
         tickets.running.insert(id, ticket);
         Some(ticket)
+    }
+
+    /// Whether a request with `id` is still running.
+    fn running(&self, id: &RequestId) -> bool {
+        self.tickets().running.contains_key(id)
     }
 
     /// Whether `ticket` still holds its request.
@@ -419,7 +523,7 @@ impl InFlight {
 }
 
 /// Run a handler for `method`, logging a panic instead of unwinding.
-fn contain<T>(method: &str, handler: impl FnOnce() -> T) -> Option<T> {
+pub(crate) fn contain<T>(method: &str, handler: impl FnOnce() -> T) -> Option<T> {
     catch_unwind(AssertUnwindSafe(handler))
         .map_err(|payload| {
             let detail = payload
@@ -478,7 +582,6 @@ impl RequestDispatcher<'_> {
             return self;
         };
         let id = request.id;
-        // `shutdown` takes no params; accept an explicit `null` too.
         let params = match serde_json::from_value::<R::Params>(request.params) {
             Ok(params) => params,
             Err(error) => {
@@ -576,6 +679,113 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
+    /// A server over channels instead of streams, with its worker queue.
+    fn test_server() -> (Server, Receiver<Outgoing>, Receiver<Job>) {
+        let (outgoing, sent) = unbounded();
+        let (jobs, queued) = unbounded();
+        let client = Client::new(outgoing);
+        let server = Server {
+            backend: Backend::new(client.clone()).unwrap(),
+            client,
+            requests: Arc::default(),
+            jobs,
+            phase: Phase::Uninitialized,
+        };
+        (server, sent, queued)
+    }
+
+    #[test]
+    fn a_request_reusing_a_running_id_is_refused_and_leaves_the_first_alone() {
+        let (server, sent_messages, queued) = test_server();
+        let id = RequestId::from(3);
+        let dispatch = |server: &Server| {
+            RequestDispatcher {
+                request: Some(Request::new(id.clone(), "shutdown".to_owned(), Value::Null)),
+                backend: &server.backend,
+                client: &server.client,
+                requests: &server.requests,
+                jobs: &server.jobs,
+            }
+            .on::<lsp_types::request::Shutdown>(|_, ()| ())
+            .finish();
+        };
+        dispatch(&server);
+        let first = server.requests.tickets().running[&id];
+        dispatch(&server);
+
+        let replies = sent(&sent_messages);
+        assert_eq!(replies.len(), 1, "{replies:?}");
+        assert_eq!(replies[0]["id"], json!(3));
+        assert_eq!(
+            replies[0]["error"]["code"],
+            json!(ErrorCode::InvalidRequest as i32)
+        );
+        assert!(server.requests.holds(&id, first));
+        assert_eq!(queued.len(), 1, "only the first request was queued");
+        // The first request still answers once it runs.
+        queued.try_recv().unwrap()();
+        let replies = sent(&sent_messages);
+        assert_eq!(replies.len(), 1, "{replies:?}");
+        assert_eq!(replies[0]["id"], json!(3));
+        assert!(replies[0].get("error").is_none(), "{replies:?}");
+    }
+
+    #[test]
+    fn a_panicking_notification_handler_is_contained() {
+        let (server, _sent, _queued) = test_server();
+        let notification = |method: &str| {
+            Some(Notification::new(
+                method.to_owned(),
+                json!({"textDocument": {"uri": "file:///a.R"}}),
+            ))
+        };
+        NotificationDispatcher {
+            notification: notification("textDocument/didClose"),
+            backend: &server.backend,
+        }
+        .on::<lsp_types::notification::DidCloseTextDocument>(|_, _| panic!("boom"))
+        .finish();
+        // The loop goes on to the next notification.
+        static RAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        NotificationDispatcher {
+            notification: notification("textDocument/didClose"),
+            backend: &server.backend,
+        }
+        .on::<lsp_types::notification::DidCloseTextDocument>(|_, _| {
+            RAN.store(true, std::sync::atomic::Ordering::Relaxed);
+        })
+        .finish();
+        assert!(RAN.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_panicking_initialize_answers_internal_error_and_stays_uninitialized() {
+        let (mut server, sent_messages, _queued) = test_server();
+        let succeeded = answer_initialize(
+            &server.backend,
+            &server.client,
+            RequestId::from(1),
+            |_| -> () { panic!("boom") },
+        );
+        assert!(!succeeded);
+        let replies = sent(&sent_messages);
+        assert_eq!(
+            replies[0]["error"]["code"],
+            json!(ErrorCode::InternalError as i32)
+        );
+        // Still uninitialized: a later request is refused as such.
+        server.request(
+            Request::new(RequestId::from(2), "shutdown".to_owned(), Value::Null),
+            false,
+        );
+        assert!(server.phase == Phase::Uninitialized);
+        let replies = sent(&sent_messages);
+        assert_eq!(
+            replies[0]["error"]["code"],
+            json!(ErrorCode::ServerNotInitialized as i32)
+        );
+    }
+
     fn sent(outgoing: &Receiver<Outgoing>) -> Vec<Value> {
         outgoing
             .try_iter()
@@ -618,11 +828,28 @@ mod tests {
     }
 
     #[test]
+    fn an_oversized_content_length_is_invalid_data() {
+        let header = format!("Content-Length: {}\r\n\r\n", MAX_FRAME_BYTES + 1);
+        let error = read_frame(&mut header.as_bytes()).err().expect("an error");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        let at_limit = format!("Content-Length: {MAX_FRAME_BYTES}\r\n\r\n");
+        let error = read_frame(&mut at_limit.as_bytes())
+            .err()
+            .expect("an error");
+        assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof, "{error}");
+    }
+
+    #[test]
     fn malformed_frames_get_null_id_errors_and_reading_continues() {
         let frame = |body: &str| format!("Content-Length: {}\r\n\r\n{body}", body.len());
         let input = [
             frame("{oops"),
             frame("[1]"),
+            frame(r#"{"jsonrpc":"1.0","method":"initialized"}"#),
+            format!(
+                "Content-Type: application/vscode-jsonrpc; charset=latin1\r\n{}",
+                frame(r#"{"jsonrpc":"2.0","method":"initialized"}"#)
+            ),
             frame(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#),
         ]
         .concat();
@@ -638,11 +865,14 @@ mod tests {
             [
                 (Value::Null, json!(ErrorCode::ParseError as i32)),
                 (Value::Null, json!(ErrorCode::InvalidRequest as i32)),
+                (Value::Null, json!(ErrorCode::InvalidRequest as i32)),
+                (Value::Null, json!(ErrorCode::ParseError as i32)),
             ]
         );
         assert!(matches!(
             received.try_recv(),
-            Ok(Message::Notification(notification)) if notification.method == "initialized"
+            Ok(Incoming { message: Message::Notification(notification), has_params: true })
+                if notification.method == "initialized"
         ));
     }
 }

@@ -38,6 +38,9 @@ pub(super) enum Work {
     /// Stop after the work queued before it, dropping any pending pass.
     /// The reply means nothing more will be published.
     Shutdown(Sender<()>),
+    /// Panic while handled, so tests can check the writer outlives it.
+    #[cfg(test)]
+    Panic,
 }
 
 pub(super) enum SettingsUpdate {
@@ -91,7 +94,9 @@ impl IndexWriter {
                 Some(deadline) => match self.work.recv_deadline(deadline) {
                     Ok(work) => work,
                     Err(RecvTimeoutError::Timeout) => {
-                        self.publish_pass();
+                        crate::server::contain("index writer publication pass", || {
+                            self.publish_pass();
+                        });
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => return,
@@ -101,7 +106,10 @@ impl IndexWriter {
                     Err(_) => return,
                 },
             };
-            if !self.handle(work) {
+            // The writer is the only consumer of `Work`: a checker or parser
+            // panic loses this item's result, not every later one.
+            let running = crate::server::contain("index writer work", || self.handle(work));
+            if running == Some(false) {
                 return;
             }
         }
@@ -132,6 +140,8 @@ impl IndexWriter {
                 let _ = done.send(());
                 return false;
             }
+            #[cfg(test)]
+            Work::Panic => panic!("a work item panicked"),
         }
         true
     }
@@ -214,6 +224,8 @@ impl IndexWriter {
 
     /// Pull `ry` settings for each folder root, plus a last item for the
     /// fallback context with root `None`. `None` when the request failed.
+    /// Blocks the index writer until the client replies, up to the
+    /// client's reply limit when it does not answer.
     fn pull_folder_settings(&self) -> Option<Vec<(Option<PathBuf>, serde_json::Value)>> {
         let scopes: Vec<(Option<PathBuf>, PathBuf)> = {
             let state = lock(&self.state);
@@ -1115,5 +1127,27 @@ impl WalkAdmission {
             &self.limits,
             self.check_test_fixtures,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::Backend;
+    use crate::server::Client;
+
+    #[test]
+    fn a_panicking_work_item_leaves_the_writer_running() {
+        let (outgoing, _sent) = crossbeam_channel::unbounded();
+        let backend = Backend::new(Client::new(outgoing)).unwrap();
+        backend.send(Work::Panic);
+        let (done, stopped) = crossbeam_channel::bounded(1);
+        backend.send(Work::Shutdown(done));
+        assert!(
+            stopped
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .is_ok(),
+            "the writer stopped at the panic"
+        );
     }
 }

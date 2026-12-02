@@ -342,7 +342,7 @@ fn cross_mode_subprocess_framing_survives_multi_round_exchange() {
     );
 
     // Round 3: shutdown request → response, then exit notification.
-    let shutdown_id = client.request("shutdown", Value::Null).unwrap();
+    let shutdown_id = client.request_without_params("shutdown").unwrap();
     let shutdown_response = client
         .receive_until(|m| m.get("id") == Some(&json!(shutdown_id)), 8)
         .unwrap();

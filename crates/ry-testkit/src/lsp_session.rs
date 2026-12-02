@@ -381,6 +381,9 @@ impl LspSession {
                             value,
                         });
                     }
+                    if last_received >= hard_deadline {
+                        break;
+                    }
                 }
                 Err(e) if e.kind() == io::ErrorKind::TimedOut => break,
                 Err(e) => {
@@ -440,6 +443,13 @@ impl LspSession {
                 return Ok(value);
             }
             self.pending.push_back(RoutedMessage { sequence, value });
+            // A steady stream of other messages must not outlast the wait.
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "no matching message before the deadline",
+                ));
+            }
         }
     }
 }

@@ -1592,6 +1592,10 @@ g <- function(d) filt(d, max >= 2)
 # `datawizard::reshape_longer(out, select = -".grp")` drops `.grp` (#969).
 f <- function(out) somepkg::rl(out, select = -".grp")
 
+## case: unary plus on a string stays an error in an unseen callee
+# expect: RY020
+f <- function(out) somepkg::rl(out, select = +".grp")
+
 ## case: a modeled callee still forces a function-valued comparison
 # expect: RY030
 f <- function(d) sum(max >= 2)

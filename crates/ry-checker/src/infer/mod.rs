@@ -1415,8 +1415,9 @@ impl Checker {
                             // unaffected outside subscripts.
                             // An unseen callee may read `-"col"` as a
                             // tidyselect drop (#969).
-                            let unseen_selection =
-                                scope.unseen_callee_argument && t.mode == Mode::Character;
+                            let unseen_selection = scope.unseen_callee_argument
+                                && *op == UnaryOpKind::Neg
+                                && t.mode == Mode::Character;
                             if !unseen_selection
                                 && !select_subscript_form(
                                     scope.select_subscript.as_ref(),

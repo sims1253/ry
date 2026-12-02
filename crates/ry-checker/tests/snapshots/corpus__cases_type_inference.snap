@@ -970,27 +970,33 @@ expression: rows
   diagnostics: []
 - case: an unseen callee may read a negated string as a selection
   diagnostics: []
+- case: unary plus on a string stays an error in an unseen callee
+  diagnostics:
+    - code: RY020
+      line: 1597
+      message: "cannot apply unary `+` to `character`"
+      severity: error
 - case: a modeled callee still forces a function-valued comparison
   diagnostics:
     - code: RY030
-      line: 1597
+      line: 1601
       message: "cannot compare `function` with `double`"
       severity: error
 - case: a modeled callee still rejects a negated string
   diagnostics:
     - code: RY020
-      line: 1601
+      line: 1605
       message: "cannot apply unary `-` to `character`"
       severity: error
 - case: a local closure forces its argument like a modeled callee
   diagnostics:
     - code: RY020
-      line: 1607
+      line: 1611
       message: "cannot apply unary `-` to `character`"
       severity: error
 - case: "an unseen callee's argument keeps its literal type errors"
   diagnostics:
     - code: RY040
-      line: 1612
+      line: 1616
       message: "cannot apply arithmetic op to `integer` and `character`"
       severity: error

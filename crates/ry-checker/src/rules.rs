@@ -625,7 +625,7 @@ pub const RULES: &[Rule] = &[
         name: "scalar-logical-length-parameter",
         default_severity: Severity::Warning,
         status: RuleStatus::OptIn,
-        summary: "Opt-in audit: an `&&` or `||` operand depends on a function parameter whose length is not known to be 1, as in `is.null(x) || x == \"text\"`. R errors if a caller passes a vector, but parameters documented as single values are the common case, so this is off by default. Enable it with `--warn RY130` to harden argument checks against vector input. Proven vector operands stay in RY032.",
+        summary: "Opt-in audit: after an `is.null(x)` or `length(x)` guard on a function parameter, the other `&&` or `||` operand applies a vectorized predicate to that parameter, whose length is not known to be 1, as in `is.null(x) || x == \"text\"`. R errors if a caller passes a vector, but parameters documented as single values are the common case, so this is off by default. Enable it with `--warn RY130` to harden argument checks against vector input. Proven vector operands stay in RY032.",
         example_source: include_str!("rule_examples/RY130.txt"),
     },
     #[cfg(test)]

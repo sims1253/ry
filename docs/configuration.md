@@ -214,9 +214,10 @@ cannot hide its own RY112 or RY113 finding; disable those rules by
 configuration instead.
 
 Enable the parameter-length audit with `--warn RY130` or
-`extend-select = ["RY130"]`. It reports `&&` and `||` operands that depend on a
-parameter whose length is not known to be 1, such as
-`is.null(x) || x == "text"`. Until 0.14.0 these warnings were part of RY032,
+`extend-select = ["RY130"]`. It reports an `is.null(x)` or `length(x)` guard on a
+parameter followed by a vectorized predicate on that parameter, whose length is
+not known to be 1, such as `is.null(x) || x == "text"`. Other operands of
+unknown length, such as a bare `x && y`, stay silent. Until 0.14.0 these warnings were part of RY032,
 which now reports only operands ry knows are vectors. To keep the old
 behavior, enable RY130.
 

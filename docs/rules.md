@@ -68,7 +68,7 @@ explanation for one rule, with an example that triggers it and the fixed code.
 | RY127 | nested-rep-in-concat | warning | `list(rep(v, n))` inside a proven base `c()`/`append()` contributes one element holding the whole repeated vector, not `n` flat elements, when every sibling element is proven to be the same classless atomic type as `v`. Write `rep(list(v), n)`. Silent for standalone `list(rep(...))`, the `rep(list(v), n)` form, `n` proven at most 1, list, classed, or unknown element types, and masked `c`/`append`/`list`/`rep` callees. |
 | RY128 | invalid-diag-dimension | error | A proven base `diag()` whose matrix dimension is proven invalid: a negative or `NA` `nrow`/`ncol`, or, with neither supplied, a length-one numeric `x` proven negative or `NA`, which `diag` reads as the dimension rather than a diagonal entry, so R errors ("invalid 'nrow' value"). Silent for vector `x` (diagonal entries), non-negative scalars, entries mode (a scalar `x` with any second argument supplied), classed `x` that may dispatch to a `diag` method, and computed values ry cannot prove. |
 | RY129 | nesting-limit | warning | Source nested deeper than ry analyzes: more than 128 syntax levels, or more than 1024 nested `else if` arms. R's parser allows that depth, so this is not a syntax error, but the file is not checked. Argument and parameter lists, flat `else if` arms, and left-associative operator chains do not count toward the depth. Nesting past R's own limit of 49 brackets is RY000. |
-| RY130 | scalar-logical-length-parameter | warning | Opt-in: an `&&`/`&#124;&#124;` operand depends on a parameter whose length is not known to be 1, as in `is.null(x) &#124;&#124; x == "text"`. Off by default; enable with `--warn RY130`. |
+| RY130 | scalar-logical-length-parameter | warning | Opt-in: after an `is.null(x)` or `length(x)` guard on a parameter, the other `&&`/`&#124;&#124;` operand applies a vectorized predicate to that parameter, whose length is not known to be 1, as in `is.null(x) &#124;&#124; x == "text"`. Off by default; enable with `--warn RY130`. |
 
 ### Rule status
 
@@ -97,8 +97,9 @@ through an attached package or a `NAMESPACE` import. Without `library(rlang)`,
 the same name never counts. `{{ x }}` always counts.
 
 RY032 reports only operands ry knows are vectors. Its former
-parameter-pattern heuristic is the opt-in rule RY130 (#973): about 1 in 75 of
-its warnings was a real bug in the reference corpora. See
+parameter-pattern heuristic is the opt-in rule RY130 (#973): 1 of 75 such
+warnings was a real bug (1 of 48 in the 0.9 rule-evidence record, 0 of 27 in
+an easystats probe). See
 [scalar guards](scalar-guards.md) for its package, assertion, and alias/loop
 flow behavior, and for the distinction
 between a possible vector input and a failure on a valid scalar input.

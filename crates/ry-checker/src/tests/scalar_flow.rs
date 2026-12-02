@@ -486,3 +486,21 @@ fn issue_625_boundaries_stay_as_documented() {
         assert!(warns_scalar_length(source), "{source}");
     }
 }
+
+/// A `length(x) > 1L` or `length(x) >= 2L` guard proves the right operand has
+/// two or more elements, so that operand is a proven vector: default RY032,
+/// not the opt-in parameter guess (#973).
+#[test]
+fn length_lower_bound_guard_is_a_proven_vector() {
+    for source in [
+        "f <- function(x) if (length(x) > 1L && x %in% 1L) TRUE else FALSE",
+        "f <- function(x) if (length(x) >= 2L && x == 1L) TRUE else FALSE",
+    ] {
+        let codes: Vec<_> = check(source)
+            .iter()
+            .map(|d| d.code)
+            .filter(|code| is_scalar_length(code))
+            .collect();
+        assert_eq!(codes, ["RY032"], "{source}");
+    }
+}

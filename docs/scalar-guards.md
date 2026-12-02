@@ -3,9 +3,9 @@
 RY032 reports operands of `&&` and `||` that ry knows are vectors. The opt-in
 rule RY130 warns on some parameter guard patterns whose operands may have
 more than one element. Those parameter warnings describe a possible input;
-they do not prove that a function fails for its documented scalar inputs. In
-the reference corpora about 1 in 75 was a real bug, so RY130 is off by
-default (#973). Enable it with `--warn RY130` or `extend-select = ["RY130"]`
+they do not prove that a function fails for its documented scalar inputs. Of 75
+such warnings (1 of 48 in the 0.9 rule-evidence record, 0 of 27 in an
+easystats probe), one was a real bug, so RY130 is off by default (#973). Enable it with `--warn RY130` or `extend-select = ["RY130"]`
 to harden argument checks against vector input. Before 0.14.0 these
 warnings were part of RY032.
 

@@ -141,8 +141,10 @@ if [[ -z "$timings_dir" ]]; then
   timings_dir="$cache_dir/timings/${corpus_slug:-tidyverse}"
   if $local_only; then timings_dir="$timings_dir-local"; fi
 fi
-if [[ -e "$timings_dir" && ! -f "$timings_dir/timings.tsv" ]] &&
-  [[ -n "$(ls -A "$timings_dir")" ]]; then
+# An earlier artifact is a regular timings.tsv that starts with its `# ry:` line.
+if [[ -e "$timings_dir" && -n "$(ls -A "$timings_dir")" ]] &&
+  { [[ -L "$timings_dir/timings.tsv" || ! -f "$timings_dir/timings.tsv" ]] ||
+    [[ "$(head -c 6 "$timings_dir/timings.tsv")" != "# ry: " ]]; }; then
   echo "ecosystem: --timings needs a new directory or an earlier timing artifact: $timings_dir" >&2
   exit 2
 fi
@@ -365,7 +367,8 @@ mv "$timings_work/timings.tsv.tmp" "$timings_work/timings.tsv"
 # Replace only what the timing writer owns; the directory was validated above.
 mkdir -p "$timings_dir"
 rm -rf "$timings_dir/reports"
-cp "$timings_work/timings.tsv" "$timings_dir/timings.tsv"
+cp "$timings_work/timings.tsv" "$timings_dir/.timings.tsv.tmp"
+mv -f "$timings_dir/.timings.tsv.tmp" "$timings_dir/timings.tsv"
 cp -R "$timings_work/reports" "$timings_dir/reports"
 echo "ecosystem: timings written to $timings_dir/timings.tsv"
 

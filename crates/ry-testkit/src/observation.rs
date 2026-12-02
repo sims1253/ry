@@ -398,12 +398,15 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
                 if !matches!(binding.kind, BindingKind::Param | BindingKind::Local) {
                     continue;
                 }
-                let observations = profile_scope.and_then(|s| {
-                    s.bindings
-                        .iter()
-                        .find(|b| b.name == symbol_name(&binding.name))
-                        .map(|b| b.observed.as_slice())
-                });
+                // `dump-facts` keeps a name's raw spelling; a profile uses the R
+                // symbol. A backtick-quoted spelling could be either, so a match
+                // on both is ambiguous.
+                let decoded = symbol_name(&binding.name);
+                let candidates: Vec<_> = profile_scope
+                    .into_iter()
+                    .flat_map(|s| &s.bindings)
+                    .filter(|b| b.name == binding.name || b.name == decoded)
+                    .collect();
                 let (verdict, reason) = if stale {
                     (
                         Verdict::Incomparable,
@@ -415,9 +418,14 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
                         Some("unrecognized scope kind".to_string()),
                     )
                 } else {
-                    match observations {
-                        None | Some([]) => (Verdict::Unobserved, None),
-                        Some(observations) => judge(&binding.ty, observations),
+                    match candidates.as_slice() {
+                        [] => (Verdict::Unobserved, None),
+                        [single] if single.observed.is_empty() => (Verdict::Unobserved, None),
+                        [single] => judge(&binding.ty, &single.observed),
+                        _ => (
+                            Verdict::Incomparable,
+                            Some("name matches more than one observed binding".to_string()),
+                        ),
                     }
                 };
                 bindings.push(BindingReport {
@@ -598,7 +606,8 @@ fn fit(ty: &FactType, observation: &Observation) -> Fit {
 /// An enumerated value this comparator does not know, anywhere in `ty`.
 /// Checked before any field so that it is never reported as a conflict.
 fn unrecognized(ty: &FactType) -> Option<&'static str> {
-    if ty.mode == Mode::Unrecognized {
+    // `other` is profile vocabulary; facts never claim it.
+    if matches!(ty.mode, Mode::Unrecognized | Mode::Other) {
         return Some("unrecognized fact mode");
     }
     if matches!(ty.length, Length::Other) {
@@ -608,15 +617,14 @@ fn unrecognized(ty: &FactType) -> Option<&'static str> {
         return Some("unrecognized class kind");
     }
     match (&ty.members, ty.mode) {
+        (Members::Other, _) => Some("unrecognized members kind"),
         (Members::Known { types }, Mode::Union) => types.iter().find_map(unrecognized),
-        (Members::NotApplicable | Members::Other, Mode::Union) => {
-            Some("union without recognized members")
-        }
+        (Members::NotApplicable, Mode::Union) => Some("union without recognized members"),
         _ => None,
     }
 }
 
-/// `dump-facts` keeps a binding's raw spelling; profiles use the R symbol.
+/// The R symbol a backtick-delimited spelling names.
 fn symbol_name(name: &str) -> &str {
     name.strip_prefix('`')
         .and_then(|rest| rest.strip_suffix('`'))
@@ -856,6 +864,20 @@ mod tests {
     }
 
     #[test]
+    fn unrecognized_members_or_fact_side_other_mode_are_incomparable() {
+        let mut odd = scalar("integer");
+        odd["members"] = json!({"kind": "tuple"});
+        assert_eq!(
+            verdict(odd, vec![obs("integer", 2)]).0,
+            Verdict::Incomparable
+        );
+        assert_eq!(
+            verdict(scalar("other"), vec![obs("integer", 2)]).0,
+            Verdict::Incomparable
+        );
+    }
+
+    #[test]
     fn class_comparison() {
         let mut classed = scalar("integer");
         classed["class"]["names"] = json!(["factor"]);
@@ -979,6 +1001,12 @@ mod tests {
         facts.files[0].scopes[0].bindings[0].name = "`x`".to_string();
         let report = compare(&facts, profile_with("a.R", "sha256:1", 5), Path::new("/")).unwrap();
         assert_eq!(report.bindings[0].verdict, Verdict::Agree);
+
+        // `"`x`" <- 1L` binds a symbol with literal backticks next to `x`.
+        let mut both = profile_with("a.R", "sha256:1", 5);
+        both.files[0].scopes[0].bindings[1].name = "`x`".to_string();
+        let report = compare(&facts, both, Path::new("/")).unwrap();
+        assert_eq!(report.bindings[0].verdict, Verdict::Incomparable);
 
         facts.files[0].scopes[0].kind = ScopeKind::Other;
         let mut profile = profile_with("a.R", "sha256:1", 5);

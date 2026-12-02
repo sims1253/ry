@@ -595,8 +595,11 @@ A conflict is `unsound` when a normal exit of an ordinary binding
 contradicts the fact. That is a ry bug. Otherwise it is `unmodelled_path`
 when an unflagged error exit contradicts it, because scope-exit facts
 describe normal exits. It is `artefact` when only `active_binding` or
-`unforced_promise` observations contradict it. Scopes of an unrecognized
-kind are `incomparable`. The JSON report lists every binding with its
+`unforced_promise` observations contradict it. Bindings in a facts scope
+of an unrecognized kind are `incomparable`; a profile scope of an
+unrecognized kind joins nothing and is listed as unmatched. A
+backtick-quoted fact name matches the profile's bare symbol, and is
+`incomparable` when the profile has both spellings. The JSON report lists every binding with its
 verdict and a reason, plus profile files and scopes that matched nothing
 (often a sign of a broken join). The text summary lists every conflict. The
 tool exits 1 when any binding is `unsound` and 2 on invalid input.

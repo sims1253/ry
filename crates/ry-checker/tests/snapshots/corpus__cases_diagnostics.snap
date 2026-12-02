@@ -416,3 +416,27 @@ expression: rows
       line: 445
       message: comparison directly inside a numeric math function is usually a parenthesization mistake; compare the math result instead
       severity: warning
+- case: "a stopifnot rebound to another function narrows nothing (#933)"
+  diagnostics: []
+- case: "an alias of base stopifnot still narrows (#933)"
+  diagnostics:
+    - code: RY040
+      line: 455
+      message: "cannot apply arithmetic op to `character` and `double`"
+      severity: error
+- case: "a project identical is not base identical (#933)"
+  diagnostics: []
+- case: "a project with does not evaluate its expression in the data (#933)"
+  diagnostics: []
+- case: "a project library is an ordinary call (#933)"
+  diagnostics:
+    - code: RY040
+      line: 470
+      message: "cannot apply arithmetic op to `character` and `integer`"
+      severity: error
+- case: "a project assign is checked against its own formals (#933)"
+  diagnostics:
+    - code: RY090
+      line: 475
+      message: "unknown argument `envir` to `assign`"
+      severity: warning

@@ -511,7 +511,7 @@ impl Checker {
         // spurious RY010 on every `library(magrittr)` etc. We ALSO record
         // the package, and any packages it attaches in turn, into
         // `self.loaded` so the dplyr NSE gating sees them after either call.
-        if ry_workspace::is_attach_call_name(semantic_name) {
+        if ry_workspace::is_attach_call_name(semantic_name) && !head_masked {
             if let Some(pkg) = crate::attached_package_name(args) {
                 let attached: Vec<String> = ry_workspace::attaching(pkg, &self.user_stubs)
                     .map(str::to_owned)

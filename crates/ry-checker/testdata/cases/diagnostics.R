@@ -443,3 +443,33 @@ f <- function(x, nchar) nchar(x == 1)
 ## case: comparison lints still fire on base length and sqrt (#933)
 # expect: RY093, RY100
 f <- function(x) c(length(x == 1), sqrt(x > 1))
+
+## case: a stopifnot rebound to another function narrows nothing (#933)
+# no-diag
+stopifnot <- identity
+f <- function(x) { stopifnot(is.character(x)); x + 1 }
+
+## case: an alias of base stopifnot still narrows (#933)
+# expect: RY040
+check <- stopifnot
+f <- function(x) { check(is.character(x)); x + 1 }
+
+## case: a project identical is not base identical (#933)
+# no-diag
+identical <- function(x, y) TRUE
+f <- function() { xs <- list(a = 1L); identical(xs["a"], 1L) }
+
+## case: a project with does not evaluate its expression in the data (#933)
+# no-diag
+with <- function(data, expr) 1L
+x <- with(list(a = "text"), a + 1L)
+
+## case: a project library is an ordinary call (#933)
+# expect: RY040
+library <- function(...) "text"
+x <- library("stats") + 1L
+
+## case: a project assign is checked against its own formals (#933)
+# expect: RY090
+assign <- function(x) x
+assign("zz", 1L, envir = asNamespace("base"))

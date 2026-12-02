@@ -51,6 +51,10 @@ All notable changes to ry are documented in this file.
   a namespace does not `import()` whole, still come after base (#933).
 - `dump-facts` context IDs now change when a NAMESPACE changes only which
   packages it imports whole (for example by adding `except =`) (#933).
+- A call whose name a local or project binding masks is now an ordinary
+  call everywhere: a project `stopifnot()` or `assert_that()` no longer
+  narrows its arguments, an `assign` formal no longer binds a name, and
+  RY093/RY100 no longer fire on a project `length()` or `sqrt()` (#933).
 
 ## [0.13.0] - 2026-12-01
 

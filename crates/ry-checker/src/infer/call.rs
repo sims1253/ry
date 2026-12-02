@@ -401,7 +401,9 @@ impl Checker {
         // exported name. Must run before the default two-argument `assign`
         // stage below: a call carrying an `envir` control would otherwise be
         // treated as a local rebind.
-        if let Some(t) = self.infer_namespace_registration_assign(&lookup_name, args, scope) {
+        if !head_masked
+            && let Some(t) = self.infer_namespace_registration_assign(&lookup_name, args, scope)
+        {
             return t;
         }
 
@@ -421,13 +423,20 @@ impl Checker {
         if !head_masked {
             self.check_comparison_inside_aggregate(&lookup_name, args, scope, span, base_aggregate);
             self.check_comparison_inside_math_fn(&lookup_name, args);
+            self.check_identical_list_subset(&lookup_name, args, scope);
+            self.check_testthat_self_comparison(
+                &name,
+                func,
+                &semantic_name,
+                &lookup_name,
+                args,
+                scope,
+            );
+            self.check_dimensional_on_function(func, args, scope);
+            self.check_diag_dimension(&name, func, &semantic_name, &lookup_name, args, scope);
+            self.check_cli_template(&name, func, &semantic_name, &lookup_name, args, scope);
+            self.check_nested_list_rep(&name, &lookup_name, args, scope);
         }
-        self.check_identical_list_subset(&lookup_name, args, scope);
-        self.check_testthat_self_comparison(&name, func, &semantic_name, &lookup_name, args, scope);
-        self.check_dimensional_on_function(func, args, scope);
-        self.check_diag_dimension(&name, func, &semantic_name, &lookup_name, args, scope);
-        self.check_cli_template(&name, func, &semantic_name, &lookup_name, args, scope);
-        self.check_nested_list_rep(&name, &lookup_name, args, scope);
 
         if matches!(lookup_name.as_str(), "hasArg" | "on.exit") {
             let package = if lookup_name == "hasArg" {
@@ -550,7 +559,9 @@ impl Checker {
         // their expression arguments in a data-mask scope. Must run
         // before the argument-inference stage below, whose eager infer
         // loop would emit spurious RY010 for every column reference.
-        if let Some(t) = self.infer_schema_call(&semantic_name, args, scope) {
+        // A masked head keeps the stub's evaluation metadata in the
+        // argument stage, so its data-mask arguments stay quiet.
+        if !head_masked && let Some(t) = self.infer_schema_call(&semantic_name, args, scope) {
             return t;
         }
 
@@ -588,8 +599,9 @@ impl Checker {
         if let Some(t) = self.infer_stub_assertion_call(&name, &lookup_name, &call, args, scope) {
             return t;
         }
+        // An alias (`sn <- stopifnot`) asserts; a masked head does not.
         if !head_masked {
-            self.apply_assertion_predicates(&name, args, scope);
+            self.apply_assertion_predicates(&semantic_name, args, scope);
         }
 
         // A project `UseMethod` generic returns whatever its selected method

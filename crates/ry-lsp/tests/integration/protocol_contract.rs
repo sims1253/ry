@@ -757,3 +757,15 @@ fn exit_answers_shutdown_while_a_configuration_pull_is_unanswered() {
     let code = harness::join_server(server, std::time::Duration::from_secs(5));
     assert_eq!(code, std::process::ExitCode::SUCCESS);
 }
+
+/// A `shutdown` carrying params is refused and leaves the server running:
+/// a later valid `shutdown` succeeds and `exit` then reports success.
+#[test]
+fn shutdown_with_params_is_refused_without_shutting_down() {
+    let fixture = FixtureProject::empty().unwrap();
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    let refused = session.request("shutdown", json!({"now": true}));
+    let error = refused.expect_err("shutdown with params must fail");
+    assert!(error.to_string().contains("-32602"), "{error}");
+    harness::join_session(session, server);
+}

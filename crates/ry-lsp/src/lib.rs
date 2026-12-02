@@ -47,20 +47,12 @@ pub mod test_seam {
             self.ready.notify_one();
         }
 
-        fn wait(&self, limit: Option<Duration>) -> bool {
+        fn wait(&self, limit: Duration) -> bool {
             let permit = self.permit.lock().unwrap_or_else(PoisonError::into_inner);
-            let mut permit = match limit {
-                Some(limit) => {
-                    self.ready
-                        .wait_timeout_while(permit, limit, |permit| !*permit)
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .0
-                }
-                None => self
-                    .ready
-                    .wait_while(permit, |permit| !*permit)
-                    .unwrap_or_else(PoisonError::into_inner),
-            };
+            let (mut permit, _) = self
+                .ready
+                .wait_timeout_while(permit, limit, |permit| !*permit)
+                .unwrap_or_else(PoisonError::into_inner);
             std::mem::replace(&mut *permit, false)
         }
     }
@@ -110,7 +102,7 @@ pub mod test_seam {
 
     /// Whether an armed seam parked its caller within `limit`.
     pub fn arrived_within(seam: Seam, limit: Duration) -> bool {
-        gate(seam, |gate| gate.arrived.wait(Some(limit)))
+        gate(seam, |gate| gate.arrived.wait(limit))
     }
 
     /// Resume the caller parked at `seam`.
@@ -121,17 +113,19 @@ pub mod test_seam {
     /// Wait until the parked caller resumed past its decision point, or
     /// until a one-shot signal seam fired. Panics after 30s.
     pub fn wait_landed(seam: Seam) {
-        let landed = gate(seam, |gate| gate.landed.wait(Some(WAIT_LIMIT)));
+        let landed = gate(seam, |gate| gate.landed.wait(WAIT_LIMIT));
         assert!(landed, "{seam:?} never landed");
     }
 
-    /// Park at `seam` when armed. Returns whether the caller parked.
+    /// Park at `seam` when armed, for at most 30s. Returns whether the
+    /// caller parked.
     pub(crate) fn pause(seam: Seam) -> bool {
         let gates = current();
         let gate = &gates.0[seam as usize];
         if gate.armed.swap(false, Ordering::AcqRel) {
             gate.arrived.notify();
-            gate.release.wait(None);
+            // A test that never releases does not strand the caller.
+            gate.release.wait(WAIT_LIMIT);
             return true;
         }
         false

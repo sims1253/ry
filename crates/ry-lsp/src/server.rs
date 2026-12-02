@@ -4,7 +4,7 @@
 //! a writer that frames server output, and the main loop here. The main
 //! loop applies notifications in arrival order, so a request always sees
 //! every notification sent before it. Requests other than `initialize` run
-//! on their own threads, so a slow inlay-hint computation never delays a
+//! on a small worker pool, so a slow inlay-hint computation never delays a
 //! document change and a handler awaiting a client reply never blocks the
 //! loop that routes it.
 
@@ -16,8 +16,9 @@ use crate::backend::Backend;
 use client::Outgoing;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use lsp_server::{ErrorCode, Message, Notification, Request, RequestId, Response};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::ExitCode;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -26,6 +27,12 @@ use std::time::{Duration, Instant};
 /// output to reach a client that may have stopped reading.
 const EXIT_DRAIN_LIMIT: Duration = Duration::from_secs(2);
 const EXIT_FLUSH_LIMIT: Duration = Duration::from_millis(500);
+
+/// How many requests run at once; tower-lsp's default concurrency level.
+const REQUEST_WORKERS: usize = 4;
+
+/// A queued request handler.
+type Job = Box<dyn FnOnce() + Send>;
 
 /// Spawn a named server thread. Under `test-util` it shares the calling
 /// thread's test seams.
@@ -55,22 +62,46 @@ pub(crate) fn serve(
     reader: impl Read + Send + 'static,
     writer: impl Write + Send + 'static,
 ) -> ExitCode {
-    let (incoming_sender, incoming) = unbounded();
-    spawn("ry-lsp-reader", move || {
-        read_messages(BufReader::new(reader), &incoming_sender);
-    });
+    match start(reader, writer) {
+        Ok(code) => code,
+        Err(error) => {
+            tracing::error!(%error, "cannot start the language server threads");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn start(
+    reader: impl Read + Send + 'static,
+    writer: impl Write + Send + 'static,
+) -> std::io::Result<ExitCode> {
     let (outgoing, outgoing_receiver) = unbounded();
     let (written_sender, written) = crossbeam_channel::bounded::<()>(0);
-    spawn("ry-lsp-writer", move || {
+    try_spawn("ry-lsp-writer", move || {
         write_messages(writer, &outgoing_receiver);
         drop(written_sender);
-    });
+    })?;
+    let (incoming_sender, incoming) = unbounded();
+    let rejected = outgoing.clone();
+    try_spawn("ry-lsp-reader", move || {
+        read_messages(BufReader::new(reader), &incoming_sender, &rejected);
+    })?;
+    let (jobs, queued) = unbounded::<Job>();
+    for _ in 0..REQUEST_WORKERS {
+        let queued = queued.clone();
+        try_spawn("ry-lsp-request", move || {
+            for job in queued {
+                job();
+            }
+        })?;
+    }
 
     let client = Client::new(outgoing);
     let mut server = Server {
         backend: Backend::new(client.clone()),
         client: client.clone(),
         requests: Arc::default(),
+        jobs,
         phase: Phase::Uninitialized,
     };
     let code = server.run(&incoming);
@@ -83,13 +114,18 @@ pub(crate) fn serve(
     server.requests.cancel_all(&client);
     client.close();
     let _ = written.recv_timeout(EXIT_FLUSH_LIMIT);
-    code
+    Ok(code)
 }
 
 /// Frame client input into messages until end of input, an unreadable
 /// frame, or `exit`. A frame whose body is not a JSON-RPC message is
-/// logged and skipped.
-fn read_messages(mut reader: impl BufRead, incoming: &Sender<Message>) {
+/// answered with an error whose id is `null`, as JSON-RPC requires, and
+/// skipped.
+fn read_messages(
+    mut reader: impl BufRead,
+    incoming: &Sender<Message>,
+    rejected: &Sender<Outgoing>,
+) {
     loop {
         let body = match read_frame(&mut reader) {
             Ok(Some(body)) => body,
@@ -103,6 +139,18 @@ fn read_messages(mut reader: impl BufRead, incoming: &Sender<Message>) {
             Ok(message) => message,
             Err(error) => {
                 tracing::error!(%error, "skipping a malformed JSON-RPC message");
+                // Valid JSON of the wrong shape is an invalid request; tower-lsp
+                // made the same split.
+                let (code, message) = if error.is_data() {
+                    (ErrorCode::InvalidRequest, "Invalid request")
+                } else {
+                    (ErrorCode::ParseError, "Parse error")
+                };
+                let _ = rejected.send(Outgoing::Unidentified(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": {"code": code as i32, "message": message},
+                })));
                 continue;
             }
         };
@@ -151,10 +199,17 @@ fn read_frame(reader: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>> {
 
 fn write_messages(mut writer: impl Write, outgoing: &Receiver<Outgoing>) {
     for item in outgoing {
-        let Outgoing::Message(message) = item else {
-            return;
+        let written = match item {
+            Outgoing::Message(message) => message.write(&mut writer),
+            // `lsp-server` cannot express a `null` id, so frame it here.
+            Outgoing::Unidentified(body) => {
+                let body = body.to_string();
+                write!(writer, "Content-Length: {}\r\n\r\n{body}", body.len())
+                    .and_then(|()| writer.flush())
+            }
+            Outgoing::Close => return,
         };
-        if let Err(error) = message.write(&mut writer) {
+        if let Err(error) = written {
             tracing::error!(%error, "cannot write to the client; dropping further output");
             return;
         }
@@ -172,6 +227,7 @@ struct Server {
     backend: Backend,
     client: Client,
     requests: Arc<InFlight>,
+    jobs: Sender<Job>,
     phase: Phase,
 }
 
@@ -221,7 +277,9 @@ impl Server {
                 refuse(ErrorCode::InvalidRequest, "Invalid request");
             }
             (Phase::Initialized, method) => {
-                if method == "shutdown" {
+                // `shutdown` takes no params; with any, the dispatcher
+                // refuses it and the server stays up.
+                if method == "shutdown" && request.params.is_null() {
                     self.phase = Phase::ShutDown;
                 }
                 crate::backend::handle_request(RequestDispatcher {
@@ -229,6 +287,7 @@ impl Server {
                     backend: &self.backend,
                     client: &self.client,
                     requests: &self.requests,
+                    jobs: &self.jobs,
                 });
             }
         }
@@ -260,7 +319,7 @@ impl Server {
             lsp_types::NumberOrString::Number(id) => RequestId::from(id),
             lsp_types::NumberOrString::String(id) => RequestId::from(id),
         };
-        self.requests.answer(&self.client, cancelled(id));
+        self.requests.cancel(&self.client, id);
     }
 }
 
@@ -272,33 +331,64 @@ fn cancelled(id: RequestId) -> Response {
     )
 }
 
-/// Requests whose handlers are still running.
+/// Requests started but not answered yet. Each start gets a fresh ticket,
+/// so a cancelled handler that finishes after the client reused its id
+/// cannot answer the new request.
 #[derive(Default)]
 struct InFlight {
-    ids: Mutex<HashSet<RequestId>>,
+    tickets: Mutex<Tickets>,
     idle: Condvar,
 }
 
+#[derive(Default)]
+struct Tickets {
+    running: HashMap<RequestId, u64>,
+    next: u64,
+}
+
 impl InFlight {
-    fn start(&self, id: RequestId) {
-        self.ids().insert(id);
+    fn start(&self, id: RequestId) -> u64 {
+        let mut tickets = self.tickets();
+        tickets.next += 1;
+        let ticket = tickets.next;
+        tickets.running.insert(id, ticket);
+        ticket
     }
 
-    /// Send `response` unless its request was already answered. Sending
-    /// under the lock orders it before the `exit` drain's writer stop.
-    fn answer(&self, client: &Client, response: Response) {
-        let mut ids = self.ids();
-        if ids.remove(&response.id) {
+    /// Whether `ticket` still holds its request.
+    fn holds(&self, id: &RequestId, ticket: u64) -> bool {
+        self.tickets().running.get(id) == Some(&ticket)
+    }
+
+    /// Send the response of the request started with `ticket`, unless that
+    /// request was already answered. Sending under the lock orders it
+    /// before the `exit` drain's writer stop.
+    fn answer(&self, client: &Client, ticket: u64, response: Response) {
+        let mut tickets = self.tickets();
+        if tickets.running.get(&response.id) == Some(&ticket) {
+            tickets.running.remove(&response.id);
             client.respond(response);
         }
-        if ids.is_empty() {
+        if tickets.running.is_empty() {
+            self.idle.notify_all();
+        }
+    }
+
+    /// Answer request `id` as cancelled if it is still running; its
+    /// handler's eventual result is dropped.
+    fn cancel(&self, client: &Client, id: RequestId) {
+        let mut tickets = self.tickets();
+        if tickets.running.remove(&id).is_some() {
+            client.respond(cancelled(id));
+        }
+        if tickets.running.is_empty() {
             self.idle.notify_all();
         }
     }
 
     /// Answer every request still running as cancelled.
     fn cancel_all(&self, client: &Client) {
-        for id in self.ids().drain() {
+        for (id, _) in self.tickets().running.drain() {
             client.respond(cancelled(id));
         }
     }
@@ -307,21 +397,36 @@ impl InFlight {
         let timeout = deadline.saturating_duration_since(Instant::now());
         let _ = self
             .idle
-            .wait_timeout_while(self.ids(), timeout, |ids| !ids.is_empty());
+            .wait_timeout_while(self.tickets(), timeout, |tickets| {
+                !tickets.running.is_empty()
+            });
     }
 
-    fn ids(&self) -> std::sync::MutexGuard<'_, HashSet<RequestId>> {
-        self.ids.lock().unwrap_or_else(PoisonError::into_inner)
+    fn tickets(&self) -> std::sync::MutexGuard<'_, Tickets> {
+        self.tickets.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// Routes one request to the first matching handler. Each handler runs on
-/// its own thread with a clone of the backend.
+/// Run `handler` and turn its result, or its panic, into the response.
+fn respond_with<T: serde::Serialize>(id: RequestId, handler: impl FnOnce() -> T) -> Response {
+    match catch_unwind(AssertUnwindSafe(handler)) {
+        Ok(result) => Response::new_ok(id, result),
+        Err(_) => Response::new_err(
+            id,
+            ErrorCode::InternalError as i32,
+            "the request handler panicked".to_owned(),
+        ),
+    }
+}
+
+/// Routes one request to the first matching handler. Handlers run on the
+/// worker pool with a clone of the backend.
 pub(crate) struct RequestDispatcher<'a> {
     request: Option<Request>,
     backend: &'a Backend,
     client: &'a Client,
     requests: &'a Arc<InFlight>,
+    jobs: &'a Sender<Job>,
 }
 
 impl RequestDispatcher<'_> {
@@ -347,23 +452,19 @@ impl RequestDispatcher<'_> {
                 return self;
             }
         };
-        self.requests.start(id.clone());
+        let ticket = self.requests.start(id.clone());
         let backend = self.backend.clone();
         let client = self.client.clone();
         let requests = Arc::clone(self.requests);
-        let worker = {
-            let (id, client, requests) = (id.clone(), client.clone(), Arc::clone(&requests));
-            move || {
-                let response = Response::new_ok(id, handler(&backend, params));
-                requests.answer(&client, response);
+        let job: Job = Box::new(move || {
+            // A request cancelled while queued never runs.
+            if requests.holds(&id, ticket) {
+                let response = respond_with(id, || handler(&backend, params));
+                requests.answer(&client, ticket, response);
             }
-        };
-        if let Err(error) = try_spawn(R::METHOD, worker) {
-            let message = format!("cannot start a request thread: {error}");
-            requests.answer(
-                &client,
-                Response::new_err(id, ErrorCode::InternalError as i32, message),
-            );
+        });
+        if self.jobs.send(job).is_err() {
+            tracing::error!(method = R::METHOD, "the request workers stopped");
         }
         self
     }
@@ -415,5 +516,80 @@ impl NotificationDispatcher<'_> {
         {
             tracing::warn!(method = %notification.method, "ignoring unknown notification");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn sent(outgoing: &Receiver<Outgoing>) -> Vec<Value> {
+        outgoing
+            .try_iter()
+            .map(|item| match item {
+                Outgoing::Message(message) => serde_json::to_value(message).unwrap(),
+                Outgoing::Unidentified(body) => body,
+                Outgoing::Close => json!("close"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_cancelled_handler_cannot_answer_a_reused_id() {
+        let (outgoing, receiver) = unbounded();
+        let client = Client::new(outgoing);
+        let requests = InFlight::default();
+        let id = RequestId::from(7);
+        let stale = requests.start(id.clone());
+        requests.cancel(&client, id.clone());
+        let fresh = requests.start(id.clone());
+        assert!(!requests.holds(&id, stale));
+        requests.answer(&client, stale, Response::new_ok(id.clone(), "stale"));
+        requests.answer(&client, fresh, Response::new_ok(id.clone(), "fresh"));
+        let ids_and_results: Vec<_> = sent(&receiver)
+            .into_iter()
+            .map(|message| (message["id"].clone(), message.get("result").cloned()))
+            .collect();
+        assert_eq!(
+            ids_and_results,
+            [(json!(7), None), (json!(7), Some(json!("fresh")))]
+        );
+    }
+
+    #[test]
+    fn a_panicking_handler_answers_with_an_internal_error() {
+        let response = respond_with(RequestId::from(1), || -> () { panic!("boom") });
+        let error = response.response_result.expect_err("an error response");
+        assert_eq!(error.code, ErrorCode::InternalError as i32);
+    }
+
+    #[test]
+    fn malformed_frames_get_null_id_errors_and_reading_continues() {
+        let frame = |body: &str| format!("Content-Length: {}\r\n\r\n{body}", body.len());
+        let input = [
+            frame("{oops"),
+            frame("[1]"),
+            frame(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#),
+        ]
+        .concat();
+        let (incoming, received) = unbounded();
+        let (rejected, replies) = unbounded();
+        read_messages(input.as_bytes(), &incoming, &rejected);
+        let codes: Vec<_> = sent(&replies)
+            .into_iter()
+            .map(|reply| (reply["id"].clone(), reply["error"]["code"].clone()))
+            .collect();
+        assert_eq!(
+            codes,
+            [
+                (Value::Null, json!(ErrorCode::ParseError as i32)),
+                (Value::Null, json!(ErrorCode::InvalidRequest as i32)),
+            ]
+        );
+        assert!(matches!(
+            received.try_recv(),
+            Ok(Message::Notification(notification)) if notification.method == "initialized"
+        ));
     }
 }

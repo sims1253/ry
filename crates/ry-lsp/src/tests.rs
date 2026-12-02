@@ -1252,3 +1252,19 @@ fn reload_drops_a_deleted_configured_baseline_but_keeps_an_explicit_one() {
             .is_some()
     );
 }
+
+/// A non-canonical folder root still anchors excludes at the clean config
+/// directory client paths use, as the pre-session loader did.
+#[test]
+fn discovered_config_anchor_is_normalized() {
+    let fixture = ry_testkit::FixtureProject::empty().unwrap();
+    fixture
+        .write_file("ry.toml", "exclude = [\"vendor/*\"]\n")
+        .unwrap();
+    fixture.write_file("sub/keep", "").unwrap();
+    let root = fixture.root().join("sub").join("..");
+    let ctx = FolderAnalysisContext::load(root, Default::default(), None);
+    assert_eq!(ctx.session.config_root(), Some(fixture.root()));
+    let vendored = fixture.path("vendor/v.R");
+    assert!(ctx.session.is_excluded(vendored.to_str().unwrap()));
+}

@@ -556,3 +556,17 @@ fn backquoted_call_heads_see_plain_project_bindings() {
         crate::resolve::CallHeadBinding::Unmasked
     );
 }
+
+#[test]
+fn installed_ops_methods_keep_arithmetic_locals_non_callable() {
+    // Registered methods such as stats' `Ops.ts` never return a closure,
+    // so they do not hide the call through an arithmetic result (#972).
+    let source = "f <- function(mu, sig) { v <- mu * (1 + sig); v(mu) }\n";
+    let mut checker = Checker::new("test.R");
+    checker.set_external_s3_methods(HashSet::from([("Ops".to_string(), "ts".to_string())]));
+    let diagnostics = checker.check(&parse_file("test.R", source)).to_vec();
+    assert!(
+        diagnostics.iter().any(|d| d.code == "RY070"),
+        "{diagnostics:?}"
+    );
+}

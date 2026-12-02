@@ -1275,15 +1275,22 @@ impl Checker {
         if let Some(result) = self.callable_function_union(t, args, arg_types) {
             return Some(result);
         }
+        // An arithmetic result of unknown mode is not a function either
+        // (#972). R's lookup skips it, so with no function of this name
+        // anywhere the call fails. Otherwise the binding stays an opaque
+        // possible callee, as before.
+        if t.mode.is_unknown()
+            && t.value_facts.non_function
+            && matches!(head.function_evidence, CallHeadFunctionEvidence::Diagnose)
+        {
+            return Some(self.emit_arithmetic_not_callable(name, span));
+        }
         if head.opaque_callable && head.user_function().is_none() {
             // A binding that may be a function stops R's call lookup, so
             // no same-named stub applies (#722).
             return Some(RType::unknown());
         }
-        // An arithmetic result of unknown mode is still not a function
-        // (#972); R's lookup skips it like any other value.
-        let arithmetic_value = t.mode.is_unknown() && t.value_facts.non_function;
-        if !t.mode.is_unknown() || arithmetic_value {
+        if !t.mode.is_unknown() {
             // R's function/value namespace separation: when a name is
             // CALLED, R searches the environment chain for a *function*
             // named `name` and skips non-function bindings. So a local
@@ -1301,9 +1308,6 @@ impl Checker {
                 // "could not find function". Args have already been
                 // inferred above, so we just emit and return opaque
                 // (re-inferring would double-emit arg diagnostics).
-                if arithmetic_value {
-                    return Some(self.emit_arithmetic_not_callable(name, span));
-                }
                 return Some(self.emit_symbol_not_callable(name, t.mode, span));
             }
             // A function exists elsewhere; fall through to resolve it

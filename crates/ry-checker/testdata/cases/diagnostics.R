@@ -537,3 +537,50 @@ f <- function(mu) { length <- mu * 2; length(mu) }
 ## case: a local that may hold a function after a branch stays silent (#972)
 # no-diag
 f <- function(mu, g) { v <- mu * 2; if (mu > 0) v <- g; v(mu) }
+
+## case: a project Ops method may make arithmetic return a closure (#972)
+# no-diag
+Ops.tag <- function(e1, e2) function(x) 42
+f <- function(mu) { v <- mu * 2; v(mu) }
+
+## case: a project S4 Arith method may make arithmetic return a closure (#972)
+# no-diag
+setClass("ReviewNum", slots = c(n = "numeric"))
+setMethod("Arith", c("ReviewNum", "numeric"), function(e1, e2) function(x) 42)
+f <- function(mu) { v <- mu * 2; v(mu) }
+
+## case: an arithmetic local leaves an enclosing closure of that name callable (#972)
+# no-diag
+f <- function(mu, length) {
+  g <- function() { length <- mu * 2; length() }
+  g()
+}
+
+## case: an is.function guard keeps an arithmetic local's call silent (#972)
+# no-diag
+f <- function(mu) { v <- mu * 2; if (is.function(v)) v(mu) }
+
+## case: an arithmetic local does not let builtin stopifnot narrow (#972)
+# no-diag
+f <- function(mu, stopifnot) {
+  g <- function(x) {
+    stopifnot <- mu * 2
+    stopifnot(is.character(x))
+    x + 1
+  }
+  g(2)
+}
+
+## case: an indexed replacement may turn an arithmetic local into a closure (#972)
+# no-diag
+`[<-` <- function(x, i, value) function(x) 42
+f <- function(mu) { v <- mu * 2; v[1] <- 5; v(mu) }
+
+## case: a class replacement leaves an arithmetic local non-callable (#972)
+# expect: RY070
+f <- function(mu) { v <- mu * 2; class(v) <- "tag"; v(mu) }
+
+## case: a masked S4 registration helper alone adds no Arith method (#972)
+# expect: RY070
+signature <- function(...) list(...)
+f <- function(mu) { v <- mu * 2; v(mu) }

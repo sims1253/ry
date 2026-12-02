@@ -126,6 +126,20 @@ impl Checker {
                 args,
                 span,
             } => {
+                // `x[i] <- v` may dispatch to a `[<-` method that returns
+                // any value, so an arithmetic result's non-function fact
+                // does not survive it (#972).
+                let mut root = base.as_ref();
+                while let Expr::Index { base, .. } = root {
+                    root = base;
+                }
+                if let Expr::Ident { name, .. } = root
+                    && scope
+                        .get(name)
+                        .is_some_and(|ty| ty.mode.is_unknown() && ty.value_facts.non_function)
+                {
+                    scope.insert(name.clone(), RType::unknown());
+                }
                 // RY126 assignment findings need the receiver type from
                 // before the precise handlers rewrite it; they are
                 // emitted only when a handler claims the target, since

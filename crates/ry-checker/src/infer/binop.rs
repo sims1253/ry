@@ -19,6 +19,29 @@ impl Checker {
         operand_proof: OperandEvidence,
         scope: &mut Scope,
     ) -> RType {
+        let mut result = self.infer_binop_value(op, lt, rt, span, operand_proof, scope);
+        // An arithmetic result is never a function, even when its mode is
+        // unknown (#972). Only an arithmetic method could return a closure.
+        // The installed packages' methods (`Ops.ts`, `Ops.Date`, ...) never
+        // do, so only one the project defines keeps the result opaque.
+        if op.is_arithmetic()
+            && result.mode.is_unknown()
+            && !self.project_defines_arithmetic_method()
+        {
+            result.value_facts.non_function = true;
+        }
+        result
+    }
+
+    fn infer_binop_value(
+        &mut self,
+        op: BinOpKind,
+        lt: RType,
+        rt: RType,
+        span: Span,
+        operand_proof: OperandEvidence,
+        scope: &mut Scope,
+    ) -> RType {
         scope.invalidate_literal_values_for_dispatch(&lt);
         scope.invalidate_literal_values_for_dispatch(&rt);
         let OperandEvidence {
@@ -112,11 +135,6 @@ impl Checker {
             && !result.mode.is_unknown()
         {
             result.class = class;
-        }
-        // A primitive arithmetic result is never a function, even when
-        // its mode is unknown (#972).
-        if op.is_arithmetic() && result.mode.is_unknown() {
-            result.value_facts.non_function = true;
         }
         result
     }
@@ -1183,6 +1201,33 @@ impl Checker {
     pub(super) fn project_defines_method(&self, generic: impl Fn(&str) -> bool) -> bool {
         self.fn_table.functions.s4().defines_method(&generic)
             || self.project_defines_s3_method(generic)
+    }
+
+    /// Whether the analyzed sources define an S3 or S4 method for an
+    /// arithmetic operator or its group generics, which could return any
+    /// value, a closure included.
+    fn project_defines_arithmetic_method(&self) -> bool {
+        let arithmetic = |generic: &str| {
+            matches!(
+                generic,
+                "Ops" | "Arith" | "+" | "-" | "*" | "/" | "^" | "%%" | "%/%"
+            )
+        };
+        let named = |name: &str| {
+            name.match_indices('.')
+                .any(|(dot, _)| dot + 1 < name.len() && arithmetic(&name[..dot]))
+        };
+        self.fn_table.functions.s4().may_register_method(arithmetic)
+            || self
+                .fn_table
+                .s3_methods
+                .keys()
+                .any(|(name, _)| arithmetic(name))
+            || self
+                .fn_table
+                .functions
+                .names()
+                .any(|name| named(semantic_argument_name(name)))
     }
 
     fn project_defines_s3_method(&self, generic: impl Fn(&str) -> bool) -> bool {

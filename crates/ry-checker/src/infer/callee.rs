@@ -95,6 +95,24 @@ impl CallHead {
 }
 
 impl Checker {
+    /// The project function a call head selects. A lexical function
+    /// literal shadows the table, so it selects none; any other local
+    /// binding does not.
+    pub(crate) fn call_head_project_function(
+        &self,
+        semantic_name: &str,
+        lookup_name: &str,
+        scope: &Scope,
+    ) -> Option<&UserFn> {
+        let callee = Callee::parse(semantic_name);
+        if !callee.is_qualified() && scope.is_lexical_function(lookup_name) {
+            return None;
+        }
+        self.fn_table
+            .functions
+            .select_in(callee, self.namespace.as_deref())
+    }
+
     pub(super) fn resolve_call_head(
         &self,
         name: &str,
@@ -107,16 +125,10 @@ impl Checker {
         // An alias to pkg::f selects that namespace even though its raw head is
         // bare. Lexical binding/evidence below describes the raw call site's
         // environment, and cannot replace a qualified selection.
-        let callee = Callee::parse(semantic_name);
-        let qualified = callee.is_qualified();
+        let qualified = Callee::parse(semantic_name).is_qualified();
         let lexical_callable = !qualified && scope.is_lexical_function(lookup_name);
-        let function = (!lexical_callable)
-            .then(|| {
-                self.fn_table
-                    .functions
-                    .select_in(callee, self.namespace.as_deref())
-            })
-            .flatten()
+        let function = self
+            .call_head_project_function(semantic_name, lookup_name, scope)
             .cloned();
         let inherited = (!qualified)
             .then(|| self.resolve_user_s3_inherited_sig(lookup_name))

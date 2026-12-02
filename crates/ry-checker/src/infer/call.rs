@@ -68,6 +68,7 @@ impl Checker {
         self.apply_visible_frame_writes(func, args, scope);
         let result = kind.unwrap_or(result);
         self.observe_call_opacity(span, &result);
+        self.record_call_result(span_of(func), &result);
         scope.uncertainty.unseen_rebinds |= !keeps_bindings;
         self.apply_call_effect(&effect, scope);
         if !pure {
@@ -363,6 +364,7 @@ impl Checker {
         } else {
             crate::semantic_lists::bare_name(&semantic_name).to_string()
         };
+        self.record_call_head(&name, &semantic_name, &lookup_name, span_of(func), scope);
 
         // R selects the call head before any builtin semantics apply (#933):
         // a head a local or project binding masks is an ordinary call, so the

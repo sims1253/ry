@@ -440,13 +440,19 @@ impl Checker {
                 // keyword, while `base::invisible(...)` (like bare
                 // `invisible(...)`) returns a value and does not.
                 if let Expr::Call { func, args, .. } = e {
-                    if let Expr::Ident { name, .. } = func.as_ref() {
+                    if let Expr::Ident {
+                        name,
+                        span: head_span,
+                    } = func.as_ref()
+                    {
                         let bare = crate::semantic_lists::bare_name(name);
                         if bare == "return" || bare == "invisible" {
+                            self.record_call_head(name, name, bare, *head_span, scope);
                             let t = args
                                 .first()
                                 .map(|a| self.infer(&a.value, scope))
                                 .unwrap_or_else(|| RType::new(Mode::Null, Length::Zero));
+                            self.record_call_result(*head_span, &t);
                             // An argument that cannot finish yields no value.
                             if let Some(r) = returns
                                 && !scope.unreachable
@@ -1176,6 +1182,7 @@ impl Checker {
             | Expr::Na(..) => infer_literal_default(e),
             Expr::Ident { name, span } => {
                 let result = self.infer_identifier(name, span, scope);
+                self.record_read(name, *span, &result);
                 let semantic_name = semantic_argument_name(name);
                 if self.declarations.has_contracts()
                     && !proven_parameter_read(scope, name)

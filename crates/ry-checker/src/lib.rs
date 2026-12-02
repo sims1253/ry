@@ -44,6 +44,8 @@ mod scoped_policy;
 pub use scoped_policy::ScopedRulePolicy;
 pub mod semantic_lists;
 mod subassign;
+mod use_facts;
+pub use use_facts::{CallFact, CalleeOrigin, UseFact, UseFacts};
 pub mod typehint;
 
 pub use declaration_check::append_diagnostics as append_declaration_diagnostics;
@@ -531,6 +533,8 @@ pub struct Checker {
     scope_exit_paths: Vec<(ExitFrame, Option<Box<Scope>>)>,
     // Assignment-site types for editor hints, captured only on request.
     assignment_types: Option<HashMap<Span, RType>>,
+    // Per-use facts for editor hover, captured only on request.
+    use_capture: Option<use_facts::UseCapture>,
     // Armed vacuous-all guards (RY110), installed by the pass-3 walk at
     // `if`/`stopifnot` guard sites and consumed at stub-declared call
     // arguments on the accepted path. Cleared per check run.
@@ -789,6 +793,7 @@ impl Checker {
             scope_records: Vec::new(),
             scope_exit_paths: Vec::new(),
             assignment_types: None,
+            use_capture: None,
             vacuous_guards: Vec::new(),
             vacuous_helpers: FxMap::default(),
             vacuous_map_results: FxMap::default(),
@@ -965,6 +970,9 @@ impl Checker {
             .any(|name| infer::custom_operator::escaped_name_may_mask_slot(name));
         if let Some(types) = &mut self.assignment_types {
             types.clear();
+        }
+        if let Some(capture) = &mut self.use_capture {
+            capture.clear();
         }
         // RY110 state is per-run: guards armed in this walk consume
         // demands in this walk, against this file's continuation and

@@ -1,0 +1,134 @@
+//! Hover: the type at an identifier's use, and what a call head resolves to.
+
+use ry_testkit::FixtureProject;
+use serde_json::json;
+
+use crate::harness::{file_uri, join_session, spawn_session};
+
+/// The hover markdown at `line`:`character`, or `None` for a null result.
+fn hover(
+    session: &mut crate::harness::ClientSession,
+    uri: &str,
+    line: u32,
+    character: u32,
+) -> Option<String> {
+    let result = session
+        .request(
+            "textDocument/hover",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": character}
+            }),
+        )
+        .unwrap();
+    if result.is_null() {
+        return None;
+    }
+    assert_eq!(result["contents"]["kind"], "markdown", "{result}");
+    Some(result["contents"]["value"].as_str().unwrap().to_owned())
+}
+
+#[test]
+fn hover_shows_the_type_an_identifier_has_at_each_use() {
+    let fixture = FixtureProject::empty().unwrap();
+    fixture.write_file("main.R", "").unwrap();
+    let uri = file_uri(&fixture.path("main.R"));
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    session
+        .open(&uri, 1, "x <- 1L\ny <- x + 1L\nx <- \"s\"\nz <- x\n")
+        .unwrap();
+
+    let first = hover(&mut session, &uri, 1, 5).expect("a hover on the first read");
+    assert!(first.contains("x: integer<len=1>"), "{first}");
+    let second = hover(&mut session, &uri, 3, 5).expect("a hover on the second read");
+    assert!(second.contains("x: character<len=1>"), "{second}");
+    // Whitespace and literals have no use fact.
+    assert_eq!(hover(&mut session, &uri, 1, 7), None);
+    assert_eq!(hover(&mut session, &uri, 1, 9), None);
+
+    // The range covers the identifier.
+    let result = session
+        .request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri}, "position": {"line": 1, "character": 5}}),
+        )
+        .unwrap();
+    assert_eq!(
+        result["range"],
+        json!({"start": {"line": 1, "character": 5}, "end": {"line": 1, "character": 6}})
+    );
+    join_session(session, server);
+}
+
+#[test]
+fn hover_on_a_call_head_names_its_callee_and_result() {
+    // A package, so its `R/` files share one namespace.
+    let fixture = FixtureProject::empty().unwrap();
+    fixture
+        .write_file("DESCRIPTION", "Package: demo\nVersion: 0.1.0\n")
+        .unwrap();
+    fixture.write_file("R/helpers.R", "").unwrap();
+    fixture.write_file("R/main.R", "").unwrap();
+    let helpers = file_uri(&fixture.path("R/helpers.R"));
+    let main = file_uri(&fixture.path("R/main.R"));
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    session
+        .open(
+            &helpers,
+            1,
+            "\nhelper <- function(a, b) {\n  paste(a, b)\n}\n",
+        )
+        .unwrap();
+    session
+        .open(
+            &main,
+            1,
+            "v <- helper(1L, 2L)\nm <- nchar(\"ab\")\nw <- stats::sd(c(1, 2))\nq <- nosuch(1)\nf <- function(g) g(1)\n",
+        )
+        .unwrap();
+
+    let project = hover(&mut session, &main, 0, 6).expect("a hover on a project call");
+    assert!(project.contains("helper(a, b)"), "{project}");
+    assert!(
+        project.contains("Project function defined at `R/helpers.R:2`"),
+        "{project}"
+    );
+    assert!(project.contains("Result here: `character"), "{project}");
+
+    let base = hover(&mut session, &main, 1, 6).expect("a hover on a base call");
+    assert!(base.contains("From the base R stubs"), "{base}");
+    assert!(base.contains("nchar(x"), "{base}");
+    assert!(base.contains("Result here: `integer"), "{base}");
+
+    let qualified = hover(&mut session, &main, 2, 6).expect("a hover on a qualified call");
+    assert!(qualified.contains("stats::sd(x"), "{qualified}");
+    assert!(qualified.contains("From package `stats`"), "{qualified}");
+
+    let unknown = hover(&mut session, &main, 3, 6).expect("a hover on an unknown call");
+    assert!(
+        unknown.contains("ry does not know this function"),
+        "{unknown}"
+    );
+
+    let local = hover(&mut session, &main, 4, 17).expect("a hover on a local callable");
+    assert!(local.contains("g(...)"), "{local}");
+    assert!(local.contains("local binding"), "{local}");
+    join_session(session, server);
+}
+
+#[test]
+fn hover_follows_edits() {
+    let fixture = FixtureProject::empty().unwrap();
+    fixture.write_file("main.R", "").unwrap();
+    let uri = file_uri(&fixture.path("main.R"));
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    session.open(&uri, 1, "x <- 1L\ny <- x\n").unwrap();
+    let before = hover(&mut session, &uri, 1, 5).expect("a hover before the edit");
+    assert!(before.contains("integer"), "{before}");
+    session
+        .change(&uri, 2, json!([{"text": "x <- TRUE\ny <- x\n"}]))
+        .unwrap();
+    let after = hover(&mut session, &uri, 1, 5).expect("a hover after the edit");
+    assert!(after.contains("logical"), "{after}");
+    join_session(session, server);
+}

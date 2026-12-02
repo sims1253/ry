@@ -383,11 +383,17 @@ temporary directory with a 10-second limit.
 ## Editors
 
 `ry server` speaks the Language Server Protocol over stdio: diagnostics
-as you type (debounced, cached parses), inlay hints, and quick-fix
+as you type (debounced, cached parses), inlay hints, hover, and quick-fix
 actions that apply a rule's [fix](#fixes) or insert suppression comments.
 
 Diagnostics cover the whole project, using the same analysis as `ry check`. The
-inlay hints and quick-fix actions apply to the open document only.
+inlay hints, hover, and quick-fix actions apply to the open document only.
+
+Hover on an identifier shows the type ry inferred at that use, which can differ
+between uses of one variable. Hover on a call head shows what the call resolves
+to: a project function and where it is defined, a package function known from
+its stub, or a local binding ry treats as opaque. It also shows the callee's
+formals and the call's result type there.
 
 The [editor playground](../editors/example-project/README.md) has a small
 package with expected diagnostics and steps for checking edits, hints,

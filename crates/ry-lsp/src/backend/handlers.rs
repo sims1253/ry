@@ -8,13 +8,14 @@ use lsp_types::notification::{
     DidChangeConfiguration, DidChangeTextDocument, DidChangeWatchedFiles,
     DidChangeWorkspaceFolders, DidCloseTextDocument, DidOpenTextDocument, Initialized,
 };
-use lsp_types::request::{CodeActionRequest, InlayHintRequest, Shutdown};
+use lsp_types::request::{CodeActionRequest, HoverRequest, InlayHintRequest, Shutdown};
 
 /// Route a request after `initialize`. Each handler runs on its own thread.
 pub(crate) fn handle_request(dispatcher: RequestDispatcher<'_>) {
     dispatcher
         .on::<Shutdown>(|backend, ()| backend.shutdown())
         .on::<InlayHintRequest>(Backend::inlay_hint)
+        .on::<HoverRequest>(Backend::hover)
         .on::<CodeActionRequest>(Backend::code_action)
         .finish();
 }
@@ -126,6 +127,8 @@ impl Backend {
                 // Inlay hints are the primary way users see the checker's
                 // inference: R has no annotation syntax to attach types to.
                 inlay_hint_provider: Some(OneOf::Left(true)),
+                // The inferred type at a use, or a call head's callee.
+                hover_provider: Some(HoverProviderCapability::Simple(true)),
                 // `# ry: ignore[CODE]` and `# ry: ignore-file` quick fixes.
                 code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
                 workspace: Some(WorkspaceServerCapabilities {
@@ -249,7 +252,7 @@ impl Backend {
             return None;
         }
 
-        let mut hints = self.hints_for(&path)?;
+        let mut hints = self.analysis_for(&path)?.hints.clone();
 
         // Keep the hints inside the requested range.
         hints.retain(|h| {

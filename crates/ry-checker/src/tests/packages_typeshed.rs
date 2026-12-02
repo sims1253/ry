@@ -62,7 +62,7 @@ fn schema_verb_ladder_gates_on_the_project_union() {
 }
 
 #[test]
-fn stub_ladder_reads_import_then_base_then_attached() {
+fn stub_ladder_reads_import_then_search_path_order() {
     // Base takes one `diag` formal, Matrix four.
     let from_matrix = |name: &str, checker: &Checker| {
         checker
@@ -71,8 +71,13 @@ fn stub_ladder_reads_import_then_base_then_attached() {
     };
     let mut checker = Checker::new("test.R");
     checker.set_bare_loaded(HashSet::from(["Matrix".to_string()]));
-    // An R script reaches Matrix first. The ladder reads base first, as
-    // package code does.
+    // An R script reaches the attached Matrix before base (#933).
+    assert_eq!(from_matrix("diag", &checker), Some(true));
+    // Package code without whole-package imports reads base first.
+    checker.set_package_facts(ry_workspace::PackageFacts {
+        base_before_search_path: true,
+        ..Default::default()
+    });
     assert_eq!(from_matrix("diag", &checker), Some(false));
     checker.set_imported_from(HashMap::from([("diag".into(), "Matrix".into())]));
     assert_eq!(from_matrix("diag", &checker), Some(true));

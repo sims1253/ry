@@ -441,6 +441,22 @@ pub fn frame_effect_dispatch_closure(call: &str) -> Option<&'static [&'static st
     }
 }
 
+/// `R6::R6Class()`'s formals, in order, so R6 generator calls match their
+/// arguments the way R does (#648).
+pub const R6_CLASS_FORMALS: &[&str] = &[
+    "classname",
+    "public",
+    "private",
+    "active",
+    "inherit",
+    "lock_objects",
+    "class",
+    "portable",
+    "lock_class",
+    "cloneable",
+    "parent_env",
+];
+
 /// Base functions that can bind or replace names in an existing frame
 /// other than a fresh one they create (`load()` binds into its caller's
 /// frame by default, `eval.parent(quote(f <- g))` into its caller's caller).
@@ -496,6 +512,12 @@ pub fn registry() -> Vec<SemanticList> {
             items: SCALAR_FACT_SAFE_CALLS,
             check: CheckKind::TypeshedAgreement,
             claim: "base calls that read their arguments without callbacks, environments, or project dispatch",
+        },
+        SemanticList {
+            name: "R6_CLASS_FORMALS",
+            items: R6_CLASS_FORMALS,
+            check: CheckKind::ROracle,
+            claim: "the formals of R6::R6Class, in order",
         },
         SemanticList {
             name: "LITERAL_MESSAGE_CALLS",

@@ -344,6 +344,19 @@ impl Scope {
         false
     }
 
+    /// Whether an enclosing function frame binds `name`: a closure reading
+    /// it may run after that binding changed.
+    pub(crate) fn has_outward_binding(&self, name: &str) -> bool {
+        let mut frame = self.outward_functions.as_deref();
+        while let Some(current) = frame {
+            if current.bindings.get(name).is_some() || current.parameters.contains(name) {
+                return true;
+            }
+            frame = current.parent.as_deref();
+        }
+        false
+    }
+
     /// `None`: no enclosing candidate; `Some(None)`: an enclosing candidate
     /// whose identity is unknown; `Some(Some(span))`: an exact literal in the
     /// nearest candidate frame. A nonfunction local is skipped by R's

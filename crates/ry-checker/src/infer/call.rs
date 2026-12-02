@@ -323,6 +323,10 @@ impl Checker {
             return result;
         }
 
+        if let Some(result) = self.infer_r6_call(func, args, scope, span) {
+            return result;
+        }
+
         // Only model direct calls `name(...)`. Pipelines and indirect calls
         // return opaque.
         let Some(name) = callee_name(func) else {

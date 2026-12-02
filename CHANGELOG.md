@@ -18,6 +18,14 @@ All notable changes to ry are documented in this file.
   and re-checks. First fixes: RY060 column and RY090 argument-name typos with
   one unambiguous candidate (unsafe), RY112 invalid ignores (unsafe), and RY113
   unused ignore codes (safe) (#817).
+- R6 instances are now checked when their generator is bound once to a
+  literal `R6::R6Class()` that nothing modifies: `obj$m()` on a name the
+  class and its parents do not define is RY070, and `Gen$new()` arguments
+  are checked against `initialize` (RY090, RY091). Anything that could
+  change members or dispatch keeps the class unchecked: `lock_objects =
+  FALSE`, `portable = FALSE`, `parent_env`, `$set()`, an unresolved parent,
+  a project `$` method, a binding installer (`eval`, `list2env`, ...) or a
+  runtime method registration anywhere in the project (#648).
 
 ### Changed
 

@@ -42,7 +42,7 @@ fn hover_shows_the_type_an_identifier_has_at_each_use() {
     assert!(first.contains("x: integer<len=1>"), "{first}");
     let second = hover(&mut session, &uri, 3, 5).expect("a hover on the second read");
     assert!(second.contains("x: character<len=1>"), "{second}");
-    // Whitespace and literals have no use fact.
+    // Operators and literals have no use fact.
     assert_eq!(hover(&mut session, &uri, 1, 7), None);
     assert_eq!(hover(&mut session, &uri, 1, 9), None);
 

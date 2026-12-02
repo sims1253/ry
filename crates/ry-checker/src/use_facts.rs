@@ -125,14 +125,13 @@ impl Checker {
     /// quotes do not count: `` `f` ``, `"f"` and `pkg :: f` spell their
     /// bare forms.
     fn written_as(&self, span: Span, name: &str) -> bool {
-        let spelling = |text: &str| {
+        fn spelling(text: &str) -> impl Iterator<Item = char> + '_ {
             text.chars()
                 .filter(|c| !c.is_whitespace() && !matches!(c, '`' | '"' | '\''))
-                .collect::<String>()
-        };
+        }
         self.source
             .get(span.start..span.end)
-            .is_some_and(|written| spelling(written) == spelling(name))
+            .is_some_and(|written| spelling(written).eq(spelling(name)))
     }
 
     /// Record the type an identifier read had.

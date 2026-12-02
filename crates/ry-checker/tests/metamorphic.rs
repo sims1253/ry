@@ -360,6 +360,14 @@ fn shift_diagnostic(
                 ..related.clone()
             })
             .collect(),
+        fix: d.fix.clone().map(|mut fix| {
+            for edit in &mut fix.edits {
+                if edit.range.start >= offset + inserted_len {
+                    edit.range = edit.range.start - inserted_len..edit.range.end - inserted_len;
+                }
+            }
+            fix
+        }),
     }
 }
 

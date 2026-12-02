@@ -3,6 +3,7 @@ mod dump;
 mod facts;
 mod facts_declarations;
 mod facts_types;
+mod fix;
 mod output;
 mod pipeline;
 mod reduce;
@@ -132,6 +133,10 @@ struct CheckArgs {
     /// Uses polling (500ms interval). Press Ctrl+C to stop.
     #[arg(short = 'W', long)]
     watch: bool,
+    /// Apply safe fixes in place, then re-check and report what remains.
+    /// Unsafe fixes appear only in JSON output.
+    #[arg(long, conflicts_with = "watch")]
+    fix: bool,
     /// Print per-rule diagnostic counts after the run (ruff's
     /// `--statistics`). Useful for corpus research and triage.
     #[arg(long)]

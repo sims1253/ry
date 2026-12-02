@@ -819,7 +819,33 @@ impl Checker {
                 .and_then(|name| names.iter().position(|formal| *formal == name))
                 .map(|index| formal(index, format!("`{}` is declared here", names[index])))
                 .unwrap_or_default();
-            self.emit_related(Severity::Warning, argument.span, "RY090", message, related);
+            // Renaming the argument changes which formal it binds: unsafe.
+            let token = argument.span.start..argument.span.start + argument_name.len();
+            self.emit_fixable(
+                Severity::Warning,
+                argument.span,
+                "RY090",
+                message,
+                related,
+                |source, path| {
+                    // A formal already bound would be matched twice.
+                    let name = suggestion.filter(|name| {
+                        names
+                            .iter()
+                            .position(|formal| formal == name)
+                            .is_some_and(|index| !bindings.bound_params[index])
+                    })?;
+                    let message = format!("rename argument `{argument_name}` to `{name}`");
+                    crate::fixes::rename(
+                        source,
+                        path,
+                        token,
+                        semantic_argument_name(argument_name),
+                        name,
+                        message,
+                    )
+                },
+            );
         }
     }
 
@@ -896,46 +922,10 @@ fn declared_formal(
 }
 
 fn closest_parameter<'a>(argument: &str, parameters: &'a [&str]) -> Option<&'a str> {
-    let mut closest = None;
-    let mut minimum_distance = usize::MAX;
-    let mut minimum_is_tied = false;
-
-    for parameter in parameters.iter().copied().filter(|name| *name != "...") {
-        let distance = edit_distance(argument, parameter);
-        if distance > 2 {
-            continue;
-        }
-        match distance.cmp(&minimum_distance) {
-            std::cmp::Ordering::Less => {
-                closest = Some(parameter);
-                minimum_distance = distance;
-                minimum_is_tied = false;
-            }
-            std::cmp::Ordering::Equal => minimum_is_tied = true,
-            std::cmp::Ordering::Greater => {}
-        }
-    }
-
-    if minimum_is_tied { None } else { closest }
-}
-
-fn edit_distance(left: &str, right: &str) -> usize {
-    let right_chars: Vec<char> = right.chars().collect();
-    let mut previous: Vec<usize> = (0..=right_chars.len()).collect();
-    for (left_index, left_char) in left.chars().enumerate() {
-        let mut current = Vec::with_capacity(right_chars.len() + 1);
-        current.push(left_index + 1);
-        for (right_index, right_char) in right_chars.iter().enumerate() {
-            let substitution = previous[right_index] + usize::from(left_char != *right_char);
-            current.push(
-                (current[right_index] + 1)
-                    .min(previous[right_index + 1] + 1)
-                    .min(substitution),
-            );
-        }
-        previous = current;
-    }
-    previous[right_chars.len()]
+    crate::fixes::unique_closest(
+        argument,
+        parameters.iter().copied().filter(|name| *name != "..."),
+    )
 }
 
 /// Whether RY092 should defer its argument mode check: a classed or NULL

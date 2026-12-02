@@ -12,7 +12,7 @@
 //! keeps the message as is.
 
 use crate::rules::{self, RuleStatus};
-use crate::{Diagnostic, Related, Severity};
+use crate::{Diagnostic, Fix, Related, Severity};
 use serde::Serialize;
 use std::borrow::Cow;
 
@@ -60,6 +60,68 @@ struct JsonDiagnostic<'a> {
     preview: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     related: Vec<JsonRelated<'a>>,
+    /// At most one fix today; omitted when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    fixes: Vec<JsonFix<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+struct JsonFix<'a> {
+    message: &'a str,
+    applicability: &'a str,
+    edits: Vec<JsonEdit<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+struct JsonEdit<'a> {
+    path: &'a str,
+    start: JsonPosition,
+    end: JsonPosition,
+    replacement: &'a str,
+}
+
+/// A 1-based line and Unicode-scalar column, as for diagnostics.
+#[derive(Debug, Serialize)]
+struct JsonPosition {
+    line: usize,
+    column: usize,
+}
+
+/// The fix with every edit located in its file's source, or `None` when
+/// an edit does not fit: ry never guesses an edit location.
+fn json_fix<'a>(
+    fix: &'a Fix,
+    srcs: &std::collections::HashMap<String, String>,
+) -> Option<JsonFix<'a>> {
+    let edits = fix
+        .edits
+        .iter()
+        .map(|edit| {
+            let src = srcs.get(&edit.path)?;
+            edit.fits(src).then(|| JsonEdit {
+                path: &edit.path,
+                start: position(src, edit.range.start),
+                end: position(src, edit.range.end),
+                replacement: &edit.replacement,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(JsonFix {
+        message: &fix.message,
+        applicability: fix.applicability.as_str(),
+        edits,
+    })
+}
+
+/// The 1-based line and Unicode-scalar column of byte `offset`, which
+/// must be a char boundary of `src`.
+fn position(src: &str, offset: usize) -> JsonPosition {
+    let prefix = &src[..offset];
+    let line_start = prefix.rfind('\n').map_or(0, |newline| newline + 1);
+    JsonPosition {
+        line: prefix.matches('\n').count() + 1,
+        column: prefix[line_start..].chars().count() + 1,
+    }
 }
 
 fn is_preview(d: &Diagnostic) -> bool {
@@ -178,6 +240,7 @@ pub fn render_with_color(
                                 }),
                             })
                             .collect(),
+                        fixes: d.fix.iter().filter_map(|fix| json_fix(fix, srcs)).collect(),
                     }
                 })
                 .collect();
@@ -357,13 +420,8 @@ fn related_position(
     srcs: &std::collections::HashMap<String, String>,
 ) -> Option<(usize, usize)> {
     let src = srcs.get(&related.path)?;
-    let start = related.range_in(src)?.start;
-    let prefix = &src[..start];
-    let line_start = prefix.rfind('\n').map_or(0, |newline| newline + 1);
-    Some((
-        prefix.matches('\n').count() + 1,
-        prefix[line_start..].chars().count() + 1,
-    ))
+    let JsonPosition { line, column } = position(src, related.range_in(src)?.start);
+    Some((line, column))
 }
 
 /// The char width of a diagnostic's span on its source line (at least

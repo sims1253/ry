@@ -13,6 +13,11 @@ All notable changes to ry are documented in this file.
 - A versioned observed-profile schema in `docs/facts.md`, and the
   `ry-observation-compare` dev tool that checks `dump-facts` against runtime
   observations, with committed offline fixtures (#843).
+- Diagnostics can carry a machine-applicable fix: JSON output gains an
+  optional `fixes` array, and `ry check --fix` applies the safe ones in place
+  and re-checks. First fixes: RY060 column and RY090 argument-name typos with
+  one unambiguous candidate (unsafe), RY112 invalid ignores (unsafe), and RY113
+  unused ignore codes (safe) (#817).
 
 ### Changed
 

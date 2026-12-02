@@ -73,6 +73,34 @@ never change messages, baselines, suppressions, or the exit status. The
 language server reports them as `relatedInformation` to clients that support
 it.
 
+### Fixes
+
+A JSON diagnostic may carry a `fixes` array, omitted when empty. It holds at
+most one fix today, and ry attaches one only when the edit is unique: one
+candidate within edit distance 2 and no tie. Each fix has a `message`, an
+`applicability` of `"safe"` or `"unsafe"`, and `edits`. Each edit has a
+`path`, a `start` and an `end` (each a `line` and `column`, counted as for the
+diagnostic: 1-based, columns in Unicode scalar values; `end` is exclusive), and
+the `replacement` text. A fix whose edit does not fit the checked source is
+omitted; ry never guesses a location.
+
+A safe fix keeps the program's meaning and the author's intent. An unsafe fix
+needs review. Today ry offers:
+
+| Rule  | Fix                                                        | Applicability |
+|-------|------------------------------------------------------------|---------------|
+| RY060 | replace a column name with the one close column            | unsafe        |
+| RY090 | rename an argument to the one close, still unbound formal   | unsafe        |
+| RY112 | delete the invalid ignore directive                        | unsafe        |
+| RY113 | delete the unused code, or the directive if it is the only one | safe      |
+
+`ry check --fix` applies the safe fixes in place, re-checks, and repeats until
+nothing changes, then prints the remaining diagnostics. It rewrites each file
+whole or not at all, never applies two overlapping edits in one pass, and
+leaves a file alone when its contents differ from the checked text. It reports
+the applied fixes per file on stderr. A second run changes nothing. `--fix`
+cannot be combined with `--watch` or `-`.
+
 ### CI
 
 `--output-format github` emits GitHub Actions annotations. Use `gitlab` for

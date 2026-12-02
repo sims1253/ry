@@ -1,0 +1,192 @@
+//! Machine-applicable fixes (#817): an additive JSON field, and
+//! `ry check --fix` applying the safe ones in place.
+use ry_testkit::{CliOutput, FixtureProject};
+use serde_json::{Value, json};
+
+use crate::support::check;
+
+const SOURCE: &str = "d <- data.frame(mpg = c(21, 22.8), disp = 1)
+m <- mean(d$mpgg)
+n <- d[[\"dsp\"]]
+f <- function(scale, x) scale * x
+f(sclae = 2, x = 1)
+x <- 1 # ry: ignore[RY999]
+same <- 1L == 1L # ry: ignore[RY034]
+";
+
+fn ry(files: &FixtureProject, args: &[&str]) -> CliOutput {
+    check()
+        .args(["--warn", "RY113"])
+        .args(args)
+        .cwd(files.root())
+        .run()
+}
+
+fn project(source: &str) -> FixtureProject {
+    let files = FixtureProject::empty().unwrap();
+    files.write_file("a.R", source).unwrap();
+    files
+}
+
+fn edit(line: usize, start: usize, end_line: usize, end: usize, replacement: &str) -> Value {
+    json!({
+        "path": "a.R",
+        "start": {"line": line, "column": start},
+        "end": {"line": end_line, "column": end},
+        "replacement": replacement,
+    })
+}
+
+#[test]
+fn json_output_carries_unique_fixes() {
+    let files = project(SOURCE);
+    let output = ry(&files, &["a.R", "--output-format", "json", "--exit-zero"]);
+    let fixes: Vec<_> = output
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| (d["code"].as_str().unwrap().to_string(), d["fixes"].clone()))
+        .collect();
+    let fix = |message: &str, applicability: &str, edit: Value| json!([{"message": message, "applicability": applicability, "edits": [edit]}]);
+    assert_eq!(
+        fixes,
+        [
+            (
+                "RY060".into(),
+                fix(
+                    "replace `mpgg` with column `mpg`",
+                    "unsafe",
+                    edit(2, 13, 2, 17, "mpg")
+                )
+            ),
+            (
+                "RY060".into(),
+                fix(
+                    "replace `dsp` with column `disp`",
+                    "unsafe",
+                    edit(3, 9, 3, 14, "\"disp\"")
+                )
+            ),
+            ("RY091".into(), Value::Null),
+            (
+                "RY090".into(),
+                fix(
+                    "rename argument `sclae` to `scale`",
+                    "unsafe",
+                    edit(5, 3, 5, 8, "scale")
+                )
+            ),
+            (
+                "RY112".into(),
+                fix(
+                    "remove the invalid ignore directive",
+                    "unsafe",
+                    edit(6, 7, 6, 27, "")
+                )
+            ),
+            (
+                "RY113".into(),
+                fix(
+                    "remove the unused ignore directive",
+                    "safe",
+                    edit(7, 17, 7, 37, "")
+                )
+            ),
+        ]
+    );
+}
+
+#[test]
+fn ties_and_bound_formals_get_no_fix() {
+    let files = project(
+        "d <- data.frame(disp = 1, displ = 2)
+m <- d$dispp
+f <- function(scale, x) scale * x
+f(scale = 1, scal = 2)
+",
+    );
+    let output = ry(&files, &["a.R", "--output-format", "json", "--exit-zero"]);
+    let diagnostics = output.json();
+    let codes: Vec<_> = diagnostics
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| (d["code"].as_str().unwrap(), d.get("fixes").is_some()))
+        .collect();
+    assert_eq!(
+        codes,
+        [("RY060", false), ("RY091", false), ("RY090", false)],
+        "{output:?}"
+    );
+}
+
+#[test]
+fn fix_applies_safe_fixes_only_and_is_idempotent() {
+    // Both codes are unused, so their two fixes overlap on the `, `
+    // between them: the first pass applies one and refuses the other, and
+    // the re-check removes the directive the first edit left behind.
+    let source = format!("{SOURCE}both <- 1L == 1L # ry: ignore[RY034, RY102]\n");
+    let files = project(&source);
+    let fixed = ry(&files, &["a.R", "--fix", "--output-format", "concise"]);
+    let after = std::fs::read_to_string(files.root().join("a.R")).unwrap();
+    let expected = SOURCE.replace(" # ry: ignore[RY034]", "") + "both <- 1L == 1L\n";
+    assert_eq!(after, expected, "{fixed:?}");
+    assert!(
+        fixed
+            .stderr()
+            .contains("ry: a.R: applied 3 fix(es)\nry: applied 3 fix(es) in 1 file(s)"),
+        "{fixed:?}"
+    );
+    // Unsafe fixes stay reported and unapplied; the run still fails on RY060.
+    let remaining: Vec<_> = fixed
+        .stdout()
+        .lines()
+        .map(|line| {
+            line.split(" [")
+                .nth(1)
+                .unwrap_or(line)
+                .get(..5)
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(
+        remaining,
+        ["RY060", "RY060", "RY091", "RY090", "RY112"],
+        "{fixed:?}"
+    );
+    assert_eq!(fixed.code(), Some(1));
+
+    let again = ry(&files, &["a.R", "--fix", "--output-format", "concise"]);
+    assert!(
+        again.stderr().contains("ry: no safe fixes to apply"),
+        "{again:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(files.root().join("a.R")).unwrap(),
+        after
+    );
+    assert_eq!(again.stdout(), fixed.stdout());
+}
+
+#[test]
+fn fix_refuses_stdin_and_watch() {
+    let files = project(SOURCE);
+    let stdin = check()
+        .args(["-", "--stdin-filename", "a.R", "--fix"])
+        .cwd(files.root())
+        .stdin(SOURCE)
+        .run();
+    assert!(!stdin.success(), "{stdin:?}");
+    assert!(
+        stdin.stderr().contains("--fix cannot be used with stdin"),
+        "{stdin:?}"
+    );
+    let watch = ry(&files, &["a.R", "--fix", "--watch"]);
+    assert!(!watch.success(), "{watch:?}");
+    assert_eq!(
+        std::fs::read_to_string(files.root().join("a.R")).unwrap(),
+        SOURCE
+    );
+}

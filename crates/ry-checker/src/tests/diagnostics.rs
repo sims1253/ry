@@ -186,6 +186,7 @@ fn is_suppressed_matches_line_and_code() {
         message: "test".into(),
         confidence: Confidence::Medium,
         related: Vec::new(),
+        fix: None,
     };
     let diag_wrong_line = Diagnostic {
         span: Span {
@@ -229,6 +230,7 @@ fn is_suppressed_empty_rules_matches_any_code() {
         message: "test".into(),
         confidence: Confidence::Medium,
         related: Vec::new(),
+        fix: None,
     };
     assert!(is_suppressed(&diag, &supps));
 }

@@ -51,6 +51,12 @@ All notable changes to ry are documented in this file.
   0.9 rule-evidence record and an easystats probe). To keep the old warnings, enable it with
   `--warn RY130` or `extend-select = ["RY130"]`, and rename `RY032` to `RY130`
   in inline ignores and baselines that target the parameter warning (#973).
+- RY111 also reports `NULL` and string constants when one call pins two or
+  more dead formals of the enclosing function, as in insight 1.7.0's
+  `get_predicted.gamlss`, which passed `data = NULL, predict = "expectation",
+  ci = NULL` and so ignored the caller's new data and CI. A lone `NULL` or
+  string pin stays silent, because single-value methods use it on purpose
+  (#974).
 - Internal: the checker's `infer/mod.rs` and `infer/call.rs` are split into
   smaller modules by concern. Diagnostics are unchanged.
 - Internal: the checker's `lib.rs` and `collect.rs` are split into smaller

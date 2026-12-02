@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// A constant argument RY111 can report: `TRUE`/`FALSE`, `NULL`, or a
+/// single string. All are literals no binding can redefine.
+#[derive(Clone, Copy)]
+enum PinnedConstant<'a> {
+    Logical(bool),
+    Null,
+    String(&'a str),
+}
+
 /// RY111's dead-formal index: for every function the file defines, the
 /// set of that function's own formals its body reads. Keyed by the
 /// function's span and computed once per pass-3 run in the
@@ -39,6 +48,8 @@ struct ReadFrame {
     span: Span,
     formals: FxSet<String>,
     reads: FxSet<String>,
+    /// A `for` loop variable's shadow frame, not a function.
+    loop_binding: bool,
 }
 
 /// Enter one function: push its frame, scan its defaults and body, and
@@ -59,6 +70,7 @@ fn scan_function(
             .map(|parameter| semantic_argument_name(&parameter.name).to_owned())
             .collect(),
         reads: FxSet::default(),
+        loop_binding: false,
     });
     // Formal defaults evaluate in the function's own scope: a default
     // naming a sibling formal (`force = na.rm`) consumes the caller's
@@ -122,6 +134,7 @@ fn scan_stmt_inner(stmt: &Stmt, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Spa
                     .into_iter()
                     .collect(),
                 reads: FxSet::default(),
+                loop_binding: true,
             });
             scan_stmts(body, frames, map);
             frames.pop();
@@ -169,6 +182,19 @@ fn scan_expr_inner(expr: &Expr, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Spa
         } => scan_function(params, body, *span, frames, map),
         Expr::Block { body, .. } => scan_stmts(body, frames, map),
         Expr::Call { func, args, .. } => {
+            // An argument-reflection call (`match.call()`,
+            // `environment()`, `mget()`, ...) can forward every argument
+            // without naming it, as in `do.call(helper,
+            // as.list(match.call())[-1L])`: all the function's formals
+            // count as read.
+            if ident_name(func).is_some_and(|name| {
+                crate::semantic_lists::ARGUMENT_REFLECTION
+                    .contains(&crate::semantic_lists::bare_name(name))
+            }) && let Some(ReadFrame { formals, reads, .. }) =
+                frames.iter_mut().rev().find(|frame| !frame.loop_binding)
+            {
+                reads.extend(formals.iter().cloned());
+            }
             scan_expr(func, frames, map);
             // Argument tags are names, not identifier reads; the values
             // are (`missing(p)` arrives as an identifier argument).
@@ -595,15 +621,23 @@ impl Checker {
     ///   per-site constants are chosen child semantics; without one, the
     ///   formal exists only in the signature, and the constant silently
     ///   replaces the caller's entire control over it -- haven's exact
-    ///   shape.
+    ///   shape. An argument-reflection call (`match.call()`, `sys.call()`,
+    ///   `environment()`, `mget()` -- `semantic_lists::ARGUMENT_REFLECTION`)
+    ///   may forward every formal without naming it, so it counts as a
+    ///   read of all. `parent.frame()` reaches the caller, not the
+    ///   arguments, and does not count (shiny's `observeEvent` pins
+    ///   `autoDestroy = TRUE` beside `parent.frame()` defaults).
     /// * *literal value*: `TRUE`/`FALSE` are reserved words, so the
     ///   constant cannot be a rebinding (`T`/`F` are ordinary identifiers
     ///   and stay silent). `NA` is excluded -- a typed hole, not a
-    ///   hardcoded policy. Numeric and string constants stay silent too:
-    ///   divergent defaults for them (`sep = ","` reformatted to
-    ///   `sep = "\t"` internally) are an ordinary idiom in a way logical
-    ///   flags are not. Forwarding the formal (`na.rm = na.rm`) and every
-    ///   other non-literal expression stay silent by the same gate.
+    ///   hardcoded policy. `NULL` and single strings are literals too, but
+    ///   a lone pin of one is often deliberate (a method supporting one
+    ///   value keeps the generic's formal), so they fire only when the
+    ///   same call pins two or more dead formals: a copied signature that
+    ///   was never forwarded, as in insight 1.7.0's `get_predicted.gamlss`
+    ///   dropping `data`, `predict` and `ci` (#974). Numeric constants stay
+    ///   silent. Forwarding the formal (`na.rm = na.rm`) and every other
+    ///   non-literal expression stay silent by the same gate.
     /// * *known callee formal*: without a resolvable signature the literal
     ///   may land in `...` and travel anywhere, so the destination -- and
     ///   with it the claim -- is unknown; RY090's dots humility applies.
@@ -621,7 +655,7 @@ impl Checker {
         if self.discarding || self.enclosing_formals.is_empty() {
             return;
         }
-        // Gate 1 (cheap, syntactic): a named TRUE/FALSE actual whose tag
+        // Gate 1 (cheap, syntactic): a named TRUE/FALSE, NULL or string actual whose tag
         // names an enclosing formal, and -- the dead-formal half -- whose
         // owning function never reads that formal anywhere in its body.
         // `...` binds no name a call site could resolve to, and backticked
@@ -654,7 +688,7 @@ impl Checker {
                         .is_some_and(|reads| reads.contains(tag))
                 })
         };
-        let candidates: Vec<(&str, bool, Span)> = args
+        let candidates: Vec<(&str, PinnedConstant, Span)> = args
             .iter()
             .filter_map(|argument| {
                 let tag = semantic_argument_name(argument.name.as_deref()?);
@@ -662,7 +696,13 @@ impl Checker {
                     return None;
                 }
                 match &argument.value {
-                    Expr::Logical(value, span) => Some((tag, *value, *span)),
+                    Expr::Logical(value, span) => {
+                        Some((tag, PinnedConstant::Logical(*value), *span))
+                    }
+                    Expr::Null(span) => Some((tag, PinnedConstant::Null, *span)),
+                    Expr::String(value, span) => {
+                        Some((tag, PinnedConstant::String(value.as_str()), *span))
+                    }
                     _ => None,
                 }
             })
@@ -692,18 +732,39 @@ impl Checker {
         let Some(callee_formals) = callee_formals else {
             return;
         };
-        for (tag, value, span) in candidates {
-            // Exact-name binding only: the tag must equal a callee formal's
-            // own name, so a partial match (`na.r` for `na.rm`) -- whose
-            // runtime effect is R's matching rules, not the shadowing
-            // mistake -- stays silent.
-            if !callee_formals
-                .iter()
-                .any(|formal| semantic_argument_name(formal) == tag)
-            {
-                continue;
-            }
-            let constant = if value { "TRUE" } else { "FALSE" };
+        // Exact-name binding only: the tag must equal a callee formal's
+        // own name, so a partial match (`na.r` for `na.rm`) -- whose
+        // runtime effect is R's matching rules, not the shadowing
+        // mistake -- stays silent.
+        let pinned: Vec<_> = candidates
+            .into_iter()
+            .filter(|(tag, ..)| {
+                callee_formals
+                    .iter()
+                    .any(|formal| semantic_argument_name(formal) == *tag)
+            })
+            .collect();
+        // A lone `NULL` or string pin is often a deliberate one: a method
+        // that supports a single value keeps the generic's formal for
+        // compatibility (`get_data.phylolm(source = "frame")`). Two or more
+        // dead formals pinned in one call is a copied signature that was
+        // never forwarded, as in insight's `get_predicted.gamlss` (#974).
+        // Count formals, not actuals: a repeated tag (`ci = NULL, ci =
+        // NULL`, which R rejects) pins one formal.
+        let distinct: FxSet<&str> = pinned.iter().map(|(tag, ..)| *tag).collect();
+        let copied_signature = distinct.len() >= 2;
+        for (tag, value, span) in pinned {
+            let constant = match value {
+                PinnedConstant::Logical(true) => "TRUE".to_owned(),
+                PinnedConstant::Logical(false) => "FALSE".to_owned(),
+                PinnedConstant::Null if copied_signature => "NULL".to_owned(),
+                // Quote the source spelling: the parsed value may hold
+                // decoded escapes or, for an invalid byte, raw source.
+                PinnedConstant::String(text) if copied_signature => self
+                    .source_text(span)
+                    .map_or_else(|| format!("{text:?}"), str::to_owned),
+                PinnedConstant::Null | PinnedConstant::String(_) => continue,
+            };
             self.emit(
                 Severity::Warning,
                 span,
@@ -1446,6 +1507,113 @@ mod constant_shadowing_tests {
             hits[0].message.contains("`na.rm = na.rm`"),
             "message must name the fix: {}",
             hits[0].message
+        );
+    }
+
+    /// `NULL` and string pins fire only when one call pins two or more
+    /// dead formals: insight 1.7.0's `get_predicted.gamlss` copied its
+    /// signature into the call and dropped `data`, `predict` and `ci`
+    /// (#974). A lone pin is often a deliberate single-value method.
+    #[test]
+    fn null_and_string_pins_fire_only_for_a_copied_signature() {
+        let inner = "inner <- function(x, data = NULL, predict = \"expectation\", ci = NULL, verbose = TRUE) x\n";
+        let count = |src: &str| {
+            check(&format!("{inner}{src}"))
+                .iter()
+                .filter(|d| d.code == "RY111")
+                .count()
+        };
+        // gamlss: three NULL/string pins plus the logical one.
+        assert_eq!(
+            count(
+                "outer <- function(x, data = NULL, predict = \"expectation\", ci = NULL, verbose = TRUE) inner(x, data = NULL, predict = \"expectation\", ci = NULL, verbose = FALSE)\n"
+            ),
+            4
+        );
+        // Without the logical pin the three still form a copied signature.
+        assert_eq!(
+            count(
+                "outer <- function(x, data = NULL, predict = \"expectation\", ci = NULL, verbose = TRUE) inner(x, data = NULL, predict = \"expectation\", ci = NULL, verbose = verbose)\n"
+            ),
+            3
+        );
+        // One logical pin makes a lone NULL pin a pair.
+        assert_eq!(
+            count(
+                "outer <- function(x, ci = NULL, verbose = TRUE) inner(x, ci = NULL, verbose = FALSE)\n"
+            ),
+            2
+        );
+        // A lone NULL or string pin stays silent.
+        assert_eq!(
+            count("outer <- function(x, ci = NULL) inner(x, ci = NULL)\n"),
+            0
+        );
+        assert_eq!(
+            count("outer <- function(x, predict = \"link\") inner(x, predict = \"response\")\n"),
+            0
+        );
+        // A read formal is not dead, so it neither fires nor counts.
+        assert_eq!(
+            count(
+                "outer <- function(x, data = NULL, ci = NULL) { if (!is.null(data)) x; inner(x, data = NULL, ci = NULL) }\n"
+            ),
+            0
+        );
+        // A pin the callee does not declare does not count either.
+        assert_eq!(
+            count(
+                "outer <- function(x, ci = NULL, level = NULL) inner(x, ci = NULL, level = NULL)\n"
+            ),
+            0
+        );
+        // A repeated tag pins one formal, not two.
+        assert_eq!(
+            count("outer <- function(x, ci = NULL) inner(x, ci = NULL, ci = NULL)\n"),
+            0
+        );
+        // Reflective forwarding reads every formal: nothing is dead.
+        assert_eq!(
+            count(
+                "outer <- function(x, data = NULL, ci = NULL) { args <- as.list(match.call())[-1L]; inner(x, data = NULL, ci = NULL) }\n"
+            ),
+            0
+        );
+        assert_eq!(
+            count(
+                "outer <- function(x, data = NULL, ci = NULL, verbose = TRUE) { e <- environment(); inner(x, verbose = FALSE) }\n"
+            ),
+            0
+        );
+        // `parent.frame()` reaches the caller's frame, not the arguments.
+        assert_eq!(
+            count(
+                "outer <- function(x, data = NULL, ci = NULL, env = parent.frame()) inner(x, data = NULL, ci = NULL)\n"
+            ),
+            2
+        );
+        // The message quotes the string as written.
+        let escaped = check(&format!(
+            "{inner}outer <- function(x, data = NULL, predict = \"a\") inner(x, data = NULL, predict = \"\\x41\\n\")\n"
+        ));
+        assert!(
+            escaped
+                .iter()
+                .any(|d| d.code == "RY111" && d.message.contains("`predict = \"\\x41\\n\"`")),
+            "{escaped:?}"
+        );
+        let diagnostics = check(&format!(
+            "{inner}outer <- function(x, data = NULL, predict = \"expectation\") inner(x, data = NULL, predict = \"expectation\")\n"
+        ));
+        let messages: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.code == "RY111")
+            .map(|d| d.message.as_str())
+            .collect();
+        assert!(messages[0].contains("`data = NULL`"), "{messages:?}");
+        assert!(
+            messages[1].contains("`predict = \"expectation\"`"),
+            "{messages:?}"
         );
     }
 

@@ -42,6 +42,15 @@ pub struct SemanticList {
     pub claim: &'static str,
 }
 
+/// Base calls that hand a function's own arguments to other code without
+/// naming each formal: `match.call()` and `sys.call()` capture the call,
+/// `environment()` returns the calling frame and `mget()` reads bindings by
+/// string. A narrow subset of [`FRAME_REFLECTION`]: calls that reach the
+/// caller's frame instead (`parent.frame()`) or evaluate code
+/// (`eval()`, `local()`) are left out. RY111 treats a function that calls
+/// one of these as reading every formal (#974).
+pub const ARGUMENT_REFLECTION: &[&str] = &["match.call", "sys.call", "environment", "mget"];
+
 /// Base, methods, and rlang calls that can reach a frame's promises without naming
 /// the formal: frame and call reflection, environments whose parent is the
 /// calling frame, evaluation of constructed code, by-string lookup, and
@@ -488,6 +497,12 @@ pub fn registry() -> Vec<SemanticList> {
             items: BINDING_INSTALLERS,
             check: CheckKind::ROracle,
             claim: "base functions or frames through which code can rebind a name in an existing caller or global frame",
+        },
+        SemanticList {
+            name: "ARGUMENT_REFLECTION",
+            items: ARGUMENT_REFLECTION,
+            check: CheckKind::TypeshedAgreement,
+            claim: "base functions that can forward a function's own arguments without naming each formal",
         },
         SemanticList {
             name: "FRAME_REFLECTION",

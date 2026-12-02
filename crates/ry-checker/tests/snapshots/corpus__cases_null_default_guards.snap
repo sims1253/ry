@@ -152,9 +152,15 @@ expression: rows
       line: 344
       message: "`switch` EXPR is formal `format`, whose default is `NULL<len=0>`, which is not a length-1 vector; calling without `format` errors with \"EXPR must be a length 1 vector\" (use `match.arg()` to select from the default)"
       severity: warning
-- case: an unguarded switch on a NULL default still fires
+- case: "a switch inside an inherits(x, \"NULL\") branch still fires"
   diagnostics:
     - code: RY001
       line: 350
+      message: "`switch` EXPR is formal `format`, whose default is `NULL<len=0>`, which is not a length-1 vector; calling without `format` errors with \"EXPR must be a length 1 vector\" (use `match.arg()` to select from the default)"
+      severity: warning
+- case: an unguarded switch on a NULL default still fires
+  diagnostics:
+    - code: RY001
+      line: 356
       message: "`switch` EXPR is formal `format`, whose default is `NULL<len=0>`, which is not a length-1 vector; calling without `format` errors with \"EXPR must be a length 1 vector\" (use `match.arg()` to select from the default)"
       severity: warning

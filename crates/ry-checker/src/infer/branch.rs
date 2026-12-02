@@ -479,12 +479,12 @@ impl Checker {
         {
             scope.invalidate_data_mask_env();
         }
-        for (name, ty, default_parameter, narrowed) in continuation_facts {
+        for (name, ty, default_parameter, guard_narrowed) in continuation_facts {
             if let Some(ty) = ty {
                 if default_parameter {
                     // An opaque formal keeps the guard's proof that its
                     // default cannot reach the continuation (#970).
-                    let guarded = narrowed && ty == RType::unknown();
+                    let guarded = guard_narrowed && ty == RType::unknown();
                     scope.insert_parameter_default(name.clone(), ty.clone());
                     if guarded {
                         scope.insert_narrowed(name, ty);

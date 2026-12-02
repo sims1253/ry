@@ -495,11 +495,13 @@ impl Checker {
             return;
         };
         // A non-NULL guard on the formal (`if (is.null(x)) return()`,
-        // `!is.null(x) &&`) keeps a NULL default from this read (#970);
-        // a guard that leaves NULL possible (`if (is.null(x))`) does not.
+        // `!is.null(x) &&`) keeps a NULL default from this read (#970). It
+        // leaves the formal narrowed and exactly opaque; a guard that keeps
+        // NULL possible (`is.null(x)`, `inherits(x, "NULL")`) leaves a NULL
+        // or classed type instead.
         if default_type.mode == Mode::Null
             && scope.narrowed_bindings.contains(name)
-            && narrow_away_from_null(selector_type).is_none()
+            && *selector_type == RType::unknown()
         {
             return;
         }

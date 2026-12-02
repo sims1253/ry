@@ -344,6 +344,12 @@ f <- function(format = NULL) {
   if (is.null(format)) switch(format, html = 1, 2)
 }
 
+## case: a switch inside an inherits(x, "NULL") branch still fires
+# expect: RY001
+f <- function(format = NULL) {
+  if (inherits(format, "NULL")) switch(format, html = 1, 2)
+}
+
 ## case: an unguarded switch on a NULL default still fires
 # expect: RY001
 f <- function(format = NULL) {

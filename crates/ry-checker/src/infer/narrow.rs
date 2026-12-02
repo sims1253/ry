@@ -825,7 +825,9 @@ pub(crate) fn refine_length_at_least(ty: &mut RType, min: usize) -> bool {
     changed
 }
 
-/// Record that `var` is non-null, returning whether its type was narrowed.
+/// Record that `var` is non-null, returning whether a non-null fact was
+/// recorded. An opaque defaulted formal keeps its `unknown` type; only the
+/// narrowed mark records the proof (#970).
 fn narrow_away_from_null_in(scope: &mut Scope, var: &str) -> bool {
     let Some(existing) = scope.get(var).cloned() else {
         return false;

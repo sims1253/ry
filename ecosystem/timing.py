@@ -36,7 +36,9 @@ def run(stdout_path, command):
     cpu = rss = "NA"
     if resource is not None:
         # This process waits for exactly one child, so the children totals are
-        # that child's. macOS reports peak RSS in bytes, Linux in KiB.
+        # that child's. Peak RSS is a maximum that also covers the forked
+        # launcher before exec, a floor of about 13 MiB, below any ry check.
+        # macOS reports peak RSS in bytes, Linux in KiB.
         usage = resource.getrusage(resource.RUSAGE_CHILDREN)
         cpu = f"{usage.ru_utime + usage.ru_stime:.3f}"
         rss = str(usage.ru_maxrss // 1024 if sys.platform == "darwin" else usage.ru_maxrss)
@@ -45,7 +47,7 @@ def run(stdout_path, command):
 
 
 def load(directory):
-    """Return ({package: row}, metadata) preferring the package-root suite."""
+    """Return ({package: {suite: row}}, metadata)."""
     path = Path(directory) / "timings.tsv"
     metadata, rows = {}, {}
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -63,10 +65,17 @@ def load(directory):
         row["seconds"] = row["wall_s"] if row["cpu_s"] == "NA" else float(row["cpu_s"])
         report = Path(directory) / "reports" / f"{row['package']}.{row['suite']}.txt"
         row["identities"] = set(filter(None, report.read_text(encoding="utf-8").splitlines()))
-        # Root includes R/, so it is the representative package check.
-        if row["suite"] == "root" or row["package"] not in rows:
-            rows[row["package"]] = row
+        rows.setdefault(row["package"], {})[row["suite"]] = row
     return rows, metadata
+
+
+def pair(base_suites, head_suites):
+    """Pick one suite measured on both sides. Root includes R/, so it is the
+    representative package check; a --local artifact only has R/."""
+    for suite in ("root", "R"):
+        if suite in base_suites and suite in head_suites:
+            return base_suites[suite], head_suites[suite]
+    return None
 
 
 def mib(row):
@@ -74,9 +83,14 @@ def mib(row):
 
 
 def compare(base_dir, head_dir, top, min_seconds):
-    base, base_meta = load(base_dir)
-    head, head_meta = load(head_dir)
-    shared = sorted(base.keys() & head.keys())
+    base_rows, base_meta = load(base_dir)
+    head_rows, head_meta = load(head_dir)
+    base, head = {}, {}
+    for name in base_rows.keys() & head_rows.keys():
+        paired = pair(base_rows[name], head_rows[name])
+        if paired:
+            base[name], head[name] = paired
+    shared = sorted(base)
     lines = ["## Ecosystem timing comparison", ""]
     for label, meta in (("Base", base_meta), ("Head", head_meta)):
         lines.append(f"- {label}: {meta.get('ry', 'unknown ry')} ({meta.get('manifest', 'unknown manifest')})")
@@ -89,7 +103,9 @@ def compare(base_dir, head_dir, top, min_seconds):
         f"- Ratios use CPU time (wall time where CPU is unavailable) and skip packages under {min_seconds:g} s "
         "in both runs. One unpinned run each: treat small ratios as noise and rerun outliers before acting.",
     ]
-    for label, names in (("Only in base", base.keys() - head.keys()), ("Only in head", head.keys() - base.keys())):
+    for label, names in (("Only in base", base_rows.keys() - head_rows.keys()),
+                         ("Only in head", head_rows.keys() - base_rows.keys()),
+                         ("No common suite", base_rows.keys() & head_rows.keys() - base.keys())):
         if names:
             lines.append(f"- {label}: {', '.join(sorted(names))}")
 

@@ -362,9 +362,11 @@ fi
   cat "$timings_work/timings.tsv"
 } > "$timings_work/timings.tsv.tmp"
 mv "$timings_work/timings.tsv.tmp" "$timings_work/timings.tsv"
-rm -rf "$timings_dir"
-mkdir -p "$(dirname "$timings_dir")"
-cp -R "$timings_work" "$timings_dir"
+# Replace only what the timing writer owns; the directory was validated above.
+mkdir -p "$timings_dir"
+rm -rf "$timings_dir/reports"
+cp "$timings_work/timings.tsv" "$timings_dir/timings.tsv"
+cp -R "$timings_work/reports" "$timings_dir/reports"
 echo "ecosystem: timings written to $timings_dir/timings.tsv"
 
 generate_summary() {

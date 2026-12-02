@@ -76,6 +76,13 @@ class TimingTest(unittest.TestCase):
         self.assertIn("Only in head: new", report)
         self.assertIn("Base: ry 0.12.0", report)
 
+    def test_compare_pairs_the_same_suite(self):
+        # A --local artifact has only R/ rows; never pair them with root rows.
+        base = artifact(self.temp / "base", [("glue", "R", 1.0, ["a"])])
+        head = artifact(self.temp / "head", [("glue", "R", 1.0, ["a"]), ("glue", "root", 3.0, ["a", "b"])])
+        report = self.timing("compare", str(base), str(head)).stdout
+        self.assertEqual(report.count("None."), 3, report)
+
     def test_top_limits_each_table(self):
         rows = [(f"p{i}", "root", 1.0, []) for i in range(5)]
         base = artifact(self.temp / "base", rows)

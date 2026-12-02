@@ -827,10 +827,17 @@ pub(crate) fn refine_length_at_least(ty: &mut RType, min: usize) -> bool {
 
 /// Record that `var` is non-null, returning whether its type was narrowed.
 fn narrow_away_from_null_in(scope: &mut Scope, var: &str) -> bool {
-    if let Some(existing) = scope.get(var).cloned()
-        && let Some(n) = narrow_away_from_null(&existing)
-    {
+    let Some(existing) = scope.get(var).cloned() else {
+        return false;
+    };
+    if let Some(n) = narrow_away_from_null(&existing) {
         scope.insert_narrowed(var.to_string(), n);
+        return true;
+    }
+    // An opaque defaulted formal keeps its type, but the guard still
+    // proves the authored default cannot reach this path (#970).
+    if existing == RType::unknown() && scope.is_default_parameter(var) {
+        scope.insert_narrowed(var.to_string(), existing);
         return true;
     }
     false

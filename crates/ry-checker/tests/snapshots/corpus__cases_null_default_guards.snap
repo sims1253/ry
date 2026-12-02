@@ -134,3 +134,27 @@ expression: rows
   diagnostics: []
 - case: a language object or environment bound to a guard callee name is data too
   diagnostics: []
+- case: an early is.null return keeps a NULL default from a switch
+  diagnostics: []
+- case: a !is.null conjunct keeps a NULL default from a switch
+  diagnostics: []
+- case: a stop() guard keeps a NULL default from a switch
+  diagnostics: []
+- case: a !is.null guard does not hide a non-scalar non-NULL default
+  diagnostics:
+    - code: RY001
+      line: 338
+      message: "`switch` EXPR is formal `format`, whose default is `character<len=2>`, which is not a length-1 vector; calling without `format` errors with \"EXPR must be a length 1 vector\" (use `match.arg()` to select from the default)"
+      severity: warning
+- case: a switch inside the is.null branch still fires
+  diagnostics:
+    - code: RY001
+      line: 344
+      message: "`switch` EXPR is formal `format`, whose default is `NULL<len=0>`, which is not a length-1 vector; calling without `format` errors with \"EXPR must be a length 1 vector\" (use `match.arg()` to select from the default)"
+      severity: warning
+- case: an unguarded switch on a NULL default still fires
+  diagnostics:
+    - code: RY001
+      line: 350
+      message: "`switch` EXPR is formal `format`, whose default is `NULL<len=0>`, which is not a length-1 vector; calling without `format` errors with \"EXPR must be a length 1 vector\" (use `match.arg()` to select from the default)"
+      severity: warning

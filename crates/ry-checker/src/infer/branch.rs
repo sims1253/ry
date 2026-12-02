@@ -238,7 +238,12 @@ impl Checker {
             .flat_map(|delta| {
                 narrowed.iter().map(|name| {
                     let binding = delta.binding(scope, name, scope.get(name));
-                    (name.clone(), binding.ty.cloned(), binding.default_parameter)
+                    (
+                        name.clone(),
+                        binding.ty.cloned(),
+                        binding.default_parameter,
+                        binding.narrowed,
+                    )
                 })
             })
             .collect();
@@ -474,10 +479,16 @@ impl Checker {
         {
             scope.invalidate_data_mask_env();
         }
-        for (name, ty, default_parameter) in continuation_facts {
+        for (name, ty, default_parameter, narrowed) in continuation_facts {
             if let Some(ty) = ty {
                 if default_parameter {
-                    scope.insert_parameter_default(name, ty);
+                    // An opaque formal keeps the guard's proof that its
+                    // default cannot reach the continuation (#970).
+                    let guarded = narrowed && ty == RType::unknown();
+                    scope.insert_parameter_default(name.clone(), ty.clone());
+                    if guarded {
+                        scope.insert_narrowed(name, ty);
+                    }
                 } else {
                     scope.insert(name, ty);
                 }

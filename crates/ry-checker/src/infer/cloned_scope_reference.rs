@@ -374,6 +374,10 @@ impl Checker {
             if let Some(ty) = continuation.get(name) {
                 if continuation.is_default_parameter(name) {
                     scope.insert_parameter_default(name.clone(), ty.clone());
+                    // Mirrors the journal walk's non-NULL guard mark (#970).
+                    if continuation.narrowed_bindings.contains(name) && *ty == RType::unknown() {
+                        scope.insert_narrowed(name.clone(), ty.clone());
+                    }
                 } else {
                     scope.insert(name.clone(), ty.clone());
                 }

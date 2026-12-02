@@ -494,6 +494,15 @@ impl Checker {
         let Some(default_type) = self.enclosing_formals[owner].authored_defaults.get(name) else {
             return;
         };
+        // A non-NULL guard on the formal (`if (is.null(x)) return()`,
+        // `!is.null(x) &&`) keeps a NULL default from this read (#970);
+        // a guard that leaves NULL possible (`if (is.null(x))`) does not.
+        if default_type.mode == Mode::Null
+            && scope.narrowed_bindings.contains(name)
+            && narrow_away_from_null(selector_type).is_none()
+        {
+            return;
+        }
         if switch_expr_length_rejected(default_type) {
             let name = semantic_argument_name(name);
             self.emit(

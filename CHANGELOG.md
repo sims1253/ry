@@ -74,6 +74,9 @@ All notable changes to ry are documented in this file.
 - ``.env$`b c` `` inside a data mask now finds a lexical binding however it was
   spelled (`` `b c` <- 1 `` or `"b c" <- 1`), so it no longer reports RY010.
   A name bound under two spellings reads as unknown (#966).
+- RY001 no longer reports `switch(x, ...)` on a formal whose default is
+  `NULL` when an `is.null(x)` guard keeps the default away: an early
+  `return()` or `stop()`, or an enclosing `!is.null(x) &&` condition (#970).
 - Actuals that a project function collects in `...` but never reads are no
   longer checked as if R evaluated them, as with a local
   `switch <- function(...) 1L` (#323).

@@ -9,6 +9,7 @@ use std::ops::ControlFlow;
 mod capture;
 mod force_flow;
 mod parameter_use;
+mod r6;
 mod registration;
 mod writes;
 
@@ -17,6 +18,7 @@ pub(crate) use capture::{captured_arguments, formals_read_by, probes_promise};
 use force_flow::*;
 pub(crate) use parameter_use::parameter_is_defused;
 use parameter_use::*;
+pub(crate) use r6::R6Inventory;
 use registration::*;
 use writes::*;
 pub(crate) use writes::{
@@ -77,6 +79,9 @@ impl Checker {
                     for target in targets.into_iter().rev() {
                         self.collect_fns_assign(target, value);
                     }
+                    if let Expr::Ident { name, .. } = target {
+                        self.collect_r6_generator(name, value);
+                    }
                 }
                 ControlFlow::Continue(match statement {
                     Stmt::If { .. } | Stmt::For { .. } | Stmt::While { .. } => Descend::Into,
@@ -92,6 +97,7 @@ impl Checker {
             self.register_binding(target, value.unwrap_or(&promise));
         }
         self.collect_capture_writes(stmts);
+        self.collect_r6_name_uses(stmts);
         let mut registered = FxSet::default();
         s3_registrations(stmts, &mut registered);
         if !registered.is_empty() {
@@ -534,10 +540,7 @@ impl Checker {
                     Some(e) => infer_literal_default(e),
                     None => RType::unknown(),
                 };
-                let required = p.name != "..."
-                    && p.default.is_none()
-                    && !default_writes.may_write(semantic_argument_name(&p.name))
-                    && block_force_flow(&body, &p.name).0;
+                let required = formal_required(p, &default_writes, &body);
                 let defused = parameter_is_defused(&body, &p.name, &[], &self.user_stubs)
                     || parameter_only_captured_by_defaults(
                         &body,
@@ -589,6 +592,18 @@ impl Checker {
         slot
     }
 
+}
+
+/// Whether a call that omits `param` errors: it has no default, no forced
+/// sibling default can assign it, and every path through `body` forces it.
+fn formal_required(param: &Param, default_writes: &WriteSet, body: &[Stmt]) -> bool {
+    param.name != "..."
+        && param.default.is_none()
+        && !default_writes.may_write(semantic_argument_name(&param.name))
+        && block_force_flow(body, &param.name).0
+}
+
+impl Checker {
     // Pass 2: refine one function's inferred return type by walking its
     // body once. Returns are collected from `return(...)` calls and from
     // the trailing expression of the body, then joined. `None` means no

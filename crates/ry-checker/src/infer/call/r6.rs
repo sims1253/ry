@@ -102,6 +102,209 @@ impl Checker {
     }
 }
 
+/// One `initialize` formal, as `Gen$new()` forwards its arguments to it.
+struct R6Formal<'a> {
+    name: &'a str,
+    required: bool,
+}
+
+impl CallFormal for R6Formal<'_> {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn required(&self) -> bool {
+        self.required
+    }
+}
+
+/// What a closed generator chain proves about its instances.
+struct R6Instance {
+    /// Every name `ls(obj, all.names = TRUE)` lists.
+    members: Vec<String>,
+    /// The nearest `initialize`'s formals; `None` when no class defines one.
+    initialize: Option<Vec<(String, bool)>>,
+}
+
+/// Longest `inherit` chain followed; deeper hierarchies stay unchecked.
+const MAX_R6_DEPTH: usize = 8;
+
+impl Checker {
+    /// `Gen$new(...)` on a closed generator: check the arguments against
+    /// `initialize` and type the result as an instance whose members are
+    /// known. `obj$m(...)` on such an instance: `m` must be a member.
+    /// `None` hands the call back to the general path.
+    pub(super) fn infer_r6_call(
+        &mut self,
+        func: &Expr,
+        args: &[Arg],
+        scope: &mut Scope,
+        span: Span,
+    ) -> Option<RType> {
+        let Expr::Index {
+            base,
+            kind: IndexKind::Dollar,
+            args: index_args,
+            ..
+        } = func
+        else {
+            return None;
+        };
+        let Expr::Ident { name: base_name, .. } = base.as_ref() else {
+            return None;
+        };
+        let member = index_args.first()?.name.as_deref()?;
+        if member == "new" {
+            return self.infer_r6_new(base_name, args, scope, span);
+        }
+        self.check_r6_member_call(base_name, member, scope, span);
+        None
+    }
+
+    fn infer_r6_new(
+        &mut self,
+        generator: &str,
+        args: &[Arg],
+        scope: &mut Scope,
+        span: Span,
+    ) -> Option<RType> {
+        let instance = self.r6_instance(generator, scope)?;
+        if let Some(formals) = &instance.initialize
+            && !self.discarding
+        {
+            let params: Vec<R6Formal<'_>> = formals
+                .iter()
+                .map(|(name, required)| R6Formal {
+                    name,
+                    required: *required,
+                })
+                .collect();
+            let names: Vec<&str> = params.iter().map(|param| param.name).collect();
+            let bindings = match_arguments(&names, args);
+            let call = format!("{generator}$new");
+            self.check_call_arity(&call, &params, None, args, &bindings, true, span);
+        }
+        for argument in args {
+            self.infer_with_injection(&argument.value, scope, Some(InjectionMode::Full));
+        }
+        let members = instance
+            .members
+            .into_iter()
+            .map(|name| (name, RType::unknown()))
+            .collect();
+        Some(
+            RType::new(Mode::Environment, Length::Unknown).with_columns(Arc::new(ColumnSchema {
+                columns: members,
+                complete: true,
+                locally_constructed: false,
+            })),
+        )
+    }
+
+    /// RY070 for `obj$m(...)` when `obj` holds a proven R6 instance that has
+    /// no member `m`: R6 returns `NULL` for it, and calling `NULL` errors.
+    fn check_r6_member_call(&mut self, object: &str, member: &str, scope: &Scope, span: Span) {
+        if self.discarding || scope.has_outward_binding(object) {
+            return;
+        }
+        let Some(schema) = scope.get(object).and_then(|ty| {
+            matches!(ty.mode, Mode::Environment)
+                .then_some(ty.columns.as_ref())
+                .flatten()
+        }) else {
+            return;
+        };
+        if !schema.complete || schema.get(member).is_some() {
+            return;
+        }
+        // Code elsewhere may rebind the name without this walk seeing it.
+        if self
+            .fn_table
+            .r6
+            .uses
+            .get(object)
+            .is_some_and(|uses| uses.dynamic_writes)
+        {
+            return;
+        }
+        self.emit(
+            Severity::Error,
+            span,
+            "RY070",
+            format!("`{object}` has no member `{member}`; `{object}${member}` is NULL and cannot be called"),
+        );
+    }
+
+    /// The instance a closed generator chain constructs, or `None` when any
+    /// link may differ at run time.
+    fn r6_instance(&self, generator: &str, scope: &Scope) -> Option<R6Instance> {
+        if self.fn_table.may_install_bindings {
+            return None;
+        }
+        let inventory = &self.fn_table.r6;
+        // A project `R6Class` function would replace the constructor.
+        let masked = inventory
+            .uses
+            .get("R6Class")
+            .is_some_and(|uses| uses.bindings > 0);
+        let mut classes = Vec::new();
+        let mut members = vec![".__enclos_env__".to_string()];
+        let mut initialize = None;
+        let mut initialize_found = false;
+        let mut cloneable = true;
+        let mut current = Some(generator.to_string());
+        let mut seen: Vec<String> = Vec::new();
+        while let Some(name) = current {
+            if seen.contains(&name) || seen.len() >= MAX_R6_DEPTH {
+                return None;
+            }
+            let definition = inventory.closed(&name)?;
+            if definition.bare_head && masked {
+                return None;
+            }
+            if let Some(classname) = &definition.classname {
+                classes.push(classname.clone());
+            }
+            for member in &definition.members {
+                if !members.contains(member) {
+                    members.push(member.clone());
+                }
+            }
+            // R6 adds `clone` only when every class in the chain is
+            // cloneable; one opt-out disables it for all subclasses.
+            cloneable &= definition.cloneable;
+            if !initialize_found {
+                if definition.opaque_initialize {
+                    return None;
+                }
+                if let Some(formals) = &definition.initialize {
+                    initialize = Some(formals.clone());
+                    initialize_found = true;
+                }
+            }
+            seen.push(name);
+            current = definition.inherit.clone();
+        }
+        if cloneable && !members.iter().any(|member| member == "clone") {
+            members.push("clone".to_string());
+        }
+        classes.push("R6".to_string());
+        // A project `$` method for one of the classes replaces R6's lookup.
+        let class_names: Vec<&str> = classes.iter().map(String::as_str).collect();
+        let receiver = RType {
+            class: ClassVector::from_slice(&class_names),
+            ..RType::unknown()
+        };
+        if self.s3_method_may_apply("$", &receiver, scope) {
+            return None;
+        }
+        Some(R6Instance {
+            members,
+            initialize,
+        })
+    }
+}
+
 /// Whether an `R6Class()` call opts out of R6's portable evaluation model.
 ///
 /// Only a literal `portable = FALSE` counts. R6's default is portable, and a

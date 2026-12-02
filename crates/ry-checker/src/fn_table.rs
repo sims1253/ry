@@ -205,6 +205,8 @@ pub(crate) struct FnTable {
     // function. Used to propagate evidence that a caller's default can reach
     // a callee parameter without treating every callee default as exhaustive.
     pub(crate) forwarded_calls: Vec<ForwardedCall>,
+    /// R6 generators and the project-wide uses of every name (#648).
+    pub(crate) r6: collect::R6Inventory,
 }
 
 /// Mark the literals a write set may rebind as no longer captured.
@@ -321,6 +323,7 @@ impl FnTable {
         }
         self.forwarded_calls
             .extend(collected.forwarded_calls.iter().cloned());
+        self.r6.extend(&collected.r6);
     }
 }
 

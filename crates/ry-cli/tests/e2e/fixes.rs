@@ -116,7 +116,8 @@ h(scale = 2L, x = 1)
 f(\"sca\" = 2L, sclae = 3L, x = 1)
 f(r\"(scale)\" = 2L, sclae = 3L, x = 1)
 f(sca = 2L, sclae = 3L, x = 1)
-wrap <- function(...) f(sclae = 1, ...)
+wrap <- function(...) f(sclae = 1, ignored = ...)
+wrap2 <- function(...) f(sclae = 1, ignored = `\\x2e..`)
 ",
     );
     let output = ry(&files, &["a.R", "--output-format", "json", "--exit-zero"]);
@@ -133,6 +134,17 @@ wrap <- function(...) f(sclae = 1, ...)
     );
     assert!(codes.iter().any(|(code, _)| *code == "RY090"), "{output:?}");
     assert!(codes.iter().all(|(_, fixed)| !fixed), "{output:?}");
+    // Both dots wrappers still report the typo, without a fix.
+    for line in [15, 16] {
+        assert!(
+            diagnostics
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "RY090" && d["line"] == line),
+            "line {line}: {output:?}"
+        );
+    }
 }
 
 #[cfg(unix)]

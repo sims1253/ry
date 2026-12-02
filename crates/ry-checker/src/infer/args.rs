@@ -837,8 +837,13 @@ impl Checker {
                         name.chars()
                             .all(|c| c.is_alphanumeric() || c == '.' || c == '_')
                     };
-                    // Forwarded `...` may already supply any formal.
+                    // Forwarded `...` may already supply any formal, and a
+                    // quoted symbol such as `` `\x2e..` `` may spell it.
+                    let quoted_symbol = args.iter().any(|other| {
+                        matches!(&other.value, Expr::Ident { name, .. } if name.starts_with('`'))
+                    });
                     if forwards_dots
+                        || quoted_symbol
                         || !names.iter().all(|name| *name == "..." || plain(name))
                         || !args
                             .iter()

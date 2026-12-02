@@ -1280,7 +1280,10 @@ impl Checker {
             // no same-named stub applies (#722).
             return Some(RType::unknown());
         }
-        if !t.mode.is_unknown() {
+        // An arithmetic result of unknown mode is still not a function
+        // (#972); R's lookup skips it like any other value.
+        let arithmetic_value = t.mode.is_unknown() && t.value_facts.non_function;
+        if !t.mode.is_unknown() || arithmetic_value {
             // R's function/value namespace separation: when a name is
             // CALLED, R searches the environment chain for a *function*
             // named `name` and skips non-function bindings. So a local
@@ -1298,6 +1301,9 @@ impl Checker {
                 // "could not find function". Args have already been
                 // inferred above, so we just emit and return opaque
                 // (re-inferring would double-emit arg diagnostics).
+                if arithmetic_value {
+                    return Some(self.emit_arithmetic_not_callable(name, span));
+                }
                 return Some(self.emit_symbol_not_callable(name, t.mode, span));
             }
             // A function exists elsewhere; fall through to resolve it
@@ -1378,6 +1384,23 @@ impl Checker {
             "RY070",
             format!("`{}` is `{}`, not a function; cannot call it", name, mode),
         );
+        RType::unknown()
+    }
+
+    /// RY070 for a bare head bound only to an arithmetic result of unknown
+    /// mode. An `Ops` method could in principle return a closure, so the
+    /// finding is medium confidence (#972).
+    fn emit_arithmetic_not_callable(&mut self, name: &str, span: Span) -> RType {
+        let before = self.diagnostics.len();
+        self.emit(
+            Severity::Error,
+            span,
+            "RY070",
+            format!("could not find function `{name}` (bound here to an arithmetic result)"),
+        );
+        if let Some(diagnostic) = self.diagnostics.get_mut(before) {
+            diagnostic.confidence = diagnostic.confidence.min(Confidence::Medium);
+        }
         RType::unknown()
     }
 

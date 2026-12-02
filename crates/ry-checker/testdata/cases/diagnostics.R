@@ -525,3 +525,15 @@ f <- function(x) { assert_character_scalar(x); x + 1 }
 # no-diag
 length <- function(x) "a"
 f <- function(x) `length`(x == 1)
+
+## case: calling a local bound to an arithmetic result (#972)
+# expect: RY070
+f <- function(mu, sig) { v <- mu * (1 + sig); v(mu) }
+
+## case: an arithmetic local does not hide a function of the same name (#972)
+# no-diag
+f <- function(mu) { length <- mu * 2; length(mu) }
+
+## case: a local that may hold a function after a branch stays silent (#972)
+# no-diag
+f <- function(mu, g) { v <- mu * 2; if (mu > 0) v <- g; v(mu) }

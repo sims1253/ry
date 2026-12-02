@@ -113,6 +113,11 @@ impl Checker {
         {
             result.class = class;
         }
+        // A primitive arithmetic result is never a function, even when
+        // its mode is unknown (#972).
+        if op.is_arithmetic() && result.mode.is_unknown() {
+            result.value_facts.non_function = true;
+        }
         result
     }
 

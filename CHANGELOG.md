@@ -130,6 +130,10 @@ All notable changes to ry are documented in this file.
   `pkg::rl(d, select = -".grp")` or `!"col"` no longer reports RY020/RY021
   (#969). Base functions without a stub, such as `trace()`, and `:=` still
   force their arguments.
+- RY070 now reports a call through a local bound to an arithmetic result,
+  such as `v <- mu * 2; v(mu)`, at medium confidence: R skips the
+  non-function binding and fails with "could not find function". This
+  caught a real bug in insight 1.7.0's `.resid_zinb()` (#972).
 - Actuals that a project function collects in `...` but never reads are no
   longer checked as if R evaluated them, as with a local
   `switch <- function(...) 1L` (#323).

@@ -34,6 +34,10 @@ pub struct ValueFacts {
     pub all_values_known: bool,
     pub prior_na: bool,
     pub new_na: NewNaProvenance,
+    /// The value is the result of a primitive arithmetic operator, so it is
+    /// not a function even when its mode is unknown. Only an `Ops` method
+    /// that returns a closure could break this, which no package does.
+    pub non_function: bool,
 }
 
 impl ValueFacts {
@@ -59,6 +63,7 @@ impl ValueFacts {
             all_values_known: true,
             prior_na: value.is_nan(),
             new_na: NewNaProvenance::None,
+            non_function: false,
         }
     }
 
@@ -75,6 +80,7 @@ impl ValueFacts {
                 && self.new_na == other.new_na,
             prior_na: self.prior_na || other.prior_na,
             new_na: self.new_na.join(other.new_na),
+            non_function: self.non_function && other.non_function,
         }
     }
 
@@ -103,6 +109,7 @@ impl ValueFacts {
                 (NewNaProvenance::None, NewNaProvenance::None) => NewNaProvenance::None,
                 _ => NewNaProvenance::Possible,
             },
+            non_function: self.non_function && other.non_function,
         }
     }
 }

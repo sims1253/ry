@@ -479,4 +479,13 @@ expression: rows
 - case: "a project assert_character_scalar narrows nothing (#933)"
   diagnostics: []
 - case: "a backquoted head over a plain local binding is masked (#933)"
+- case: "calling a local bound to an arithmetic result (#972)"
+  diagnostics:
+    - code: RY070
+      line: 526
+      message: "could not find function `v` (bound here to an arithmetic result)"
+      severity: error
+- case: "an arithmetic local does not hide a function of the same name (#972)"
+  diagnostics: []
+- case: "a local that may hold a function after a branch stays silent (#972)"
   diagnostics: []

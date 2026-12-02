@@ -754,7 +754,7 @@ impl Scope {
         !self.possible_block_writes.contains(name)
             && self.get(name).is_some_and(|binding| {
                 binding.mode == Mode::Function
-                    || binding.mode.is_unknown()
+                    || (binding.mode.is_unknown() && !binding.value_facts.non_function)
                     || binding.members.as_ref().is_some_and(|members| {
                         members.iter().any(|member| member.mode == Mode::Function)
                     })

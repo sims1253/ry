@@ -621,23 +621,29 @@ fn data_table_quoting_attached_elsewhere_follows_the_stub() {
         "the table and options are evaluated, the column names are not: {evaluated:?}"
     );
 
-    for (note, source) in [
-        (
-            "qualified to another package",
-            "dat <- list()\notherpkg::setkey(dat, undefined_key)\n",
-        ),
-        (
-            "a parameter",
-            "dat <- list()\nf <- function(setkey) setkey(dat, undefined_key)\n",
-        ),
-    ] {
-        let shadowed = check_with(source, attached_elsewhere);
-        assert!(
-            shadowed.iter().any(|diagnostic| diagnostic.code == "RY010"
-                && diagnostic.message.contains("`undefined_key`")),
-            "setkey() as {note} is not data.table's: {shadowed:?}"
-        );
-    }
+    // A parameter named setkey is a local binding, which forces its
+    // arguments like any lexical closure.
+    let shadowed = check_with(
+        "dat <- list()\nf <- function(setkey) setkey(dat, undefined_key)\n",
+        attached_elsewhere,
+    );
+    assert!(
+        shadowed.iter().any(|diagnostic| diagnostic.code == "RY010"
+            && diagnostic.message.contains("`undefined_key`")),
+        "setkey() as a parameter is not data.table's: {shadowed:?}"
+    );
+    // Qualified to another package without a stub, setkey() is not
+    // data.table's either, but ry cannot see it, and it may quote its
+    // arguments (#969).
+    let unseen = check_with(
+        "dat <- list()\notherpkg::setkey(dat, undefined_key)\n",
+        attached_elsewhere,
+    );
+    assert!(
+        unseen.iter().all(|diagnostic| diagnostic.code != "RY010"
+            || !diagnostic.message.contains("`undefined_key`")),
+        "an unseen callee's argument may be quoted: {unseen:?}"
+    );
 
     let imported = check_with("dat <- list()\nsetkey(dat, undefined_key)\n", |c| {
         attached_elsewhere(c);

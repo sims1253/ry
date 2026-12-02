@@ -300,10 +300,11 @@ fn registered_native_package() -> ry_workspace::PackageFacts {
 /// `call_with_cleanup(native_symbol, ...)` is the cleancall
 /// wrapper purrr, cli and rlang vendor; its first argument is a registered
 /// native routine, not a variable. It is an ordinary R function, so the
-/// suppression is licensed by `useDynLib(..., .registration = TRUE)` and
-/// must not apply without it.
+/// native-symbol suppression is licensed by `useDynLib(..., .registration =
+/// TRUE)`. Without it the vendored helper is still a callee ry cannot see,
+/// which may quote its arguments, so the symbol stays quiet (#969).
 #[test]
-fn call_with_cleanup_symbol_needs_declared_registration() {
+fn call_with_cleanup_symbol_is_quiet_with_or_without_registration() {
     let src = "f <- function(x) call_with_cleanup(map_impl, environment(), x)\n";
 
     let diags = check_with(src, |c| {
@@ -315,16 +316,17 @@ fn call_with_cleanup_symbol_needs_declared_registration() {
         "registered native symbol must not be reported unbound: {diags:?}"
     );
 
-    // Negative control: the same call in a package that never declared
-    // `.registration = TRUE` keeps reporting the unbound symbol.
+    // Without `.registration = TRUE` the native-symbol rule does not
+    // apply, but `call_with_cleanup` has no stub or project body, so its
+    // arguments may be quoted and the symbol is not reported either.
     let diags = check_with(src, |c| {
         c.set_external_bindings(HashSet::from(["call_with_cleanup".to_string()]));
     });
     assert!(
-        diags
+        !diags
             .iter()
             .any(|d| d.code == "RY010" && d.message.contains("map_impl")),
-        "without .registration the symbol is an ordinary unbound read"
+        "an unseen callee's argument may be quoted: {diags:?}"
     );
 }
 

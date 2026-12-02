@@ -95,8 +95,11 @@ fn data_and_load_make_later_bindings_uncertain() {
     );
 }
 
+/// `select` takes dplyr's metadata from importFrom; `mutate` is not
+/// imported, so ry cannot see it and its arguments may be quoted (#969).
+/// Neither reports a column name.
 #[test]
-fn import_from_applies_metadata_only_to_the_imported_binding() {
+fn import_from_metadata_and_unseen_callees_leave_columns_unreported() {
     let diagnostics = check_with(
         "df <- data.frame(x = 1L)\nselect(df, x)\nmutate(df, created = missing_name)\n",
         |c| {
@@ -104,8 +107,8 @@ fn import_from_applies_metadata_only_to_the_imported_binding() {
             c.set_imported_from(HashMap::from([("select".to_string(), "dplyr".to_string())]));
         },
     );
-    assert!(diagnostics.iter().any(|diagnostic| {
-        diagnostic.code == "RY010" && diagnostic.message.contains("missing_name")
+    assert!(diagnostics.iter().all(|diagnostic| {
+        diagnostic.code != "RY010" || !diagnostic.message.contains("missing_name")
     }));
     assert!(
         diagnostics.iter().all(|diagnostic| {

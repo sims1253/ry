@@ -3,8 +3,8 @@
   "corpus": "posit",
   "ry_version": "0.9.0-dev",
   "source": "ecosystem/reports/posit.*.root.txt",
-  "source_sha256": "1f0b03872796a59224adf7e9933f3838b55efcb595ca42d4748ac417328bb301",
-  "ry_commit": "4e4550e584ebf09831acde72c3848961ad8ca7f8",
+  "source_sha256": "930f2fcd5bb68819774cf65d81fc9a5e207cb95d69c327699ab328324f07ca5a",
+  "ry_commit": "d4f65a406d1a1487502baba7bde0bf68e6db7959",
   "reconciliation": "hermetic",
   "packages": [
     {
@@ -26,7 +26,7 @@
       "repo": "tidyverse/dplyr",
       "stars": 5054,
       "commit": "d5e94e7fa8fd4a5f79c1a707d1842216bb4c691f",
-      "diagnostics": 14
+      "diagnostics": 9
     },
     {
       "name": "gt",
@@ -762,53 +762,8 @@
       "package": "dplyr",
       "code": "RY040",
       "path": "tests/testthat/test-conditions.R",
-      "line": 4,
-      "column": 20,
-      "label": "false_positive",
-      "audit_group": "test-fixture"
-    },
-    {
-      "package": "dplyr",
-      "code": "RY040",
-      "path": "tests/testthat/test-conditions.R",
-      "line": 5,
-      "column": 23,
-      "label": "false_positive",
-      "audit_group": "test-fixture"
-    },
-    {
-      "package": "dplyr",
-      "code": "RY040",
-      "path": "tests/testthat/test-conditions.R",
-      "line": 6,
-      "column": 23,
-      "label": "false_positive",
-      "audit_group": "test-fixture"
-    },
-    {
-      "package": "dplyr",
-      "code": "RY040",
-      "path": "tests/testthat/test-conditions.R",
-      "line": 7,
-      "column": 38,
-      "label": "false_positive",
-      "audit_group": "test-fixture"
-    },
-    {
-      "package": "dplyr",
-      "code": "RY040",
-      "path": "tests/testthat/test-conditions.R",
       "line": 8,
       "column": 20,
-      "label": "false_positive",
-      "audit_group": "test-fixture"
-    },
-    {
-      "package": "dplyr",
-      "code": "RY040",
-      "path": "tests/testthat/test-conditions.R",
-      "line": 9,
-      "column": 21,
       "label": "false_positive",
       "audit_group": "test-fixture"
     },
@@ -2489,7 +2444,7 @@
   ],
   "classification": {
     "true_positive": 88,
-    "false_positive": 139
+    "false_positive": 134
   },
   "audit_group_counts": {
     "data-masking-nse": 1,
@@ -2503,7 +2458,7 @@
     "ry109-self-defaults": 25,
     "ry111-constant-shadowing": 17,
     "s3-method-dispatch": 1,
-    "test-fixture": 81,
+    "test-fixture": 76,
     "type-narrowing": 13,
     "upstream-package": 24
   },
@@ -2558,6 +2513,7 @@
     "A mode test's rejecting arm gives a classless local an unknown value (#710): when ry typed a binding as exactly the mode family a predicate tests (an integer under the `else` of `is.numeric(x)` or under `!is.numeric(x)`), R never enters that arm, so code there no longer reports on the recorded type; only defaulted parameters degraded before, and a binding with a known class keeps its type. One reviewed false positive disappears, RY061 type-narrowing: tensorflow R/generics.R:805:34 (`shape$shape$rank` in the `else` of `is.numeric(shape)`, where the omitted `shape = NULL` default was rebound to an integer in an earlier guard). No identity is added and every true positive remains.",
     "Reporting syntax GNU R rejects (#841) adds one shiny-r RY000 at inst/app_template/tests/testthat/test-shinytest2.R:6:3. The file is a whisker template: `}){{` after `test_that()` is two adjacent expressions, and R 4.6.1's `parse()` stops at the same 6:3 with \"unexpected '{'\". It is a true positive in a template fixture; no other identity changes.",
     "Vendoring the tagged r-typeshed v0.7.1 (#928) drops 88 reviewed false positives, all RY010 for S7 names the now complete S7 inventory lists, or for names unlisted in stubs that are now partial, such as vctrs (#926): ellmer 63, ggplot2 8, tidyr 8, bslib 5, shiny-r 2, flexdashboard 1, learnr 1. No true positive changes. It adds one false positive, purrr RY032 R/deprec-prepend.R:34:7: purrr's `import(vctrs)` now attaches a partial stub, so the unknown search path keeps the scalar-assertion proof boundary (#702) from accepting `stopifnot(is.null(before) || (before > 0 && before <= n))`; group `partial-stub-search-path`.",
-    "Vendoring r-typeshed v0.7.2 (complete vctrs 0.7.3 export inventory + Sys.getenv() unknown length) and preserving stopifnot() scalar proofs under partial stubs (#945) removes the purrr RY032 false positive at R/deprec-prepend.R:34:7 (partial-stub-search-path). Because vctrs is no longer partial, ggplot2's import(vctrs) no longer opens the whole package search path, so the 5 previously reviewed false_positive RY010 identities in ggplot2 R/plot-render.R (lines 64, 65, 82, 83 for unstubbed import(gtable) exports and line 297 for conditional vjust; group manual-audit) return while all 11 former vctrs RY010 false positives across tidyr (8) and ggplot2 (3) stay gone. No true positive changes."
+    "Vendoring r-typeshed v0.7.2 (complete vctrs 0.7.3 export inventory + Sys.getenv() unknown length) and preserving stopifnot() scalar proofs under partial stubs (#945) removes the purrr RY032 false positive at R/deprec-prepend.R:34:7 (partial-stub-search-path). Because vctrs is no longer partial, ggplot2's import(vctrs) no longer opens the whole package search path, so the 5 previously reviewed false_positive RY010 identities in ggplot2 R/plot-render.R (lines 64, 65, 82, 83 for unstubbed import(gtable) exports and line 297 for conditional vjust; group manual-audit) return while all 11 former vctrs RY010 false positives across tidyr (8) and ggplot2 (3) stay gone. No true positive changes.",
+    "Deciding call-head masking once before the builtin stages (#933 item 2) drops 5 reviewed false_positive RY040 identities in dplyr tests/testthat/test-conditions.R (lines 4, 5, 6, 7 and 9; group P2). They are deliberate errors inside expect_snapshot(error = TRUE). In dplyr's own sources mutate(), transmute(), summarise() and arrange() are project functions, so the calls are ordinary calls instead of schema-verb special forms and their data-mask arguments are no longer evaluated eagerly. No true positive changes."
   ]
 }

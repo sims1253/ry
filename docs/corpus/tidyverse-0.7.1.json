@@ -17,7 +17,7 @@
     {
       "name": "dplyr",
       "commit": "d5e94e7fa8fd4a5f79c1a707d1842216bb4c691f",
-      "diagnostics": 14
+      "diagnostics": 9
     },
     {
       "name": "tidyr",
@@ -427,53 +427,8 @@
       "package": "dplyr",
       "code": "RY040",
       "path": "tests/testthat/test-conditions.R",
-      "line": 4,
-      "column": 20,
-      "label": "false_positive",
-      "audit_group": "P2"
-    },
-    {
-      "package": "dplyr",
-      "code": "RY040",
-      "path": "tests/testthat/test-conditions.R",
-      "line": 5,
-      "column": 23,
-      "label": "false_positive",
-      "audit_group": "P2"
-    },
-    {
-      "package": "dplyr",
-      "code": "RY040",
-      "path": "tests/testthat/test-conditions.R",
-      "line": 6,
-      "column": 23,
-      "label": "false_positive",
-      "audit_group": "P2"
-    },
-    {
-      "package": "dplyr",
-      "code": "RY040",
-      "path": "tests/testthat/test-conditions.R",
-      "line": 7,
-      "column": 38,
-      "label": "false_positive",
-      "audit_group": "P2"
-    },
-    {
-      "package": "dplyr",
-      "code": "RY040",
-      "path": "tests/testthat/test-conditions.R",
       "line": 8,
       "column": 20,
-      "label": "false_positive",
-      "audit_group": "P2"
-    },
-    {
-      "package": "dplyr",
-      "code": "RY040",
-      "path": "tests/testthat/test-conditions.R",
-      "line": 9,
-      "column": 21,
       "label": "false_positive",
       "audit_group": "P2"
     },
@@ -930,11 +885,11 @@
   ],
   "classification": {
     "true_positive": 37,
-    "false_positive": 47,
+    "false_positive": 42,
     "unowned": 0
   },
   "audit_group_counts": {
-    "P2": 26,
+    "P2": 21,
     "P7b": 3,
     "ifelse-mode": 2,
     "manual-audit": 11,
@@ -983,8 +938,9 @@
     "A project-defined `%<-%` destructures (#706). No ledger identity changes; the ungated rlang reports lose one RY001 false positive, R/cnd-abort.R:548:7 (`if (found_restart)` after rlang's own standalone-zeallot `%<-%` binds it; also a reviewed false positive in the Posit ledger).",
     "Vendoring the tagged r-typeshed v0.7.1 (#928) drops all 16 `plan-32-33` unowned RY010 identities (ggplot2 R/facet-.R, R/plot-render.R, R/utilities.R; tidyr R/chop.R, R/hoist.R, R/unnest-helper.R, R/unnest-longer.R, R/unnest-wider.R): their names are vctrs exports such as `vec_is_list` that the now partial vctrs stub does not list, which stay open (#926), or S7 names that the now complete S7 inventory lists. It adds one false positive, purrr RY032 R/deprec-prepend.R:34:7 (`is.null(before) || before == 1` after `stopifnot(is.null(before) || (before > 0 && before <= n))`): purrr's `import(vctrs)` now attaches a partial stub, so the search path is unknown and the scalar-assertion proof boundary (#702) no longer accepts the `stopifnot` fact. The guard is correct R; group `partial-stub-search-path`.",
     "Every manifest package now has a ledger entry, and reconciliation fails on a manifest package the ledger does not list (#932); before, `intersect()` dropped such packages from the gate. The nine entries added are rlang, withr, fs, cli, scales, jsonlite, testthat, curl and covr (#927, covr 4.0.0 at 7dbd4dea, 0 findings). Their 13 report identities are all false positives; 12 match the verdicts the Posit ledger gives the same sites at its own pins. test-fixture (5): rlang tests/testthat/test-cnd-entrace.R:284:28, test-trace.R:592:28 and cli tests/testthat/test-defer.R:4:11 RY040 are deliberate `1 + \"\"` errors caught by catch_cnd()/expect_snapshot(error = TRUE); rlang test-cnd-message.R:480:8 RY040 (`\"...\" + \"...\"`) is quoted by enexpr() and never evaluated; rlang test-trace.R:323:5 RY091 is a deliberate argument-less `eval()` under catch_cnd(), the error the test traces (the Posit ledger files it as type-narrowing). ry109-self-defaults (2): rlang test-nse-defuse.R:329:22 and :334:22 `function(x = x)` defaults are only captured by enexpr()/enquo(), never forced. manual-audit (6 RY032): cli R/ansi-hyperlink.R:144:7 (`value` is one hyperlink field), R/containers.R:41:7 (`id` is one container id), R/status-bar.R:239:7, :242:7 and :245:7 (`msg_class`/`done_class`/`failed_class` take single class names), and testthat R/snapshot.R:313:7 (`variant` comes from check_variant(), which returns \"_default\" or a string and aborts otherwise). No identity is removed and every true positive remains.",
-    "Vendoring r-typeshed v0.7.2 (complete vctrs 0.7.3 export inventory + Sys.getenv() unknown length) and preserving stopifnot() scalar proofs under partial stubs (#945) removes the purrr RY032 false positive at R/deprec-prepend.R:34:7 (partial-stub-search-path). Because vctrs is no longer partial, ggplot2's import(vctrs) no longer opens the whole package search path, so the 5 previously reviewed false_positive RY010 identities in ggplot2 R/plot-render.R (lines 64, 65, 82, 83 for unstubbed import(gtable) exports and line 297 for conditional vjust; group manual-audit) return while all 11 former vctrs RY010 false positives across tidyr (8) and ggplot2 (3) stay gone. No true positive changes."
+    "Vendoring r-typeshed v0.7.2 (complete vctrs 0.7.3 export inventory + Sys.getenv() unknown length) and preserving stopifnot() scalar proofs under partial stubs (#945) removes the purrr RY032 false positive at R/deprec-prepend.R:34:7 (partial-stub-search-path). Because vctrs is no longer partial, ggplot2's import(vctrs) no longer opens the whole package search path, so the 5 previously reviewed false_positive RY010 identities in ggplot2 R/plot-render.R (lines 64, 65, 82, 83 for unstubbed import(gtable) exports and line 297 for conditional vjust; group manual-audit) return while all 11 former vctrs RY010 false positives across tidyr (8) and ggplot2 (3) stay gone. No true positive changes.",
+    "Deciding call-head masking once before the builtin stages (#933 item 2) drops 5 reviewed false_positive RY040 identities in dplyr tests/testthat/test-conditions.R (lines 4, 5, 6, 7 and 9; group P2). They are deliberate errors inside expect_snapshot(error = TRUE). In dplyr's own sources mutate(), transmute(), summarise() and arrange() are project functions, so the calls are ordinary calls instead of schema-verb special forms and their data-mask arguments are no longer evaluated eagerly. No true positive changes."
   ],
-  "ry_commit": "4e4550e584ebf09831acde72c3848961ad8ca7f8",
-  "source_sha256": "7256223c220f62999454473f95305fcc30655e7da6a053d4d37ff80b289010e3"
+  "ry_commit": "d4f65a406d1a1487502baba7bde0bf68e6db7959",
+  "source_sha256": "0846ca9ccaa84a2241744713e001be5faf560109a13ccd7d5c34eab82a7a530a"
 }

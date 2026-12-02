@@ -2,12 +2,7 @@ R/distinct.R:81:16 RY109
 tests/testthat/test-conditions.R:10:20 RY040
 tests/testthat/test-conditions.R:11:19 RY040
 tests/testthat/test-conditions.R:21:21 RY040
-tests/testthat/test-conditions.R:4:20 RY040
-tests/testthat/test-conditions.R:5:23 RY040
-tests/testthat/test-conditions.R:6:23 RY040
-tests/testthat/test-conditions.R:7:38 RY040
 tests/testthat/test-conditions.R:8:20 RY040
-tests/testthat/test-conditions.R:9:21 RY040
 tests/testthat/test-select.R:167:34 RY040
 tests/testthat/test-sets.R:60:25 RY090
 tests/testthat/test-slice.R:94:15 RY040

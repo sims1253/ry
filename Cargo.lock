@@ -1374,6 +1374,7 @@ version = "0.13.0"
 dependencies = [
  "clap",
  "clap_complete",
+ "insta",
  "miette",
  "rayon",
  "ry-checker",

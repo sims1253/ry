@@ -144,6 +144,30 @@ its own guard for each assumption.
   (see [Scope snapshots](#scope-snapshots)). Earlier statements in the scope
   can see a different type for the same name.
 
+## Opacity statistics
+
+```sh
+ry dump-facts R/ --opacity > facts.json
+```
+
+`--opacity` selects schema 2 or later and adds
+`capabilities.opacity_statistics: "call_results"` and an `opacity` object to
+each file. The object counts the function calls that the diagnostic walk
+inferred in the file (`calls`) and how many of those results are opaque
+(`opaque`). `reasons` maps each attributed reason to its count: `no-stub`,
+`import-without-stub`, `s3-unknown-class`, or `s4-uncertain`. Opaque results
+with no recorded reason count as `unattributed`, for example a project
+function whose own return is opaque. `unstubbed_callees` maps
+`pkg::name` (or a bare name when the package is unknown) to its number of
+call sites. `functions` repeats the counts for each function body, with its
+`name` (null when anonymous) and `span`, and counts only the calls that are
+directly in that body. `call_sites` lists every observed call in source
+order with its `span`, whether it is `opaque`, its `reason` and `callee` (both
+null unless attributed), and `function`, the index into `functions` of the
+innermost body that contains it (null at top level). The reason set is open: a later release can attribute
+more reasons, so some results now counted as `unattributed` may move to a
+named reason.
+
 ## Reference facts (schema version 2)
 
 ```sh

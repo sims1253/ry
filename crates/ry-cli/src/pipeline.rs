@@ -48,38 +48,61 @@ impl CheckInput {
 
 pub(crate) use ry_checker::frontend::adopted_records;
 
-/// Run a one-shot project check with workspace metadata and adopted
+/// Check one package group's files with workspace metadata and adopted
 /// declaration records.
+///
+/// With `opacity`, also append each file's opacity statistics (#809);
+/// capture never changes the diagnostics.
 pub(crate) fn check_project(
     input: CheckInput,
     records: Vec<DeclarationRecord>,
+    opacity: Option<&mut Vec<(String, ry_checker::FileOpacity)>>,
 ) -> Vec<(String, Vec<ry_checker::Diagnostic>)> {
     let mut project = input.into_project(records);
+    if opacity.is_some() {
+        project.enable_opacity_capture();
+    }
     let mut diagnostics = project.check();
     ry_checker::append_declaration_diagnostics(&mut diagnostics, project.declaration_findings());
+    if let Some(opacity) = opacity {
+        opacity.extend(project.take_opacity());
+    }
     diagnostics
 }
 
 pub(crate) struct CapturedFacts {
     pub scopes: Vec<(String, Vec<ry_checker::ScopeRecord>)>,
     pub references: Vec<(String, ry_checker::ReferenceFacts)>,
+    pub opacity: Vec<(String, ry_checker::FileOpacity)>,
 }
 
-/// Capture scope snapshots and optional reference evidence in one project check.
+/// Which optional facts a capture run records besides scope snapshots.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CaptureOptions {
+    pub references: bool,
+    pub opacity: bool,
+}
+
+/// Capture scope snapshots, plus the facts `options` selects, in one
+/// project check.
 pub(crate) fn check_project_with_facts_capture(
     input: CheckInput,
-    references: bool,
+    options: CaptureOptions,
     records: Vec<DeclarationRecord>,
 ) -> CapturedFacts {
     let mut project = input.into_project(records);
     project.enable_scope_capture();
-    if references {
+    if options.references {
         project.enable_reference_capture();
+    }
+    if options.opacity {
+        project.enable_opacity_capture();
     }
     project.check();
     CapturedFacts {
         scopes: project.take_scope_records(),
         references: project.take_reference_facts(),
+        opacity: project.take_opacity(),
     }
 }
 
@@ -254,7 +277,7 @@ mod tests {
                 user_stubs: Arc::new(BTreeMap::new()),
                 workspace,
             };
-            check_project(input, Vec::new())
+            check_project(input, Vec::new(), None)
                 .iter()
                 .flat_map(|(_, diagnostics)| diagnostics)
                 .filter(|diagnostic| diagnostic.code == "RY070")

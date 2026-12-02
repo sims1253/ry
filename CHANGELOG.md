@@ -26,6 +26,12 @@ All notable changes to ry are documented in this file.
   FALSE`, `portable = FALSE`, `parent_env`, `$set()`, an unresolved parent,
   a project `$` method, a binding installer (`eval`, `list2env`, ...) or a
   runtime method registration anywhere in the project (#648).
+- `ry check --statistics` now reports how many call results analysis left
+  opaque, a histogram of the reasons ry can attribute (no stub, `NAMESPACE`
+  import without a stub, S3 dispatch on an unknown class, uncertain S4
+  selection), the most opaque files, and the top unstubbed callees by call
+  sites. `ry dump-facts --opacity` exports the same counts per file and per
+  function. Diagnostics and exit codes do not change (#809).
 
 ### Changed
 

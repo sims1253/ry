@@ -533,7 +533,11 @@ pub(crate) fn run_dump_types(
             crate::eprintln_safe!("{}", reason.notice(path));
         }
         let input = pipeline::CheckInput::new(&parsed, &group.indices, &user_stubs, group.context);
-        let captured = pipeline::check_project_with_facts_capture(input, false, vec![]);
+        let captured = pipeline::check_project_with_facts_capture(
+            input,
+            pipeline::CaptureOptions::default(),
+            vec![],
+        );
         for (path, records) in captured.scopes {
             records_by_path.insert(path, records);
         }

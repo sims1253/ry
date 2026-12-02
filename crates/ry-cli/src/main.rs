@@ -4,6 +4,7 @@ mod facts;
 mod facts_declarations;
 mod facts_types;
 mod fix;
+mod opacity;
 mod output;
 mod pipeline;
 mod reduce;
@@ -138,7 +139,8 @@ struct CheckArgs {
     #[arg(long, conflicts_with = "watch")]
     fix: bool,
     /// Print per-rule diagnostic counts after the run (ruff's
-    /// `--statistics`). Useful for corpus research and triage.
+    /// `--statistics`), then how many call results analysis left opaque
+    /// and why. Useful for corpus research, triage, and stub backlogs.
     #[arg(long)]
     statistics: bool,
     /// Explain included files and skipped paths on stderr before checking.
@@ -203,6 +205,9 @@ enum Cmd {
         /// Include adopted source annotation records using schema version 3.
         #[arg(long)]
         annotations: bool,
+        /// Include per-file opacity statistics (schema version 2 or later).
+        #[arg(long)]
+        opacity: bool,
     },
     /// Start the language server over stdio.
     ///
@@ -347,7 +352,15 @@ fn main() -> Result<ExitCode> {
             format,
             references,
             annotations,
-        } => facts::run_dump_facts(files, project_root, &format, references, annotations),
+            opacity,
+        } => facts::run_dump_facts(
+            files,
+            project_root,
+            &format,
+            references,
+            annotations,
+            opacity,
+        ),
         Cmd::Server { log_level } => {
             // stdout carries JSON-RPC, so tracing must write to stderr.
             let filter = tracing_subscriber::EnvFilter::try_new(&log_level)

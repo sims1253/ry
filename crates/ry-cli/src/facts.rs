@@ -153,6 +153,48 @@ pub(crate) fn source_span(source: &str, span: Span) -> Value {
     })
 }
 
+/// [`source_span`] for many spans of one source: line starts are indexed
+/// once instead of rescanning from the file start for each span.
+pub(crate) struct SourceSpans<'s> {
+    source: &'s str,
+    line_starts: Vec<usize>,
+}
+
+impl<'s> SourceSpans<'s> {
+    pub(crate) fn new(source: &'s str) -> Self {
+        let line_starts = std::iter::once(0)
+            .chain(source.match_indices('\n').map(|(index, _)| index + 1))
+            .collect();
+        Self {
+            source,
+            line_starts,
+        }
+    }
+
+    /// `span` as `{bytes, start, end}`, with 1-based lines and character
+    /// columns; `null` when it does not fit the source.
+    pub(crate) fn span(&self, span: Span) -> Value {
+        let source = self.source;
+        if span.start > span.end
+            || span.end > source.len()
+            || !source.is_char_boundary(span.start)
+            || !source.is_char_boundary(span.end)
+        {
+            return Value::Null;
+        }
+        let position = |offset: usize| {
+            let line = self.line_starts.partition_point(|start| *start <= offset);
+            let line_start = self.line_starts[line - 1];
+            [line, source[line_start..offset].chars().count() + 1]
+        };
+        json!({
+            "bytes": [span.start, span.end],
+            "start": position(span.start),
+            "end": position(span.end),
+        })
+    }
+}
+
 fn scope_kind(kind: ScopeRecordKind) -> &'static str {
     match kind {
         ScopeRecordKind::Top => "top",
@@ -281,6 +323,7 @@ pub(crate) fn run_dump_facts(
     format: &str,
     references: bool,
     annotations: bool,
+    opacity: bool,
 ) -> Result<ExitCode> {
     if format != "json" {
         return Err(miette::miette!(
@@ -458,7 +501,15 @@ pub(crate) fn run_dump_facts(
         } else {
             Vec::new()
         };
-        let facts = pipeline::check_project_with_facts_capture(input, references, records.clone());
+        let facts = pipeline::check_project_with_facts_capture(
+            input,
+            pipeline::CaptureOptions {
+                references,
+                opacity,
+            },
+            records.clone(),
+        );
+        let mut opacity_captures: HashMap<_, _> = facts.opacity.into_iter().collect();
         let mut captures: HashMap<_, _> = facts.scopes.into_iter().collect();
         let mut reference_captures: HashMap<_, _> = facts.references.into_iter().collect();
         for (path, file) in group_files {
@@ -483,6 +534,10 @@ pub(crate) fn run_dump_facts(
                 exported_file["definitions"] = definitions;
                 exported_file["references"] = reference_records;
             }
+            if opacity {
+                let facts = opacity_captures.remove(&path).unwrap_or_default();
+                exported_file["opacity"] = crate::opacity::export_file(&file.source, &facts);
+            }
             if annotations {
                 let attached = records
                     .iter()
@@ -501,7 +556,7 @@ pub(crate) fn run_dump_facts(
     truncations.sort_by_key(Value::to_string);
     let schema_version = if annotations {
         3
-    } else if references {
+    } else if references || opacity {
         2
     } else {
         1
@@ -526,6 +581,9 @@ pub(crate) fn run_dump_facts(
             "reference_facts": references.then_some("same_file_ordered_prefix"),
             "reference_coverage": references.then_some("partial"),
         });
+        if opacity {
+            result["capabilities"]["opacity_statistics"] = json!("call_results");
+        }
     }
     if annotations {
         result["annotation_snapshot_kind"] = json!("adopted_source_records");
@@ -589,5 +647,21 @@ mod tests {
             source_span("é", Span::new(0, 2, 0, 0))["end"],
             json!([1, 2])
         );
+    }
+
+    #[test]
+    fn indexed_spans_match_source_span() {
+        let source = "a <- 1\nnaïve <- f(x)\n\n  g()\n";
+        let spans = SourceSpans::new(source);
+        for start in 0..=source.len() {
+            for end in start.saturating_sub(1)..=source.len() + 1 {
+                let span = Span::new(start, end, 0, 0);
+                assert_eq!(
+                    spans.span(span),
+                    source_span(source, span),
+                    "{start}..{end}"
+                );
+            }
+        }
     }
 }

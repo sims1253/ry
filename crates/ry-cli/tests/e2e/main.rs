@@ -13,6 +13,7 @@ mod facts_oracle;
 mod facts_references;
 mod fixes;
 mod observation_fixtures;
+mod opacity_e2e;
 mod parse_failures;
 mod reduce_e2e;
 mod related_locations;

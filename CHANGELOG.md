@@ -18,6 +18,8 @@ All notable changes to ry are documented in this file.
   and re-checks. First fixes: RY060 column and RY090 argument-name typos with
   one unambiguous candidate (unsafe), RY112 invalid ignores (unsafe), and RY113
   unused ignore codes (safe) (#817).
+- The language server offers those fixes as quick-fix code actions, safe
+  fixes marked preferred, to clients that support diagnostic data (#817).
 - R6 instances are now checked when their generator is bound once to a
   literal `R6::R6Class()` that nothing modifies: `obj$m()` on a name the
   class and its parents do not define is RY070, and `Gen$new()` arguments

@@ -101,6 +101,11 @@ leaves a file alone when its contents differ from the checked text. It reports
 the applied fixes per file on stderr. A second run changes nothing. `--fix`
 cannot be combined with `--watch` or `-`.
 
+The language server offers the same fixes as quick-fix actions, safe ones
+marked preferred, to clients that support diagnostic `data`
+(`publishDiagnostics.dataSupport`). It offers a fix only while the diagnostic
+still matches the current text of the document.
+
 ### CI
 
 `--output-format github` emits GitHub Actions annotations. Use `gitlab` for
@@ -373,7 +378,7 @@ temporary directory with a 10-second limit.
 
 `ry server` speaks the Language Server Protocol over stdio: diagnostics
 as you type (debounced, cached parses), inlay hints, and quick-fix
-actions that insert suppression comments.
+actions that apply a rule's [fix](#fixes) or insert suppression comments.
 
 Diagnostics cover the whole project, using the same analysis as `ry check`. The
 inlay hints and quick-fix actions apply to the open document only.

@@ -325,9 +325,10 @@ impl Backend {
             .iter()
             .filter(|diagnostic| diagnostic.source.as_deref() == Some("ry"))
             .filter(|diagnostic| {
-                required_origin
-                    .as_ref()
-                    .is_none_or(|origin| diagnostic.data.as_ref() == Some(origin))
+                // The origin stamp must match; a `fix` member may ride along.
+                required_origin.as_ref().is_none_or(|origin| {
+                    diagnostic.data.as_ref().and_then(|data| data.get("ry")) == origin.get("ry")
+                })
             })
             .collect();
         // Stale ranges must not suppress unrelated current lines. Requiring
@@ -340,7 +341,17 @@ impl Backend {
         // across the request. Lines that already suppress it get none, and
         // `# ry: ignore-file` is omitted when only unsuppressible codes
         // (`RY112`/`RY113`) are in range (#930).
-        let mut actions: CodeActionResponse = Vec::new();
+        // Machine-applicable fixes (#817) come first, and only when the
+        // origin check above proved them current.
+        let mut actions: CodeActionResponse = if required_origin.is_some() {
+            diagnostics
+                .iter()
+                .filter_map(|diag| crate::diagnostics::make_fix_action(&uri, diag))
+                .map(CodeActionOrCommand::CodeAction)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let has_suppressible = diagnostics.iter().any(|diag| {
             let code = crate::diagnostics::diag_code_from_lsp(diag);
             code.is_empty() || ry_checker::rules::suppressible(&code)

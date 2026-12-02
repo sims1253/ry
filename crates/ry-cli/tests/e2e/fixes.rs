@@ -229,7 +229,14 @@ fn fix_refuses_stdin_and_watch() {
         "{stdin:?}"
     );
     let watch = ry(&files, &["a.R", "--fix", "--watch"]);
-    assert!(!watch.success(), "{watch:?}");
+    assert_eq!(watch.code(), Some(2), "{watch:?}");
+    let refusal = watch.stderr();
+    assert!(
+        refusal.contains("cannot be used with")
+            && refusal.contains("'--fix'")
+            && refusal.contains("'--watch'"),
+        "{watch:?}"
+    );
     assert_eq!(
         std::fs::read_to_string(files.root().join("a.R")).unwrap(),
         SOURCE
@@ -303,14 +310,21 @@ fn fix_reports_an_unwritable_file_and_fixes_the_rest() {
     files.write_file("ro/a.R", unused).unwrap();
     files.write_file("b.R", unused).unwrap();
     let locked = files.root().join("ro");
+    /// Restores the directory's mode even when an assertion panics, so
+    /// the fixture can still be deleted.
+    struct Unlock<'a>(&'a std::path::Path);
+    impl Drop for Unlock<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let _unlock = Unlock(&locked);
     // Root ignores directory permissions; nothing to test then.
-    let writable = tempfile::NamedTempFile::new_in(&locked).is_ok();
-    let fixed = (!writable).then(|| ry(&files, &[".", "--fix", "--output-format", "concise"]));
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let Some(fixed) = fixed else {
+    if tempfile::NamedTempFile::new_in(&locked).is_ok() {
         return;
-    };
+    }
+    let fixed = ry(&files, &[".", "--fix", "--output-format", "concise"]);
     assert_eq!(
         std::fs::read_to_string(files.root().join("b.R")).unwrap(),
         "same <- 1L == 1L\n",

@@ -207,18 +207,25 @@ impl FolderAnalysisContext {
 }
 
 /// Convert post-processed diagnostics against `source`, each stamped with
-/// the publication's `origin`.
+/// the publication's `origin`. A fix rides along in the same `data` only
+/// with an origin, so a code action can tell it is current.
 fn to_lsp(
     diagnostics: &[ry_checker::Diagnostic],
     source: &str,
     related_uri: Option<&Url>,
     origin: Option<serde_json::Value>,
 ) -> Vec<LspDiagnostic> {
+    let fixable = origin.is_some() && !crate::diagnostics::has_lone_carriage_return(source);
     diagnostics
         .iter()
-        .map(|diagnostic| {
-            let mut diagnostic = diagnostic_to_lsp_with_source(diagnostic, source, related_uri);
-            diagnostic.data = origin.clone();
+        .map(|ry_diagnostic| {
+            let mut diagnostic = diagnostic_to_lsp_with_source(ry_diagnostic, source, related_uri);
+            diagnostic.data = origin.clone().map(|mut data| {
+                if fixable && let Some(fix) = crate::diagnostics::fix_data(ry_diagnostic, source) {
+                    data["fix"] = fix;
+                }
+                data
+            });
             diagnostic
         })
         .collect()

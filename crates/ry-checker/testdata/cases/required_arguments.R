@@ -128,6 +128,27 @@ g <- function(x, opts = list(x = TRUE)) {
 }
 g()
 
+## case: a read before the loop's bind still requires the argument
+# expect: RY091, RY091
+g <- function(x) {
+  for (i in 1:3) {
+    while (FALSE) y <- 1
+    y <- x + 1
+    x <- 1
+  }
+  x + 1
+}
+g()
+h <- function(x) {
+  for (i in 1:3) {
+    if (i == 2) next
+    y <- x + 1
+    x <- 1
+  }
+  x + 1
+}
+h()
+
 ## case: a loop statement that need not fall through leaves a later bind possible
 # no-diag
 g <- function(x, n = 2L) {
@@ -198,3 +219,43 @@ f('value' = 1)
 # expect: RY090, RY091
 f <- function(value) value + 1
 f("valeu" = 1)
+
+## case: a condition on a local carried from the argument still reads it
+# expect: RY091, RY091, RY091, RY091
+f <- function(x) {
+  isnull <- is.null(x)
+  if (isnull) x <- 1L
+  x + 1L
+}
+f()
+g <- function(x) {
+  n <- length(x)
+  for (i in 1:3) x <- 1L
+  x + 1L
+}
+g()
+h <- function(x) {
+  for (i in 1:3) {
+    while (FALSE) x <- 1
+  }
+  x
+}
+h()
+k <- function(x, init = TRUE) {
+  if (init) {
+    n <- length(x)
+    x <- 1
+  }
+  x + 1
+}
+k()
+
+## case: a local computed from the argument after the bind keeps it optional
+# no-diag
+g <- function(x, init = TRUE) {
+  if (init) x <- 1
+  y <- x + 1
+  y
+}
+g()
+

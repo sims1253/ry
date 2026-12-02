@@ -9,12 +9,18 @@ use super::*;
 /// non-falling, or rebinding statement (later reads see the new value, not
 /// the argument), while fall-through continues across the whole block.
 /// `relax` lets an `if` whose condition never mentions `name` count as
-/// rebinding when either branch may bind it; see [`tests_missing`].
+/// rebinding when either branch may bind it; see [`tests_missing`]. It
+/// holds only until a statement that may read `name`: such a read forces
+/// the argument in R even where the force model cannot tell
+/// (`n <- length(x)`), and a local may carry its value into a later
+/// condition (`isnull <- is.null(x); if (isnull) x <- 1`).
 pub(super) fn block_force_flow(statements: &[Stmt], name: &str, relax: bool) -> (bool, bool, bool) {
     let mut forces = false;
     let mut rebinds = false;
     let mut can_still_force = true;
     let mut falls_through = true;
+    let relaxed = relax;
+    let mut relax = relax;
 
     for statement in statements {
         let (statement_forces, statement_falls_through, statement_rebinds) =
@@ -24,10 +30,13 @@ pub(super) fn block_force_flow(statements: &[Stmt], name: &str, relax: bool) -> 
                 forces = true;
                 can_still_force = false;
             } else if !statement_falls_through || statement_rebinds {
-                rebinds = statement_rebinds;
+                // Under `relax`, a bind after a read no longer counts: the
+                // read already needed the argument.
+                rebinds = statement_rebinds && (relax || !relaxed);
                 can_still_force = false;
             }
         }
+        relax &= !statement_may_read(statement, name);
         falls_through &= statement_falls_through;
     }
 
@@ -102,8 +111,9 @@ fn may_read_formal(expression: &Expr, name: &str) -> bool {
 /// guarded by a branch that may skip it on the first pass
 /// (`if (i > 1) x <- 1`) leaves the name unbound. A statement that need not
 /// fall through (`if (i == 1) next`, `while (cond) ...`) may end this pass
-/// and let a later pass reach a bind after it, so any bind from there on
-/// counts.
+/// and let a later pass reach a bind after it. From there on, the first
+/// statement that may read or may bind the name decides, so a read before
+/// the bind (`y <- x + 1; x <- 1`) still leaves it unbound.
 fn loop_body_may_bind(body: &[Stmt], name: &str) -> bool {
     for (index, statement) in body.iter().enumerate() {
         let (forces, falls_through, rebinds) = statement_force_flow(statement, name, false);
@@ -113,13 +123,62 @@ fn loop_body_may_bind(body: &[Stmt], name: &str) -> bool {
         if rebinds {
             return true;
         }
+        if statement_may_read(statement, name) {
+            return false;
+        }
         if !falls_through {
-            return body[index..]
-                .iter()
-                .any(|statement| statement_binds(statement, name));
+            for statement in &body[index..] {
+                let (forces, _, rebinds) = statement_force_flow(statement, name, false);
+                if forces {
+                    return false;
+                }
+                if rebinds {
+                    return true;
+                }
+                if statement_may_read(statement, name) {
+                    return false;
+                }
+                if statement_binds(statement, name) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
     false
+}
+
+/// Whether running `statement` may read `name`: any expression in it other
+/// than a plain assignment target (`x <- 1` writes `x`; `x[1] <- 1` reads
+/// it) or a function it only defines.
+fn statement_may_read(statement: &Stmt, name: &str) -> bool {
+    let block = |statements: &[Stmt]| {
+        statements
+            .iter()
+            .any(|statement| statement_may_read(statement, name))
+    };
+    match statement {
+        // Defining a function reads nothing until it is called.
+        Stmt::Assign {
+            value: Expr::Function { .. },
+            ..
+        } => false,
+        Stmt::Assign { target, value, .. } => {
+            may_read_formal(value, name)
+                || (!matches!(target, Expr::Ident { .. } | Expr::String(..))
+                    && may_read_formal(target, name))
+        }
+        Stmt::Expr(value) => may_read_formal(value, name),
+        Stmt::If {
+            cond, then, else_, ..
+        } => may_read_formal(cond, name) || block(then) || else_.as_deref().is_some_and(block),
+        Stmt::For { iter, body, .. } => may_read_formal(iter, name) || block(body),
+        Stmt::While { cond, body, .. } => may_read_formal(cond, name) || block(body),
+        Stmt::Return { value, .. } => value
+            .as_ref()
+            .is_some_and(|value| may_read_formal(value, name)),
+        Stmt::FunctionDef { .. } => false,
+    }
 }
 
 /// The branch a literal `if` condition always takes: `TRUE`/`FALSE`, or a
@@ -292,7 +351,12 @@ fn statement_force_flow_inner(statement: &Stmt, name: &str, relax: bool) -> (boo
                 || (relax && !may_read_formal(iter, name) && loop_body_may_bind(body, name));
             (forces, true, !forces && rebinds)
         }
-        Stmt::While { cond, .. } => (expression_must_force(cond, name, relax), false, false),
+        // `while (FALSE)` never runs its body and always falls through.
+        Stmt::While { cond, .. } => (
+            expression_must_force(cond, name, relax),
+            literal_truth(cond) == Some(false),
+            false,
+        ),
         Stmt::Return { value, .. } => (
             value
                 .as_ref()

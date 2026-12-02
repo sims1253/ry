@@ -34,13 +34,20 @@ pub(super) fn block_force_flow(statements: &[Stmt], name: &str, relax: bool) -> 
     (forces, falls_through, rebinds)
 }
 
-/// Whether `body` tests `missing(name)` anywhere. A local can then carry
+/// Whether `body` tests `missing(name)` anywhere outside nested functions,
+/// whose `missing()` asks about their own formals. A local can then carry
 /// the answer into a condition that never mentions `name`
 /// (`supplied <- !missing(x); if (supplied) x <- 1`), so a branch that binds
 /// `name` under such a condition need not be able to run with it missing.
+/// The scan is syntactic: `missing` called through an alias
+/// (`m <- missing; m(x)`) is not seen.
 pub(super) fn tests_missing(body: &[Stmt], name: &str) -> bool {
+    let policy = Walk {
+        fn_bodies: false,
+        ..Walk::ALL
+    };
     body.iter().any(|statement| {
-        walk_stmt(statement, Walk::ALL, |node, _| match node {
+        walk_stmt(statement, policy, |node, _| match node {
             AstNode::Expr(expression) if missing_test(expression, name) == Some(true) => {
                 ControlFlow::Break(())
             }
@@ -227,13 +234,13 @@ fn statement_force_flow_inner(statement: &Stmt, name: &str, relax: bool) -> (boo
             let forces = expression_must_force(iter, name, relax);
             // Under `relax`, a body that may bind the name before a later
             // read is like an `if` branch that may run, unless the iterable
-            // mentions the name (`seq_along(x)` reads it first) or the first
-            // iteration must force it before binding it.
+            // mentions the name (`seq_along(x)` reads it first). The body's
+            // own flow decides whether it binds before forcing, with the same
+            // branch rules (`if (is.null(x)) x <- 0` reads `x` first).
             let rebinds = semantic_argument_name(binder) == semantic_argument_name(name)
                 || (relax
                     && !condition_mentions(iter, name)
-                    && !block_force_flow(body, name, relax).0
-                    && statement_binds(statement, name));
+                    && block_force_flow(body, name, relax).2);
             (forces, true, !forces && rebinds)
         }
         Stmt::While { cond, .. } => (expression_must_force(cond, name, relax), false, false),

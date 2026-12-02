@@ -82,6 +82,25 @@ g <- function(x, opts = list(x = TRUE)) {
 }
 g()
 
+## case: a loop body whose binding branch reads the argument first still requires it
+# expect: RY091
+g <- function(x) {
+  for (i in 1:3) {
+    if (is.null(x)) x <- 0
+  }
+  x
+}
+g()
+
+## case: a missing() test inside a nested function asks about its own formal
+# no-diag
+g <- function(x, init = TRUE) {
+  handler <- function(x) if (missing(x)) 0 else x
+  if (init) x <- handler()
+  x + 1
+}
+g()
+
 ## case: a read before any assignment still requires the argument
 # expect: RY091
 g <- function(x, init = TRUE) {

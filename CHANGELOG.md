@@ -43,6 +43,10 @@ All notable changes to ry are documented in this file.
   `switch <- function(...) 1L` (#323).
 - A quoted argument tag such as `` f(`x` = 1) `` now matches formal `x`, so
   RY090 and RY091 no longer report it as unknown or missing.
+- Bare calls now resolve package stubs in R's search-path order: a later
+  `library()` masks an earlier one, and an attached package masks base, so
+  `library(lubridate); date(t) + 1` no longer reports RY040. Package code
+  without whole-package imports still finds base first (#933).
 
 ## [0.13.0] - 2026-12-01
 

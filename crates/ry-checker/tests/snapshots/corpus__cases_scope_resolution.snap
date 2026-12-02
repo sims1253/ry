@@ -376,3 +376,19 @@ expression: rows
   diagnostics: []
 - case: "a function bound in a returning local(envir = environment()) hides the base stub (#897)"
   diagnostics: []
+- case: "an attached package masks base on the search path (#933)"
+  diagnostics: []
+- case: "base date() without an attached mask still returns character (#933)"
+  diagnostics:
+    - code: RY040
+      line: 857
+      message: "cannot apply arithmetic op to `character` and `double`"
+      severity: error
+- case: "the package attached last masks an earlier one (#933)"
+  diagnostics:
+    - code: RY040
+      line: 864
+      message: "cannot apply arithmetic op to `integer` and `character`"
+      severity: error
+- case: "the earlier attachment loses when the order flips (#933)"
+  diagnostics: []

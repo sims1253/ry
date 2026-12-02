@@ -441,6 +441,10 @@ pub struct Checker {
     /// deliberately narrower than `loaded`: Project keeps the latter as a
     /// union for dplyr NSE gating, while R's search path is file-local.
     pub(crate) bare_loaded: Arc<HashSet<String>>,
+    /// This file's `library()` / `require()` attachments in source order,
+    /// oldest first. A later attachment masks an earlier one on R's search
+    /// path; see [`Self::search_path`].
+    pub(crate) attach_order: Vec<String>,
     // Opaque names proven to exist by metadata for the current source file.
     // Kept separate from the project-wide FnTable so imports from one R
     // package cannot suppress RY010 in an unrelated package checked in the
@@ -634,6 +638,7 @@ impl Checker {
             self.box_modules.forget_inventories();
         }
         self.box_package_cache.clear();
+        self.attach_order = self.harvest_attached_packages(&file.stmts);
         self.escaped_operator_bindings = self
             .external_bindings
             .iter()
@@ -739,6 +744,7 @@ impl Checker {
             closure_depth: 0,
             loaded: Arc::new(HashSet::new()),
             bare_loaded: Arc::new(HashSet::new()),
+            attach_order: Vec::new(),
             external_bindings: HashSet::new(),
             package_facts: Default::default(),
             namespace: None,
@@ -806,21 +812,24 @@ impl Checker {
         self.native_path.clone_from(&file.native_path);
         self.collect_fns(&file.stmts);
         self.harvest_attached_packages(&file.stmts)
+            .into_iter()
+            .collect()
     }
 
     /// Packages attached anywhere in `stmts` by `library(pkg)` /
-    /// `require(pkg)`, collected on the shared walker (pure syntax, no
+    /// `require(pkg)`, in source order without repeats (R does not move an
+    /// already attached package), collected on the shared walker (pure syntax, no
     /// inference; the callee must be the bare name — a string call head
     /// is R-legal and treated the same). Not a superset of the inference
     /// walk it replaced: direct calls after code the walker proves
     /// unreachable (past a `stop()`) are now included — the safe
     /// direction for a project-wide union — while the rare alias
     /// indirection `lib <- library; lib(dplyr)` is not.
-    fn harvest_attached_packages(&self, stmts: &[Stmt]) -> HashSet<String> {
+    fn harvest_attached_packages(&self, stmts: &[Stmt]) -> Vec<String> {
         use ry_core::walk::{AstNode, Descend, Walk, walk_stmts};
         use std::ops::ControlFlow;
 
-        let mut attached = HashSet::new();
+        let mut attached = Vec::new();
         let _ = walk_stmts(
             stmts,
             Walk::ALL,
@@ -829,9 +838,11 @@ impl Checker {
                     && binding_name(func).is_some_and(ry_workspace::is_attach_call_name)
                     && let Some(package) = attached_package_name(args)
                 {
-                    attached.extend(
-                        ry_workspace::attaching(package, &self.user_stubs).map(str::to_owned),
-                    );
+                    for package in ry_workspace::attaching(package, &self.user_stubs) {
+                        if !attached.iter().any(|seen| seen == package) {
+                            attached.push(package.to_owned());
+                        }
+                    }
                 }
                 ControlFlow::Continue(Descend::Into)
             },
@@ -895,6 +906,7 @@ impl Checker {
         self.native_path.clone_from(&file.native_path);
         self.source.clone_from(&file.source);
         self.declaration_findings.clear();
+        self.attach_order = self.harvest_attached_packages(&file.stmts);
         self.escaped_operator_bindings = self
             .external_bindings
             .iter()
@@ -1238,9 +1250,10 @@ impl Checker {
         ry_typeshed::package_has_complete_exports(&self.user_stubs, package)
     }
 
-    /// All package names with typeshed signatures, in resolution
-    /// order: the embedded known packages, then user-stub packages
-    /// that do not shadow a known one. Each name appears once. The
+    /// All package names with typeshed signatures, in a fixed order: the
+    /// embedded known packages, then user-stub packages that do not shadow
+    /// a known one. Lookups that model R's search path use
+    /// [`Self::search_path`] instead. Each name appears once. The
     /// iterator chains over static data and the stub map directly, so
     /// no per-call `Vec` is allocated (callers iterate inside nested
     /// loops over loaded packages).

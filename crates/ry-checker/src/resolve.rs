@@ -166,12 +166,11 @@ impl Checker {
     ///    [`BASE_DATABASE_PACKAGES`], and `pkg`'s own stub. Nothing else, since
     ///    `other::f()` is no evidence that `base::f()` was called.
     /// 2. A bare name with an `importFrom` binding: that package's stub.
-    /// 3. The base database.
-    /// 4. The attached packages, in the fixed priority order of
-    ///    [`Self::available_package_names`].
-    ///
-    /// R masks by search-path position. The fixed order approximates it,
-    /// since most names are disjoint across the shipped packages.
+    /// 3. The attached packages, in [`Self::search_path`] order.
+    /// 4. The base database, which also holds R's other default packages and
+    ///    so sits below every attached package on the search path. Package
+    ///    `R/` code without whole-package imports looks up base before the
+    ///    search path, so there the base database comes first.
     fn stub_ladder<'s, 'n>(
         &'s self,
         name: &'n str,
@@ -204,8 +203,8 @@ impl Checker {
             .map(move |(typeshed, provider)| (typeshed, member, provider))
     }
 
-    /// Rungs 3 and 4 of [`Self::stub_ladder`]: the base database, then the
-    /// attached packages. Ordinary lookup reads this file's own search path,
+    /// Rungs 3 and 4 of [`Self::stub_ladder`]: the attached packages and the
+    /// base database. Ordinary lookup reads this file's own search path,
     /// `bare_loaded`. Schema lookup reads `loaded`, the project-wide union,
     /// so declarative verbs resolve everywhere, like the dplyr NSE gating
     /// they share inference with.
@@ -218,13 +217,49 @@ impl Checker {
         } else {
             &self.bare_loaded
         };
-        std::iter::once((self.typeshed.as_ref(), SchemaProvider::Base)).chain(
+        let base = Some((self.typeshed.as_ref(), SchemaProvider::Base));
+        let (before, after) = if self.package_facts.base_before_search_path {
+            (base, None)
+        } else {
+            (None, base)
+        };
+        let packages = self.search_path(attached).filter_map(|package| {
+            self.package_typeshed(package)
+                .map(|typeshed| (typeshed, SchemaProvider::Package))
+        });
+        before.into_iter().chain(packages).chain(after)
+    }
+
+    /// The `attached` packages in R's search-path order, most recently
+    /// attached first: this file's `library()` calls in reverse source
+    /// order, then the packages attached before the file runs (`ry.toml`,
+    /// DESCRIPTION, testthat helpers), whose relative order ry cannot see,
+    /// in the fixed [`Self::available_package_names`] order. Each package
+    /// appears once.
+    pub(crate) fn search_path<'s>(
+        &'s self,
+        attached: &'s HashSet<String>,
+    ) -> impl Iterator<Item = &'s str> + 's {
+        let in_file = |package: &str| self.attach_order.iter().any(|seen| seen == package);
+        self.attach_order
+            .iter()
+            .rev()
+            .map(String::as_str)
+            .filter(|package| attached.contains(*package))
+            .chain(
+                self.available_package_names()
+                    .filter(move |package| attached.contains(*package) && !in_file(package)),
+            )
+    }
+
+    /// Every package with a stub, for scans that may reach an unattached
+    /// package: this file's search path first, so an attached package masks
+    /// the others as in R, then the rest in the fixed order.
+    pub(crate) fn package_scan_order(&self) -> impl Iterator<Item = &str> + '_ {
+        let attached: &HashSet<String> = &self.bare_loaded;
+        self.search_path(attached).chain(
             self.available_package_names()
-                .filter(move |package| attached.contains(*package))
-                .filter_map(|package| {
-                    self.package_typeshed(package)
-                        .map(|typeshed| (typeshed, SchemaProvider::Package))
-                }),
+                .filter(move |package| !attached.contains(*package)),
         )
     }
 
@@ -261,8 +296,8 @@ impl Checker {
                 .filter(is_predicate)
                 .cloned();
         }
-        // Each package appears once in available_package_names(), so one
-        // declaration cannot count twice.
+        // Each package appears once on the search path, so one declaration
+        // cannot count twice.
         let mut predicates = self
             .open_stubs(StubLookup::Ordinary)
             .filter_map(|(typeshed, _)| typeshed.functions.get(name))
@@ -313,14 +348,12 @@ impl Checker {
             return None;
         }
 
-        self.available_package_names()
-            .into_iter()
-            .find_map(|package| {
-                self.package_typeshed(package)
-                    .and_then(|typeshed| typeshed.functions.get(generic))
-                    .filter(|signature| !signature.eval.is_empty())
-                    .cloned()
-            })
+        self.package_scan_order().find_map(|package| {
+            self.package_typeshed(package)
+                .and_then(|typeshed| typeshed.functions.get(generic))
+                .filter(|signature| !signature.eval.is_empty())
+                .cloned()
+        })
     }
 
     // Whether any package (base, loaded, or explicitly qualified)

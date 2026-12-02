@@ -6,11 +6,23 @@ use ry_config::Config;
 use ry_core::RParser;
 
 fn check_package(namespace: Option<&str>, files: &[(&str, &str)]) -> Vec<String> {
+    check_package_depending(&[], namespace, files)
+}
+
+fn check_package_depending(
+    depends: &[&str],
+    namespace: Option<&str>,
+    files: &[(&str, &str)],
+) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("R")).unwrap();
+    let depends: String = depends
+        .iter()
+        .map(|package| format!(", {package}"))
+        .collect();
     std::fs::write(
         dir.path().join("DESCRIPTION"),
-        "Package: fixture\nVersion: 0.0.0\nDepends: R (>= 4.1)\n",
+        format!("Package: fixture\nVersion: 0.0.0\nDepends: R (>= 4.1){depends}\n"),
     )
     .unwrap();
     if let Some(namespace) = namespace {
@@ -101,4 +113,21 @@ fn unproven_local_block_closures_read_later_bindings() {
     let unbound = scaled.replace("* SCALE", "* not_bound");
     let codes = check_package(namespace, &[("scaled.R", &unbound)]);
     assert_eq!(codes, ["RY010"]);
+}
+
+#[test]
+fn search_path_package_masks_base_only_when_imported() {
+    // Issue #933: package code with a whole-package import finds
+    // lubridate's `date()` (a Date) before base's (a character timestamp).
+    let uses_date = "f <- function(t) date(t) + 1\n";
+    let codes = check_package(Some("import(lubridate)\n"), &[("f.R", uses_date)]);
+    assert!(codes.is_empty(), "{codes:?}");
+    // Without one, R looks up base before the search path, so a Depends
+    // package does not mask base's `date()`.
+    let codes = check_package_depending(
+        &["lubridate"],
+        Some("export(f)\n"),
+        &[("f.R", "f <- function() date() + 1\n")],
+    );
+    assert_eq!(codes, ["RY040"]);
 }

@@ -124,3 +124,11 @@ expression: rows
   diagnostics: []
 - case: a names() probe may guard the call by any spelling
   diagnostics: []
+- case: initialize may change the class R dispatches $ on
+  diagnostics: []
+- case: a registrar passed as a callback still registers methods
+  diagnostics: []
+- case: a member named by a symbol may be probed through a helper
+  diagnostics: []
+- case: an escaped member declaration matches its plain spelling
+  diagnostics: []

@@ -259,14 +259,11 @@ impl Checker {
     /// link may differ at run time.
     fn r6_instance(&self, generator: &str, scope: &Scope) -> Option<R6Instance> {
         // Code that installs bindings by computed name could rebind the
-        // generator, `list`, `R6Class`, or a `$` method. A package
-        // namespace is locked once loaded, so in package code only load-time
-        // top-level code could, and that is enumerated like any other.
+        // generator, `list`, `R6Class`, or a `$` method, in any frame; code
+        // that registers methods or attaches environments at run time could
+        // change dispatch.
         let inventory = &self.fn_table.r6;
-        if (self.fn_table.may_install_bindings
-            && (self.namespace.is_none() || inventory.load_time_installers))
-            || inventory.runtime_dispatch
-        {
+        if self.fn_table.may_install_bindings || inventory.runtime_dispatch {
             return None;
         }
         // A project binding of an operator R6 relies on replaces it.

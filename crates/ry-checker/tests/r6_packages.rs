@@ -1,6 +1,6 @@
-//! R6 member checks in package `R/` code (#648): the namespace is locked
-//! once loaded, so a binding installer elsewhere in the package does not
-//! reopen a generator, while a project `$` method still does.
+//! R6 member checks in package `R/` code (#648): a generator in one file
+//! types instances in another, while a binding installer or a project `$`
+//! method anywhere keeps the checks silent.
 use ry_checker::Project;
 use ry_config::Config;
 use ry_core::RParser;
@@ -61,10 +61,11 @@ fn a_missing_member_call_in_another_file_is_flagged() {
 }
 
 #[test]
-fn a_binding_installer_elsewhere_keeps_package_generators_closed() {
-    let other = "run_code <- function(code) eval(parse(text = code))\n";
+fn a_binding_installer_elsewhere_keeps_package_generators_open() {
+    // A helper may install `Counter` into its caller's frame.
+    let other = "install <- function(values) list2env(values, parent.frame())\n";
     let codes = check_package(&[("counter.R", GENERATOR), ("use.R", USE), ("other.R", other)]);
-    assert_eq!(codes, ["RY070"]);
+    assert!(codes.is_empty(), "{codes:?}");
 }
 
 #[test]

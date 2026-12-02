@@ -67,9 +67,6 @@ pub(crate) struct R6Inventory {
     /// guarded by `"m" %in% names(x)` or `!is.null(x$m)` is then trusted
     /// to the guard.
     pub(crate) probed: FxSet<String>,
-    /// Top-level code may install bindings by computed name while a package
-    /// loads, before its namespace is locked.
-    pub(crate) load_time_installers: bool,
     /// The project registers S3 methods or attaches environments at run
     /// time (`registerS3method()`, `setHook()`, `attach()`), so `$` dispatch
     /// and the meaning of `list` are not fixed by its source.
@@ -101,7 +98,6 @@ impl R6Inventory {
             entry.replaced |= uses.replaced;
             entry.introspected |= uses.introspected;
         }
-        self.load_time_installers |= other.load_time_installers;
         self.runtime_dispatch |= other.runtime_dispatch;
         self.probed.extend(other.probed.iter().cloned());
     }
@@ -144,7 +140,6 @@ impl R6Inventory {
             probed,
             silenced,
             operators,
-            load_time_installers: self.load_time_installers,
             runtime_dispatch: self.runtime_dispatch,
         }
     }
@@ -174,7 +169,6 @@ pub(crate) struct R6Fingerprint {
     probed: Vec<String>,
     silenced: Vec<String>,
     operators: Vec<String>,
-    load_time_installers: bool,
     runtime_dispatch: bool,
 }
 
@@ -227,37 +221,31 @@ impl Checker {
             dollar_args: false,
             ..Walk::ALL
         };
-        let mut load_time_installers = false;
         let mut runtime_dispatch = false;
-        let _ = walk_stmts(
-            stmts,
-            policy,
-            |node, fn_depth| -> ControlFlow<(), Descend> {
-                load_time_installers |= fn_depth == 0 && node_installs_bindings(node);
-                if let AstNode::Expr(Expr::Call { func, .. }) = node
-                    && ident_name(func).map(bare_name).is_some_and(|head| {
-                        matches!(
-                            head,
-                            "registerS3method" | ".S3method" | "setHook" | "attach"
-                        )
-                    })
-                {
-                    runtime_dispatch = true;
+        let _ = walk_stmts(stmts, policy, |node, _| -> ControlFlow<(), Descend> {
+            // Any mention counts: `Map(registerS3method, ...)` and
+            // `do.call("attach", ...)` call them without naming the head.
+            if let AstNode::Expr(Expr::Ident { name, .. } | Expr::String(name, _)) = node
+                && matches!(
+                    bare_name(name),
+                    "registerS3method" | ".S3method" | "setHook" | "attach"
+                )
+            {
+                runtime_dispatch = true;
+            }
+            match node {
+                AstNode::Stmt(Stmt::Assign { target, .. }) => note_r6_target(target, &mut uses),
+                AstNode::Stmt(Stmt::For { name, .. }) => {
+                    uses.entry(symbol(name)).or_default().bindings += 1;
                 }
-                match node {
-                    AstNode::Stmt(Stmt::Assign { target, .. }) => note_r6_target(target, &mut uses),
-                    AstNode::Stmt(Stmt::For { name, .. }) => {
-                        uses.entry(symbol(name)).or_default().bindings += 1;
-                    }
-                    AstNode::Expr(expression) => {
-                        note_r6_expression(expression, &mut uses);
-                        note_r6_probes(expression, &mut probed, &mut dollar);
-                    }
-                    _ => {}
+                AstNode::Expr(expression) => {
+                    note_r6_expression(expression, &mut uses);
+                    note_r6_probes(expression, &mut probed, &mut dollar);
                 }
-                ControlFlow::Continue(Descend::Into)
-            },
-        );
+                _ => {}
+            }
+            ControlFlow::Continue(Descend::Into)
+        });
         let inventory = &mut Arc::make_mut(&mut self.fn_table).r6;
         probed.extend(
             dollar
@@ -268,7 +256,6 @@ impl Checker {
         inventory.extend(&R6Inventory {
             uses,
             probed,
-            load_time_installers,
             runtime_dispatch,
             ..R6Inventory::default()
         });
@@ -294,8 +281,10 @@ fn note_r6_probes(
         _ => None,
     };
     match expression {
-        Expr::String(value, _) => {
-            probed.insert(value.clone());
+        // A symbol can name a member too: `has_method(obj, reset)` may
+        // probe with `deparse(substitute(method))`.
+        Expr::String(value, _) | Expr::Ident { name: value, .. } => {
+            probed.insert(symbol(value));
         }
         Expr::Call { func, .. } => {
             if let Some(name) = member(func) {
@@ -504,8 +493,15 @@ fn r6_generator(args: &[Arg], bare_head: bool) -> Option<R6Generator> {
         if ident_name(func) != Some("list") {
             return None;
         }
+        if replaces_self(args) {
+            return None;
+        }
         for member in args {
             let name = symbol(member.name.as_deref()?);
+            // An escape spells a name differently from its uses.
+            if name.contains('\\') {
+                return None;
+            }
             if methods && name == "initialize" {
                 match &member.value {
                     Expr::Function { params, body, .. } => {
@@ -534,5 +530,44 @@ fn r6_generator(args: &[Arg], bare_head: bool) -> Option<R6Generator> {
         initialize,
         opaque_initialize,
         bare_head,
+    })
+}
+
+/// Whether a member body runs a replacement function on `self`
+/// (`class(self) <- v`), which can change the class `$` dispatches on.
+fn replaces_self(members: &[Arg]) -> bool {
+    fn rooted_at_self(target: &Expr) -> bool {
+        match target {
+            Expr::Call { args, .. } => args
+                .first()
+                .is_some_and(|first| rooted_at_self(&first.value)),
+            Expr::Index { base, .. } => rooted_at_self(base),
+            Expr::Ident { name, .. } => symbol(name) == "self",
+            _ => false,
+        }
+    }
+    members.iter().any(|member| {
+        walk_expr(
+            &member.value,
+            Walk::ALL,
+            |node, _| -> ControlFlow<(), Descend> {
+                let target = match node {
+                    AstNode::Stmt(Stmt::Assign { target, .. }) => Some(target),
+                    AstNode::Expr(Expr::BinOp {
+                        op: BinOpKind::Assign | BinOpKind::SuperAssign,
+                        lhs,
+                        ..
+                    }) => Some(lhs.as_ref()),
+                    _ => None,
+                };
+                match target {
+                    Some(target @ Expr::Call { .. }) if rooted_at_self(target) => {
+                        ControlFlow::Break(())
+                    }
+                    _ => ControlFlow::Continue(Descend::Into),
+                }
+            },
+        )
+        .is_break()
     })
 }

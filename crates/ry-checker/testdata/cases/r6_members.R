@@ -345,3 +345,36 @@ G$new(extra = 1)
 G <- R6::R6Class("A")
 x <- G$new()
 if (any(grepl("^reset$", names(x)))) x$reset()
+
+## case: initialize may change the class R dispatches $ on
+# no-diag
+G <- R6::R6Class("A", public = list(initialize = function() {
+  class(self) <- c("wrapped", class(self))
+}))
+run <- function() {
+  x <- G$new()
+  x$answer()
+}
+`$.wrapped` <- function(x, name) function() 42L
+
+## case: a registrar passed as a callback still registers methods
+# no-diag
+G <- R6::R6Class("A")
+invisible(Map(base::registerS3method, "$", "A", list(function(x, name) function() 42L)))
+x <- G$new()
+x$answer()
+
+## case: a member named by a symbol may be probed through a helper
+# no-diag
+G <- R6::R6Class("A")
+has_method <- function(backend, method) {
+  deparse(substitute(method)) %in% names(backend)
+}
+obj <- G$new()
+if (has_method(obj, reset)) obj$reset()
+
+## case: an escaped member declaration matches its plain spelling
+# no-diag
+G <- R6::R6Class(public = list("caf\u00e9" = function() 42L))
+x <- G$new()
+x$café()

@@ -105,7 +105,8 @@ All notable changes to ry are documented in this file.
 - `iris$b <- v` on a dataset name with no local binding now gives the local
   copy the new column, so a later `iris[["b"]]` no longer reports RY060 (#967).
 - A call whose name a local or project binding masks is now an ordinary
-  call everywhere: a project `stopifnot()` or `assert_that()` no longer
+  call everywhere: a project `stopifnot()`, `assert_that()`, or
+  `assert_*_scalar()` helper (such as `assert_numeric_scalar()`) no longer
   narrows its arguments, an `assign` formal no longer binds a name, and
   RY093/RY100 no longer fire on a project `length()` or `sqrt()`. A project
   wrapper around a data-masking verb no longer reads the data's column

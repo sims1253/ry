@@ -844,3 +844,27 @@ f <- function() {
   local({ length <- function(x) list(n = 1L); return(NULL) }, envir = environment())
   length("a")$n + 1L
 }
+
+## case: an attached package masks base on the search path (#933)
+# no-diag
+# lubridate::date() returns a Date, so the sum is valid R. Base's date()
+# (a character timestamp) sits below every attached package.
+library(lubridate)
+d <- date(Sys.time()) + 1
+
+## case: base date() without an attached mask still returns character (#933)
+# expect: RY040
+d <- date() + 1
+
+## case: the package attached last masks an earlier one (#933)
+# expect: RY040
+# purrr::set_names() returns its integer input; magrittr's stub is opaque.
+library(magrittr)
+library(purrr)
+x <- set_names(1:3, c("a", "b", "c")) + "a"
+
+## case: the earlier attachment loses when the order flips (#933)
+# no-diag
+library(purrr)
+library(magrittr)
+x <- set_names(1:3, c("a", "b", "c")) + "a"

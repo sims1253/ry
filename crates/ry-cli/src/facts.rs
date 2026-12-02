@@ -85,10 +85,15 @@ fn workspace_value(workspace: &ry_workspace::WorkspaceContext) -> Value {
         .iter()
         .map(|(path, facts)| {
             let prefixes: BTreeSet<_> = facts.native_routine_prefixes.iter().collect();
+            let namespace_imports = facts
+                .namespace_imports
+                .as_ref()
+                .map(|imports| imports.iter().collect::<BTreeSet<_>>());
             let value = json!({
                 "native_routine_prefixes": prefixes,
                 "native_registration": facts.native_registration,
                 "base_before_search_path": facts.base_before_search_path,
+                "namespace_imports": namespace_imports,
                 "rcpp_modules": facts.rcpp_modules.as_ref(),
             });
             (path, value)

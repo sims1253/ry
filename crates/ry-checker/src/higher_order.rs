@@ -791,7 +791,7 @@ impl Checker {
         if let Some(sig) = self.typeshed.s3_methods.get(&key) {
             return Some(S3MethodSource::Stub(Box::new(sig.clone())));
         }
-        self.available_package_names()
+        self.package_scan_order()
             .find_map(|pkg| {
                 // Cheap prefilter: an embedded stub that ships no S3
                 // methods cannot match, and skipping it avoids parsing

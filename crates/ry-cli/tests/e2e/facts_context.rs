@@ -190,6 +190,33 @@ fn namespace_import_changes_invalidate_unchanged_source() {
 }
 
 #[test]
+fn whole_import_changes_invalidate_unchanged_source() {
+    // Both spellings import stats; only the whole-import set (which decides
+    // whether stats masks base) differs.
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir(temp.path().join("R")).unwrap();
+    fs::write(
+        temp.path().join("DESCRIPTION"),
+        "Package: factsfixture\nVersion: 0.0.1\nImports: stats\n",
+    )
+    .unwrap();
+    fs::write(temp.path().join("NAMESPACE"), "import(stats)\n").unwrap();
+    fs::write(temp.path().join("R/main.R"), "x <- 1L\n").unwrap();
+    let before = dump(temp.path(), &["R/main.R"]);
+    fs::write(
+        temp.path().join("NAMESPACE"),
+        "import(stats, except = \"sd\")\n",
+    )
+    .unwrap();
+    let after = dump(temp.path(), &["R/main.R"]);
+    assert_context_changed(&before, &after, "R/main.R");
+    assert_ne!(
+        context(&before, file(&before, "R/main.R"))["inputs"]["workspace_hash"],
+        context(&after, file(&after, "R/main.R"))["inputs"]["workspace_hash"]
+    );
+}
+
+#[test]
 fn custom_stub_content_invalidates_context_without_a_version_change() {
     let temp = tempfile::tempdir().unwrap();
     fs::create_dir(temp.path().join("stubs")).unwrap();

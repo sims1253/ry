@@ -30,6 +30,13 @@ pub struct PackageFacts {
     /// there. Set only without whole-package `import()`s: an installed export
     /// list does not prove an import lacks a base name.
     pub base_before_search_path: bool,
+    /// The whole-package `import()`s of a NAMESPACE, for code that runs in
+    /// the package namespace (`R/` sources and testthat runner files). R
+    /// looks there up the imports, then base, then the search path, so only
+    /// these packages mask base. An `import(pkg, except = ...)` is left out,
+    /// since the exclusion usually names the base clash. `None` for scripts, and for a package
+    /// without a NAMESPACE, where R imports every Imports/Depends package.
+    pub namespace_imports: Option<HashSet<String>>,
     /// Class and function names each fully read `RCPP_MODULE` in `src/`
     /// declares, for `Rcpp::loadModule(module, TRUE)`. Read only for a
     /// package whose R code calls `loadModule()`.
@@ -56,6 +63,12 @@ pub struct NamespaceMetadata {
     pub imported_from: HashMap<String, String>,
     /// Packages introduced by `import(package, ...)`.
     pub imported_packages: HashSet<String>,
+    /// The subset of `imported_packages` imported without `except`
+    /// exclusions, whose every export may mask base.
+    pub whole_imports: HashSet<String>,
+    /// Whether the package root has a `NAMESPACE` file at all. Without one,
+    /// R installs a namespace that imports every Imports/Depends package.
+    pub has_namespace_file: bool,
     /// Names made public by `export(name, ...)`.
     pub exports: HashSet<String>,
     /// Whether `exportPattern()` may make names public beyond `exports`.
@@ -124,11 +137,14 @@ pub fn namespace_metadata(file: &SourceFile) -> NamespaceMetadata {
                 // `import(pkg, except = ...)` lists package names positionally;
                 // named arguments such as `except = foo` are exclusions, not
                 // imported packages (#925).
-                metadata.imported_packages.extend(
-                    args.iter()
-                        .filter(|arg| arg.name.is_none())
-                        .filter_map(|arg| static_name(&arg.value)),
-                );
+                let packages = args
+                    .iter()
+                    .filter(|arg| arg.name.is_none())
+                    .filter_map(|arg| static_name(&arg.value));
+                if args.iter().all(|arg| arg.name.is_none()) {
+                    metadata.whole_imports.extend(packages.clone());
+                }
+                metadata.imported_packages.extend(packages);
             }
             "export" => {
                 metadata
@@ -405,8 +421,17 @@ my_library(dplyr)
                 "import(dplyr, except = filter)\nimport(rlang, except = c(abort, warn))\n",
             )
             .unwrap();
+        let metadata = namespace_metadata(&file);
         assert_eq!(
-            namespace_metadata(&file).imported_packages,
+            metadata.imported_packages,
+            HashSet::from(["dplyr".to_string(), "rlang".to_string()])
+        );
+        assert!(metadata.whole_imports.is_empty());
+        let file = parser
+            .parse("NAMESPACE", "import(dplyr, \"rlang\")\n")
+            .unwrap();
+        assert_eq!(
+            namespace_metadata(&file).whole_imports,
             HashSet::from(["dplyr".to_string(), "rlang".to_string()])
         );
     }

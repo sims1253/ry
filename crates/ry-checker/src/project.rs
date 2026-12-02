@@ -683,6 +683,12 @@ impl Project {
         refiner.set_loaded(self.loaded.clone());
         refiner.set_user_stubs(Arc::clone(&self.user_stubs));
         refiner.set_box_modules(Arc::clone(box_modules));
+        // Pass 2 has no per-file search path, so its stub lookups keep base
+        // ahead of every attached package, the conservative pre-#933 order.
+        refiner.set_package_facts(ry_workspace::PackageFacts {
+            namespace_imports: Some(HashSet::new()),
+            ..Default::default()
+        });
         // Pass 2 has no per-file context. Without the registrations, a
         // package's own method for a stub generic (`group_by.tbl_lazy`)
         // would be read as the stub's default-receiver return.

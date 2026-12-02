@@ -166,35 +166,38 @@ impl Checker {
     ///    [`BASE_DATABASE_PACKAGES`], and `pkg`'s own stub. Nothing else, since
     ///    `other::f()` is no evidence that `base::f()` was called.
     /// 2. A bare name with an `importFrom` binding: that package's stub.
-    /// 3. The base database.
-    /// 4. The attached packages, in the fixed priority order of
-    ///    [`Self::available_package_names`].
-    ///
-    /// R masks by search-path position. The fixed order approximates it,
-    /// since most names are disjoint across the shipped packages.
+    /// 3. The attached packages, in [`Self::search_path`] order.
+    /// 4. The base database, which also holds R's other default packages and
+    ///    so sits below every attached package on the search path. Code that
+    ///    runs in a package namespace reads its whole-package imports, then
+    ///    base, then the rest of the search path
+    ///    ([`ry_workspace::PackageFacts::namespace_imports`]).
     fn stub_ladder<'s, 'n>(
         &'s self,
         name: &'n str,
         lookup: StubLookup,
     ) -> impl Iterator<Item = (&'s Typeshed, &'n str, SchemaProvider)> {
-        let package = |package: &str| {
-            self.package_typeshed(package)
-                .map(|typeshed| (typeshed, SchemaProvider::Package))
+        // Package-specific stubs (including user overrides for standard
+        // packages like `stats` or `utils`) take precedence over the shared
+        // embedded base database (#924).
+        let exact_rungs = |pkg: &str| {
+            let package = self
+                .package_typeshed(pkg)
+                .map(|typeshed| (typeshed, SchemaProvider::Package));
+            let base = BASE_DATABASE_PACKAGES
+                .contains(&pkg)
+                .then_some((self.typeshed.as_ref(), SchemaProvider::Base));
+            [package, base]
         };
         let (member, exact, open) = match split_qualified(name) {
-            Some((pkg, member)) => {
-                let base = BASE_DATABASE_PACKAGES
-                    .contains(&pkg)
-                    .then_some((self.typeshed.as_ref(), SchemaProvider::Base));
-                // Package-specific stubs (including user overrides for
-                // standard packages like `stats` or `utils`) take precedence
-                // over the shared embedded base database (#924).
-                let exact = [package(pkg), base];
-                (member, exact, false)
-            }
+            Some((pkg, member)) => (member, exact_rungs(pkg), false),
             None => {
-                let import = self.imported_from.get(name).and_then(|pkg| package(pkg));
-                (name, [import, None], true)
+                let import = self.imported_from.get(name);
+                (
+                    name,
+                    import.map_or([None, None], |pkg| exact_rungs(pkg)),
+                    true,
+                )
             }
         };
         exact
@@ -204,8 +207,8 @@ impl Checker {
             .map(move |(typeshed, provider)| (typeshed, member, provider))
     }
 
-    /// Rungs 3 and 4 of [`Self::stub_ladder`]: the base database, then the
-    /// attached packages. Ordinary lookup reads this file's own search path,
+    /// Rungs 3 and 4 of [`Self::stub_ladder`]: the attached packages and the
+    /// base database. Ordinary lookup reads this file's own search path,
     /// `bare_loaded`. Schema lookup reads `loaded`, the project-wide union,
     /// so declarative verbs resolve everywhere, like the dplyr NSE gating
     /// they share inference with.
@@ -218,14 +221,88 @@ impl Checker {
         } else {
             &self.bare_loaded
         };
-        std::iter::once((self.typeshed.as_ref(), SchemaProvider::Base)).chain(
-            self.available_package_names()
-                .filter(move |package| attached.contains(*package))
-                .filter_map(|package| {
-                    self.package_typeshed(package)
-                        .map(|typeshed| (typeshed, SchemaProvider::Package))
-                }),
-        )
+        // Eager top-level code cannot see a package before its `library()`
+        // call runs; it keeps base ahead of it.
+        let masks_base = move |package: &&str| match &self.package_facts.namespace_imports {
+            // Namespace code: whole imports sit above base from load time,
+            // whatever this file's own `library()` calls have done.
+            Some(imports) => imports.contains(*package),
+            // A script: only a package this file attaches outside function
+            // bodies has a known search-path position, and eager code sees
+            // it once its `library()` has run. Packages attached before the
+            // file (DESCRIPTION, ry.toml, helpers) or only inside a function
+            // stay below base, as before #933.
+            None => self.eager_attachments.contains(*package) && !self.attachment_pending(package),
+        };
+        let stub = |package: &str| {
+            self.package_typeshed(package)
+                .map(|typeshed| (typeshed, SchemaProvider::Package))
+        };
+        self.search_path(attached)
+            .filter(masks_base)
+            .filter_map(stub)
+            .chain(std::iter::once((
+                self.typeshed.as_ref(),
+                SchemaProvider::Base,
+            )))
+            .chain(
+                self.search_path(attached)
+                    .filter(move |package| !masks_base(package))
+                    .filter_map(stub),
+            )
+    }
+
+    /// Whether eager code is running before this file's own `library()`
+    /// call for `package` has executed, so R has not attached it yet.
+    fn attachment_pending(&self, package: &str) -> bool {
+        self.runs_eagerly()
+            && self.eager_attachments.contains(package)
+            && !self.executed_attachments.contains(package)
+    }
+
+    /// Whether the code being inferred runs as the file is sourced, rather
+    /// than in a function body that may run after every attachment.
+    pub(crate) fn runs_eagerly(&self) -> bool {
+        self.enclosing_formals.is_empty() && self.inferring.is_empty()
+    }
+
+    /// The `attached` packages in R's search-path order, most recently
+    /// attached first: this file's `library()` calls in reverse source
+    /// order, then the packages attached before the file runs (`ry.toml`,
+    /// DESCRIPTION, testthat helpers), whose relative order ry cannot see,
+    /// in the fixed [`Self::available_package_names`] order. Each package
+    /// appears once.
+    pub(crate) fn search_path<'s>(
+        &'s self,
+        attached: &'s HashSet<String>,
+    ) -> impl Iterator<Item = &'s str> + 's {
+        let in_file = |package: &str| self.attach_order.iter().any(|seen| seen == package);
+        self.attach_order
+            .iter()
+            .rev()
+            .map(String::as_str)
+            .filter(|package| attached.contains(*package))
+            .chain(
+                self.available_package_names()
+                    .filter(move |package| attached.contains(*package) && !in_file(package)),
+            )
+    }
+
+    /// Every package with a stub, for scans that may reach an unattached
+    /// package: this file's search path first, so an attached package masks
+    /// the others as in R, then the rest in the fixed order.
+    pub(crate) fn package_scan_order(&self) -> impl Iterator<Item = &str> + '_ {
+        let attached: &HashSet<String> = &self.bare_loaded;
+        // An in-file attachment that has not run yet keeps its fixed-order
+        // place, as on main, rather than outranking the packages before it.
+        let prioritized =
+            move |package: &str| attached.contains(package) && !self.attachment_pending(package);
+        self.search_path(attached)
+            .filter(move |package| !self.attachment_pending(package))
+            .chain(
+                self.available_package_names()
+                    .filter(move |package| !prioritized(package)),
+            )
     }
 
     /// Resolve only signatures that declare checker schema semantics. Unlike
@@ -261,8 +338,8 @@ impl Checker {
                 .filter(is_predicate)
                 .cloned();
         }
-        // Each package appears once in available_package_names(), so one
-        // declaration cannot count twice.
+        // Each package appears once on the search path, so one declaration
+        // cannot count twice.
         let mut predicates = self
             .open_stubs(StubLookup::Ordinary)
             .filter_map(|(typeshed, _)| typeshed.functions.get(name))
@@ -313,14 +390,12 @@ impl Checker {
             return None;
         }
 
-        self.available_package_names()
-            .into_iter()
-            .find_map(|package| {
-                self.package_typeshed(package)
-                    .and_then(|typeshed| typeshed.functions.get(generic))
-                    .filter(|signature| !signature.eval.is_empty())
-                    .cloned()
-            })
+        self.package_scan_order().find_map(|package| {
+            self.package_typeshed(package)
+                .and_then(|typeshed| typeshed.functions.get(generic))
+                .filter(|signature| !signature.eval.is_empty())
+                .cloned()
+        })
     }
 
     // Whether any package (base, loaded, or explicitly qualified)

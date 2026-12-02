@@ -1054,6 +1054,13 @@ fn run_check_once(
     post.post_demotion(&mut all_diagnostics);
 
     sort_and_deduplicate_diagnostics(&mut all_diagnostics);
+    // A display path several native files share names no one source, so
+    // neither JSON nor `--fix` may locate an edit in it.
+    for diagnostic in &mut all_diagnostics {
+        if native_paths.get(&diagnostic.path) == Some(&None) {
+            diagnostic.fix = None;
+        }
+    }
 
     Ok(CheckResult {
         diagnostics: all_diagnostics,

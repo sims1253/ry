@@ -251,20 +251,45 @@ fn fix_refuses_display_paths_that_several_files_share() {
     std::fs::write(&raw, unused).unwrap();
     std::fs::write(&unicode, other).unwrap();
     std::fs::write(&alone, unused).unwrap();
+    // Both `bad` files display as `bad\u{fffd}.R`, so neither JSON nor
+    // `--fix` may locate an edit there.
+    let json = ry(&files, &[".", "--output-format", "json", "--exit-zero"]);
+    let fixed_paths: Vec<_> = json
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d.get("fixes").is_some())
+        .map(|d| d["path"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(fixed_paths, ["./solo\u{fffd}.R"], "{json:?}");
     let fixed = ry(&files, &[".", "--fix"]);
-    // Both `bad` files display as `bad\u{fffd}.R`: neither is touched.
     assert_eq!(std::fs::read_to_string(&raw).unwrap(), unused, "{fixed:?}");
     assert_eq!(std::fs::read_to_string(&unicode).unwrap(), other);
-    assert!(
-        fixed
-            .stderr()
-            .contains("not fixed: more than one file has this name"),
-        "{fixed:?}"
-    );
     // A lossy name of its own is fixed at its native path.
     assert_eq!(
         std::fs::read_to_string(&alone).unwrap(),
         "same <- 1L == 1L\n",
         "{fixed:?}"
     );
+}
+
+#[test]
+fn assignment_targets_get_no_column_rename() {
+    let files = project(
+        "frames <- list(data.frame(disp = 1L))
+frames[[1L]]$dispp <- 2L
+x <- frames[[1L]]$dispp
+",
+    );
+    let output = ry(&files, &["a.R", "--output-format", "json", "--exit-zero"]);
+    let ry060: Vec<_> = output
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "RY060")
+        .map(|d| (d["line"].as_u64().unwrap(), d.get("fixes").is_some()))
+        .collect();
+    assert_eq!(ry060, [(2, false), (3, true)], "{output:?}");
 }

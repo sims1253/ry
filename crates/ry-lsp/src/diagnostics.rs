@@ -18,6 +18,63 @@ pub(super) fn diagnostic_origin(path: &str, version: i32, generation: u64) -> se
     serde_json::json!({"ry": {"path": path, "version": version, "generation": generation}})
 }
 
+/// The diagnostic's fix as the `fix` member of its LSP `data`: a title,
+/// whether it is safe, and its edits as LSP text edits over `text`. `None`
+/// without a fix, or when an edit names another file or does not fit
+/// `text`; an edit is never relocated. Also `None` when `text` has a lone
+/// `\r`: positions count it as a column, but a client may break the line
+/// there and apply the edit elsewhere.
+pub(super) fn fix_data(d: &RyDiagnostic, text: &str) -> Option<serde_json::Value> {
+    let fix = d.fix.as_ref()?;
+    if text.split("\r\n").any(|part| part.contains('\r')) {
+        return None;
+    }
+    let edits = fix
+        .edits
+        .iter()
+        .map(|edit| {
+            (edit.path == d.path && edit.fits(text)).then(|| TextEdit {
+                range: Range {
+                    start: byte_offset_to_position(text, edit.range.start),
+                    end: byte_offset_to_position(text, edit.range.end),
+                },
+                new_text: edit.replacement.clone(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(serde_json::json!({
+        "title": fix.message,
+        "safe": fix.applicability == ry_checker::Applicability::Safe,
+        "edits": edits,
+    }))
+}
+
+/// The quick fix a diagnostic's `data` carries (see [`fix_data`]). A safe
+/// fix is the preferred action.
+pub(super) fn make_fix_action(uri: &Url, diag: &LspDiagnostic) -> Option<CodeAction> {
+    #[derive(serde::Deserialize)]
+    struct FixData {
+        title: String,
+        safe: bool,
+        edits: Vec<TextEdit>,
+    }
+    let fix: FixData = serde_json::from_value(diag.data.as_ref()?.get("fix")?.clone()).ok()?;
+    if fix.edits.is_empty() {
+        return None;
+    }
+    Some(CodeAction {
+        title: fix.title,
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diag.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(uri.clone(), fix.edits)])),
+            ..Default::default()
+        }),
+        is_preferred: Some(fix.safe),
+        ..Default::default()
+    })
+}
+
 /// Convert a ry diagnostic, ranging over its span's bytes in `text`. A
 /// zero-width span widens by one character so the squiggle stays visible.
 ///

@@ -970,7 +970,9 @@ impl Checker {
                 // be an atomic vector whose type degraded). A column named
                 // like a function (`month`, `table`, `count`) is data
                 // there, so the function-value rungs below are shadowed.
-                let functions_shadowed_by_mask = under_unknown_data_mask
+                // An argument of a callee ry cannot see may be evaluated in
+                // that callee's own data mask, so the same holds (#969).
+                let function_values_may_be_shadowed = under_unknown_data_mask
                     || scope.data_mask_columns_first()
                     || scope.unseen_callee_argument;
                 // Typed package values take precedence over existence-only
@@ -1006,7 +1008,7 @@ impl Checker {
                 // than a function. Genuine call-head uses still
                 // resolve through the call path.
                 if self.typeshed.functions.contains_key(name) {
-                    return if functions_shadowed_by_mask {
+                    return if function_values_may_be_shadowed {
                         RType::unknown()
                     } else {
                         RType::scalar(Mode::Function)
@@ -1022,7 +1024,7 @@ impl Checker {
                             .map(|t| t.functions.contains_key(name))
                             .unwrap_or(false)
                 }) {
-                    return if functions_shadowed_by_mask {
+                    return if function_values_may_be_shadowed {
                         RType::unknown()
                     } else {
                         RType::scalar(Mode::Function)
@@ -1031,7 +1033,7 @@ impl Checker {
                 // User-defined function in the FnTable used as a
                 // value? Same treatment.
                 if self.fn_table.functions.binds(name) {
-                    return if functions_shadowed_by_mask {
+                    return if function_values_may_be_shadowed {
                         RType::unknown()
                     } else {
                         RType::scalar(Mode::Function)
@@ -1065,7 +1067,7 @@ impl Checker {
                     // into comparisons or arithmetic (RY030/RY033).
                     // Under a mask (#369) the value is opaque instead,
                     // exactly like the rungs above.
-                    return if functions_shadowed_by_mask {
+                    return if function_values_may_be_shadowed {
                         RType::unknown()
                     } else {
                         RType::scalar(Mode::Function)
@@ -1111,9 +1113,11 @@ impl Checker {
                 // `loadModule(module, TRUE)` binds names ry cannot list
                 // in the namespace (#704). A name an enclosing function
                 // assigns itself is that function's variable, read before
-                // it is bound.
+                // it is bound. A callee ry cannot see may supply the name
+                // from its own data mask (#969).
                 if scope.data_mask_unknown
                     || scope.has_open_search_path()
+                    || scope.unseen_callee_argument
                     || (self
                         .known_vars
                         .contains(ry_core::SERIALIZED_BINDINGS_UNENUMERABLE)
@@ -1464,6 +1468,9 @@ impl Checker {
                             // the `i` slot as key exclusion / not-join and in
                             // the `j` slot as a column drop (issue #367);
                             // provably base receivers still error.
+                            // An unseen callee may read `!"col"` as a
+                            // tidyselect drop (#969).
+                            && !(scope.unseen_callee_argument && t.mode == Mode::Character)
                             && !select_subscript_form(
                                 scope.select_subscript.as_ref(),
                                 UnaryOpKind::Not,

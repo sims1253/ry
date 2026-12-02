@@ -1614,3 +1614,22 @@ f <- function() {
 ## case: an unseen callee's argument keeps its literal type errors
 # expect: RY040
 f <- function() somepkg::foo(1L + "a")
+
+## case: an unseen callee may supply an unbound name from its data mask
+# no-diag
+# `datawizard::data_filter(d, ozone > 5)` reads `ozone` as a column (#969).
+f <- function(d) somepkg::filt(d, ozone > 5)
+
+## case: a modeled callee still reports an unbound name
+# expect: RY010
+f <- function() print(ozone > 5)
+
+## case: an unseen callee may read a negated string with ! as a selection
+# no-diag
+# tidyselect drops columns with `!"col"` and `!c("a", "b")` (#969).
+f <- function(df) somepkg::sel(df, !"col")
+g <- function(df) somepkg::sel(df, !c("a", "b"))
+
+## case: a modeled callee still rejects ! on a string
+# expect: RY021
+f <- function() print(!"col")

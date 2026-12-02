@@ -1000,3 +1000,19 @@ expression: rows
       line: 1616
       message: "cannot apply arithmetic op to `integer` and `character`"
       severity: error
+- case: an unseen callee may supply an unbound name from its data mask
+  diagnostics: []
+- case: a modeled callee still reports an unbound name
+  diagnostics:
+    - code: RY010
+      line: 1625
+      message: "variable `ozone` is not bound in this scope"
+      severity: warning
+- case: an unseen callee may read a negated string with ! as a selection
+  diagnostics: []
+- case: a modeled callee still rejects ! on a string
+  diagnostics:
+    - code: RY021
+      line: 1635
+      message: "cannot apply `!` to `character`"
+      severity: error

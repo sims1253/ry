@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use miette::{IntoDiagnostic, Result};
+use miette::Result;
 use ry_checker::{Applicability, Diagnostic, Fix};
 
 /// Passes of fix-then-recheck before giving up. A fix refused because it
@@ -54,39 +54,46 @@ pub(crate) fn apply_safe_fixes(
         let (Some(source), Some(native)) = (srcs.get(path), native_paths.get(path)) else {
             continue;
         };
-        if std::fs::read(native).ok().as_deref() != Some(source.as_bytes()) {
-            crate::eprintln_safe!("ry: {path}: not fixed: the file differs from the checked text");
-            continue;
-        }
         let applied = ry_checker::fixes::apply(source, path, fixes);
         if applied.applied == 0 || applied.source == *source {
             continue;
         }
-        write_atomically(native, &applied.source)?;
-        *summary.0.entry(path.to_string()).or_default() += applied.applied;
-        wrote = true;
+        if write_if_unchanged(native, source, &applied.source)? {
+            *summary.0.entry(path.to_string()).or_default() += applied.applied;
+            wrote = true;
+        } else {
+            crate::eprintln_safe!("ry: {path}: not fixed: the file differs from the checked text");
+        }
     }
     Ok(wrote)
 }
 
-/// Replace `path` by renaming a sibling temporary file over it, keeping
-/// the original permissions.
-fn write_atomically(path: &Path, contents: &str) -> Result<()> {
-    let name = path
-        .file_name()
-        .ok_or_else(|| miette::miette!("{}: not a file", path.display()))?;
-    let mut temporary_name = std::ffi::OsString::from(".");
-    temporary_name.push(name);
-    temporary_name.push(".ry-fix");
-    let temporary = path.with_file_name(temporary_name);
-    let permissions = std::fs::metadata(path).into_diagnostic()?.permissions();
-    let result = std::fs::write(&temporary, contents)
-        .and_then(|()| std::fs::set_permissions(&temporary, permissions))
-        .and_then(|()| std::fs::rename(&temporary, path));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
+/// Replace the file at `path` (through a symlink, its target) with
+/// `contents`, keeping its permissions, but only while its bytes still
+/// equal `checked`. The new text is staged in a fresh sibling temporary
+/// file and renamed over the target, so a reader sees the old or the new
+/// file whole.
+fn write_if_unchanged(path: &Path, checked: &str, contents: &str) -> Result<bool> {
+    use std::io::Write as _;
+    let unchanged =
+        |target: &Path| std::fs::read(target).ok().as_deref() == Some(checked.as_bytes());
+    let Ok(target) = std::fs::canonicalize(path) else {
+        return Ok(false);
+    };
+    if !unchanged(&target) {
+        return Ok(false);
     }
-    result
-        .into_diagnostic()
-        .map_err(|error| miette::miette!("{}: cannot write fixes: {error}", path.display()))
+    let fail =
+        |error: std::io::Error| miette::miette!("{}: cannot write fixes: {error}", path.display());
+    let directory = target.parent().unwrap_or(Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(directory).map_err(fail)?;
+    staged.write_all(contents.as_bytes()).map_err(fail)?;
+    let permissions = std::fs::metadata(&target).map_err(fail)?.permissions();
+    std::fs::set_permissions(staged.path(), permissions).map_err(fail)?;
+    // An editor may have saved since the first comparison.
+    if !unchanged(&target) {
+        return Ok(false);
+    }
+    staged.persist(&target).map_err(|error| fail(error.error))?;
+    Ok(true)
 }

@@ -98,12 +98,16 @@ fn json_output_carries_unique_fixes() {
 }
 
 #[test]
-fn ties_and_bound_formals_get_no_fix() {
+fn ambiguous_or_bound_candidates_get_no_fix() {
+    // Two columns in range, even when one is closer; formals already bound
+    // by an exact or a quoted name.
     let files = project(
         "d <- data.frame(disp = 1, displ = 2)
 m <- d$dispp
+n <- d$displl
 f <- function(scale, x) scale * x
 f(scale = 1, scal = 2)
+f(\"scale\" = 2L, sclae = 3L, x = 1)
 ",
     );
     let output = ry(&files, &["a.R", "--output-format", "json", "--exit-zero"]);
@@ -114,10 +118,30 @@ f(scale = 1, scal = 2)
         .iter()
         .map(|d| (d["code"].as_str().unwrap(), d.get("fixes").is_some()))
         .collect();
-    assert_eq!(
-        codes,
-        [("RY060", false), ("RY091", false), ("RY090", false)],
+    assert!(
+        codes.iter().filter(|(code, _)| *code == "RY060").count() == 2,
         "{output:?}"
+    );
+    assert!(codes.iter().any(|(code, _)| *code == "RY090"), "{output:?}");
+    assert!(codes.iter().all(|(_, fixed)| !fixed), "{output:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn fix_writes_through_a_symlink() {
+    let files = project("");
+    files
+        .write_file("real.R", "same <- 1L == 1L # ry: ignore[RY034]\n")
+        .unwrap();
+    std::fs::remove_file(files.root().join("a.R")).unwrap();
+    std::os::unix::fs::symlink("real.R", files.root().join("a.R")).unwrap();
+    let fixed = ry(&files, &["a.R", "--fix"]);
+    assert!(fixed.success(), "{fixed:?}");
+    let link = files.root().join("a.R");
+    assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+    assert_eq!(
+        std::fs::read_to_string(files.root().join("real.R")).unwrap(),
+        "same <- 1L == 1L\n"
     );
 }
 

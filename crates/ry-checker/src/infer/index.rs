@@ -887,7 +887,6 @@ impl Checker {
         } else {
             preview.join(", ")
         };
-        let candidate = crate::fixes::unique_closest(col, names.iter().copied());
         self.emit_fixable(
             Severity::Error,
             span,
@@ -898,9 +897,10 @@ impl Checker {
             ),
             Vec::new(),
             |source, path| {
-                let new = candidate?;
+                let token = token?;
+                let new = crate::fixes::sole_candidate(col, names.iter().copied())?;
                 let message = format!("replace `{col}` with column `{new}`");
-                crate::fixes::rename(source, path, token?, col, new, message)
+                crate::fixes::rename(source, path, token, col, new, message)
             },
         );
     }

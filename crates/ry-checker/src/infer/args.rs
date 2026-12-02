@@ -828,22 +828,25 @@ impl Checker {
                 message,
                 related,
                 |source, path| {
-                    // A formal already bound would be matched twice.
-                    let name = suggestion.filter(|name| {
+                    // The one formal in range, unbound and not named by
+                    // another argument, so the rename cannot match twice.
+                    let old = semantic_argument_name(argument_name);
+                    let name = crate::fixes::sole_candidate(
+                        old,
+                        names.iter().copied().filter(|name| *name != "..."),
+                    )
+                    .filter(|name| Some(*name) == suggestion)
+                    .filter(|name| {
                         names
                             .iter()
                             .position(|formal| formal == name)
                             .is_some_and(|index| !bindings.bound_params[index])
+                            && !args.iter().any(|other| {
+                                other.name.as_deref().map(semantic_argument_name) == Some(*name)
+                            })
                     })?;
                     let message = format!("rename argument `{argument_name}` to `{name}`");
-                    crate::fixes::rename(
-                        source,
-                        path,
-                        token,
-                        semantic_argument_name(argument_name),
-                        name,
-                        message,
-                    )
+                    crate::fixes::rename(source, path, token, old, name, message)
                 },
             );
         }
@@ -922,10 +925,27 @@ fn declared_formal(
 }
 
 fn closest_parameter<'a>(argument: &str, parameters: &'a [&str]) -> Option<&'a str> {
-    crate::fixes::unique_closest(
-        argument,
-        parameters.iter().copied().filter(|name| *name != "..."),
-    )
+    let mut closest = None;
+    let mut minimum_distance = usize::MAX;
+    let mut minimum_is_tied = false;
+
+    for parameter in parameters.iter().copied().filter(|name| *name != "...") {
+        let distance = crate::fixes::edit_distance(argument, parameter);
+        if distance > 2 {
+            continue;
+        }
+        match distance.cmp(&minimum_distance) {
+            std::cmp::Ordering::Less => {
+                closest = Some(parameter);
+                minimum_distance = distance;
+                minimum_is_tied = false;
+            }
+            std::cmp::Ordering::Equal => minimum_is_tied = true,
+            std::cmp::Ordering::Greater => {}
+        }
+    }
+
+    if minimum_is_tied { None } else { closest }
 }
 
 /// Whether RY092 should defer its argument mode check: a classed or NULL

@@ -76,34 +76,21 @@ impl crate::Checker {
     }
 }
 
-/// The one candidate within edit distance 2 of `name`, or `None` when
-/// there is none or the closest distance is tied.
-pub(crate) fn unique_closest<'a>(
+/// The one distinct candidate within edit distance 2 of `name`, or
+/// `None` when there is none or more than one: a fix never picks among
+/// close candidates.
+pub(crate) fn sole_candidate<'a>(
     name: &str,
     candidates: impl IntoIterator<Item = &'a str>,
 ) -> Option<&'a str> {
-    let mut closest = None;
-    let mut minimum_distance = usize::MAX;
-    let mut minimum_is_tied = false;
-    for candidate in candidates {
-        let distance = edit_distance(name, candidate);
-        if distance > 2 {
-            continue;
-        }
-        match distance.cmp(&minimum_distance) {
-            std::cmp::Ordering::Less => {
-                closest = Some(candidate);
-                minimum_distance = distance;
-                minimum_is_tied = false;
-            }
-            std::cmp::Ordering::Equal if closest != Some(candidate) => minimum_is_tied = true,
-            _ => {}
-        }
-    }
-    if minimum_is_tied { None } else { closest }
+    let mut close = candidates
+        .into_iter()
+        .filter(|candidate| *candidate != name && edit_distance(name, candidate) <= 2);
+    let first = close.next()?;
+    close.all(|other| other == first).then_some(first)
 }
 
-fn edit_distance(left: &str, right: &str) -> usize {
+pub(crate) fn edit_distance(left: &str, right: &str) -> usize {
     let right_chars: Vec<char> = right.chars().collect();
     let mut previous: Vec<usize> = (0..=right_chars.len()).collect();
     for (left_index, left_char) in left.chars().enumerate() {
@@ -155,6 +142,9 @@ pub(crate) fn rename(
     message: String,
 ) -> Option<Fix> {
     let text = source.get(token.clone())?;
+    if old == new {
+        return None;
+    }
     let replacement = if text == old && is_syntactic_name(old) {
         is_syntactic_name(new).then(|| new.to_string())?
     } else {
@@ -194,6 +184,11 @@ fn comment_removal(source: &str, comment: Range<usize>) -> Option<Range<usize>> 
         return None;
     }
     if before.trim().is_empty() {
+        // A `#|` line below would become a leading Quarto or knitr cell
+        // option once this line is gone.
+        if source[line_end..].trim_start().starts_with("#|") {
+            return None;
+        }
         // The whole line, with its newline when it has one.
         let end = if line_end < source.len() {
             line_end + 1
@@ -249,8 +244,12 @@ pub(crate) fn remove_ignore_code(
     let lead = rest.len() - rest.trim_start().len();
     let trimmed = rest.trim_start();
     let list_offset = 1 + marker_end + lead;
+    // Text after a bracketed list is the author's explanation.
+    let mut explained = false;
     let (list, list_offset) = if let Some(inner) = trimmed.strip_prefix('[') {
-        (&inner[..inner.find(']')?], list_offset + 1)
+        let close = inner.find(']')?;
+        explained = !inner[close + 1..].trim().is_empty();
+        (&inner[..close], list_offset + 1)
     } else if let Some(inner) = trimmed.strip_prefix(':') {
         (inner, list_offset + 1)
     } else {
@@ -281,6 +280,10 @@ pub(crate) fn remove_ignore_code(
         return None;
     }
     if tokens.len() == 1 {
+        // Deleting the directive would delete its explanation too.
+        if explained {
+            return None;
+        }
         return remove_directive(
             source,
             path,
@@ -373,19 +376,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unique_closest_requires_one_candidate_without_ties() {
-        assert_eq!(unique_closest("lenght", ["length", "x"]), Some("length"));
-        assert_eq!(unique_closest("unrelated", ["length", "x"]), None);
+    fn sole_candidate_requires_exactly_one_candidate_in_range() {
+        assert_eq!(sole_candidate("lenght", ["length", "x"]), Some("length"));
+        assert_eq!(sole_candidate("unrelated", ["length", "x"]), None);
         // `dispp` is one edit from both `disp` and `displ`.
-        assert_eq!(unique_closest("dispp", ["disp", "displ", "mpg"]), None);
-        // A closer candidate breaks a tie at a larger distance.
-        assert_eq!(
-            unique_closest("abcd", ["abxy", "abyx", "abcx"]),
-            Some("abcx")
-        );
-        assert_eq!(unique_closest("abcd", ["abcx", "abxy", "abcy"]), None);
+        assert_eq!(sole_candidate("dispp", ["disp", "displ", "mpg"]), None);
+        // A closer candidate does not win: `disp` is also in range.
+        assert_eq!(sole_candidate("displl", ["disp", "displ"]), None);
         // A repeated candidate is still one candidate.
-        assert_eq!(unique_closest("dispp", ["disp", "disp"]), Some("disp"));
+        assert_eq!(sole_candidate("dispp", ["disp", "disp"]), Some("disp"));
     }
 
     #[test]
@@ -460,7 +459,7 @@ mod tests {
     #[test]
     fn a_sole_unused_code_removes_the_whole_directive() {
         assert_eq!(
-            removed("1L == 1L  # ry: ignore[RY034] why\n", "RY034").as_deref(),
+            removed("1L == 1L  # ry: ignore[RY034]\n", "RY034").as_deref(),
             Some("1L == 1L\n")
         );
         assert_eq!(
@@ -478,6 +477,13 @@ mod tests {
         );
         assert_eq!(
             removed("1L == 1L # ry: ignore[RY034, ry034]\n", "RY034"),
+            None
+        );
+        // Deleting the directive would delete its explanation.
+        assert_eq!(removed("1L == 1L # ry: ignore[RY034] why\n", "RY034"), None);
+        // Deleting the line would promote the `#|` line to a cell option.
+        assert_eq!(
+            removed("# ry: ignore[RY034]\n#| eval: false\n1L == 1L\n", "RY034"),
             None
         );
     }

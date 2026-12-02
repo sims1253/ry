@@ -1,13 +1,7 @@
-R/available-packages.R:685:7 RY032
-R/bootstrap.R:981:7 RY032
-R/json-write.R:60:12 RY032
 R/parse.R:3:7 RY001
 R/sandbox.R:244:11 RY031
 R/sandbox.R:255:11 RY031
-R/type.R:5:7 RY032
-R/utils.R:24:7 RY032
 R/utils.R:90:9 RY001
-inst/resources/activate.R:1141:9 RY032
 tests/testthat/resources/import.R:11:14 RY010
 tests/testthat/resources/import.R:11:18 RY010
 tests/testthat/resources/import.R:12:14 RY010

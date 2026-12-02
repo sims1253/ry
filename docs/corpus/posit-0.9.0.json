@@ -3,8 +3,8 @@
   "corpus": "posit",
   "ry_version": "0.9.0-dev",
   "source": "ecosystem/reports/posit.*.root.txt",
-  "source_sha256": "930f2fcd5bb68819774cf65d81fc9a5e207cb95d69c327699ab328324f07ca5a",
-  "ry_commit": "d4f65a406d1a1487502baba7bde0bf68e6db7959",
+  "source_sha256": "4d80e8c5fc308755a184440efbd62940213eb6b7974269b605ebf8b79880e4af",
+  "ry_commit": "493e9d6d275c4c18f5742024c3802b01741ef4d4",
   "reconciliation": "hermetic",
   "packages": [
     {
@@ -19,7 +19,7 @@
       "repo": "rstudio/shiny",
       "stars": 5673,
       "commit": "ca1800475ac5a1e6037fea1020260a868d8798ee",
-      "diagnostics": 10
+      "diagnostics": 8
     },
     {
       "name": "dplyr",
@@ -33,35 +33,35 @@
       "repo": "rstudio/gt",
       "stars": 2161,
       "commit": "caa074012b9825ddd71996f40e309c00f7b9e180",
-      "diagnostics": 12
+      "diagnostics": 11
     },
     {
       "name": "blogdown",
       "repo": "rstudio/blogdown",
       "stars": 1792,
       "commit": "07f3de89f672c0155149fd657a0946c29684a7f8",
-      "diagnostics": 1
+      "diagnostics": 0
     },
     {
       "name": "reticulate",
       "repo": "rstudio/reticulate",
       "stars": 1759,
       "commit": "afe2221ded74a7f18ab3d5e89bb0a49b1f9d3114",
-      "diagnostics": 10
+      "diagnostics": 7
     },
     {
       "name": "broom",
       "repo": "tidymodels/broom",
       "stars": 1524,
       "commit": "6230a9014b0d839e4e8ed5b1763de65dde8f2205",
-      "diagnostics": 4
+      "diagnostics": 1
     },
     {
       "name": "plumber",
       "repo": "rstudio/plumber",
       "stars": 1437,
       "commit": "393920505f289f914150d57e06d97347556a55dc",
-      "diagnostics": 1
+      "diagnostics": 0
     },
     {
       "name": "purrr",
@@ -75,42 +75,42 @@
       "repo": "rstudio/tensorflow",
       "stars": 1340,
       "commit": "fed1fe79742d9a979884b07f69c126b91a93050b",
-      "diagnostics": 1
+      "diagnostics": 0
     },
     {
       "name": "lintr",
       "repo": "r-lib/lintr",
       "stars": 1289,
       "commit": "990e57870498634ce67d1fa0e53311f385b4b3d4",
-      "diagnostics": 11
+      "diagnostics": 9
     },
     {
       "name": "renv",
       "repo": "rstudio/renv",
       "stars": 1160,
       "commit": "a3f8952cf8f4b9cd6e676805431cb81ca5a24b64",
-      "diagnostics": 49
+      "diagnostics": 43
     },
     {
       "name": "tinytex",
       "repo": "rstudio/tinytex",
       "stars": 1140,
       "commit": "db1fc10763fa637f758a75ec24e070d82920bbce",
-      "diagnostics": 2
+      "diagnostics": 0
     },
     {
       "name": "httr",
       "repo": "r-lib/httr",
       "stars": 980,
       "commit": "34b956569ebaa20cd955150fad765cd834f38be4",
-      "diagnostics": 2
+      "diagnostics": 1
     },
     {
       "name": "sparklyr",
       "repo": "sparklyr/sparklyr",
       "stars": 972,
       "commit": "7f006a6d5c01a4e7a36d203d1ace56c53261900e",
-      "diagnostics": 8
+      "diagnostics": 6
     },
     {
       "name": "testthat",
@@ -124,14 +124,14 @@
       "repo": "r-lib/usethis",
       "stars": 919,
       "commit": "5f60819dc5dee7071d6e67cfa1fd934bb665466c",
-      "diagnostics": 6
+      "diagnostics": 5
     },
     {
       "name": "keras3",
       "repo": "rstudio/keras3",
       "stars": 856,
       "commit": "753ffeeb4b9a76ae37388cf63be64a45a5a8ef20",
-      "diagnostics": 3
+      "diagnostics": 2
     },
     {
       "name": "flexdashboard",
@@ -187,7 +187,7 @@
       "repo": "r-lib/cli",
       "stars": 719,
       "commit": "86bdefe1eb23399499b40884f7fab84194283bc1",
-      "diagnostics": 8
+      "diagnostics": 1
     },
     {
       "name": "parsnip",
@@ -215,7 +215,7 @@
       "repo": "tidyverse/ellmer",
       "stars": 612,
       "commit": "f8281bed083ff0228e9064c38fb2164cd594d3f1",
-      "diagnostics": 2
+      "diagnostics": 1
     },
     {
       "name": "corrr",
@@ -264,7 +264,7 @@
       "repo": "rstudio/rmarkdown",
       "stars": 3054,
       "commit": "194c2a11e3d345e294906152b6f60f0439422022",
-      "diagnostics": 2
+      "diagnostics": 0
     },
     {
       "name": "devtools",
@@ -444,42 +444,6 @@
   ],
   "findings": [
     {
-      "package": "blogdown",
-      "code": "RY032",
-      "path": "R/utils.R",
-      "line": 618,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "broom",
-      "code": "RY032",
-      "path": "R/utilities.R",
-      "line": 459,
-      "column": 9,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "broom",
-      "code": "RY032",
-      "path": "R/utilities.R",
-      "line": 485,
-      "column": 9,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "broom",
-      "code": "RY032",
-      "path": "R/utilities.R",
-      "line": 501,
-      "column": 9,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
       "package": "broom",
       "code": "RY030",
       "path": "tests/testthat/test-metafor.R",
@@ -496,69 +460,6 @@
       "column": 27,
       "label": "true_positive",
       "audit_group": "ry001-null-union"
-    },
-    {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/ansi-hyperlink.R",
-      "line": 165,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/containers.R",
-      "line": 45,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/status-bar.R",
-      "line": 256,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/status-bar.R",
-      "line": 259,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/status-bar.R",
-      "line": 262,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/status-bar.R",
-      "line": 364,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/status-bar.R",
-      "line": 451,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
     },
     {
       "package": "cli",
@@ -867,15 +768,6 @@
       "audit_group": "ry109-self-defaults"
     },
     {
-      "package": "ellmer",
-      "code": "RY032",
-      "path": "R/provider-openai-compatible.R",
-      "line": 79,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
       "package": "ggplot2",
       "code": "RY010",
       "path": "R/plot-render.R",
@@ -1030,15 +922,6 @@
     },
     {
       "package": "gt",
-      "code": "RY032",
-      "path": "R/render_as_i_html.R",
-      "line": 922,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "gt",
       "code": "RY109",
       "path": "R/utils_render_grid.R",
       "line": 421,
@@ -1110,15 +993,6 @@
       "audit_group": "ry109-self-defaults"
     },
     {
-      "package": "httr",
-      "code": "RY032",
-      "path": "R/content-parse.r",
-      "line": 57,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
       "package": "infer",
       "code": "RY109",
       "path": "R/calculate.R",
@@ -1162,33 +1036,6 @@
       "column": 36,
       "label": "true_positive",
       "audit_group": "upstream-package"
-    },
-    {
-      "package": "keras3",
-      "code": "RY032",
-      "path": "R/install.R",
-      "line": 315,
-      "column": 7,
-      "label": "true_positive",
-      "audit_group": "upstream-package"
-    },
-    {
-      "package": "lintr",
-      "code": "RY032",
-      "path": "R/get_source_expressions.R",
-      "line": 583,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "lintr",
-      "code": "RY032",
-      "path": "R/utils.R",
-      "line": 183,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
     },
     {
       "package": "lintr",
@@ -1452,15 +1299,6 @@
       "audit_group": "ry109-self-defaults"
     },
     {
-      "package": "plumber",
-      "code": "RY032",
-      "path": "R/plumber.R",
-      "line": 1360,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
       "package": "purrr",
       "code": "RY109",
       "path": "R/progress-bars.R",
@@ -1477,33 +1315,6 @@
       "column": 40,
       "label": "true_positive",
       "audit_group": "test-fixture"
-    },
-    {
-      "package": "renv",
-      "code": "RY032",
-      "path": "R/available-packages.R",
-      "line": 685,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "renv",
-      "code": "RY032",
-      "path": "R/bootstrap.R",
-      "line": 981,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "renv",
-      "code": "RY032",
-      "path": "R/json-write.R",
-      "line": 60,
-      "column": 12,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
     },
     {
       "package": "renv",
@@ -1534,39 +1345,12 @@
     },
     {
       "package": "renv",
-      "code": "RY032",
-      "path": "R/type.R",
-      "line": 5,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "renv",
-      "code": "RY032",
-      "path": "R/utils.R",
-      "line": 24,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "renv",
       "code": "RY001",
       "path": "R/utils.R",
       "line": 90,
       "column": 9,
       "label": "false_positive",
       "audit_group": "delayed-assign"
-    },
-    {
-      "package": "renv",
-      "code": "RY032",
-      "path": "inst/resources/activate.R",
-      "line": 1141,
-      "column": 9,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
     },
     {
       "package": "renv",
@@ -1966,24 +1750,6 @@
     },
     {
       "package": "reticulate",
-      "code": "RY032",
-      "path": "R/package.R",
-      "line": 36,
-      "column": 5,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "reticulate",
-      "code": "RY032",
-      "path": "R/py_require.R",
-      "line": 591,
-      "column": 9,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "reticulate",
       "code": "RY010",
       "path": "R/wrapper.R",
       "line": 89,
@@ -1999,15 +1765,6 @@
       "column": 3,
       "label": "false_positive",
       "audit_group": "reassign-scope"
-    },
-    {
-      "package": "reticulate",
-      "code": "RY032",
-      "path": "tests/testthat/test-python-pandas.R",
-      "line": 382,
-      "column": 27,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
     },
     {
       "package": "rlang",
@@ -2064,24 +1821,6 @@
       "audit_group": "test-fixture"
     },
     {
-      "package": "rmarkdown",
-      "code": "RY032",
-      "path": "R/pandoc.R",
-      "line": 210,
-      "column": 38,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "rmarkdown",
-      "code": "RY032",
-      "path": "R/pandoc.R",
-      "line": 653,
-      "column": 33,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
       "package": "shiny-r",
       "code": "RY093",
       "path": "R/bookmark-state.R",
@@ -2110,30 +1849,12 @@
     },
     {
       "package": "shiny-r",
-      "code": "RY032",
-      "path": "R/conditions.R",
-      "line": 154,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "shiny-r",
       "code": "RY111",
       "path": "R/reactives.R",
       "line": 2669,
       "column": 21,
       "label": "true_positive",
       "audit_group": "ry111-constant-shadowing"
-    },
-    {
-      "package": "shiny-r",
-      "code": "RY032",
-      "path": "R/runapp.R",
-      "line": 375,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
     },
     {
       "package": "shiny-r",
@@ -2173,15 +1894,6 @@
     },
     {
       "package": "sparklyr",
-      "code": "RY032",
-      "path": "R/connection.R",
-      "line": 273,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "sparklyr",
       "code": "RY109",
       "path": "R/connection_test.R",
       "line": 2,
@@ -2206,15 +1918,6 @@
       "column": 13,
       "label": "true_positive",
       "audit_group": "upstream-package"
-    },
-    {
-      "package": "sparklyr",
-      "code": "RY032",
-      "path": "R/spark_submit.R",
-      "line": 34,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
     },
     {
       "package": "sparklyr",
@@ -2289,15 +1992,6 @@
       "audit_group": "test-fixture"
     },
     {
-      "package": "tensorflow",
-      "code": "RY032",
-      "path": "R/install.R",
-      "line": 428,
-      "column": 6,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
       "package": "testthat",
       "code": "RY000",
       "path": "tests/testthat/test-parallel/syntax-error/tests/testthat/test-error-1.R",
@@ -2305,24 +1999,6 @@
       "column": 1,
       "label": "false_positive",
       "audit_group": "test-fixture"
-    },
-    {
-      "package": "tinytex",
-      "code": "RY032",
-      "path": "R/install.R",
-      "line": 195,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "tinytex",
-      "code": "RY032",
-      "path": "R/install.R",
-      "line": 324,
-      "column": 9,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
     },
     {
       "package": "torch",
@@ -2425,15 +2101,6 @@
     },
     {
       "package": "usethis",
-      "code": "RY032",
-      "path": "R/use_standalone.R",
-      "line": 171,
-      "column": 22,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "usethis",
       "code": "RY010",
       "path": "R/vscode.R",
       "line": 7,
@@ -2443,15 +2110,15 @@
     }
   ],
   "classification": {
-    "true_positive": 88,
-    "false_positive": 134
+    "true_positive": 87,
+    "false_positive": 98
   },
   "audit_group_counts": {
     "data-masking-nse": 1,
     "delayed-assign": 1,
     "ifelse-mode": 3,
     "local-closure-forward-ref": 1,
-    "manual-audit": 54,
+    "manual-audit": 18,
     "numeric-if-idiom": 1,
     "reassign-scope": 2,
     "ry001-null-union": 3,
@@ -2460,7 +2127,7 @@
     "s3-method-dispatch": 1,
     "test-fixture": 76,
     "type-narrowing": 13,
-    "upstream-package": 24
+    "upstream-package": 23
   },
   "notes": [
     "testthat block scoping (#368) makes sibling blocks reachable after a mid-test `return()`, surfacing two reviewed rlang RY040 false positives previously hidden by the flattened-scope unreachability: tests/testthat/test-cnd-message.R:481:8 quotes its operand through `enexpr()` and never forces the promise, and tests/testthat/test-trace.R:587:28 is a deliberate caught-error fixture (`identity(1 + \"\")` on the error path under `catch_cnd`). Both are test-fixture false positives; all 37 true positives are retained.",
@@ -2514,6 +2181,7 @@
     "Reporting syntax GNU R rejects (#841) adds one shiny-r RY000 at inst/app_template/tests/testthat/test-shinytest2.R:6:3. The file is a whisker template: `}){{` after `test_that()` is two adjacent expressions, and R 4.6.1's `parse()` stops at the same 6:3 with \"unexpected '{'\". It is a true positive in a template fixture; no other identity changes.",
     "Vendoring the tagged r-typeshed v0.7.1 (#928) drops 88 reviewed false positives, all RY010 for S7 names the now complete S7 inventory lists, or for names unlisted in stubs that are now partial, such as vctrs (#926): ellmer 63, ggplot2 8, tidyr 8, bslib 5, shiny-r 2, flexdashboard 1, learnr 1. No true positive changes. It adds one false positive, purrr RY032 R/deprec-prepend.R:34:7: purrr's `import(vctrs)` now attaches a partial stub, so the unknown search path keeps the scalar-assertion proof boundary (#702) from accepting `stopifnot(is.null(before) || (before > 0 && before <= n))`; group `partial-stub-search-path`.",
     "Vendoring r-typeshed v0.7.2 (complete vctrs 0.7.3 export inventory + Sys.getenv() unknown length) and preserving stopifnot() scalar proofs under partial stubs (#945) removes the purrr RY032 false positive at R/deprec-prepend.R:34:7 (partial-stub-search-path). Because vctrs is no longer partial, ggplot2's import(vctrs) no longer opens the whole package search path, so the 5 previously reviewed false_positive RY010 identities in ggplot2 R/plot-render.R (lines 64, 65, 82, 83 for unstubbed import(gtable) exports and line 297 for conditional vjust; group manual-audit) return while all 11 former vctrs RY010 false positives across tidyr (8) and ggplot2 (3) stay gone. No true positive changes.",
-    "Deciding call-head masking once before the builtin stages (#933 item 2) drops 5 reviewed false_positive RY040 identities in dplyr tests/testthat/test-conditions.R (lines 4, 5, 6, 7 and 9; group P2). They are deliberate errors inside expect_snapshot(error = TRUE). In dplyr's own sources mutate(), transmute(), summarise() and arrange() are project functions, so the calls are ordinary calls instead of schema-verb special forms and their data-mask arguments are no longer evaluated eagerly. No true positive changes."
+    "Deciding call-head masking once before the builtin stages (#933 item 2) drops 5 reviewed false_positive RY040 identities in dplyr tests/testthat/test-conditions.R (lines 4, 5, 6, 7 and 9; group P2). They are deliberate errors inside expect_snapshot(error = TRUE). In dplyr's own sources mutate(), transmute(), summarise() and arrange() are project functions, so the calls are ordinary calls instead of schema-verb special forms and their data-mask arguments are no longer evaluated eagerly. No true positive changes.",
+    "Moving the parameter-length guess out of RY032 into opt-in RY130 (#973) drops 37 reviewed RY032 identities from the default set: 36 false_positive (group manual-audit) and the keras3 R/install.R:315 true_positive (group upstream-package), where set_envvar() guards `is.null(value) || is.na(value)` on a parameter that a caller could pass as a vector. All 37 still fire under --warn RY130. RY032 keeps the operands ry proves to be vectors, such as loop vectors; none of those changes, and no finding appears."
   ]
 }

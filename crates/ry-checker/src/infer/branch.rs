@@ -49,6 +49,51 @@ impl Checker {
         }
     }
 
+    /// Whether the arm ends in a call to a function ry has no stub, project
+    /// body, or local binding for. Such a call may never return (easystats'
+    /// `insight::format_error()` always errors), so the arm may exit. A
+    /// trailing assignment (`y <- insight::format_error()`) counts too.
+    pub(super) fn arm_ends_in_unseen_call(&self, arm: IfArm<'_>, scope: &Scope) -> bool {
+        let last = match arm {
+            IfArm::Statements(statements) => match statements.last() {
+                Some(
+                    Stmt::Expr(expression)
+                    | Stmt::Assign {
+                        value: expression, ..
+                    },
+                ) => expression,
+                _ => return false,
+            },
+            IfArm::Expr(Expr::Block { body, .. }) => match body.last() {
+                Some(
+                    Stmt::Expr(expression)
+                    | Stmt::Assign {
+                        value: expression, ..
+                    },
+                ) => expression,
+                _ => return false,
+            },
+            IfArm::Expr(expression) => expression,
+        };
+        let last = match last {
+            Expr::BinOp {
+                op: BinOpKind::Assign | BinOpKind::SuperAssign,
+                rhs,
+                ..
+            } => rhs.as_ref(),
+            other => other,
+        };
+        let Expr::Call { func, .. } = last else {
+            return false;
+        };
+        let Some(name) = ident_name(func) else {
+            return false;
+        };
+        self.resolve_typeshed_sig_ref(name).is_none()
+            && self.fn_table.functions.live_named(name).is_none()
+            && scope.get(name).is_none()
+    }
+
     fn arm_diverges_for_continuation(&self, arm: IfArm<'_>) -> bool {
         match arm {
             IfArm::Statements(statements) => self.block_diverges_for_continuation(statements),
@@ -303,6 +348,13 @@ impl Checker {
                 .iter()
                 .any(|name| delta.changed.contains_key(*name))
         };
+        // A guard arm that may exit through an unseen call leaves the
+        // narrowed bindings unknown after the `if`: the guarded value may
+        // never reach it (#971).
+        let guard_may_exit_unseen = !narrowed.is_empty()
+            && ((!then_diverges && self.arm_ends_in_unseen_call(then, scope))
+                || else_
+                    .is_some_and(|arm| !else_diverges && self.arm_ends_in_unseen_call(arm, scope)));
         let then_return_diverges = guard_may_refine
             && !then_diverges
             && !binds_return(&then_delta)
@@ -504,6 +556,11 @@ impl Checker {
         }
         for (name, refined) in union_guard_facts {
             scope.insert_narrowed(name, refined);
+        }
+        if guard_may_exit_unseen {
+            for name in &narrowed {
+                scope.insert_narrowed(name.clone(), RType::unknown());
+            }
         }
         let old_loop_vectors: Vec<_> = scope.loop_vector_bindings.iter().cloned().collect();
         for name in old_loop_vectors {

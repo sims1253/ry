@@ -30,6 +30,34 @@ g <- function(x, n = 3) {
 }
 g()
 
+## case: a loop body that reads the argument before binding it still requires it
+# expect: RY091
+g <- function(x) {
+  for (i in 1L) {
+    y <- x + 1L
+    x <- i
+  }
+  x + 1L
+}
+g()
+
+## case: a loop over the argument reads it before the body binds it
+# expect: RY091
+g <- function(x) {
+  for (i in seq_along(x)) x <- i
+  x + 1L
+}
+g()
+
+## case: missingness carried by a local still requires the argument
+# expect: RY091
+g <- function(x) {
+  supplied <- !missing(x)
+  if (supplied) x <- 1L
+  x + 1L
+}
+g()
+
 ## case: a read before any assignment still requires the argument
 # expect: RY091
 g <- function(x, init = TRUE) {

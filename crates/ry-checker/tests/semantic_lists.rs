@@ -332,7 +332,9 @@ fn r6_class_formals_match_r_oracle() {
         eprintln!("Rscript not on PATH; skipping oracle check");
         return;
     }
-    let installed = r_eval("cat(requireNamespace(\"R6\", quietly=TRUE), \"\\n\")");
+    // Probe installation, not loading: an installed R6 that fails to load
+    // must fail this test rather than skip it.
+    let installed = r_eval("cat(nzchar(system.file(package = \"R6\")), \"\\n\")");
     if installed.trim() == "FALSE" {
         eprintln!("R6 not installed; skipping oracle check");
         return;

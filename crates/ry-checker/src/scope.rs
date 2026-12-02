@@ -1,0 +1,886 @@
+//! The lexical [`Scope`] inference walks with, and its binding map.
+
+use super::*;
+
+/// The enclosing frame as it stood when a child frame was entered. The
+/// persistent maps make this snapshot O(1), so a file with N top-level
+/// functions does not rebuild an N-entry table for each body (issue #697).
+#[derive(Debug)]
+pub(crate) struct FunctionLookupFrame {
+    bindings: Bindings,
+    parameters: FxSet<String>,
+    /// Exact literal bindings in this frame. A possible callable without an
+    /// exact identity blocks searching more distant frames for a contract.
+    definitions: PersistentMap<String, Span>,
+    parent: Option<Arc<FunctionLookupFrame>>,
+}
+
+impl FunctionLookupFrame {
+    /// Whether a binding whose semantic name is `name` may hold a function.
+    fn possible_function(&self, name: &str) -> bool {
+        let possible = |raw: &str| {
+            self.bindings
+                .get(raw)
+                .is_some_and(|ty| self.parameters.contains(raw) || ty.mode.may_be_function())
+        };
+        if infer::semantic_argument_name(name) == name && possible(name) {
+            return true;
+        }
+        let mut quoted = String::with_capacity(name.len() + 2);
+        ['`', '"', '\''].into_iter().any(|quote| {
+            quoted.clear();
+            quoted.push(quote);
+            quoted.push_str(name);
+            quoted.push(quote);
+            possible(&quoted)
+        })
+    }
+}
+
+/// Inference context for one `[` subscript argument: the receiver's
+/// inferred type and the argument's effective `[.data.table` role. The
+/// scope carries it only while subscript arguments are being inferred,
+/// so the unary-operator diagnostics can recognize data.table select
+/// forms (`dt[, -c("col")]` column drops, `dt[!"key"]` key exclusion,
+/// `dt[!list()]` not-join) instead of reporting base-R operand errors
+/// there (issue #367).
+#[derive(Debug, Clone)]
+pub(crate) struct SelectSubscript {
+    /// Type of the `[` receiver.
+    pub(crate) receiver: RType,
+    /// Effective `[.data.table` role of the subscript argument being
+    /// inferred.
+    pub(crate) role: SelectSlotRole,
+}
+
+/// The `[.data.table` argument role a subscript argument plays, resolved
+/// from the argument's name when given and from its positional slot
+/// otherwise (0 = `i`, 1 = `j`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelectSlotRole {
+    /// Row-filter (`i`) argument: `!` is key exclusion / not-join.
+    I,
+    /// Column-selector (`j`) argument: `-` and `!` are column drops.
+    J,
+    /// `.SDcols` argument: `-` and `!` invert the column selection.
+    Sdcols,
+    /// Any other argument (`by`, `drop`, `on`, ...): negated character
+    /// values have no data.table select meaning there.
+    Other,
+}
+
+impl SelectSlotRole {
+    /// Resolve the effective role for the argument at `slot`, honoring an
+    /// explicit `i =` / `j =` / `.SDcols =` tag over the positional slot.
+    /// A named argument that is not one of the selector formals can never
+    /// be a selector, however early it appears: `dt[, drop = -c("a")]`
+    /// passes `drop` (unused by data.table), not a column drop.
+    pub(crate) fn resolve(slot: usize, name: Option<&str>) -> Self {
+        match name {
+            Some("i") => Self::I,
+            Some("j") => Self::J,
+            Some(".SDcols") => Self::Sdcols,
+            Some(_) => Self::Other,
+            None => match slot {
+                0 => Self::I,
+                1 => Self::J,
+                _ => Self::Other,
+            },
+        }
+    }
+}
+
+/// Name resolution inside a data mask (a dplyr-style verb argument or a
+/// table `[` call). Every scope cloned from the masked one, including
+/// function bodies defined there, still evaluates inside the mask.
+#[derive(Debug, Clone)]
+pub(crate) struct DataMaskFrame {
+    /// Which mask entry this is. Copy-on-write keeps it, so a `return()`
+    /// can tell a function defined in this mask from a later mask walk.
+    /// Equality ignores it.
+    pub(crate) id: u64,
+    /// A bare value-position symbol is a column candidate before it is a
+    /// scope function, because the schema cannot prove the name absent.
+    pub(crate) columns_first: bool,
+    /// Names overlaid as columns by this mask or an enclosing one.
+    pub(crate) columns: FxSet<String>,
+    /// The lexical bindings when the mask was entered. `.env$x` and
+    /// `{{ x }}` bypass column shadowing and resolve here.
+    pub(crate) env: Bindings,
+    /// An unknown effect inside the mask may have rebound the enclosing
+    /// environment, so `env` keeps its names but not their types.
+    pub(crate) env_unknown: bool,
+}
+
+impl DataMaskFrame {
+    pub(crate) fn next_id() -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl PartialEq for DataMaskFrame {
+    fn eq(&self, other: &Self) -> bool {
+        self.columns_first == other.columns_first
+            && self.columns == other.columns
+            && self.env == other.env
+            && self.env_unknown == other.env_unknown
+    }
+}
+
+/// What unmodeled code on some path into the current point may have done.
+/// A path joining another keeps the union of both paths' uncertainty.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Uncertainty {
+    /// An unknown effect may install delayed bindings or change syntax itself.
+    /// Later literal assignments cannot prove that those effects disappeared.
+    pub(crate) ops_environment: bool,
+    /// An unmodeled call may force promises that mutate this frame or install
+    /// active bindings. Later expression inference cannot reuse caller facts.
+    pub(crate) effects: bool,
+    /// A call may have replaced a binding with an active binding or promise.
+    /// A later read need not return the value an assertion just checked.
+    pub(crate) dynamic_bindings: bool,
+    pub(crate) literal_values: bool,
+    /// A call no allowlist proves inert ran in this frame, or this walk
+    /// models code that may run after later statements of its frame. Either
+    /// may have rebound a name unseen, so a call site's exact lexical binding
+    /// no longer proves which definition it reaches. Only a function body
+    /// walk starts without it.
+    pub(crate) unseen_rebinds: bool,
+    /// Raw escaped slot names were supplied directly to a scope. This records
+    /// possible masks, never absence of dynamically created bindings.
+    pub(crate) escaped_slot_names: bool,
+}
+
+impl Uncertainty {
+    /// What an `if` arm passes to the continuation. A diverging arm's
+    /// replaced bindings cannot be read there; its effects stay sticky.
+    pub(crate) fn continuing(mut self, diverges: bool) -> Self {
+        self.dynamic_bindings &= !diverges;
+        self
+    }
+}
+
+impl std::ops::BitOr for Uncertainty {
+    type Output = Self;
+
+    fn bitor(self, other: Self) -> Self {
+        Self {
+            ops_environment: self.ops_environment || other.ops_environment,
+            effects: self.effects || other.effects,
+            dynamic_bindings: self.dynamic_bindings || other.dynamic_bindings,
+            literal_values: self.literal_values || other.literal_values,
+            unseen_rebinds: self.unseen_rebinds || other.unseen_rebinds,
+            escaped_slot_names: self.escaped_slot_names || other.escaped_slot_names,
+        }
+    }
+}
+
+impl std::ops::BitOrAssign for Uncertainty {
+    fn bitor_assign(&mut self, other: Self) {
+        *self = *self | other;
+    }
+}
+
+/// A single scope's binding table.
+#[derive(Debug, Default, Clone)]
+pub struct Scope {
+    // Enclosing-frame evidence survives assignments in the current frame.
+    pub(crate) outward_functions: Option<Arc<FunctionLookupFrame>>,
+    pub(crate) uncertainty: Uncertainty,
+    pub(crate) journal: scope_journal::Journal,
+    /// Active loop in this execution frame; independent function scopes clear it.
+    pub(crate) loop_frame: Option<usize>,
+    /// Closed class-only vector construction, lost on writes and control-flow merges.
+    pub(crate) plain_ops_vectors: FxSet<String>,
+    pub(crate) known_strings: FxMap<String, Arc<str>>,
+    /// Locals bound to a guard predicate (`has_x <- !is.null(x)`), keyed by
+    /// the local. See `Scope::set_condition_alias`.
+    pub(crate) condition_aliases: FxMap<String, Arc<literal_values::ConditionAlias>>,
+    pub(crate) literal_functions: FxMap<String, Arc<infer::ops_chooser::LiteralFunction>>,
+    pub(crate) reference_provenance: Option<Box<reference_facts::ScopeProvenance>>,
+    pub bindings: Bindings,
+    /// Names whose current binding was installed by flow narrowing rather
+    /// than by an R assignment. `insert` clears this marker, so branch merging
+    /// can distinguish a temporary refinement from a rebinding.
+    pub(crate) narrowed_bindings: FxSet<String>,
+    /// Bindings that still refer directly to function parameters. Assigning
+    /// to the name clears this marker; flow narrowing preserves it.
+    pub parameter_bindings: FxSet<String>,
+    /// Current bindings whose successful assertion established that the value
+    /// is NULL or has length one. This is narrower than changing RType's
+    /// length: the NULL alternative must remain visible to other rules.
+    pub(crate) scalar_asserted_bindings: FxSet<String>,
+    /// A path into the current loop carries an unclassed vector of proven
+    /// length greater than one. This existential fact survives type joins
+    /// that collapse a vector/scalar alternative to unknown length.
+    pub(crate) loop_vector_bindings: FxSet<String>,
+    /// Bindings derived from list-valued expressions even when later subset
+    /// inference loses the concrete mode. Used by container-shape rules.
+    pub list_origin_bindings: FxSet<String>,
+    /// Bindings whose current type came from a function parameter default.
+    /// A default is one call shape, not a complete declaration of the
+    /// parameter's runtime type, so an explicit `is.*()` guard may replace
+    /// an otherwise incompatible default-derived type in its true branch.
+    pub default_parameter_bindings: FxSet<String>,
+    /// Bare-identifier function aliases, keyed by the local binding name.
+    /// The value is the ultimate semantic callee name used by call inference.
+    pub function_aliases: FxMap<String, String>,
+    /// Module/package objects introduced by a lexical `box::use()` call.
+    /// The binding journal restores these with the value on branch exit.
+    pub(crate) box_objects: FxMap<String, box_imports::BoxObject>,
+    /// Function literals defined in a nested lexical environment. These must
+    /// not be resolved through the project-wide, name-only function table.
+    pub(crate) lexical_functions: FxSet<String>,
+    /// Exact source identity for a directly bound nested function. A name
+    /// alone cannot select among same-spelled functions in different frames.
+    pub(crate) lexical_definitions: PersistentMap<String, Span>,
+    /// Names a block whose evaluating verb is unproven (`local()`,
+    /// `test_that()`) may have written into this frame. Such a binding is
+    /// only possible, so a call head of that name keeps its stub (#722).
+    /// Monotone: a stale entry only restores the stub fallback.
+    pub(crate) possible_block_writes: FxSet<String>,
+    /// Literal packages whose `base::requireNamespace(pkg)`
+    /// returned `FALSE` on the branch dominating this point (RY123). A
+    /// branch-local fact: journal snapshots restore it, unknown calls and
+    /// fresh execution frames clear it.
+    pub(crate) failed_namespaces: FxSet<String>,
+    pub data_mask_unknown: bool,
+    pub(crate) data_mask: Option<Arc<DataMaskFrame>>,
+    pub(crate) tidy_injection: Option<InjectionMode>,
+    /// The `[` subscript argument currently being inferred, if any.
+    /// See [`SelectSubscript`].
+    pub(crate) select_subscript: Option<SelectSubscript>,
+    pub search_path_unknown: bool,
+    /// Attached or imported package uses a partial typeshed stub without an
+    /// installed export inventory: unlisted names stay open (#926) without
+    /// treating the partial import itself as unknown binding effects (#945).
+    pub(crate) partial_stub_open: bool,
+    /// Execution cannot continue in this block because a preceding operation
+    /// is known to throw. Cloned scopes keep this fact local to that path.
+    pub(crate) unreachable: bool,
+}
+
+/// The frame a `return()` leaves. A data mask without a column schema shares
+/// its caller's lookup frame, so the mask is part of the identity: every mask
+/// gets its own `DataMaskFrame` id, while a function body defined inside one
+/// inherits it.
+#[derive(Clone)]
+pub(crate) struct ExitFrame(Option<Arc<FunctionLookupFrame>>, Option<u64>);
+
+impl ExitFrame {
+    pub(crate) fn of(scope: &Scope) -> Self {
+        Self(
+            scope.outward_functions.clone(),
+            scope.data_mask.as_ref().map(|mask| mask.id),
+        )
+    }
+
+    pub(crate) fn same(&self, scope: &Scope) -> bool {
+        self.0.as_ref().map(Arc::as_ptr) == scope.outward_functions.as_ref().map(Arc::as_ptr)
+            && self.1 == scope.data_mask.as_ref().map(|mask| mask.id)
+    }
+}
+
+impl Scope {
+    /// Start a function, deferred expression, or speculative walk without
+    /// inheriting transfers from the caller's active loop.
+    pub(crate) fn independent_execution_scope(&self) -> Self {
+        let mut scope = self.clone();
+        scope.loop_frame = None;
+        // Code here may run after the caller's binding changes, so it gets
+        // no scalar facts; it may prove its own.
+        scope.uncertainty.dynamic_bindings = false;
+        scope.uncertainty.unseen_rebinds = true;
+        scope.scalar_asserted_bindings.clear();
+        // A closure may run after the namespace loads, so a failed-load
+        // branch fact from the defining frame proves nothing inside it.
+        scope.failed_namespaces.clear();
+        scope.loop_vector_bindings.clear();
+        scope.known_strings.clear();
+        scope.condition_aliases.clear();
+        scope.unreachable = false;
+        // The new frame's code is never the syntactic operand of the
+        // caller's in-flight `[` argument, so data.table select forms
+        // (issue #367) do not apply inside it — neither for function
+        // bodies nor for deferred bodies reached through the foreach or
+        // dplyr-mask walks.
+        scope.select_subscript = None;
+        scope
+    }
+
+    /// Enter a fresh execution frame while retaining outward call-head evidence.
+    pub(crate) fn function_execution_scope(&self) -> Self {
+        let mut scope = self.independent_execution_scope();
+        scope.outward_functions = Some(Arc::new(FunctionLookupFrame {
+            bindings: self.bindings.clone(),
+            parameters: self.parameter_bindings.clone(),
+            definitions: self.lexical_definitions.clone(),
+            parent: self.outward_functions.clone(),
+        }));
+        scope
+    }
+
+    /// Whether this is the file's own frame. Every child frame -- a function
+    /// body, or a block a callee evaluates in a fresh environment (`local()`,
+    /// testthat blocks, injected `R6Class()` members) -- is entered through
+    /// `function_execution_scope`, which records the outward frame. Speculative
+    /// same-frame walks via `independent_execution_scope` clone the parent and
+    /// intentionally keep the caller's frame identity.
+    pub(crate) fn is_file_frame(&self) -> bool {
+        self.outward_functions.is_none()
+    }
+
+    pub(crate) fn has_possible_outward_function(&self, name: &str) -> bool {
+        let name = infer::semantic_argument_name(name);
+        let mut frame = self.outward_functions.as_deref();
+        while let Some(current) = frame {
+            if current.possible_function(name) {
+                return true;
+            }
+            frame = current.parent.as_deref();
+        }
+        false
+    }
+
+    /// `None`: no enclosing candidate; `Some(None)`: an enclosing candidate
+    /// whose identity is unknown; `Some(Some(span))`: an exact literal in the
+    /// nearest candidate frame. A nonfunction local is skipped by R's
+    /// function-position lookup before this search begins.
+    pub(crate) fn outward_function_definition(&self, name: &str) -> Option<Option<Span>> {
+        let name = infer::semantic_argument_name(name);
+        let mut frame = self.outward_functions.as_deref();
+        while let Some(current) = frame {
+            if current.possible_function(name) {
+                return Some(current.definitions.get(name).copied());
+            }
+            frame = current.parent.as_deref();
+        }
+        None
+    }
+
+    /// Unknown code may mutate values or install active bindings. Keep names,
+    /// but make value uncertainty persist across writes.
+    pub(crate) fn invalidate_unknown_effects(&mut self) {
+        self.clear_known_strings();
+        self.clear_condition_aliases();
+        if self.journal.depth > 0 {
+            let names: HashSet<_> = self
+                .bindings
+                .keys()
+                .chain(self.narrowed_bindings.iter())
+                .chain(self.parameter_bindings.iter())
+                .chain(self.scalar_asserted_bindings.iter())
+                .chain(self.loop_vector_bindings.iter())
+                .chain(self.default_parameter_bindings.iter())
+                .chain(self.list_origin_bindings.iter())
+                .chain(self.lexical_functions.iter())
+                .chain(self.lexical_definitions.keys())
+                .chain(self.function_aliases.keys())
+                .chain(self.box_objects.keys())
+                .cloned()
+                .collect();
+            for name in names {
+                self.journal_binding(&name);
+            }
+        }
+        self.failed_namespaces.clear();
+        self.clear_reference_bindings();
+        for (_, ty) in self.bindings.iter_mut() {
+            *ty = RType::unknown();
+        }
+        self.narrowed_bindings.clear();
+        self.parameter_bindings.clear();
+        self.scalar_asserted_bindings.clear();
+        self.loop_vector_bindings.clear();
+        self.list_origin_bindings.clear();
+        self.default_parameter_bindings.clear();
+        self.function_aliases.clear();
+        self.keep_box_calls_after_writes();
+        self.lexical_functions.clear();
+        self.lexical_definitions.clear();
+        if let Some(provenance) = self.reference_provenance.as_mut() {
+            provenance.invalidate_all();
+        }
+        self.uncertainty.effects = true;
+        self.data_mask_unknown = true;
+        self.invalidate_data_mask_env();
+        self.search_path_unknown = true;
+        self.invalidate_ops_environment();
+    }
+
+    pub(crate) fn data_mask_env_unknown(&self) -> bool {
+        self.data_mask
+            .as_ref()
+            .is_some_and(|frame| frame.env_unknown)
+    }
+
+    /// Unknown types are absorbing, so a path that lost the mask's
+    /// environment types keeps them lost through every later join.
+    pub(crate) fn invalidate_data_mask_env(&mut self) {
+        if let Some(frame) = self.data_mask.as_mut()
+            && !frame.env_unknown
+        {
+            Arc::make_mut(frame).env_unknown = true;
+        }
+    }
+
+    /// Whether the mask shadows a lexical binding that existed when the
+    /// mask was entered and was not overlaid as a column since.
+    pub(crate) fn data_mask_shadows_entry_binding(&self, name: &str) -> bool {
+        self.data_mask
+            .as_ref()
+            .is_some_and(|frame| frame.env.contains_key(name) && !frame.columns.contains(name))
+    }
+
+    pub(crate) fn mark_data_mask_column(&mut self, name: &str) {
+        if let Some(frame) = self.data_mask.as_mut() {
+            Arc::make_mut(frame).columns.insert(name.to_string());
+        }
+    }
+
+    pub(crate) fn data_mask_columns_first(&self) -> bool {
+        self.data_mask
+            .as_ref()
+            .is_some_and(|frame| frame.columns_first)
+    }
+
+    /// `.env$name` inside a data mask: `None` when the name was unbound
+    /// when the mask was entered.
+    pub(crate) fn data_mask_env_binding(&self, name: &str) -> Option<RType> {
+        let frame = self.data_mask.as_ref()?;
+        let ty = frame.env.get(name)?;
+        Some(if frame.env_unknown {
+            RType::unknown()
+        } else {
+            ty.clone()
+        })
+    }
+
+    pub(crate) fn invalidate_ops_environment(&mut self) {
+        self.clear_known_strings();
+        self.clear_ops_facts();
+        self.uncertainty.ops_environment = true;
+    }
+
+    pub fn get(&self, name: &str) -> Option<&RType> {
+        self.bindings.get(name)
+    }
+
+    pub fn insert(&mut self, name: impl Into<String>, t: RType) {
+        let name = name.into();
+        if self.box_call_after_write(&name, &t) {
+            self.insert_value(name.clone(), t);
+            self.set_box_object(name, box_imports::BoxObject::OpaqueCall);
+        } else {
+            self.insert_value(name, t);
+        }
+    }
+
+    fn insert_value(&mut self, name: String, t: RType) {
+        self.clear_known_string(&name);
+        let written = semantic_argument_name(&name);
+        self.retain_condition_aliases(|read| read != written);
+        if !self.uncertainty.escaped_slot_names {
+            self.uncertainty.escaped_slot_names =
+                infer::custom_operator::escaped_name_may_mask_slot(&name);
+        }
+        if self.journal.depth > 0 {
+            self.insert_with_assignment_undo(name, t);
+            return;
+        }
+        // Empty tables may retain capacity; avoid hashing absent names.
+        self.clear_ops_binding(&name);
+        if let Some(provenance) = self.reference_provenance.as_mut()
+            && !provenance.bindings.is_empty()
+        {
+            provenance.invalidate(&name);
+        }
+
+        if !self.function_aliases.is_empty() {
+            self.function_aliases.remove(&name);
+        }
+        if !self.box_objects.is_empty() {
+            self.box_objects.remove(&name);
+        }
+        if !self.lexical_functions.is_empty() {
+            self.lexical_functions.remove(&name);
+        }
+        self.lexical_definitions.remove(&name);
+        if !self.list_origin_bindings.is_empty() {
+            self.list_origin_bindings.remove(&name);
+        }
+        if !self.parameter_bindings.is_empty() {
+            self.parameter_bindings.remove(&name);
+        }
+        if !self.scalar_asserted_bindings.is_empty() {
+            self.scalar_asserted_bindings.remove(&name);
+        }
+        if !self.loop_vector_bindings.is_empty() {
+            self.loop_vector_bindings.remove(&name);
+        }
+        if !self.default_parameter_bindings.is_empty() {
+            self.default_parameter_bindings.remove(&name);
+        }
+        if !self.narrowed_bindings.is_empty() {
+            self.narrowed_bindings.remove(&name);
+        }
+        self.bindings.insert(name, t);
+    }
+
+    pub(crate) fn insert_narrowed(&mut self, name: impl Into<String>, t: RType) {
+        // Preserve parameter, default-parameter, and list-origin markers;
+        // clear function aliases and lexical-function markers, then mark narrowed.
+        let name = name.into();
+        let excludes_unclassed_vector =
+            t.class.has_known_class() || matches!(t.length, Length::Zero | Length::One);
+        if !self.uncertainty.escaped_slot_names {
+            self.uncertainty.escaped_slot_names =
+                infer::custom_operator::escaped_name_may_mask_slot(&name);
+        }
+        let journal = self.begin_binding_change(&name);
+        self.clear_ops_binding(&name);
+        if let Some(provenance) = self.reference_provenance.as_mut() {
+            provenance.invalidate(&name);
+        }
+        self.function_aliases.remove(&name);
+        self.replace_box_call_after_write(&name, &t);
+        self.lexical_functions.remove(&name);
+        if excludes_unclassed_vector {
+            self.loop_vector_bindings.remove(&name);
+        }
+        self.lexical_definitions.remove(&name);
+        let previous = self.bindings.insert(name.clone(), t);
+        self.finish_binding_change(journal, previous);
+        self.narrowed_bindings.insert(name);
+    }
+
+    pub(crate) fn insert_parameter(&mut self, name: impl Into<String>, t: RType) {
+        let name = name.into();
+        self.insert(name.clone(), t);
+        self.journal_marker(&name, scope_journal::MarkerKind::Parameter);
+        self.parameter_bindings.insert(name);
+    }
+
+    pub(crate) fn insert_parameter_default(&mut self, name: impl Into<String>, t: RType) {
+        // Preserve lexical-function and list-origin markers; clear function
+        // aliases and narrowing, then set both parameter markers.
+        let name = name.into();
+        if !self.uncertainty.escaped_slot_names {
+            self.uncertainty.escaped_slot_names =
+                infer::custom_operator::escaped_name_may_mask_slot(&name);
+        }
+        let journal = self.begin_binding_change(&name);
+        self.clear_ops_binding(&name);
+        if let Some(provenance) = self.reference_provenance.as_mut() {
+            provenance.invalidate(&name);
+        }
+        self.function_aliases.remove(&name);
+        self.replace_box_call_after_write(&name, &t);
+        self.narrowed_bindings.remove(&name);
+        self.scalar_asserted_bindings.remove(&name);
+        self.loop_vector_bindings.remove(&name);
+        // A parameter default may install a different function value even
+        // when the lexical-callable marker is deliberately retained.
+        self.lexical_definitions.remove(&name);
+        let previous = self.bindings.insert(name.clone(), t);
+        self.finish_binding_change(journal, previous);
+        self.parameter_bindings.insert(name.clone());
+        self.default_parameter_bindings.insert(name);
+    }
+
+    pub(crate) fn mark_list_origin(&mut self, name: impl Into<String>) {
+        let name = name.into();
+        self.journal_marker(&name, scope_journal::MarkerKind::ListOrigin);
+        self.list_origin_bindings.insert(name);
+    }
+
+    pub(crate) fn has_list_origin(&self, name: &str) -> bool {
+        self.list_origin_bindings.contains(name)
+    }
+
+    pub(crate) fn is_parameter(&self, name: &str) -> bool {
+        self.parameter_bindings.contains(name)
+    }
+
+    pub(crate) fn mark_scalar_asserted(&mut self, name: &str) {
+        if !self.scalar_asserted_bindings.contains(name) {
+            self.journal_marker(name, scope_journal::MarkerKind::ScalarAsserted);
+            self.scalar_asserted_bindings.insert(name.to_string());
+        }
+    }
+
+    /// A scalar fact counts only while no call may have swapped bindings.
+    pub(crate) fn is_scalar_asserted(&self, name: &str) -> bool {
+        !self.uncertainty.dynamic_bindings && self.scalar_asserted_bindings.contains(name)
+    }
+
+    pub(crate) fn clear_scalar_asserted(&mut self, name: &str) {
+        if self.scalar_asserted_bindings.contains(name) {
+            self.journal_marker(name, scope_journal::MarkerKind::ScalarAsserted);
+            self.scalar_asserted_bindings.remove(name);
+        }
+    }
+
+    /// A call may have swapped a binding for an active binding or promise.
+    /// Drop current scalar facts, and refuse new ones in this frame: a later
+    /// assertion could read a value that the next read no longer returns.
+    pub(crate) fn invalidate_scalar_assertions(&mut self) {
+        self.uncertainty.dynamic_bindings = true;
+        self.clear_scalar_assertions();
+    }
+
+    /// Drop current scalar facts while still allowing later assertions.
+    pub(crate) fn clear_scalar_assertions(&mut self) {
+        self.retain_scalar_assertions(|_| false);
+    }
+
+    /// Keep only the scalar facts `keep` accepts, journaling each removal.
+    pub(crate) fn retain_scalar_assertions(&mut self, keep: impl Fn(&str) -> bool) {
+        if self.scalar_asserted_bindings.is_empty() {
+            return;
+        }
+        let lost: Vec<_> = self
+            .scalar_asserted_bindings
+            .iter()
+            .filter(|name| !keep(name))
+            .cloned()
+            .collect();
+        for binding in lost {
+            self.clear_scalar_asserted(&binding);
+        }
+    }
+
+    pub(crate) fn mark_loop_vector(&mut self, name: &str) {
+        if !self.loop_vector_bindings.contains(name) {
+            self.journal_marker(name, scope_journal::MarkerKind::LoopVector);
+            self.loop_vector_bindings.insert(name.to_string());
+        }
+    }
+
+    pub(crate) fn clear_loop_vector(&mut self, name: &str) {
+        if self.loop_vector_bindings.contains(name) {
+            self.journal_marker(name, scope_journal::MarkerKind::LoopVector);
+            self.loop_vector_bindings.remove(name);
+        }
+    }
+
+    pub(crate) fn is_default_parameter(&self, name: &str) -> bool {
+        self.default_parameter_bindings.contains(name)
+    }
+
+    pub(crate) fn set_function_alias(&mut self, name: impl Into<String>, target: String) {
+        let name = name.into();
+        self.journal_alias(&name);
+        self.function_aliases.insert(name, target);
+    }
+
+    pub(crate) fn set_box_object(
+        &mut self,
+        name: impl Into<String>,
+        object: box_imports::BoxObject,
+    ) {
+        let name = name.into();
+        self.journal_binding(&name);
+        self.box_objects.insert(name, object);
+    }
+
+    pub(crate) fn mark_lexical_function(&mut self, name: impl Into<String>, definition: Span) {
+        let name = name.into();
+        self.mark_lexical_callable(name.clone());
+        self.mark_bound_function_definition(name, definition);
+    }
+
+    /// Keep the exact source identity of a direct literal binding without
+    /// changing ordinary top-level function resolution through the table.
+    pub(crate) fn mark_bound_function_definition(
+        &mut self,
+        name: impl Into<String>,
+        definition: Span,
+    ) {
+        let name = name.into();
+        self.journal_lexical_definition(&name);
+        self.lexical_definitions.insert(name, definition);
+    }
+
+    /// Retain lexical shadowing after a join even when its exact source
+    /// definition is no longer common to every reachable path.
+    pub(crate) fn mark_lexical_callable(&mut self, name: impl Into<String>) {
+        let name = name.into();
+        self.journal_marker(&name, scope_journal::MarkerKind::Lexical);
+        self.lexical_functions.insert(name);
+    }
+
+    pub(crate) fn is_lexical_function(&self, name: &str) -> bool {
+        self.lexical_functions.contains(name)
+    }
+
+    /// Whether this frame's binding of the bare call head `name` may be the
+    /// function R calls, hiding a same-named stub: R's call lookup stops at a
+    /// function or opaque value, or a union with a closure member (#700),
+    /// and skips any other value. A write that may have escaped an unproven
+    /// `local()`/`test_that()` block is only a possible binding (#722).
+    pub(crate) fn binding_may_be_callee(&self, name: &str) -> bool {
+        !self.possible_block_writes.contains(name)
+            && self.get(name).is_some_and(|binding| {
+                binding.mode == Mode::Function
+                    || binding.mode.is_unknown()
+                    || binding.members.as_ref().is_some_and(|members| {
+                        members.iter().any(|member| member.mode == Mode::Function)
+                    })
+            })
+    }
+
+    pub(crate) fn lexical_definition(&self, name: &str) -> Option<Span> {
+        self.lexical_definitions.get(name).copied()
+    }
+
+    pub(crate) fn forget_lexical_definition(&mut self, name: &str) {
+        self.journal_lexical_definition(name);
+        self.lexical_definitions.remove(name);
+    }
+
+    pub(crate) fn function_alias(&self, name: &str) -> Option<&str> {
+        self.function_aliases.get(name).map(String::as_str)
+    }
+
+    pub fn with_unknown_data_mask(mut self) -> Self {
+        self.data_mask_unknown = true;
+        self
+    }
+
+    pub fn mark_search_path_unknown(&mut self) {
+        self.search_path_unknown = true;
+    }
+
+    pub fn mark_partial_stub_open(&mut self) {
+        self.partial_stub_open = true;
+    }
+
+    /// Whether unlisted bindings may come from an unknown search path or a
+    /// partial package stub.
+    pub(crate) fn has_open_search_path(&self) -> bool {
+        self.search_path_unknown || self.partial_stub_open
+    }
+}
+
+/// Which lexical scope a [`ScopeRecord`] snapshot came from.
+///
+/// R has exactly two lexical scope kinds: the top level of a source file
+/// and function bodies. Braced blocks, `if` branches, and loop bodies all
+/// assign into the enclosing function's environment, so no other kinds
+/// exist to record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeRecordKind {
+    Top,
+    Function,
+}
+
+/// One lexical scope's binding table, snapshotted when the checker's
+/// diagnostic walk finishes that scope's body.
+///
+/// The snapshot is the FINAL state of the table (after the body's last
+/// statement), matching what a reader at the closing brace would observe;
+/// consumers that need "in scope at line N" semantics can use each
+/// binding's definition position, which the dump layer derives from the
+/// AST. Only the pass-3 (diagnostic-emitting) walk records scopes: the
+/// fixpoint and signature-building walks reuse the same walker but run
+/// in discarding mode, so no scope is captured twice.
+#[derive(Debug, Clone)]
+pub struct ScopeRecord {
+    pub kind: ScopeRecordKind,
+    /// The bound name for `f <- function(...)` definitions; `None` for
+    /// anonymous statement-position literals and the top level.
+    pub name: Option<String>,
+    /// Span of the function literal; the whole file for the top level.
+    pub span: Span,
+    /// `(name, span)` for every formal parameter. Parameters are also
+    /// present in `scope.bindings` (marked in `parameter_bindings`), but
+    /// the source spans live only here because `Scope` is a plain
+    /// name-to-type table.
+    pub params: Vec<(String, Span)>,
+    /// The final binding table of the scope.
+    pub scope: Scope,
+}
+
+/// A scope's bindings. The map is persistent, and the number of escaped
+/// (`\`) names is kept up to date, so the escaped-spelling guards need not
+/// scan every name on each assignment (issue #697).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Bindings {
+    map: PersistentMap<String, RType>,
+    escaped_names: usize,
+}
+
+impl std::ops::Deref for Bindings {
+    type Target = PersistentMap<String, RType>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.map
+    }
+}
+
+impl Bindings {
+    pub fn insert(&mut self, name: String, ty: RType) -> Option<RType> {
+        let escaped = name.contains('\\');
+        let previous = self.map.insert(name, ty);
+        if escaped && previous.is_none() {
+            self.escaped_names += 1;
+        }
+        previous
+    }
+
+    pub fn remove(&mut self, name: &str) -> Option<RType> {
+        let previous = self.map.remove(name);
+        if previous.is_some() && name.contains('\\') {
+            self.escaped_names -= 1;
+        }
+        previous
+    }
+
+    pub fn clear(&mut self) {
+        self.map.clear();
+        self.escaped_names = 0;
+    }
+
+    pub fn get_mut(&mut self, name: &str) -> Option<&mut RType> {
+        self.map.get_mut(name)
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&String, &mut RType)> {
+        self.map.iter_mut()
+    }
+
+    pub(crate) fn has_escaped_names(&self) -> bool {
+        self.escaped_names > 0
+    }
+}
+
+impl FromIterator<(String, RType)> for Bindings {
+    fn from_iter<I: IntoIterator<Item = (String, RType)>>(iter: I) -> Self {
+        let mut bindings = Self::default();
+        for (name, ty) in iter {
+            bindings.insert(name, ty);
+        }
+        bindings
+    }
+}
+
+impl IntoIterator for Bindings {
+    type Item = (String, RType);
+    type IntoIter = <PersistentMap<String, RType> as IntoIterator>::IntoIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.map.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Bindings {
+    type Item = (&'a String, &'a RType);
+    type IntoIter = imbl::hashmap::Iter<'a, String, RType, imbl::shared_ptr::DefaultSharedPtr>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.map.iter()
+    }
+}

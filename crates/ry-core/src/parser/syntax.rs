@@ -1,0 +1,698 @@
+//! Syntax GNU R rejects but tree-sitter-r accepts, reported as violations.
+
+use super::*;
+
+/// Call heads base R's parser refuses to rewrite in a native-pipe (`|>`)
+/// right-hand side, even backquoted (`1 |> `+`(y)`) or spelled as a
+/// string head (`1 |> "+"(y)`: R resolves string heads to symbols before
+/// the pipe check). Every entry was verified against R 4.6.1
+/// (`parse(text = ...)` rejects each one with "function '<name>' not
+/// supported in RHS call of a pipe").
+///
+/// `%`-wrapped user-infix names (`%>%`, `%in%`, `%o%`), `->`, `->>`,
+/// `:=`, the pipe-bind `=>` (gated by `_R_USE_PIPEBIND_` as a token, but
+/// ordinary as a call head: R 4.6.1 accepts `` 1 |> `=>`(x) ``),
+/// `@<-`, replacement names like `names<-`, and the backquoted reserved
+/// words `else` / `in` are ordinary symbols to R's pipe rewrite and stay
+/// accepted, so they are deliberately absent.
+const PIPE_UNSUPPORTED_HEADS: &[&str] = &[
+    // Arithmetic, unary, and sequence operators.
+    "+", "-", "*", "/", "^", "!", "~", "?", ":", // Grouping and blocks.
+    "(", "{", // Extraction and its replacement forms.
+    "[", "[[", "$", "@", "[<-", "[[<-", "$<-", // Namespace qualification.
+    "::", ":::", // Comparison and logic.
+    "==", "!=", "<", "<=", ">", ">=", "&", "|", "&&", "||", // Assignment.
+    "<-", "<<-", "=", // Built-in %-wrapped arithmetic (user-defined ones are fine).
+    "%%", "%/%", "%*%", // Control flow, function definitions, and pipes.
+    "if", "while", "for", "repeat", "function", "next", "break", "return", "|>",
+];
+
+/// R's generic pipe-RHS rejection, used whenever the RHS is not a call
+/// R can rewrite.
+const PIPE_NOT_A_CALL_MESSAGE: &str =
+    "syntax error: the pipe operator requires a function call as RHS";
+
+/// Collect native-pipe (`|>`) right-hand sides that base R rejects at
+/// parse time. R implements `|>` as a syntax transformation and only
+/// rewrites a restricted set of RHS shapes (?`|>`):
+///
+///   * a call whose function is not syntactically special: `x |> f(y)`,
+///     `x |> "f"(y)`, `x |> pkg::f(y)`, `x |> (f)(y)`, `x |> z[[1]](y)`;
+///   * an extraction chain (`$`, `[`, `[[`, `@`) rooted at the `_`
+///     placeholder, added in R 4.3: `x |> _$a`, `x |> _[[i]]`.
+///
+/// Anything else errors in R before evaluation starts: `x |> z[.]`
+/// ("function '[' not supported in RHS call of a pipe"), `x |> sqrt`
+/// and `x |> { ... }` ("The pipe operator requires a function call as
+/// RHS"). tree-sitter's grammar is more permissive and accepts all of
+/// these, so the shapes are validated here and surfaced as RY000 by the
+/// checker. The same walk flags the other parse-time rejections listed
+/// on [`crate::ast::SourceFile::syntax_violations`] (#841); each message
+/// mirrors R 4.6.1's own.
+pub(super) fn collect_syntax_violations(
+    root: tree_sitter::Node,
+    src: &str,
+) -> Vec<crate::ast::SyntaxViolation> {
+    if root.has_error() {
+        // A recovered tree's node shapes do not reflect R's parse; the
+        // ERROR/MISSING regions already carry RY000 via parse_errors.
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut pipe_rhs = Vec::new();
+    let mut placeholders = Vec::new();
+    let mut context = ContextStack::default();
+    // Pre-order walk in source order, which the context stack depends on.
+    let mut cursor = root.walk();
+    'walk: loop {
+        let node = cursor.node();
+        if context.feed(node, src) {
+            out.push(violation(node, context_stack_overflow()));
+        }
+        if node.kind() == "binary_operator"
+            && text_opt(node.child_by_field_name("operator"), src).as_deref() == Some("|>")
+            && let Some(rhs) = node.child_by_field_name("rhs")
+            && let Some(message) = pipe_rhs_violation(rhs, src)
+        {
+            pipe_rhs.push(self_span(rhs));
+            out.push(violation(rhs, message));
+        }
+        match node.kind() {
+            "function_definition" => repeated_formals(node, src, &mut out),
+            "program" | "braced_expression" => adjacent_expressions(node, src, &mut out),
+            "identifier" => match &src[node.byte_range()] {
+                // tree-sitter lexes a dangling top-level `else` (`if (a) 1`
+                // on one line, `else 2` on the next) as a symbol; R never
+                // accepts an unquoted `else` outside an `if`.
+                "else" => out.push(misparse(node, "syntax error: unexpected 'else'")),
+                "_" => {
+                    // R lexes `_` as the placeholder token, never a symbol.
+                    if let Some(message) = placeholder_violation(node, src) {
+                        placeholders.push(misparse(node, message));
+                    }
+                }
+                name if name.starts_with('`') => out.extend(backtick_escape_violation(node, src)),
+                _ => {}
+            },
+            "escape_sequence" => {
+                if let Some(message) = escape_violation(&src[node.byte_range()]) {
+                    out.push(violation(node, message));
+                }
+            }
+            "float" | "integer" | "complex" => {
+                let literal = &src[node.byte_range()];
+                if exponent_without_digits(literal) {
+                    out.push(violation(
+                        node,
+                        format!(
+                            "syntax error: unexpected input: exponent of `{literal}` has no digits"
+                        ),
+                    ));
+                }
+            }
+            _ => {}
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                break 'walk;
+            }
+        }
+    }
+    // A placeholder inside a pipe RHS the shape check already rejected
+    // (`x |> (_)`, `x |> f(y = _)[1]`) is the same R error; the shape
+    // violation inherits the misread `_`.
+    for placeholder in placeholders {
+        let covering = out.iter_mut().find(|v| {
+            pipe_rhs.contains(&v.span)
+                && v.span.start <= placeholder.span.start
+                && placeholder.span.end <= v.span.end
+        });
+        match covering {
+            Some(shape) => shape.misparsed = true,
+            None => out.push(placeholder),
+        }
+    }
+    out.sort_by_key(|v| (v.span.start, v.span.end));
+    out
+}
+
+/// Whether `node` is the right-hand side of a native pipe `|>`.
+fn is_pipe_rhs(node: Node) -> bool {
+    node.parent().is_some_and(|pipe| {
+        pipe.kind() == "binary_operator"
+            && pipe.child_by_field_name("rhs") == Some(node)
+            && pipe
+                .child_by_field_name("operator")
+                .is_some_and(|op| op.kind() == "|>")
+    })
+}
+
+/// Whether R's lexer rejects the string escape `escape` (`\q`, or one that
+/// encodes a NUL such as `\0`, `\x00`, `\u{0}`). tree-sitter's grammar
+/// accepts a backslash before any character other than a digit, `x`,
+/// `u`, or `U`, and the hex and octal forms already require digits.
+fn escape_violation(escape: &str) -> Option<String> {
+    let body = escape.strip_prefix('\\')?;
+    let first = body.chars().next()?;
+    let digits = match first {
+        // R's escapes, plus a backslash-newline continuation (with or
+        // without a CR before the newline).
+        'n' | 'r' | 't' | 'b' | 'a' | 'f' | 'v' | '\\' | '\'' | '"' | '`' | ' ' | '\n' | '\r' => {
+            return None;
+        }
+        '0'..='7' => {
+            let value = u32::from_str_radix(body, 8).ok()?;
+            if value > 0o377 {
+                return Some(format!(
+                    "syntax error: \\{value:o} exceeds maximum allowed octal value \\377"
+                ));
+            }
+            value
+        }
+        'x' | 'u' | 'U' => u32::from_str_radix(body[1..].trim_matches(['{', '}']), 16).ok()?,
+        _ => {
+            return Some(format!(
+                "syntax error: '\\{first}' is an unrecognized escape in character string"
+            ));
+        }
+    };
+    (digits == 0).then(|| "syntax error: nul character not allowed".to_string())
+}
+
+/// The first escape R's lexer rejects in a backticked name. R reads the
+/// name with its string escapes, except that `\u` and `\U` are errors;
+/// tree-sitter takes the whole name as one token and checks none of them.
+fn backtick_escape_violation(name: Node, src: &str) -> Option<crate::ast::SyntaxViolation> {
+    let text = &src[name.byte_range()];
+    let body = text.strip_prefix('`')?.strip_suffix('`')?;
+    let mut rest = body;
+    while let Some(at) = rest.find('\\') {
+        let escape = &rest[at..];
+        let mut chars = escape[1..].chars();
+        let first = chars.next()?;
+        let len = match first {
+            '0'..='7' | 'x' => {
+                let digit = |c: &char| match first {
+                    'x' => c.is_ascii_hexdigit(),
+                    _ => matches!(c, '0'..='7'),
+                };
+                2 + chars.take(2).take_while(digit).count()
+            }
+            _ => 1 + first.len_utf8(),
+        };
+        let message = match first {
+            'u' => Some("syntax error: \\uxxxx sequences not supported inside backticks".into()),
+            'U' => {
+                Some("syntax error: \\Uxxxxxxxx sequences not supported inside backticks".into())
+            }
+            'x' if len == 2 => {
+                Some("syntax error: '\\x' used without hex digits in character string".into())
+            }
+            _ => escape_violation(&escape[..len]),
+        };
+        let offset = body.len() - rest.len() + at + 1;
+        if let Some(message) = message {
+            let start = name.start_byte() + offset;
+            let before = &text[..offset];
+            let line = name.start_position().row + before.matches('\n').count();
+            let col = match before.rfind('\n') {
+                Some(newline) => offset - newline - 1,
+                None => name.start_position().column + offset,
+            };
+            return Some(crate::ast::SyntaxViolation {
+                span: Span::new(start, start + len, line, col),
+                message,
+                misparsed: false,
+            });
+        }
+        rest = &rest[at + len..];
+    }
+    None
+}
+
+/// Whether a decimal numeric literal ends its exponent without digits
+/// (`1e`, `1e+`, `1eL`), which tree-sitter accepts and R's lexer rejects
+/// as "unexpected input". Hex literals already require exponent digits.
+fn exponent_without_digits(literal: &str) -> bool {
+    if literal.starts_with("0x") || literal.starts_with("0X") {
+        return false;
+    }
+    let Some(at) = literal.find(['e', 'E']) else {
+        return false;
+    };
+    let rest = &literal[at + 1..];
+    let rest = rest.trim_prefix(['+', '-']);
+    !rest.starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// R's `CONTEXTSTACK_SIZE` (gram.y); one slot holds the stack's base.
+pub(super) const R_CONTEXT_STACK_SIZE: usize = 50;
+
+/// A lower bound on R's lexer context stack (gram.y `contextstack`), fed
+/// the file's tokens in source order. Every `(`, `[`, and `{` takes a
+/// slot (`[[` two), and so does an `if` while a bracket or another
+/// pending `if` is on top. A closing bracket drops the pending `if`s
+/// above its opener; `else`, `,`, `;`, and a newline each drop one.
+/// R keeps the `if` across a newline after an operator or an `if`
+/// condition, but ry always drops it there, so this stack is never
+/// deeper than R's and its overflow is always R's.
+#[derive(Default)]
+struct ContextStack {
+    slots: Vec<u8>,
+    /// End of the previous token; the gap before the next one holds the
+    /// newlines and `;` the CST does not keep as nodes.
+    previous_end: usize,
+    /// Inside a string token, whose children are not R tokens.
+    string_end: usize,
+    /// R stops at its first overflow, so report once per outermost bracket.
+    overflowed: bool,
+}
+
+impl ContextStack {
+    /// Feed `node` if it is an R token; whether it overflows R's stack.
+    fn feed(&mut self, node: Node, src: &str) -> bool {
+        let is_token = node.kind() == "string"
+            || (node.child_count() == 0
+                && node.kind() != "comment"
+                && !node.byte_range().is_empty());
+        if !is_token || node.start_byte() < self.string_end {
+            return false;
+        }
+        if node.kind() == "string" {
+            self.string_end = node.end_byte();
+        }
+        // Brackets, keywords, and commas; names and literals only end a gap.
+        let punctuation = !node.is_named() || node.kind() == "comma";
+        let text = &src[node.byte_range()];
+        let ends_if = punctuation && matches!(text, ")" | "]" | "}" | "]]" | "," | "else");
+        let mut newline = false;
+        // `parse(file = ...)` reads a lone CR as a line end too.
+        for line in src[self.previous_end..node.start_byte()].split_inclusive(['\n', '\r']) {
+            // A gap holds no strings, so `#` starts a comment.
+            let code = line.split('#').next().unwrap_or_default();
+            for _ in code.matches(';') {
+                if std::mem::take(&mut newline) {
+                    self.end_if();
+                }
+                self.end_if();
+            }
+            newline |= line.ends_with(['\n', '\r']);
+        }
+        // R drops a pending `if` itself before these tokens.
+        if newline && !ends_if {
+            self.end_if();
+        }
+        self.previous_end = node.end_byte();
+        if !punctuation {
+            return false;
+        }
+        let overflow = match text {
+            "(" | "[" | "{" => self.push(text.as_bytes()[0]),
+            "[[" => self.push(b'[') | self.push(b'['),
+            "if" if matches!(self.slots.last(), Some(b'(' | b'[' | b'{' | b'i')) => self.push(b'i'),
+            ")" | "]" | "}" => {
+                self.close();
+                false
+            }
+            "]]" => {
+                self.close();
+                self.close();
+                false
+            }
+            "," | "else" => {
+                self.end_if();
+                false
+            }
+            _ => false,
+        };
+        if self.slots.is_empty() {
+            self.overflowed = false;
+        }
+        let report = overflow && !self.overflowed;
+        self.overflowed |= overflow;
+        report
+    }
+
+    fn push(&mut self, slot: u8) -> bool {
+        self.slots.push(slot);
+        self.slots.len() == R_CONTEXT_STACK_SIZE
+    }
+
+    fn end_if(&mut self) {
+        if self.slots.last() == Some(&b'i') {
+            self.slots.pop();
+        }
+    }
+
+    fn close(&mut self) {
+        while self.slots.last() == Some(&b'i') {
+            self.slots.pop();
+        }
+        self.slots.pop();
+    }
+}
+
+pub(super) fn context_stack_overflow() -> String {
+    format!(
+        "syntax error: contextstack overflow: R's parser nests at most {} brackets and pending `if`s",
+        R_CONTEXT_STACK_SIZE - 1
+    )
+}
+
+fn violation(node: Node, message: impl Into<String>) -> crate::ast::SyntaxViolation {
+    crate::ast::SyntaxViolation {
+        span: self_span(node),
+        message: message.into(),
+        misparsed: false,
+    }
+}
+
+fn misparse(node: Node, message: impl Into<String>) -> crate::ast::SyntaxViolation {
+    crate::ast::SyntaxViolation {
+        misparsed: true,
+        ..violation(node, message)
+    }
+}
+
+/// R rejects a function whose formals repeat a name (`function(x, x)`,
+/// `\(x, `x`)`, `function(..., ...)`): "repeated formal argument 'x'".
+fn repeated_formals(function: Node, src: &str, out: &mut Vec<crate::ast::SyntaxViolation>) {
+    let Some(parameters) = function.child_by_field_name("parameters") else {
+        return;
+    };
+    let mut seen = Vec::new();
+    let mut cursor = parameters.walk();
+    for parameter in parameters.named_children(&mut cursor) {
+        let Some(name) = parameter.child_by_field_name("name") else {
+            continue;
+        };
+        let Some(raw) = text(name, src) else {
+            continue;
+        };
+        let formal = raw.strip_circumfix('`', '`').unwrap_or(&raw).to_string();
+        if seen.contains(&formal) {
+            out.push(violation(
+                name,
+                format!("syntax error: repeated formal argument '{formal}'"),
+            ));
+        } else {
+            seen.push(formal);
+        }
+    }
+}
+
+/// R separates the expressions of a file or `{` block with a newline or
+/// `;`. tree-sitter accepts `fjkdsfa 2` as two expressions, so flag each
+/// expression that starts on the line its predecessor ended on with
+/// nothing but blanks between them, naming the token R stops at.
+fn adjacent_expressions(parent: Node, src: &str, out: &mut Vec<crate::ast::SyntaxViolation>) {
+    let mut cursor = parent.walk();
+    let mut prev: Option<Node> = None;
+    for child in parent.named_children(&mut cursor) {
+        if child.kind() == "comment" {
+            continue;
+        }
+        if let Some(before) = prev
+            && !src[before.end_byte()..child.start_byte()].contains(['\n', '\r', ';'])
+            && !is_bare_else(before, src)
+            && !is_bare_else(child, src)
+        {
+            out.push(misparse(
+                child,
+                format!("syntax error: unexpected {}", unexpected_token(child, src)),
+            ));
+        }
+        prev = Some(child);
+    }
+}
+
+fn is_bare_else(node: Node, src: &str) -> bool {
+    node.kind() == "identifier" && text(node, src).as_deref() == Some("else")
+}
+
+/// R's name for the first token of `node` in an "unexpected ..." error.
+fn unexpected_token(node: Node, src: &str) -> String {
+    let mut node = node;
+    loop {
+        match node.kind() {
+            "identifier" | "dots" | "dot_dot_i" => return "symbol".to_string(),
+            "float" | "integer" | "complex" | "true" | "false" | "inf" | "nan" | "na" => {
+                return "numeric constant".to_string();
+            }
+            "string" => return "string constant".to_string(),
+            _ => {}
+        }
+        match node.child(0) {
+            Some(first) => node = first,
+            None => return format!("'{}'", src[node.byte_range()].replace('\\', "\\\\")),
+        }
+    }
+}
+
+/// Where base R accepts the native-pipe placeholder `_`: as the value of
+/// a named argument of the call on a `|>` right-hand side (once per
+/// call), or as the root of an extraction chain that is the whole RHS
+/// (`x |> _$a`, `` x |> `[[`(_, 1) ``, R 4.3+). R rejects every other `_` at parse time; the
+/// messages mirror R 4.6.1's.
+fn placeholder_violation(node: Node, src: &str) -> Option<&'static str> {
+    let mut top = node;
+    while let Some(up) = extraction_parent(top, src) {
+        top = up;
+    }
+    if top != node {
+        if is_pipe_rhs(top) {
+            return None;
+        }
+        if let Some(call) = top.parent()
+            && call.kind() == "call"
+            && call.child_by_field_name("function") == Some(top)
+            && is_pipe_rhs(call)
+        {
+            return Some("syntax error: pipe placeholder cannot be used in the RHS function");
+        }
+    }
+    let parent = node.parent()?;
+    if top == node
+        && parent.kind() == "argument"
+        && parent.child_by_field_name("value") == Some(node)
+    {
+        let arguments = parent.parent()?;
+        let in_pipe_call = arguments.parent().is_some_and(|call| {
+            call.kind() == "call"
+                && call.child_by_field_name("arguments") == Some(arguments)
+                && is_pipe_rhs(call)
+        });
+        if !in_pipe_call {
+            return Some("syntax error: invalid use of pipe placeholder");
+        }
+        // R checks the count before the argument name.
+        let mut cursor = arguments.walk();
+        let earlier = arguments
+            .named_children(&mut cursor)
+            .take_while(|arg| *arg != parent)
+            .any(|arg| is_placeholder_argument(arg, src));
+        if earlier {
+            return Some("syntax error: pipe placeholder may only appear once");
+        }
+        return parent
+            .child_by_field_name("name")
+            .is_none()
+            .then_some("syntax error: pipe placeholder can only be used as a named argument");
+    }
+    Some("syntax error: invalid use of pipe placeholder")
+}
+
+/// Whether the native-pipe RHS `rhs` violates base R's rewrite
+/// restrictions, returning the diagnostic message if so. Every message
+/// mirrors what R 4.6.1 itself prints for the same input.
+fn pipe_rhs_violation(rhs: Node, src: &str) -> Option<String> {
+    match rhs.kind() {
+        // Extraction calls. Accepted only when the chain is rooted at
+        // the `_` placeholder (`_[1]`, `_$a`, `_[[i]]$b`); a backquoted
+        // `` `_` `` does not count (R rejects `` x |> `_`[1] `` too).
+        "subset" | "subset2" | "extract_operator" => {
+            let root = extraction_root_identifier(rhs, src);
+            if root.as_deref() == Some("_") {
+                return None;
+            }
+            // A root that merely starts with `_` (e.g. `_x[1]`) trips an
+            // artifact of R 4.3+'s placeholder lexing in pipe RHS: R
+            // rejects it with the generic message instead of naming the
+            // extractor (pre-4.3 R named `[`; a backquoted `` `_x` ``
+            // still gets the named message). Mirror R 4.6.
+            if root.is_some_and(|name| name.starts_with('_')) {
+                return Some(PIPE_NOT_A_CALL_MESSAGE.to_string());
+            }
+            let op = match rhs.kind() {
+                "subset" => "[".to_string(),
+                "subset2" => "[[".to_string(),
+                // `@` and `$` share the extract_operator kind; recover
+                // the operator text, defaulting to `$` on the malformed
+                // shapes that cannot occur in an error-free tree.
+                _ => text_opt(rhs.child_by_field_name("operator"), src)
+                    .unwrap_or_else(|| "$".to_string()),
+            };
+            Some(unsupported_pipe_head_message(&op))
+        }
+        // Calls: rejected when the head is a syntactically special name,
+        // however it is spelled. R resolves both backquoted heads
+        // (`x |> `while`(z)`) and string heads (`x |> "while"(z)`) to a
+        // symbol before the pipe check, so both spellings are consulted
+        // against the same table (`1 |> "+"(y)` is rejected; ordinary
+        // names like `"sqrt"()` stay accepted). Any non-name head shape
+        // is fine, including namespace-qualified names, parenthesized
+        // expressions, and calls/extractions (`x |> z[[1]](y)`).
+        "call" => {
+            // R substitutes the `_` placeholder before it checks the head,
+            // so `` x |> `+`(e1 = _, e2 = 1) `` and `` x |> `[[`(_, "en") ``
+            // (R's own AST for `_[["en"]]`) are valid R; moranajp ships
+            // both. The placeholder checks cover a misplaced `_`.
+            if extraction_root_identifier(rhs, src).as_deref() == Some("_")
+                || call_has_placeholder_argument(rhs, src)
+            {
+                return None;
+            }
+            let name = call_head_name(rhs, src)?;
+            PIPE_UNSUPPORTED_HEADS
+                .contains(&name.as_str())
+                .then(|| unsupported_pipe_head_message(&name))
+        }
+        // Unary operators bind tighter than `|>` in both parsers, and
+        // R's error names the operator (`1 |> -x` -> "function '-'
+        // not supported...").
+        "unary_operator" => {
+            let op = text_opt(rhs.child_by_field_name("operator"), src)?;
+            if PIPE_UNSUPPORTED_HEADS.contains(&op.as_str()) {
+                Some(unsupported_pipe_head_message(&op))
+            } else {
+                Some(PIPE_NOT_A_CALL_MESSAGE.to_string())
+            }
+        }
+        // Binary operators: only `^` (with its `**` spelling) and `:`
+        // bind tighter than `|>`, and R's error names them
+        // (`1 |> f()^2`, `1 |> 1:2`). Every other binary operator wraps
+        // the pipe instead, so if one still lands in RHS position R's
+        // own message for it is the generic one (verified for `*`,
+        // `%%`, `%in%`, comparisons, and assignments).
+        "binary_operator" => {
+            let op = text_opt(rhs.child_by_field_name("operator"), src)?;
+            let op = if op == "**" { "^".to_string() } else { op };
+            if matches!(op.as_str(), "^" | ":") {
+                Some(unsupported_pipe_head_message(&op))
+            } else {
+                Some(PIPE_NOT_A_CALL_MESSAGE.to_string())
+            }
+        }
+        // In R's AST a block is a call to `{`, a lambda is a call to
+        // `function`, parens are a call to `(`, and the control
+        // keywords and `::`/`:::` are calls by those names; R's own
+        // errors name the function, so mirror them.
+        "braced_expression" => Some(unsupported_pipe_head_message("{")),
+        "function_definition" => Some(unsupported_pipe_head_message("function")),
+        "parenthesized_expression" => Some(unsupported_pipe_head_message("(")),
+        "if_statement" => Some(unsupported_pipe_head_message("if")),
+        "while_statement" => Some(unsupported_pipe_head_message("while")),
+        "for_statement" => Some(unsupported_pipe_head_message("for")),
+        "repeat_statement" => Some(unsupported_pipe_head_message("repeat")),
+        "namespace_operator" => Some(unsupported_pipe_head_message(
+            namespace_op(rhs, src).unwrap_or("::"),
+        )),
+        // Every other expression shape (symbols, literals, operators)
+        // is not a call R can rewrite.
+        _ => Some(PIPE_NOT_A_CALL_MESSAGE.to_string()),
+    }
+}
+
+/// Whether one of `call`'s arguments is a bare `_`.
+fn call_has_placeholder_argument(call: Node, src: &str) -> bool {
+    let Some(arguments) = call.child_by_field_name("arguments") else {
+        return false;
+    };
+    let mut cursor = arguments.walk();
+    arguments
+        .named_children(&mut cursor)
+        .any(|arg| is_placeholder_argument(arg, src))
+}
+
+/// Whether the `argument` node `arg` passes a bare `_` as its value.
+fn is_placeholder_argument(arg: Node, src: &str) -> bool {
+    arg.child_by_field_name("value")
+        .is_some_and(|value| value.kind() == "identifier" && &src[value.byte_range()] == "_")
+}
+
+/// The R-parity message for a rejected pipe-RHS call head.
+fn unsupported_pipe_head_message(name: &str) -> String {
+    format!("syntax error: function '{name}' not supported in RHS call of a pipe")
+}
+
+/// Walk an extraction chain down to its root operand and return the
+/// root's raw identifier text when that root is an identifier:
+/// `subset`/`subset2` chain via their `function` field,
+/// `extract_operator` via `lhs` (`_$a$b` is `extract(extract(_, a), b)`),
+/// and a call spelling an extractor (`` `[[`(_, 1) ``) via its first
+/// argument.
+fn extraction_root_identifier(node: Node, src: &str) -> Option<String> {
+    let mut node = node;
+    loop {
+        node = match node.kind() {
+            "extract_operator" => node.child_by_field_name("lhs")?,
+            "subset" | "subset2" => node.child_by_field_name("function")?,
+            "call" if is_extractor_call(node, src) => first_argument_value(node)?,
+            "identifier" => return text(node, src),
+            _ => return None,
+        };
+    }
+}
+
+/// The extraction node whose object is `node`, if any: the inverse step
+/// of [`extraction_root_identifier`].
+fn extraction_parent<'t>(node: Node<'t>, src: &str) -> Option<Node<'t>> {
+    let parent = node.parent()?;
+    match parent.kind() {
+        "extract_operator" => (parent.child_by_field_name("lhs") == Some(node)).then_some(parent),
+        "subset" | "subset2" => {
+            (parent.child_by_field_name("function") == Some(node)).then_some(parent)
+        }
+        "argument" => {
+            let call = parent.parent()?.parent()?;
+            (call.kind() == "call"
+                && is_extractor_call(call, src)
+                && first_argument_value(call) == Some(node))
+            .then_some(call)
+        }
+        _ => None,
+    }
+}
+
+/// The name a call's head spells: an identifier, backquoted or not, or a
+/// string, which R's parser turns into a symbol.
+fn call_head_name(call: Node, src: &str) -> Option<String> {
+    let func = call.child_by_field_name("function")?;
+    match func.kind() {
+        "identifier" => Some(text(func, src)?.trim_matches('`').to_string()),
+        "string" => Some(unquote_r_string(&text(func, src)?)),
+        _ => None,
+    }
+}
+
+/// Whether `node` is a call spelling an extractor (`` `[`(x, 1) ``,
+/// `"$"(x, a)`), which R's AST does not tell apart from `x[1]` or `x$a`.
+fn is_extractor_call(node: Node, src: &str) -> bool {
+    node.kind() == "call"
+        && call_head_name(node, src)
+            .is_some_and(|name| matches!(name.as_str(), "[" | "[[" | "$" | "@"))
+}
+
+/// The value of a call's first argument, named or not, as R's pipe
+/// rewrite reads it for an extractor call.
+fn first_argument_value(call: Node) -> Option<Node> {
+    let arguments = call.child_by_field_name("arguments")?;
+    let mut cursor = arguments.walk();
+    let first = arguments
+        .named_children(&mut cursor)
+        .find(|child| child.kind() == "argument")?;
+    first.child_by_field_name("value")
+}

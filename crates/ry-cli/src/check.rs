@@ -522,9 +522,7 @@ impl WatchState {
                     self.session.set_baseline(Some(value));
                 }
                 Err(error) => {
-                    // `load_baseline` wraps the I/O error in a message
-                    // report, so test for the missing file directly.
-                    if !path.exists() && !explicit {
+                    if ry_workspace::baseline_removed(path) && !explicit {
                         if self.session.baseline().is_some() {
                             self.session.set_baseline(None);
                             crate::eprintln_safe!("ry: warning: {error}");
@@ -1296,6 +1294,49 @@ fn report_read_errors(read_errors: &[(PathBuf, String)]) {
 mod tests {
     use super::*;
     use ry_core::Span;
+
+    /// Watch mode keeps a configured baseline whose directory became
+    /// unreadable; only a confirmed deletion drops it.
+    #[cfg(unix)]
+    #[test]
+    fn watch_keeps_a_baseline_behind_an_unreadable_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let locked = root.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(
+            locked.join("base.json"),
+            r#"{"version":1,"entries":[{"path":"a.R","code":"RY003","message":"m","count":1}]}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("ry.toml"), "baseline = \"locked/base.json\"\n").unwrap();
+        let overrides = config::CliOverrides::default();
+        let session =
+            ry_workspace::AnalysisSession::load(&session_spec(root, &overrides, true), None)
+                .session;
+        assert!(session.baseline().is_some());
+        let mut state = WatchState::new(
+            root,
+            session,
+            ry_checker::SeverityFilter::default(),
+            ry_checker::format::OutputFormat::Full,
+            crate::ColorChoice::Never,
+            overrides,
+        );
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // A privileged runner reads through the mode bits; nothing to test.
+        let unreadable = std::fs::read_dir(&locked).is_err();
+        state.reload_baseline();
+        let kept = state.session.baseline().is_some();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if unreadable {
+            assert!(kept, "an unreadable directory is not a deleted baseline");
+        }
+        std::fs::remove_file(locked.join("base.json")).unwrap();
+        state.reload_baseline();
+        assert!(state.session.baseline().is_none());
+    }
 
     /// `ry check` and the language server build the same session for one
     /// project: config, config root, baseline, stubs, and excludes. The

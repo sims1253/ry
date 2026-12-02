@@ -121,10 +121,7 @@ impl AnalysisSession {
                 Ok(baseline) => Some(baseline),
                 Err(error) => {
                     let explicit = spec.overrides.baseline.is_some();
-                    // `load_baseline` wraps the I/O error in a message, so
-                    // test for the missing file directly. An unreadable
-                    // parent is not a removal.
-                    let removed = !explicit && matches!(path.try_exists(), Ok(false));
+                    let removed = !explicit && baseline_removed(path);
                     problems.push(SessionProblem::Baseline { error, explicit });
                     previous
                         .filter(|old| !removed && old.config_root == config_root)
@@ -185,6 +182,13 @@ impl AnalysisSession {
         let excludes = self.excludes();
         !excludes.is_empty() && excludes.matches(&ry_config::diagnostic_path(path, self.anchor()))
     }
+}
+
+/// Whether a baseline that failed to load is gone, not merely unreadable.
+/// `load_baseline` wraps the I/O error in a message, so this probes the
+/// path directly. An unreadable parent directory is not a removal.
+pub fn baseline_removed(path: &Path) -> bool {
+    matches!(path.try_exists(), Ok(false))
 }
 
 fn read_config(source: &ConfigSource) -> Result<(Option<PathBuf>, Config), ConfigError> {

@@ -20,6 +20,7 @@ mod session;
 
 pub use session::{
     AnalysisSession, ConfigSource, SessionLoad, SessionProblem, SessionSpec, UserStubs,
+    baseline_removed,
 };
 
 pub use serialized::InventoryFailure;

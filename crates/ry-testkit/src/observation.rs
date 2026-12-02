@@ -365,7 +365,7 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
 
     let mut observed: BTreeMap<String, &ProfileFile> = BTreeMap::new();
     for file in &profile.files {
-        let path = normalize_path(&file.path, root);
+        let path = join_path(&file.path, root);
         if observed.insert(path.clone(), file).is_some() {
             return Err(format!("observed profile lists {path} twice"));
         }
@@ -374,7 +374,7 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
     let mut bindings = Vec::new();
     let mut matched_scopes: BTreeMap<String, Vec<ScopeKey>> = BTreeMap::new();
     for file in &facts.files {
-        let path = normalize_path(&file.path, root);
+        let path = join_path(&file.path, root);
         let profile_file = observed.get(&path).copied();
         let stale = profile_file.is_some_and(|p| p.source_hash != file.source_hash);
         let mut scopes: BTreeMap<ScopeKey, &ProfileScope> = BTreeMap::new();
@@ -399,14 +399,16 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
                     continue;
                 }
                 // `dump-facts` keeps a name's raw spelling; a profile uses the R
-                // symbol. A backtick-quoted spelling could be either, so a match
-                // on both is ambiguous.
+                // symbol. A backtick-quoted spelling joins only its decoded
+                // symbol, and is ambiguous when the profile also has a symbol
+                // with literal backticks.
+                let find = |name: &str| {
+                    profile_scope.and_then(|s| s.bindings.iter().find(|b| b.name == name))
+                };
                 let decoded = symbol_name(&binding.name);
-                let candidates: Vec<_> = profile_scope
-                    .into_iter()
-                    .flat_map(|s| &s.bindings)
-                    .filter(|b| b.name == binding.name || b.name == decoded)
-                    .collect();
+                let literal = (decoded != binding.name)
+                    .then(|| find(&binding.name))
+                    .flatten();
                 let (verdict, reason) = if stale {
                     (
                         Verdict::Incomparable,
@@ -418,14 +420,15 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
                         Some("unrecognized scope kind".to_string()),
                     )
                 } else {
-                    match candidates.as_slice() {
-                        [] => (Verdict::Unobserved, None),
-                        [single] if single.observed.is_empty() => (Verdict::Unobserved, None),
-                        [single] => judge(&binding.ty, &single.observed),
-                        _ => (
+                    match (find(decoded), literal) {
+                        (Some(_), Some(_)) => (
                             Verdict::Incomparable,
                             Some("name matches more than one observed binding".to_string()),
                         ),
+                        (Some(observed), None) if !observed.observed.is_empty() => {
+                            judge(&binding.ty, &observed.observed)
+                        }
+                        _ => (Verdict::Unobserved, None),
                     }
                 };
                 bindings.push(BindingReport {
@@ -447,7 +450,7 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
     let facts_paths: Vec<String> = facts
         .files
         .iter()
-        .map(|f| normalize_path(&f.path, root))
+        .map(|f| join_path(&f.path, root))
         .collect();
     for (path, file) in &observed {
         if !facts_paths.contains(path) {
@@ -621,6 +624,15 @@ fn unrecognized(ty: &FactType) -> Option<&'static str> {
         (Members::Known { types }, Mode::Union) => types.iter().find_map(unrecognized),
         (Members::NotApplicable, Mode::Union) => Some("union without recognized members"),
         _ => None,
+    }
+}
+
+/// The join key for a file: root-relative below `root`, absolute outside it.
+fn join_path(path: &str, root: &Path) -> String {
+    if Path::new(path).is_absolute() && !Path::new(path).starts_with(root) {
+        path.to_string()
+    } else {
+        normalize_path(path, root)
     }
 }
 
@@ -1007,6 +1019,11 @@ mod tests {
         both.files[0].scopes[0].bindings[1].name = "`x`".to_string();
         let report = compare(&facts, both, Path::new("/")).unwrap();
         assert_eq!(report.bindings[0].verdict, Verdict::Incomparable);
+        // Only the literal-backtick symbol was observed: not this binding.
+        let mut literal = profile_with("a.R", "sha256:1", 5);
+        literal.files[0].scopes[0].bindings[0].name = "`x`".to_string();
+        let report = compare(&facts, literal, Path::new("/")).unwrap();
+        assert_eq!(report.bindings[0].verdict, Verdict::Unobserved);
 
         facts.files[0].scopes[0].kind = ScopeKind::Other;
         let mut profile = profile_with("a.R", "sha256:1", 5);
@@ -1014,6 +1031,18 @@ mod tests {
         let report = compare(&facts, profile, Path::new("/")).unwrap();
         assert_eq!(report.summary.incomparable, 2);
         assert_eq!(report.unmatched_scopes.len(), 1);
+    }
+
+    #[test]
+    fn absolute_paths_outside_the_root_keep_their_identity() {
+        let report = compare(
+            &facts_with("/outside/a.R", "sha256:1"),
+            profile_with("outside/a.R", "sha256:1", 5),
+            Path::new("/project"),
+        )
+        .unwrap();
+        assert_eq!(report.summary.unobserved, 2);
+        assert_eq!(report.unmatched_files.len(), 2);
     }
 
     #[test]

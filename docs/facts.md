@@ -548,7 +548,7 @@ cargo run -p ry-testkit --bin ry-observation-compare -- \
 | Field | Meaning |
 | --- | --- |
 | `producer`, `runtime_version` | Who observed, and under which runtime. |
-| `files[].path` | Relative to the comparison root, or absolute below it. Use `/` separators. |
+| `files[].path` | Relative to the comparison root, or absolute. Use `/` separators. An absolute path outside the root joins only the same absolute path. |
 | `files[].source_hash` | `sha256:` of the exact file bytes, as in facts. |
 | `scopes[].kind` | `"top"` or `"function"`. |
 | `scopes[].span.bytes` | Zero-based UTF-8 byte range of the `function` literal (the top scope starts at 0). Byte offsets, not character columns. |
@@ -598,8 +598,8 @@ describe normal exits. It is `artefact` when only `active_binding` or
 `unforced_promise` observations contradict it. Bindings in a facts scope
 of an unrecognized kind are `incomparable`; a profile scope of an
 unrecognized kind joins nothing and is listed as unmatched. A
-backtick-quoted fact name matches the profile's bare symbol, and is
-`incomparable` when the profile has both spellings. The JSON report lists every binding with its
+backtick-quoted fact name matches only the profile's bare symbol, and is
+`incomparable` when the profile also has the backticked spelling. The JSON report lists every binding with its
 verdict and a reason, plus profile files and scopes that matched nothing
 (often a sign of a broken join). The text summary lists every conflict. The
 tool exits 1 when any binding is `unsound` and 2 on invalid input.

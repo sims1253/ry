@@ -1,4 +1,4 @@
-# expect: RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY010
+# expect: RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY010
 # Actuals stay eagerly checked unless the exact callee provably never
 # forces their formal.
 use <- function(x) x + 1L
@@ -68,11 +68,17 @@ escaped_tag(`\x78` = "oops" + 1L)
 # R decodes raw-string tags and escaped formals and dots references.
 raw_tag <- function(..., x = 1L) x
 raw_tag(r"(x)" = "oops" + 1L)
+raw_tag(r"-(x)-" = "oops" + 1L)
 escaped_formal <- function(..., `x\x79` = 1L) `x\x79`
 escaped_formal(xy = "oops" + 1L)
 escaped_index <- function(...) `..\x31`
 escaped_index("oops" + 1L)
 escaped_forward <- function(...) first_formal(`..\x2e`, "oops" + 1L)
+# A glue template reads dots too.
+glue_index <- function(...) glue::glue("{..1}")
+glue_index("oops" + 1L)
+glue_element <- function(...) glue::glue("{...elt(1)}")
+glue_element("oops" + 1L)
 # A quoted `...` forwards dots too.
 quoted_forward <- function(...) first_formal(`...`, "oops" + 1L)
 first_formal <- function(x, ...) x

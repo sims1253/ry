@@ -950,3 +950,11 @@ expression: rows
   diagnostics: []
 - case: a quoted tag on a quoting formal still quotes the actual
   diagnostics: []
+- case: a quoted tag forwards to a backticked quoting formal
+  diagnostics: []
+- case: a quoted tag forwards to a backticked forced formal
+  diagnostics:
+    - code: RY040
+      line: 1550
+      message: "cannot apply arithmetic op to `character` and `integer`"
+      severity: error

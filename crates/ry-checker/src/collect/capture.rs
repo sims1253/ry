@@ -164,7 +164,10 @@ fn mention_step(node: AstNode<'_>, parameter: &str) -> ControlFlow<(), Descend> 
                 || FRAME_REFLECTION.contains(&bare_name(name))
         }
         AstNode::Expr(Expr::String(text, _)) => {
-            mentions_word(text, parameter) || FRAME_REFLECTION.contains(&text.as_str())
+            mentions_word(text, parameter)
+                || FRAME_REFLECTION.contains(&text.as_str())
+                // A glue template reads dots as `{..1}` or `{...elt(1)}`.
+                || (parameter == "..." && mentions_dots(text))
         }
         AstNode::Expr(Expr::Unknown(_)) => true,
         // The walker enters nested bodies but not their formals.
@@ -184,6 +187,14 @@ fn mention_step(node: AstNode<'_>, parameter: &str) -> ControlFlow<(), Descend> 
     } else {
         ControlFlow::Continue(Descend::Into)
     }
+}
+
+/// Whether `text` may read dots: any `...` or `..1`-style spelling.
+fn mentions_dots(text: &str) -> bool {
+    text.contains("...")
+        || text
+            .match_indices("..")
+            .any(|(start, _)| text[start + 2..].starts_with(|c: char| c.is_ascii_digit()))
 }
 
 /// Whether `name` is a `..1`-style reference to one dots element.

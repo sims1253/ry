@@ -1536,3 +1536,15 @@ x + 1L
 # no-diag
 f <- function(p) quote(`expr` = p)
 f("oops" + 1L)
+
+## case: a quoted tag forwards to a backticked quoting formal
+# no-diag
+capture <- function(`value`) quote(`value`)
+wrapper <- function(x) capture(`value` = x)
+wrapper("oops" + 1L)
+
+## case: a quoted tag forwards to a backticked forced formal
+# expect: RY040
+cap <- function(`x`, ...) { force(`x`); quote(...) }
+wrapper <- function(p) cap(`x` = p)
+wrapper("oops" + 1L)

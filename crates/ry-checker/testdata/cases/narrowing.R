@@ -1178,3 +1178,25 @@ live_return <- function(x) {
   if (is.character(y)) return(y + 1)
   x
 }
+
+## case: a guard arm ending in an unseen error helper may exit
+# no-diag
+# easystats guards with `insight::format_error()`, which always errors;
+# the specialized call must not carry NULL past it (#971).
+row_count <- function(data, count = NULL) {
+  if (is.null(count)) {
+    insight::format_error("`count` must not be NULL.")
+  }
+  if (is.na(count)) 1 else 2
+}
+row_count(iris)
+
+## case: a guard arm ending in a modeled call still continues
+# expect: RY001
+row_count <- function(data, count = NULL) {
+  if (is.null(count)) {
+    message("`count` is NULL.")
+  }
+  if (is.na(count)) 1 else 2
+}
+row_count(iris)

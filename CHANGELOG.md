@@ -78,6 +78,9 @@ All notable changes to ry are documented in this file.
   `NULL` when a guard keeps the default away: an early `is.null(x)`
   `return()` or `stop()`, an enclosing `!is.null(x) &&` condition, or the
   arm of a mode test that `NULL` fails, such as `is.character(x)` (#970).
+- A guard arm that ends in a call to a function ry cannot see, such as
+  `if (is.null(x)) insight::format_error(...)`, may never return, so the
+  guarded `NULL` no longer flows past it into RY001 (#971).
 - Actuals that a project function collects in `...` but never reads are no
   longer checked as if R evaluated them, as with a local
   `switch <- function(...) 1L` (#323).

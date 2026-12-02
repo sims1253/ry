@@ -516,3 +516,11 @@ expression: rows
       line: 1178
       message: "cannot apply arithmetic op to `character` and `double`"
       severity: error
+- case: a guard arm ending in an unseen error helper may exit
+  diagnostics: []
+- case: a guard arm ending in a modeled call still continues
+  diagnostics:
+    - code: RY001
+      line: 1200
+      message: "`if` condition is `logical<len=0>`, expected length-1 logical (or a value R coerces to logical)"
+      severity: warning

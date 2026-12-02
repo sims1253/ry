@@ -69,6 +69,10 @@ impl Checker {
                 })
                 .collect()
         };
+        // Judged against the pre-`if` scope, as the journal walk does.
+        let then_ends_unseen = self.arm_ends_in_unseen_call(IfArm::Statements(then), scope);
+        let else_ends_unseen =
+            else_.is_some_and(|arm| self.arm_ends_in_unseen_call(IfArm::Statements(arm), scope));
         // Merge branch bindings back into the parent scope. In R,
         // assignments inside an `if` branch leak to the enclosing
         // scope, so a name bound conditionally must still be visible
@@ -190,6 +194,12 @@ impl Checker {
                 continue;
             };
             scope.insert_narrowed(name, refined);
+        }
+        // Mirror of the journal walk's unseen-exit degrade (#971).
+        if (!then_diverges && then_ends_unseen) || (!else_diverges && else_ends_unseen) {
+            for name in &narrowed {
+                scope.insert_narrowed(name.clone(), RType::unknown());
+            }
         }
         scope.loop_vector_bindings = loop_vectors_after;
         scope.apply_box_provenance(box_provenance);

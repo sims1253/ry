@@ -21,10 +21,13 @@ class SyncTypeshedTest(unittest.TestCase):
         self.vendor.mkdir(parents=True)
         (self.vendor / "old.json").write_text("old snapshot")
         (self.vendor / "SOURCE").write_text("old provenance")
+        self.versions = self.repo / "crates/ry-typeshed/upstream-versions.json"
+        self.versions.write_text('{"base": "4.0.0"}\n')
         self.checkout = self.root / "typeshed checkout"
         stubs = self.checkout / "stubs/base"
         stubs.mkdir(parents=True)
         (stubs / "base.json").write_text('{"package": "base"}\n')
+        (self.checkout / "upstream-versions.json").write_text('{"base": "4.6.1"}\n')
         binaries = self.root / "bin"
         binaries.mkdir()
         cargo = binaries / "cargo"
@@ -59,6 +62,7 @@ exit "$VALIDATION_STATUS"
         self.assertEqual((self.vendor / "SOURCE").read_text(), "old provenance")
         self.assertEqual(sorted(p.name for p in self.vendor.iterdir()),
                          ["SOURCE", "old.json"])
+        self.assertEqual(self.versions.read_text(), '{"base": "4.0.0"}\n')
 
     def test_failed_validation_preserves_snapshot_and_provenance(self):
         result = self.run_sync(7)
@@ -73,6 +77,15 @@ exit "$VALIDATION_STATUS"
         self.assertEqual((self.vendor / "base/base.json").read_bytes(),
                          (self.checkout / "stubs/base/base.json").read_bytes())
         self.assertIn("stubs-sha256:", (self.vendor / "SOURCE").read_text())
+        self.assertEqual(self.versions.read_text(), '{"base": "4.6.1"}\n')
+        self.assert_no_staging_directory()
+
+    def test_missing_audited_versions_fail_before_staging(self):
+        (self.checkout / "upstream-versions.json").unlink()
+        result = self.run_sync(0)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("upstream-versions.json is missing", result.stderr)
+        self.assert_old_snapshot()
         self.assert_no_staging_directory()
 
     @unittest.skipUnless(shutil.which("cargo"), "requires Cargo")

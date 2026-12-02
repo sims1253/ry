@@ -36,6 +36,10 @@ globals = ["runtime_data", "generated_lookup"]
 # Additional package stubs. Paths are relative to this ry.toml.
 typeshed = ["stubs", "../shared-r-stubs"]
 
+# Distrust an embedded stub's types when its package is installed a major
+# (default), or a minor, release away from the audited one.
+typeshed-drift = "major"    # major | minor | off
+
 # Accepted findings from `ry check --write-baseline`; new findings still fail.
 baseline = "ry-baseline.json"
 
@@ -178,8 +182,21 @@ whole; function-by-function merging is intentionally not performed. A
 Malformed files produce a warning naming the file while valid siblings remain
 active.
 
-Run `ry explain typeshed` to see the vendored snapshot, embedded packages, and
-the custom directories active from the current workspace's `ry.toml`.
+Run `ry explain typeshed` to see the vendored snapshot, embedded packages and
+the release each was audited against, the custom directories active from the
+current workspace's `ry.toml`, and any installed version drift.
+
+### Version drift
+
+Each embedded stub was audited against one release of its package, recorded in
+r-typeshed's `upstream-versions.json`. When the installed package (from the
+`DESCRIPTION` in the resolved R library) is a different major version, ry keeps
+the stub's names and formals, so unbound-name and argument-name checks still
+work, but treats its return and parameter types as unknown. A drifted stub can
+only make ry check less. `typeshed-drift = "minor"` also degrades on a minor
+version difference; `"off"` always trusts the stub. Nothing changes when the
+package is not installed, its version cannot be read, it has a custom stub, or
+it ships with R (`Priority: base`).
 
 ry accepts schema 1 and schema 2 stubs. Schema 2 can describe predicates,
 assertions tied to specific package functions, return lengths, and conditional

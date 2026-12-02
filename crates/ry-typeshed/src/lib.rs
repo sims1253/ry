@@ -382,6 +382,9 @@ pub struct HigherOrderSpec {
 }
 
 pub const SOURCE: &str = include_str!("../vendor/SOURCE");
+
+mod drift;
+pub use drift::{DriftLevel, audited_version, drift_level};
 // Stubs stay uncompressed in vendor/ and inflate lazily at runtime.
 const BASE_JSON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/base.json.deflate"));
 

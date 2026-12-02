@@ -198,6 +198,31 @@ pub struct WorkspaceContext {
     pub load_bindings: HashMap<String, HashMap<usize, HashSet<String>>>,
     pub degraded_scopes: Vec<(PathBuf, InventoryFailure)>,
     pub resolved_packages: BTreeMap<String, ResolvedPackage>,
+    /// Embedded stub packages installed past the configured drift
+    /// threshold, whose stubs the checker degrades (#811).
+    pub stub_drift: BTreeMap<String, StubDrift>,
+}
+
+/// An embedded stub package installed at a release other than the one its
+/// stub was audited against (#811).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StubDrift {
+    pub package: String,
+    pub installed: String,
+    pub audited: &'static str,
+    pub level: ry_typeshed::DriftLevel,
+    pub library: PathBuf,
+}
+
+impl StubDrift {
+    /// Whether `threshold` distrusts the stub at this drift.
+    pub fn degrades(&self, threshold: ry_config::TypeshedDrift) -> bool {
+        match threshold {
+            ry_config::TypeshedDrift::Off => false,
+            ry_config::TypeshedDrift::Minor => true,
+            ry_config::TypeshedDrift::Major => self.level == ry_typeshed::DriftLevel::Major,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -764,6 +789,10 @@ fn resolve_workspace_context_with_libraries(
         load_bindings,
         degraded_scopes: degraded.into_iter().collect(),
         resolved_packages,
+        stub_drift: stub_drift(&library_roots, preferred_version.as_deref(), user_stubs)
+            .into_iter()
+            .filter(|(_, drift)| drift.degrades(config.typeshed_drift))
+            .collect(),
     })
 }
 
@@ -1582,6 +1611,91 @@ fn installed_package_info(
     (exports, resolved)
 }
 
+/// Every embedded stub package installed in `roots` at a release whose
+/// major or minor version differs from the audited one, keyed by package.
+/// A package with a user stub, one installed with `Priority: base` (it
+/// moves with R itself), or one whose installed or audited version cannot
+/// be read is never listed.
+fn stub_drift(
+    roots: &[LibraryRoot],
+    preferred_version: Option<&str>,
+    user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
+) -> BTreeMap<String, StubDrift> {
+    let mut drift = BTreeMap::new();
+    if roots.is_empty() {
+        return drift;
+    }
+    for package in ry_typeshed::known_packages() {
+        if user_stubs.contains_key(package) {
+            continue;
+        }
+        let Some(audited) = ry_typeshed::audited_version(package) else {
+            continue;
+        };
+        let Some(package_dir) = roots
+            .iter()
+            .find_map(|root| {
+                find_package_namespace(
+                    &root.path,
+                    package,
+                    root.max_depth,
+                    preferred_version,
+                    root.strict_version,
+                )
+            })
+            .and_then(|namespace| namespace.parent().map(Path::to_path_buf))
+        else {
+            continue;
+        };
+        let Ok(description) = std::fs::read_to_string(package_dir.join("DESCRIPTION")) else {
+            continue;
+        };
+        let field = |name: &str| {
+            description.lines().find_map(|line| {
+                line.strip_prefix(name)
+                    .and_then(|rest| rest.strip_prefix(':'))
+                    .map(str::trim)
+            })
+        };
+        if field("Priority") == Some("base") {
+            continue;
+        }
+        let Some(installed) = field("Version").filter(|version| !version.is_empty()) else {
+            continue;
+        };
+        let (Some(level), Some(library)) = (
+            ry_typeshed::drift_level(audited, installed),
+            package_dir.parent(),
+        ) else {
+            continue;
+        };
+        drift.insert(
+            package.to_string(),
+            StubDrift {
+                package: package.to_string(),
+                installed: installed.to_string(),
+                audited,
+                level,
+                library: library.to_path_buf(),
+            },
+        );
+    }
+    drift
+}
+
+/// [`stub_drift`] over the R libraries visible from `paths`, for
+/// `ry explain typeshed`: every drift, whatever the threshold.
+pub fn stub_drift_for_paths(
+    paths: &[PathBuf],
+    user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
+) -> Vec<StubDrift> {
+    let roots = r_library_roots(paths);
+    let preferred_version = current_r_minor_version(&roots);
+    stub_drift(&roots, preferred_version.as_deref(), user_stubs)
+        .into_values()
+        .collect()
+}
+
 /// Resolve the active R library environment and package versions for a set of
 /// workspace paths and referenced package names (#812).
 pub fn resolve_environment(all_paths: &[PathBuf], packages: &[String]) -> ResolvedEnvironment {
@@ -2158,5 +2272,66 @@ mod package_grouping_tests {
             assert_eq!(resolved.version.as_deref(), Some("0.4.2"));
             assert_eq!(resolved.library, uvr_lib);
         }
+    }
+}
+
+#[cfg(test)]
+mod stub_drift_tests {
+    use super::*;
+
+    fn install(library: &Path, package: &str, description: &str) {
+        let dir = library.join(package);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("NAMESPACE"), "").unwrap();
+        std::fs::write(dir.join("DESCRIPTION"), description).unwrap();
+    }
+
+    /// Only an embedded stub package without a user stub, installed at a
+    /// readable non-base release whose major or minor version differs from
+    /// the audited one, drifts (#811).
+    #[test]
+    fn drift_needs_a_readable_release_of_an_embedded_package() {
+        let tmp = tempfile::tempdir().unwrap();
+        let library = tmp.path();
+        let audited = |package| ry_typeshed::audited_version(package).unwrap();
+        assert_eq!(audited("vctrs"), "0.7.3");
+        install(library, "vctrs", "Package: vctrs\nVersion: 1.0.0\n");
+        install(
+            library,
+            "glue",
+            &format!("Package: glue\nVersion: {}\n", audited("glue")),
+        );
+        install(
+            library,
+            "purrr",
+            "Package: purrr\nVersion: 9.0\nPriority: base\n",
+        );
+        install(library, "dplyr", "Package: dplyr\nVersion: unknown\n");
+        install(library, "rlang", "Package: rlang\n");
+        install(library, "tibble", "Package: tibble\nVersion: 9.0.0\n");
+        install(library, "notastub", "Package: notastub\nVersion: 9.0.0\n");
+        let roots = [LibraryRoot::exact(library)];
+        let mut user_stubs = BTreeMap::new();
+        user_stubs.insert(
+            "tibble".to_string(),
+            ry_typeshed::load_package("tibble").unwrap().clone(),
+        );
+        let drift = stub_drift(&roots, None, &user_stubs);
+        assert_eq!(drift.keys().collect::<Vec<_>>(), ["vctrs"]);
+        let vctrs = &drift["vctrs"];
+        assert_eq!(
+            (vctrs.installed.as_str(), vctrs.audited, vctrs.level),
+            ("1.0.0", "0.7.3", ry_typeshed::DriftLevel::Major)
+        );
+        assert_eq!(vctrs.library, library);
+        use ry_config::TypeshedDrift::{Major, Minor, Off};
+        assert!(vctrs.degrades(Major) && vctrs.degrades(Minor) && !vctrs.degrades(Off));
+        let minor = StubDrift {
+            level: ry_typeshed::DriftLevel::Minor,
+            ..vctrs.clone()
+        };
+        assert!(!minor.degrades(Major) && minor.degrades(Minor) && !minor.degrades(Off));
+        // No library roots (hermetic runs): nothing is probed.
+        assert!(stub_drift(&[], None, &BTreeMap::new()).is_empty());
     }
 }

@@ -19,6 +19,7 @@ pub fn set_workspace_context(project: &mut Project, workspace: ry_workspace::Wor
     project.set_external_s3_methods(workspace.s3_methods);
     project.set_external_s3_method_functions(workspace.s3_method_functions);
     project.set_load_bindings(workspace.load_bindings);
+    project.set_degraded_stubs(workspace.stub_drift.into_keys().collect());
 }
 
 /// Typehint records adopted from a file set, plus one RY117 per display

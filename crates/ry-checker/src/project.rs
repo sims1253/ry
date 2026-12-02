@@ -13,7 +13,7 @@ use crate::{
 use rayon::prelude::*;
 use ry_core::SourceFile;
 use ry_typeshed::Typeshed;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -73,7 +73,14 @@ pub struct Project {
     external_s3_methods: HashMap<String, HashSet<(String, String)>>,
     external_s3_method_functions: HashMap<String, HashMap<(String, String), String>>,
     load_bindings: HashMap<String, HashMap<usize, HashSet<String>>>,
+    /// The stubs every pass consults: `configured_stubs`, plus a degraded
+    /// copy of each embedded package in `degraded_stubs` (#811).
     user_stubs: Arc<BTreeMap<String, Typeshed>>,
+    /// Runtime stubs as installed by [`Project::set_user_stubs`].
+    configured_stubs: Arc<BTreeMap<String, Typeshed>>,
+    /// Embedded packages whose installed release drifted from the audited
+    /// one, so only their names and formals are trusted.
+    degraded_stubs: BTreeSet<String>,
     /// Paths open in an editor. A box module at such a path that this
     /// project does not check is opaque: its disk copy may be stale.
     open_buffer_paths: HashSet<String>,
@@ -439,11 +446,41 @@ impl Project {
     /// replace same-named embedded packages wholesale. Installing the same
     /// `Arc` again is a no-op. A different set clears every cache.
     pub fn set_user_stubs(&mut self, stubs: Arc<BTreeMap<String, Typeshed>>) {
-        if Arc::ptr_eq(&self.user_stubs, &stubs) {
+        if Arc::ptr_eq(&self.configured_stubs, &stubs) {
             return;
         }
+        self.configured_stubs = stubs;
+        self.refresh_stubs();
+    }
+
+    /// Distrust the types of these embedded packages' stubs: their
+    /// installed release drifted from the audited one (#811). Each keeps
+    /// its names and formals (see [`Typeshed::degraded`]); a package with a
+    /// user stub keeps that stub. The same set again is a no-op.
+    pub fn set_degraded_stubs(&mut self, packages: BTreeSet<String>) {
+        if self.degraded_stubs == packages {
+            return;
+        }
+        self.degraded_stubs = packages;
+        self.refresh_stubs();
+    }
+
+    /// Rebuild the effective stubs and clear every cache.
+    fn refresh_stubs(&mut self) {
+        self.user_stubs = if self.degraded_stubs.is_empty() {
+            Arc::clone(&self.configured_stubs)
+        } else {
+            let mut stubs = (*self.configured_stubs).clone();
+            for package in &self.degraded_stubs {
+                if !stubs.contains_key(package)
+                    && let Some(embedded) = ry_typeshed::load_package(package)
+                {
+                    stubs.insert(package.clone(), embedded.degraded());
+                }
+            }
+            Arc::new(stubs)
+        };
         self.collected_files.clear();
-        self.user_stubs = stubs;
         self.mark_all_dirty();
     }
 

@@ -107,6 +107,10 @@ fn workspace_value(workspace: &ry_workspace::WorkspaceContext) -> Value {
         "imported_bindings": workspace.imported_bindings,
         "s3_methods": sorted_sets(&workspace.s3_methods),
         "load_bindings": loads,
+        // #811: a drifted embedded stub is checked degraded.
+        "degraded_stubs": workspace.stub_drift.iter().map(|(package, drift)| {
+            (package, json!({"installed": drift.installed, "audited": drift.audited}))
+        }).collect::<BTreeMap<_, _>>(),
     })
 }
 

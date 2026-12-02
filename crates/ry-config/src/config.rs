@@ -384,6 +384,22 @@ pub struct ReportsConfig {
     pub enabled: bool,
 }
 
+/// How far an installed package may drift from the release its embedded
+/// stub was audited against before ry stops trusting the stub's types
+/// (#811). A drifted stub keeps its names and formals; its return and
+/// parameter types become unknown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TypeshedDrift {
+    /// Degrade on a different major version. The default.
+    #[default]
+    Major,
+    /// Degrade on a different major or minor version.
+    Minor,
+    /// Never degrade.
+    Off,
+}
+
 /// Parsed contents of a `ry.toml` project config file. Missing fields take
 /// their value from [`Config::default`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -447,6 +463,10 @@ pub struct Config {
     /// Runtime typeshed directories. Relative entries are anchored at the
     /// directory containing this configuration file.
     pub typeshed: Vec<PathBuf>,
+    /// When an installed package's version makes its embedded stub's types
+    /// untrusted. Default: `major`.
+    #[serde(alias = "typeshed-drift")]
+    pub typeshed_drift: TypeshedDrift,
     /// Baseline file. Relative paths are anchored at the config directory.
     pub baseline: Option<PathBuf>,
     /// Bounded directory discovery limits.
@@ -483,6 +503,7 @@ impl Default for Config {
             annotations: AnnotationsConfig::default(),
             reports: ReportsConfig::default(),
             typeshed: Vec::new(),
+            typeshed_drift: TypeshedDrift::default(),
             baseline: None,
             index: IndexConfig::default(),
             root: None,
@@ -1317,6 +1338,20 @@ paths = ["inst/shiny/**"]
         let cfg = Config::load_from_dir(tmp.path()).unwrap().unwrap();
         assert_eq!(cfg.typeshed[0], tmp.path().join("relative-stubs"));
         assert_eq!(cfg.typeshed[1], PathBuf::from(absolute));
+    }
+
+    #[test]
+    fn typeshed_drift_defaults_to_major_and_parses_each_level() {
+        assert_eq!(Config::default().typeshed_drift, TypeshedDrift::Major);
+        for (text, expected) in [
+            ("major", TypeshedDrift::Major),
+            ("minor", TypeshedDrift::Minor),
+            ("off", TypeshedDrift::Off),
+        ] {
+            let cfg: Config = toml::from_str(&format!("typeshed-drift = \"{text}\"\n")).unwrap();
+            assert_eq!(cfg.typeshed_drift, expected);
+        }
+        assert!(toml::from_str::<Config>("typeshed-drift = \"patch\"\n").is_err());
     }
 
     #[test]

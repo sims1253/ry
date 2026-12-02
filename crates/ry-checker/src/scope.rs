@@ -464,14 +464,15 @@ impl Scope {
     /// when the name was unbound when the mask was entered.
     pub(crate) fn data_mask_env_binding(&self, name: &str) -> Option<RType> {
         let frame = self.data_mask.as_ref()?;
-        // The env keeps each binding under its source spelling: `x <- 1` as
-        // `x`, `` `x` <- 1 `` as `` `x` ``, `"x" <- 1` as `"x"`. R binds all of
-        // them as `x`, so look `name` up plain and under each quoting. When
-        // several spellings are bound, ry cannot tell which assignment came
-        // last, so the value is unknown.
-        let mut spellings = std::iter::once(name.to_string())
-            .chain(['`', '"', '\''].map(|quote| format!("{quote}{name}{quote}")))
-            .filter_map(|spelling| frame.env.get(&spelling));
+        // The env keeps each binding under its target spelling: `x <- 1`
+        // and `"x" <- 1` (the parser decodes string targets) as `x`, but
+        // `` `x` <- 1 `` as `` `x` ``. R binds all of them as `x`, so look
+        // `name` up plain and backticked. When both are bound, ry cannot tell
+        // which assignment came last, so the value is unknown.
+        let backticked = format!("`{name}`");
+        let mut spellings = [name, backticked.as_str()]
+            .into_iter()
+            .filter_map(|spelling| frame.env.get(spelling));
         let ty = spellings.next()?;
         Some(if frame.env_unknown || spellings.next().is_some() {
             RType::unknown()

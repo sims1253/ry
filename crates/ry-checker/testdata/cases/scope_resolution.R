@@ -932,3 +932,11 @@ f <- function(df) {
   a <- 1
   dplyr::mutate(df, y = .env[["'a'"]])
 }
+
+## case: `.env$` does not find a binding whose name carries quotes
+# expect: RY010
+# `"'x'" <- 1` binds `'x'` with quotes; `.env$x` names `x`, which is unbound.
+f <- function(df) {
+  "'x'" <- 1
+  dplyr::mutate(df, y = .env$x)
+}

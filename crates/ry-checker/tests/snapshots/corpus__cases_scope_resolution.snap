@@ -418,3 +418,9 @@ expression: rows
       line: 933
       message: "variable `'a'` is not bound in this scope"
       severity: warning
+- case: "`.env$` does not find a binding whose name carries quotes"
+  diagnostics:
+    - code: RY010
+      line: 941
+      message: "variable `x` is not bound in this scope"
+      severity: warning

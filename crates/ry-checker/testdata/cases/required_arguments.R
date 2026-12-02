@@ -101,6 +101,52 @@ g <- function(x, init = TRUE) {
 }
 g()
 
+## case: a zero literal condition never runs its binding branch
+# expect: RY003, RY091
+g <- function(x) {
+  if (0) x <- 1L
+  x + 1L
+}
+g()
+
+## case: a loop whose first pass may skip the bind still requires the argument
+# expect: RY091
+g <- function(x) {
+  for (i in 1:3) {
+    if (i > 1) x <- 1L
+    y <- x + 1L
+  }
+  x + 1L
+}
+g()
+
+## case: a string subscript in the condition names a member, not the argument
+# no-diag
+g <- function(x, opts = list(x = TRUE)) {
+  if (isTRUE(opts[["x"]])) x <- 1L
+  x + 1L
+}
+g()
+
+## case: a loop statement that need not fall through leaves a later bind possible
+# no-diag
+g <- function(x, n = 2L) {
+  for (i in seq_len(n)) {
+    while (FALSE) y <- 1
+    x <- 1
+  }
+  x + 1
+}
+g()
+h <- function(x, n = 2L) {
+  for (i in seq_len(n)) {
+    if (i == 1) next
+    x <- 1
+  }
+  x + 1
+}
+h()
+
 ## case: a read before any assignment still requires the argument
 # expect: RY091
 g <- function(x, init = TRUE) {

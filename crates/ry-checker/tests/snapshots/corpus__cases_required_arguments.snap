@@ -44,22 +44,42 @@ expression: rows
       severity: warning
 - case: a missing() test inside a nested function asks about its own formal
   diagnostics: []
+- case: a zero literal condition never runs its binding branch
+  diagnostics:
+    - code: RY003
+      line: 107
+      message: "`if` condition is `double`; R coerces nonzero to TRUE"
+      severity: info
+    - code: RY091
+      line: 110
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: a loop whose first pass may skip the bind still requires the argument
+  diagnostics:
+    - code: RY091
+      line: 121
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: "a string subscript in the condition names a member, not the argument"
+  diagnostics: []
+- case: a loop statement that need not fall through leaves a later bind possible
+  diagnostics: []
 - case: a read before any assignment still requires the argument
   diagnostics:
     - code: RY091
-      line: 111
+      line: 157
       message: "missing required argument `x` in call to `g`"
       severity: warning
 - case: a read in both branches still requires the argument
   diagnostics:
     - code: RY091
-      line: 118
+      line: 164
       message: "missing required argument `x` in call to `g`"
       severity: warning
 - case: a condition that reads the argument requires it before the branch binds it
   diagnostics:
     - code: RY091
-      line: 126
+      line: 172
       message: "missing required argument `x` in call to `g`"
       severity: warning
 - case: a missing() branch that assigns supplies the value
@@ -67,7 +87,7 @@ expression: rows
 - case: a non-missing branch that assigns does not supply a missing value
   diagnostics:
     - code: RY091
-      line: 142
+      line: 188
       message: "missing required argument `x` in call to `g`"
       severity: warning
 - case: quoted and backticked tags match their formal
@@ -75,10 +95,10 @@ expression: rows
 - case: a quoted tag that matches no formal is still unknown
   diagnostics:
     - code: RY090
-      line: 154
+      line: 200
       message: "unknown argument `\"valeu\"` to `f`"
       severity: warning
     - code: RY091
-      line: 154
+      line: 200
       message: "missing required argument `value` in call to `f`"
       severity: warning

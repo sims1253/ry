@@ -626,3 +626,48 @@ fn rm_list_backticks_and_union_names_writes_widen() {
     .collect::<Vec<_>>();
     assert!(stale.is_empty(), "kept a stale type: {stale:?}");
 }
+
+/// `iris$b <- v` with no local `iris` binds a local copy of the dataset with
+/// the new column; a project `$<-` may return anything, so it binds nothing
+/// (#967).
+#[test]
+fn dataset_write_binds_a_local_copy_unless_the_operator_is_rebound() {
+    let (diagnostics, scope) = check_with_scope("iris$b <- 2\n");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let iris = scope.get("iris").expect("a local copy of iris");
+    let schema = iris.columns.as_ref().expect("the dataset schema");
+    assert!(
+        schema.get("b").is_some() && schema.get("Species").is_some(),
+        "{iris:?}"
+    );
+
+    let (_, scope) = check_with_scope("`$<-` <- function(x, name, value) x\niris$b <- 2\n");
+    assert!(scope.get("iris").is_none(), "{:?}", scope.get("iris"));
+}
+
+/// The same local copy for `[[<-` and `[<-` with a string subscript, and the
+/// same bail-out when that operator is rebound (#967).
+#[test]
+fn dataset_bracket_writes_bind_a_local_copy_unless_the_operator_is_rebound() {
+    for (write, operator) in [
+        ("iris[[\"b\"]] <- 2", "`[[<-`"),
+        ("iris[\"b\"] <- 2", "`[<-`"),
+    ] {
+        let (diagnostics, scope) = check_with_scope(&format!("{write}\n"));
+        assert!(diagnostics.is_empty(), "{write}: {diagnostics:?}");
+        let iris = scope.get("iris").expect("a local copy of iris");
+        let schema = iris.columns.as_ref().expect("the dataset schema");
+        assert!(
+            schema.get("b").is_some() && schema.get("Species").is_some(),
+            "{write}: {iris:?}"
+        );
+
+        let rebound = format!("{operator} <- function(x, i, value) x\n{write}\n");
+        let (_, scope) = check_with_scope(&rebound);
+        assert!(
+            scope.get("iris").is_none(),
+            "{rebound}: {:?}",
+            scope.get("iris")
+        );
+    }
+}

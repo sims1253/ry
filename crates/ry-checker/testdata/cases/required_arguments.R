@@ -58,6 +58,30 @@ g <- function(x) {
 }
 g()
 
+## case: a literal FALSE condition never runs its binding branch
+# expect: RY091
+g <- function(x) {
+  if (FALSE) x <- 1L
+  x + 1L
+}
+g()
+
+## case: a literal TRUE condition always runs its binding branch
+# no-diag
+g <- function(x) {
+  if (TRUE) x <- 1L
+  x + 1L
+}
+g()
+
+## case: a field of the same name in the condition does not read the argument
+# no-diag
+g <- function(x, opts = list(x = TRUE)) {
+  if (opts$x) x <- 1L
+  x + 1L
+}
+g()
+
 ## case: a read before any assignment still requires the argument
 # expect: RY091
 g <- function(x, init = TRUE) {

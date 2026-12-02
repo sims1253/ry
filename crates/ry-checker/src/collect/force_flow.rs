@@ -50,6 +50,27 @@ pub(super) fn tests_missing(body: &[Stmt], name: &str) -> bool {
     })
 }
 
+/// Whether evaluating `condition` may read `name`: an identifier or a string
+/// spelling it (`exists("x")`), outside `$`/`@` field names, which R never
+/// evaluates (`opts$x`).
+fn condition_mentions(condition: &Expr, name: &str) -> bool {
+    let name = semantic_argument_name(name);
+    let policy = Walk {
+        dollar_args: false,
+        ..Walk::ALL
+    };
+    walk_expr(condition, policy, |node, _| match node {
+        AstNode::Expr(
+            Expr::Ident {
+                name: mentioned, ..
+            }
+            | Expr::String(mentioned, _),
+        ) if semantic_argument_name(mentioned) == name => ControlFlow::Break(()),
+        _ => ControlFlow::Continue(Descend::Into),
+    })
+    .is_break()
+}
+
 /// Whether `statement` may bind `name` in the function's own frame. An
 /// undecodable binding target may be any name.
 pub(super) fn statement_binds(statement: &Stmt, name: &str) -> bool {
@@ -179,11 +200,14 @@ fn statement_force_flow_inner(statement: &Stmt, name: &str, relax: bool) -> (boo
             // that read no longer proves the argument is required. A
             // condition that does mention it (`if (is.null(x)) x <- 0`) reads
             // the missing argument first.
-            let rebinds = match missing_test(cond, name) {
-                Some(true) => then_rebinds,
-                Some(false) => else_rebinds,
-                None if relax && !expr_mentions(cond, name) => then_rebinds || else_rebinds,
-                None => then_rebinds && else_rebinds,
+            // A literal condition runs only its own branch.
+            let rebinds = match (missing_test(cond, name), cond) {
+                (Some(true), _) | (None, Expr::Logical(true, _)) => then_rebinds,
+                (Some(false), _) | (None, Expr::Logical(false, _)) => else_rebinds,
+                (None, _) if relax && !condition_mentions(cond, name) => {
+                    then_rebinds || else_rebinds
+                }
+                (None, _) => then_rebinds && else_rebinds,
             };
             (forces, then_falls && else_falls, !forces && rebinds)
         }
@@ -207,7 +231,7 @@ fn statement_force_flow_inner(statement: &Stmt, name: &str, relax: bool) -> (boo
             // iteration must force it before binding it.
             let rebinds = semantic_argument_name(binder) == semantic_argument_name(name)
                 || (relax
-                    && !expr_mentions(iter, name)
+                    && !condition_mentions(iter, name)
                     && !block_force_flow(body, name, relax).0
                     && statement_binds(statement, name));
             (forces, true, !forces && rebinds)

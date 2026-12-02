@@ -26,22 +26,32 @@ expression: rows
       line: 59
       message: "missing required argument `x` in call to `g`"
       severity: warning
+- case: a literal FALSE condition never runs its binding branch
+  diagnostics:
+    - code: RY091
+      line: 67
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: a literal TRUE condition always runs its binding branch
+  diagnostics: []
+- case: a field of the same name in the condition does not read the argument
+  diagnostics: []
 - case: a read before any assignment still requires the argument
   diagnostics:
     - code: RY091
-      line: 68
+      line: 92
       message: "missing required argument `x` in call to `g`"
       severity: warning
 - case: a read in both branches still requires the argument
   diagnostics:
     - code: RY091
-      line: 75
+      line: 99
       message: "missing required argument `x` in call to `g`"
       severity: warning
 - case: a condition that reads the argument requires it before the branch binds it
   diagnostics:
     - code: RY091
-      line: 83
+      line: 107
       message: "missing required argument `x` in call to `g`"
       severity: warning
 - case: a missing() branch that assigns supplies the value
@@ -49,7 +59,7 @@ expression: rows
 - case: a non-missing branch that assigns does not supply a missing value
   diagnostics:
     - code: RY091
-      line: 99
+      line: 123
       message: "missing required argument `x` in call to `g`"
       severity: warning
 - case: quoted and backticked tags match their formal
@@ -57,10 +67,10 @@ expression: rows
 - case: a quoted tag that matches no formal is still unknown
   diagnostics:
     - code: RY090
-      line: 111
+      line: 135
       message: "unknown argument `\"valeu\"` to `f`"
       severity: warning
     - code: RY091
-      line: 111
+      line: 135
       message: "missing required argument `value` in call to `f`"
       severity: warning

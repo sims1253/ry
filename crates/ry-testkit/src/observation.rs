@@ -379,7 +379,11 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
         let stale = profile_file.is_some_and(|p| p.source_hash != file.source_hash);
         let mut scopes: BTreeMap<ScopeKey, &ProfileScope> = BTreeMap::new();
         if let Some(profile_file) = profile_file {
-            for scope in &profile_file.scopes {
+            for scope in profile_file
+                .scopes
+                .iter()
+                .filter(|s| s.kind != ScopeKind::Other)
+            {
                 scopes.insert((scope.kind, scope.span.bytes[0]), scope);
             }
         }
@@ -397,13 +401,18 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
                 let observations = profile_scope.and_then(|s| {
                     s.bindings
                         .iter()
-                        .find(|b| b.name == binding.name)
+                        .find(|b| b.name == symbol_name(&binding.name))
                         .map(|b| b.observed.as_slice())
                 });
                 let (verdict, reason) = if stale {
                     (
                         Verdict::Incomparable,
                         Some("source_hash differs between facts and profile".to_string()),
+                    )
+                } else if scope.kind == ScopeKind::Other {
+                    (
+                        Verdict::Incomparable,
+                        Some("unrecognized scope kind".to_string()),
                     )
                 } else {
                     match observations {
@@ -542,6 +551,9 @@ fn fit(ty: &FactType, observation: &Observation) -> Fit {
     if matches!(observation.mode, Mode::Opaque | Mode::Union) {
         return Fit::Incomparable("observed mode must be concrete".to_string());
     }
+    if let Some(reason) = unrecognized(ty) {
+        return Fit::Incomparable(reason.to_string());
+    }
     let length = match fit_length(&ty.length, observation.length) {
         Fit::Member { precise } => precise,
         other => return other,
@@ -550,36 +562,27 @@ fn fit(ty: &FactType, observation: &Observation) -> Fit {
         Fit::Member { precise } => precise,
         other => return other,
     };
-    let mode = match ty.mode {
-        Mode::Unrecognized => return Fit::Incomparable("unrecognized fact mode".to_string()),
-        Mode::Opaque => false,
-        Mode::Union => match &ty.members {
-            Members::Known { types } => {
-                let mut best = None;
-                for member in types {
-                    match fit(member, observation) {
-                        Fit::Member { precise } => best = Some(best.unwrap_or(false) | precise),
-                        Fit::Incomparable(reason) => return Fit::Incomparable(reason),
-                        Fit::Misfit(_) => {}
-                    }
-                }
-                match best {
-                    Some(precise) => precise,
-                    None => {
-                        return Fit::Misfit(format!(
-                            "observed {} fits no union member",
-                            describe(observation)
-                        ));
-                    }
+    let mode = match (ty.mode, &ty.members) {
+        (Mode::Opaque, _) | (Mode::Union, Members::Unknown) => false,
+        // The matching alternative carries its own length and class, so it
+        // alone decides precision; the union wrapper only rules values out.
+        (Mode::Union, Members::Known { types }) => {
+            let mut best = None;
+            for member in types {
+                if let Fit::Member { precise } = fit(member, observation) {
+                    best = Some(best.unwrap_or(false) | precise);
                 }
             }
-            Members::Unknown => false,
-            Members::NotApplicable | Members::Other => {
-                return Fit::Incomparable("union without recognized members".to_string());
-            }
-        },
-        mode if mode == observation.mode => true,
-        mode => {
+            return match best {
+                Some(precise) => Fit::Member { precise },
+                None => Fit::Misfit(format!(
+                    "observed {} fits no union member",
+                    describe(observation)
+                )),
+            };
+        }
+        (mode, _) if mode == observation.mode => true,
+        (mode, _) => {
             return Fit::Misfit(format!(
                 "fact mode {} but observed {}",
                 mode_name(mode),
@@ -590,6 +593,34 @@ fn fit(ty: &FactType, observation: &Observation) -> Fit {
     Fit::Member {
         precise: mode && length && class,
     }
+}
+
+/// An enumerated value this comparator does not know, anywhere in `ty`.
+/// Checked before any field so that it is never reported as a conflict.
+fn unrecognized(ty: &FactType) -> Option<&'static str> {
+    if ty.mode == Mode::Unrecognized {
+        return Some("unrecognized fact mode");
+    }
+    if matches!(ty.length, Length::Other) {
+        return Some("unrecognized length kind");
+    }
+    if ty.class.kind == ClassKind::Other {
+        return Some("unrecognized class kind");
+    }
+    match (&ty.members, ty.mode) {
+        (Members::Known { types }, Mode::Union) => types.iter().find_map(unrecognized),
+        (Members::NotApplicable | Members::Other, Mode::Union) => {
+            Some("union without recognized members")
+        }
+        _ => None,
+    }
+}
+
+/// `dump-facts` keeps a binding's raw spelling; profiles use the R symbol.
+fn symbol_name(name: &str) -> &str {
+    name.strip_prefix('`')
+        .and_then(|rest| rest.strip_suffix('`'))
+        .unwrap_or(name)
 }
 
 fn fit_length(length: &Length, observed: u64) -> Fit {
@@ -794,6 +825,37 @@ mod tests {
     }
 
     #[test]
+    fn unknown_mode_wins_over_a_length_mismatch() {
+        assert_eq!(
+            verdict(scalar("bignum"), vec![obs("integer", 2)]).0,
+            Verdict::Incomparable
+        );
+        let mut union = scalar("union");
+        union["members"] = json!({"kind": "known", "types": [scalar("bignum")]});
+        assert_eq!(
+            verdict(union, vec![obs("integer", 2)]).0,
+            Verdict::Incomparable
+        );
+    }
+
+    #[test]
+    fn union_precision_comes_from_the_matching_member() {
+        let mut factor = scalar("integer");
+        factor["class"]["names"] = json!(["factor"]);
+        let mut union = ty("union", json!({"kind": "unknown"}));
+        union["members"] = json!({"kind": "known", "types": [
+            factor,
+            ty("null", json!({"kind": "known", "value": 0}))
+        ]});
+        let mut observed = obs("integer", 1);
+        observed["class"] = json!(["factor"]);
+        assert_eq!(
+            verdict(union, vec![observed, obs("null", 0)]).0,
+            Verdict::Agree
+        );
+    }
+
+    #[test]
     fn class_comparison() {
         let mut classed = scalar("integer");
         classed["class"]["names"] = json!(["factor"]);
@@ -909,6 +971,21 @@ mod tests {
         .unwrap();
         assert_eq!(shifted.summary.unobserved, 2);
         assert_eq!(shifted.unmatched_scopes.len(), 1);
+    }
+
+    #[test]
+    fn backtick_names_and_unknown_scope_kinds() {
+        let mut facts = facts_with("a.R", "sha256:1");
+        facts.files[0].scopes[0].bindings[0].name = "`x`".to_string();
+        let report = compare(&facts, profile_with("a.R", "sha256:1", 5), Path::new("/")).unwrap();
+        assert_eq!(report.bindings[0].verdict, Verdict::Agree);
+
+        facts.files[0].scopes[0].kind = ScopeKind::Other;
+        let mut profile = profile_with("a.R", "sha256:1", 5);
+        profile.files[0].scopes[0].kind = ScopeKind::Other;
+        let report = compare(&facts, profile, Path::new("/")).unwrap();
+        assert_eq!(report.summary.incomparable, 2);
+        assert_eq!(report.unmatched_scopes.len(), 1);
     }
 
     #[test]

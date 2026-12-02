@@ -5,3 +5,4 @@ grow <- function(n) {
   out
 }
 grow(3)
+grow(0)

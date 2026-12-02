@@ -553,10 +553,11 @@ cargo run -p ry-testkit --bin ry-observation-compare -- \
 | `scopes[].kind` | `"top"` or `"function"`. |
 | `scopes[].span.bytes` | Zero-based UTF-8 byte range of the `function` literal (the top scope starts at 0). Byte offsets, not character columns. |
 | `scopes[].calls` | How many times the scope was entered. |
+| `bindings[].name` | The R symbol name, without backticks. |
 | `bindings[].observed[]` | One entry per scope exit that had the binding. |
 | `exit` | `"normal"` (end of body or `return()`) or `"error"` (left by a condition). |
 | `mode` | ry's mode vocabulary: `typeof()` mapped to `logical`, `integer`, `double`, `complex`, `character`, `raw`, `list`, `null`, `function` (closure, builtin, special), `environment`, `language` (symbol, call), or `other` for any type ry does not model. `NULL` is spelled `null`. |
-| `length` | `length()` of the value. |
+| `length` | Storage length without method dispatch, such as `length(unclass(x))`. Facts assume no S3 method runs. |
 | `class` | `oldClass()`: the explicit class attribute, `[]` when absent. |
 | `attributes`, `has_na` | Recorded for later schema work; not compared yet. |
 | `active_binding`, `unforced_promise` | The observation went through an active binding, or had to force a promise. Both default to `false`. |
@@ -591,10 +592,11 @@ Each binding gets one verdict:
 | `unobserved` | The profile has no observation for the binding. |
 
 A conflict is `unsound` when a normal exit of an ordinary binding
-contradicts the fact. That is a ry bug. It is `unmodelled_path` when only
-error exits contradict it, because scope-exit facts describe normal exits.
-It is `artefact` when only `active_binding` or `unforced_promise`
-observations contradict it. The JSON report lists every binding with its
+contradicts the fact. That is a ry bug. Otherwise it is `unmodelled_path`
+when an unflagged error exit contradicts it, because scope-exit facts
+describe normal exits. It is `artefact` when only `active_binding` or
+`unforced_promise` observations contradict it. Scopes of an unrecognized
+kind are `incomparable`. The JSON report lists every binding with its
 verdict and a reason, plus profile files and scopes that matched nothing
 (often a sign of a broken join). The text summary lists every conflict. The
 tool exits 1 when any binding is `unsound` and 2 on invalid input.

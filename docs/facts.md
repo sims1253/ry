@@ -164,7 +164,9 @@ call sites. `functions` repeats the counts for each function body, with its
 directly in that body. `call_sites` lists every observed call in source
 order with its `span`, whether it is `opaque`, its `reason` and `callee` (both
 null unless attributed), and `function`, the index into `functions` of the
-innermost body that contains it (null at top level). The reason set is open: a later release can attribute
+innermost body that contains it (null at top level). A file with parse or
+encoding errors records no calls, since parser repair may have invented
+them. The reason set is open: a later release can attribute
 more reasons, so some results now counted as `unattributed` may move to a
 named reason.
 

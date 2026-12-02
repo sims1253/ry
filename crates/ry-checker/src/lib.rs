@@ -978,6 +978,8 @@ impl Checker {
         self.formal_shadows.clear();
         self.formal_reads.clear();
         self.assertion_probe_spans.clear();
+        // Opacity statistics describe only the latest check (#809).
+        self.reset_opacity_capture();
         infer::vacuous::index_statement_continuations(
             &file.stmts,
             &mut self.stmt_continuations,
@@ -1052,6 +1054,9 @@ impl Checker {
             // Declarations are semantic claims too. A repaired AST cannot
             // establish their attachment or a call/return mismatch.
             self.declaration_findings.clear();
+            // So are opacity statistics: calls in a repaired tree may not
+            // exist in the source.
+            self.reset_opacity_capture();
         } else {
             self.diagnostics
                 .extend(diagnostics::invalid_suppression_diagnostics(

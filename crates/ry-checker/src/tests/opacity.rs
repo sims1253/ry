@@ -281,3 +281,26 @@ fn unenumerable_module_bindings_may_supply_the_callee() {
     let control = summary(&[("use.R", "f <- function() mod_fun()\n")], &[]);
     assert_eq!(control.unstubbed.get("mod_fun"), Some(&1), "{control:?}");
 }
+
+#[test]
+fn a_reused_checker_reports_only_the_latest_file() {
+    let first = parse_file("a.R", "a <- first_only(1)\nb <- shared(2)\n");
+    let second = parse_file("b.R", "c <- shared(3)\n");
+    let mut checker = Checker::new("a.R");
+    checker.enable_opacity_capture();
+    checker.check(&first);
+    checker.check(&second);
+    let file = checker.take_opacity(&second.stmts).unwrap();
+    let total = file.summary();
+    assert_eq!(total.calls, 1, "{file:?}");
+    assert_eq!(total.unstubbed.get("shared"), Some(&1), "{total:?}");
+    assert!(!total.unstubbed.contains_key("first_only"), "{total:?}");
+}
+
+#[test]
+fn a_recovered_parse_records_nothing() {
+    let total = summary(&[("a.R", "x <- mystery(1)\ny <- (\n")], &[]);
+    assert_eq!(total, OpacitySummary::default(), "{total:?}");
+    let clean = summary(&[("a.R", "x <- mystery(1)\n")], &[]);
+    assert_eq!(clean.unstubbed.get("mystery"), Some(&1), "{clean:?}");
+}

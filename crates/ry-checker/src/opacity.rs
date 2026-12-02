@@ -307,6 +307,13 @@ impl Checker {
         Some(FileOpacity { calls, functions })
     }
 
+    /// Drop every observation so far, keeping capture on.
+    pub(crate) fn reset_opacity_capture(&mut self) {
+        if let Some(capture) = self.opacity.as_deref_mut() {
+            *capture = OpacityCapture::default();
+        }
+    }
+
     fn opacity_capture(&mut self) -> Option<&mut OpacityCapture> {
         if self.discarding {
             return None;

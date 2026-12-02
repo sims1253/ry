@@ -21,6 +21,11 @@ use super::*;
 /// method that falls through to the primitive (`Sys.Date() + 1`). Checks
 /// keep using the stored class; exported facts report it as unknown.
 /// Equality ignores the marker so it cannot change inference.
+///
+/// `s4_instance` names the exact S4 class of a value built by a proven
+/// `methods::new()` call. The class vector itself stays a guard, since S3
+/// dispatch and `inherits()` also see the superclasses; the marker counts
+/// only while the first class still equals it.
 #[derive(Debug, Clone, Eq, Default)]
 pub struct ClassVector {
     pub names: [Option<Arc<str>>; 4],
@@ -28,6 +33,7 @@ pub struct ClassVector {
     pub known: bool,
     pub guarded: bool,
     pub storage_proxy: bool,
+    pub s4_instance: Option<Arc<str>>,
 }
 
 impl PartialEq for ClassVector {
@@ -36,6 +42,7 @@ impl PartialEq for ClassVector {
             && self.len == other.len
             && self.known == other.known
             && self.guarded == other.guarded
+            && self.s4_instance == other.s4_instance
     }
 }
 
@@ -50,6 +57,7 @@ impl ClassVector {
             known: true,
             guarded: false,
             storage_proxy: false,
+            s4_instance: None,
         }
     }
 
@@ -75,6 +83,7 @@ impl ClassVector {
             known: true,
             guarded: false,
             storage_proxy: false,
+            s4_instance: None,
         }
     }
 
@@ -84,6 +93,21 @@ impl ClassVector {
             guarded: true,
             ..ClassVector::single(name)
         }
+    }
+
+    /// An instance of exactly the S4 class `name`, from `new("name")`.
+    pub fn s4_instance(name: &str) -> Self {
+        ClassVector {
+            s4_instance: Some(Arc::from(name)),
+            ..ClassVector::guard(name)
+        }
+    }
+
+    /// The exact S4 class of a `new()` instance, while the class vector
+    /// still heads with it.
+    pub fn exact_s4_class(&self) -> Option<&str> {
+        let class = self.s4_instance.as_deref()?;
+        (self.known && self.len > 0 && self.names[0].as_deref() == Some(class)).then_some(class)
     }
 
     /// We couldn't determine the class at all (dynamic input). Used for
@@ -97,6 +121,7 @@ impl ClassVector {
             known: false,
             guarded: false,
             storage_proxy: false,
+            s4_instance: None,
         }
     }
 

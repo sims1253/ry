@@ -1,0 +1,58 @@
+---
+source: crates/ry-checker/tests/corpus.rs
+expression: rows
+---
+- case: new() with a name that is not a slot
+  diagnostics:
+    - code: RY090
+      line: 10
+      message: "unknown argument `yy` to `new(\"Pt\")`: class `Pt` has no slot `yy`"
+      severity: warning
+- case: reading a slot the class does not define
+  diagnostics:
+    - code: RY060
+      line: 16
+      message: "no slot of name `yy` for this object of class `Pt`"
+      severity: error
+- case: "own, inherited and representation-declared superclass slots are fine"
+  diagnostics: []
+- case: a subclass instance reports a slot no class in its chain defines
+  diagnostics:
+    - code: RY060
+      line: 34
+      message: "no slot of name `idd` for this object of class `Pt`"
+      severity: error
+- case: unnamed slots are slot names
+  diagnostics:
+    - code: RY090
+      line: 40
+      message: "unknown argument `third` to `new(\"Pair\")`: class `Pair` has no slot `third`"
+      severity: warning
+- case: a superclass from outside the project may add slots
+  diagnostics: []
+- case: a validity method keeps the class unchecked
+  diagnostics: []
+- case: a project initialize method may accept any argument
+  diagnostics: []
+- case: a class defined twice is not proven
+  diagnostics: []
+- case: a class defined inside a function is not proven
+  diagnostics: []
+- case: a class defined by name through do.call is not proven
+  diagnostics: []
+- case: an attribute assignment adds what @ reads
+  diagnostics: []
+- case: a probe for the slot may guard the read
+  diagnostics: []
+- case: a project @ binding may answer the read
+  diagnostics: []
+- case: an instance passed as an argument is not tracked
+  diagnostics: []
+- case: a computed class name keeps every class unchecked
+  diagnostics: []
+- case: a prototype does not add slots
+  diagnostics:
+    - code: RY090
+      line: 119
+      message: "unknown argument `yy` to `new(\"Pt\")`: class `Pt` has no slot `yy`"
+      severity: warning

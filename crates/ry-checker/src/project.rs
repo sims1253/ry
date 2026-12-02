@@ -1601,6 +1601,38 @@ mod tests {
     }
 
     #[test]
+    fn editing_an_s4_class_re_emits_slot_checks_elsewhere() {
+        let mut project = Project::new();
+        project.add_file(
+            "class.R".into(),
+            parse_file(
+                "class.R",
+                "setClass(\"Pt\", representation(x = \"numeric\"))\n",
+            ),
+        );
+        project.add_file(
+            "use.R".into(),
+            parse_file("use.R", "p <- new(\"Pt\", x = 1, extra = 2)\np@extra\n"),
+        );
+        let codes = |diagnostics: &[(String, Vec<Diagnostic>)]| -> Vec<String> {
+            diagnostics
+                .iter()
+                .flat_map(|(_, diagnostics)| diagnostics.iter().map(|d| d.code.to_string()))
+                .collect()
+        };
+        assert_eq!(codes(&project.check()), ["RY090", "RY060"]);
+        project.update_file(
+            "class.R".into(),
+            parse_file(
+                "class.R",
+                "setClass(\"Pt\", representation(x = \"numeric\", extra = \"numeric\"))\n",
+            )
+            .into(),
+        );
+        assert!(codes(&assert_matches_cold(&mut project)).is_empty());
+    }
+
+    #[test]
     fn function_dependencies_skip_unrelated_callers_and_retain_edges() {
         let mut project = Project::new();
         project.add_file(

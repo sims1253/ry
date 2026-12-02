@@ -11,6 +11,7 @@ mod force_flow;
 mod parameter_use;
 mod r6;
 mod registration;
+mod s4;
 mod writes;
 
 use capture::*;
@@ -98,6 +99,7 @@ impl Checker {
         }
         self.collect_capture_writes(stmts);
         self.collect_r6_name_uses(stmts);
+        self.collect_s4_classes(stmts);
         let mut registered = FxSet::default();
         s3_registrations(stmts, &mut registered);
         if !registered.is_empty() {

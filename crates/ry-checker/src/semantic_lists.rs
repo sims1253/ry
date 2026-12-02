@@ -466,6 +466,61 @@ pub const R6_CLASS_FORMALS: &[&str] = &[
     "parent_env",
 ];
 
+/// `methods` functions that define or change the class their first formal
+/// names, so a class defined once by a literal top-level `setClass()` is
+/// the only definition of it (#648). See [`s4_class_definer_formal`].
+pub const S4_CLASS_DEFINERS: &[&str] = &[
+    "setClass",
+    "setClassUnion",
+    "setRefClass",
+    "setOldClass",
+    "removeClass",
+    "resetClass",
+    "setValidity",
+    "setIs",
+];
+
+/// The first formal of an [`S4_CLASS_DEFINERS`] function: the class it
+/// defines or changes.
+pub fn s4_class_definer_formal(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "setClass" | "setRefClass" | "removeClass" | "resetClass" | "setValidity" => "Class",
+        "setClassUnion" => "name",
+        "setOldClass" => "Classes",
+        "setIs" => "class1",
+        _ => return None,
+    })
+}
+
+/// `methods::setClass()`'s formals, in order.
+pub const SET_CLASS_FORMALS: &[&str] = &[
+    "Class",
+    "representation",
+    "prototype",
+    "contains",
+    "validity",
+    "access",
+    "where",
+    "version",
+    "sealed",
+    "package",
+    "S3methods",
+    "slots",
+];
+
+/// The [`SET_CLASS_FORMALS`] that cannot add slots, change what `new()`
+/// accepts, or install the class elsewhere: a `setClass()` call that uses
+/// only these proves its slot set.
+pub const INERT_SET_CLASS_FORMALS: &[&str] = &[
+    "Class",
+    "representation",
+    "prototype",
+    "contains",
+    "sealed",
+    "package",
+    "slots",
+];
+
 /// Base functions that can bind or replace names in an existing frame
 /// other than a fresh one they create (`load()` binds into its caller's
 /// frame by default, `eval.parent(quote(f <- g))` into its caller's caller).
@@ -527,6 +582,24 @@ pub fn registry() -> Vec<SemanticList> {
             items: SCALAR_FACT_SAFE_CALLS,
             check: CheckKind::TypeshedAgreement,
             claim: "base calls that read their arguments without callbacks, environments, or project dispatch",
+        },
+        SemanticList {
+            name: "S4_CLASS_DEFINERS",
+            items: S4_CLASS_DEFINERS,
+            check: CheckKind::ROracle,
+            claim: "methods functions whose first formal names a class they define or change",
+        },
+        SemanticList {
+            name: "SET_CLASS_FORMALS",
+            items: SET_CLASS_FORMALS,
+            check: CheckKind::ROracle,
+            claim: "the formals of methods::setClass, in order",
+        },
+        SemanticList {
+            name: "INERT_SET_CLASS_FORMALS",
+            items: INERT_SET_CLASS_FORMALS,
+            check: CheckKind::ROracle,
+            claim: "setClass formals that cannot add slots or change what new() accepts",
         },
         SemanticList {
             name: "R6_CLASS_FORMALS",

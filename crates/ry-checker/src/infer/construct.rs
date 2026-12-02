@@ -122,7 +122,13 @@ impl Checker {
             {
                 // S3 dispatch and `inherits()` also see an S4 instance's
                 // superclasses, which its class attribute does not list.
-                RType::unknown().with_class(ClassVector::guard(class))
+                match self.s4_class_slots(class) {
+                    Some(slots) => {
+                        self.check_s4_new_slots(class, &slots, args, class_index, scope);
+                        RType::unknown().with_class(ClassVector::s4_instance(class))
+                    }
+                    None => RType::unknown().with_class(ClassVector::guard(class)),
+                }
             }
             _ => RType::unknown(),
         }

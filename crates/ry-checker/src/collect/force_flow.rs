@@ -154,10 +154,16 @@ fn statement_force_flow_inner(statement: &Stmt, name: &str) -> (bool, bool, bool
                 .unwrap_or((false, true, false));
             let forces = expression_must_force(cond, name) || (then_forces && else_forces);
             // A missing argument takes the `missing(name)` branch; any
-            // other branch only runs with a supplied argument.
+            // other branch only runs with a supplied argument. A condition
+            // that never mentions the name lets either branch run, and one
+            // that binds it may give a later read a value (`if (init) x <- 1;
+            // x + 1` with `x` missing and `init` TRUE), so that read no longer
+            // proves the argument is required. A condition that does mention
+            // it (`if (is.null(x)) x <- 0`) reads the missing argument first.
             let rebinds = match missing_test(cond, name) {
                 Some(true) => then_rebinds,
                 Some(false) => else_rebinds,
+                None if !expr_mentions(cond, name) => then_rebinds || else_rebinds,
                 None => then_rebinds && else_rebinds,
             };
             (forces, then_falls && else_falls, !forces && rebinds)
@@ -173,7 +179,10 @@ fn statement_force_flow_inner(statement: &Stmt, name: &str) -> (bool, bool, bool
             name: binder, iter, ..
         } => {
             let forces = expression_must_force(iter, name);
-            let rebinds = semantic_argument_name(binder) == semantic_argument_name(name);
+            // The body may bind the name before a later read, like an `if`
+            // branch that may run.
+            let rebinds = semantic_argument_name(binder) == semantic_argument_name(name)
+                || statement_binds(statement, name);
             (forces, true, !forces && rebinds)
         }
         Stmt::While { cond, .. } => (expression_must_force(cond, name), false, false),

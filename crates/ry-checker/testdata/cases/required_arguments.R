@@ -1,0 +1,83 @@
+# Which formals a call must supply (RY091), and how argument tags match
+# formals (RY090). A formal is required only when every path forces it
+# before anything may bind it.
+
+## case: a conditional assignment before the read may supply the value
+# no-diag
+g <- function(x, init = TRUE) {
+  if (init) x <- 1
+  x + 1
+}
+g()
+
+## case: an assignment in either branch may supply the value
+# no-diag
+g <- function(x, init = TRUE) {
+  if (init) {
+    message("init")
+  } else {
+    x <- 2
+  }
+  x + 1
+}
+g(init = FALSE)
+
+## case: a loop body may supply the value
+# no-diag
+g <- function(x, n = 3) {
+  for (i in seq_len(n)) x <- i
+  x + 1
+}
+g()
+
+## case: a read before any assignment still requires the argument
+# expect: RY091
+g <- function(x, init = TRUE) {
+  y <- x + 1
+  if (init) x <- 1
+  y
+}
+g()
+
+## case: a read in both branches still requires the argument
+# expect: RY091
+g <- function(x, init = TRUE) {
+  if (init) x + 1 else x - 1
+}
+g()
+
+## case: a condition that reads the argument requires it before the branch binds it
+# expect: RY091
+g <- function(x) {
+  if (is.null(x)) x <- 0
+  x + 1
+}
+g()
+
+## case: a missing() branch that assigns supplies the value
+# no-diag
+g <- function(x) {
+  if (missing(x)) x <- 1
+  x + 1
+}
+g()
+
+## case: a non-missing branch that assigns does not supply a missing value
+# expect: RY091
+g <- function(x) {
+  if (!missing(x)) x <- 1
+  x + 1
+}
+g()
+
+## case: quoted and backticked tags match their formal
+# no-diag
+f <- function(value) value + 1
+f("value" = 1)
+f(`value` = 1)
+f('value' = 1)
+
+## case: a quoted tag that matches no formal is still unknown
+# expect: RY090, RY091
+f <- function(value) value + 1
+f("valeu" = 1)

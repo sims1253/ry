@@ -1,0 +1,48 @@
+---
+source: crates/ry-checker/tests/corpus.rs
+expression: rows
+---
+- case: a conditional assignment before the read may supply the value
+  diagnostics: []
+- case: an assignment in either branch may supply the value
+  diagnostics: []
+- case: a loop body may supply the value
+  diagnostics: []
+- case: a read before any assignment still requires the argument
+  diagnostics:
+    - code: RY091
+      line: 40
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: a read in both branches still requires the argument
+  diagnostics:
+    - code: RY091
+      line: 47
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: a condition that reads the argument requires it before the branch binds it
+  diagnostics:
+    - code: RY091
+      line: 55
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: a missing() branch that assigns supplies the value
+  diagnostics: []
+- case: a non-missing branch that assigns does not supply a missing value
+  diagnostics:
+    - code: RY091
+      line: 71
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: quoted and backticked tags match their formal
+  diagnostics: []
+- case: a quoted tag that matches no formal is still unknown
+  diagnostics:
+    - code: RY090
+      line: 83
+      message: "unknown argument `\"valeu\"` to `f`"
+      severity: warning
+    - code: RY091
+      line: 83
+      message: "missing required argument `value` in call to `f`"
+      severity: warning

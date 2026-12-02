@@ -59,6 +59,9 @@ All notable changes to ry are documented in this file.
   `switch <- function(...) 1L` (#323).
 - A quoted argument tag such as `` f(`x` = 1) `` now matches formal `x`, so
   RY090 and RY091 no longer report it as unknown or missing.
+- `data.frame(x)` with an unnamed argument no longer invents a column named
+  `x`: R passes `x` through `as.data.frame()`, so a data frame, matrix, or
+  classed `x` keeps its own columns, and RY060 stays silent (#968).
 - Bare calls now resolve package stubs in R's search-path order: a later
   `library()` masks an earlier one, and a package a script attaches at top
   level masks base once that call has run, so

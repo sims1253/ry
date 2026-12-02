@@ -397,27 +397,19 @@ pub(crate) fn build_named_schema(arg_types: &[RType], args: &[Arg]) -> Option<Co
     })
 }
 
-/// `data.frame()` derives names for simple positional expressions from the
-/// expression itself (`data.frame(y, K)` has columns `y` and `K`). Lists do
-/// not: their unnamed elements retain positional placeholders. Keep the two
-/// constructor rules separate so improving data-frame fidelity cannot change
-/// list indexing semantics.
+/// `data.frame()` passes each unnamed argument through `as.data.frame()`.
+/// A vector becomes one column named after the expression, but a data frame,
+/// matrix (ry tracks no `dim`), or classed object brings its own columns. ry
+/// cannot tell these apart, so any unnamed argument leaves the schema unknown
+/// and a fabricated name can never justify RY060 (#968).
 pub(crate) fn build_data_frame_schema(arg_types: &[RType], args: &[Arg]) -> Option<ColumnSchema> {
-    let mut schema = build_named_schema(arg_types, args)?;
-    debug_assert_eq!(schema.columns.len(), args.len());
-    for ((name, _), arg) in schema.columns.iter_mut().zip(args) {
-        if arg.name.is_none() {
-            let Expr::Ident { name: symbol, .. } = &arg.value else {
-                // Unlike list placeholders, `[[i]]` is not a reliable
-                // data-frame column name. If an expression's resulting names
-                // are unknown, keep the whole schema opaque so a fabricated
-                // name can never justify RY060.
-                return None;
-            };
-            *name = symbol.clone();
-        }
+    if args
+        .iter()
+        .any(|arg| arg.name.as_deref().is_none_or(str::is_empty))
+    {
+        return None;
     }
-    Some(schema)
+    build_named_schema(arg_types, args)
 }
 
 pub(crate) fn semantic_argument_name(name: &str) -> &str {

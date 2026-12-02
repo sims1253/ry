@@ -493,10 +493,13 @@ impl Checker {
         // lengths). Only a list/data.frame single argument reuses its
         // column schema directly; a named atomic vector like
         // `c(a = 1, b = 2)` becomes a single-column data frame (#923).
+        // Any other class may have its own `as.data.frame` method.
         if lookup_name == "data.frame" {
             if args.len() == 1
                 && args[0].name.is_none()
                 && arg_types[0].mode == Mode::List
+                && (arg_types[0].class.is_classless()
+                    || arg_types[0].class == ClassVector::single("data.frame"))
                 && let Some(schema) = arg_types[0].columns.clone()
             {
                 let length = if schema.complete {

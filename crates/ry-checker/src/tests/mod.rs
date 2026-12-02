@@ -12,6 +12,7 @@ mod error_probes;
 mod functions_classes;
 mod narrowing;
 mod numeric_return_modes;
+mod opacity;
 mod operator_s3_dispatch;
 mod ops_fallback;
 mod packages_typeshed;

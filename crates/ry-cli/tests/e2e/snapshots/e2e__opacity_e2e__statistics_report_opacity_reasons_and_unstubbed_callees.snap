@@ -1,0 +1,16 @@
+---
+source: crates/ry-cli/tests/e2e/opacity_e2e.rs
+expression: section
+---
+ry: opacity: 8 call result(s), 1 known (12.5%), 7 opaque
+  no-stub                  3
+  import-without-stub      2
+  s3-unknown-class         1
+  s4-uncertain             0
+  unattributed             1
+ry: most opaque files (opaque/calls):
+      6/7     ./R/run.R
+      1/1     ./R/more.R
+ry: top unstubbed callees by reach (call sites):
+      3 mystery
+      2 pkgz::zap

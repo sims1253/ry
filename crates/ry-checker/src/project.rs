@@ -24,6 +24,7 @@ struct FileEmission {
     declaration_findings: Vec<DeclarationFinding>,
     scopes: Vec<crate::ScopeRecord>,
     references: crate::ReferenceFacts,
+    opacity: Option<crate::FileOpacity>,
     read_fns: HashSet<String>,
 }
 
@@ -109,6 +110,8 @@ pub struct Project {
     capture_scopes: bool,
     capture_references: bool,
     reference_facts: Vec<(String, crate::ReferenceFacts)>,
+    capture_opacity: bool,
+    opacity: Vec<(String, crate::FileOpacity)>,
     /// Scope records from the last emission, one entry per re-emitted
     /// file. Only a cold `check()` emits every file.
     scope_records: Vec<(String, Vec<crate::ScopeRecord>)>,
@@ -404,6 +407,18 @@ impl Project {
     pub fn enable_reference_capture(&mut self) {
         self.capture_references = true;
         self.reference_facts.clear();
+    }
+
+    /// Capture opacity statistics for every file on each subsequent check.
+    /// Like reference capture, this bypasses the diagnostic cache.
+    pub fn enable_opacity_capture(&mut self) {
+        self.capture_opacity = true;
+        self.opacity.clear();
+    }
+
+    /// Take the opacity statistics from the most recent check, in file order.
+    pub fn take_opacity(&mut self) -> Vec<(String, crate::FileOpacity)> {
+        std::mem::take(&mut self.opacity)
     }
 
     /// Take the reference facts from the most recent check.
@@ -1009,12 +1024,15 @@ impl Project {
             .files
             .iter()
             .enumerate()
-            .filter(|(_, (path, _))| self.capture_references || must_emit.contains(path.as_str()))
+            .filter(|(_, (path, _))| {
+                self.capture_references || self.capture_opacity || must_emit.contains(path.as_str())
+            })
             .map(|(i, _)| i)
             .collect();
         self.emit_count = emit_indices.len();
         let capture_scopes = self.capture_scopes;
         let capture_references = self.capture_references;
+        let capture_opacity = self.capture_opacity;
 
         let mut names_by_slot: HashMap<usize, Vec<&String>> = HashMap::new();
         for (name, function) in fn_table.functions.live() {
@@ -1083,6 +1101,9 @@ impl Project {
                 if capture_references {
                     emitter.enable_reference_capture();
                 }
+                if capture_opacity {
+                    emitter.enable_opacity_capture();
+                }
                 *emitter.refinement_reads.get_mut() = Some(Vec::new());
                 emitter.emit_diagnostics(file);
                 let read_slots: HashSet<_> = emitter
@@ -1100,6 +1121,7 @@ impl Project {
                     .collect();
                 let records = emitter.take_scope_records();
                 let references = emitter.take_reference_facts();
+                let opacity = emitter.take_opacity(&file.stmts);
                 FileEmission {
                     index: i,
                     path: path.clone(),
@@ -1107,6 +1129,7 @@ impl Project {
                     declaration_findings: emitter.take_declaration_findings(),
                     scopes: records,
                     references,
+                    opacity,
                     read_fns,
                 }
             })
@@ -1128,6 +1151,13 @@ impl Project {
             self.scope_records = per_file
                 .iter_mut()
                 .map(|emission| (emission.path.clone(), std::mem::take(&mut emission.scopes)))
+                .collect();
+        }
+
+        if capture_opacity {
+            self.opacity = per_file
+                .iter_mut()
+                .filter_map(|emission| Some((emission.path.clone(), emission.opacity.take()?)))
                 .collect();
         }
 

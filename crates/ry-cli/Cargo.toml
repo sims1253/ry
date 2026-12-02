@@ -37,6 +37,7 @@ tempfile = { workspace = true }
 
 [dev-dependencies]
 ry-testkit = { path = "../ry-testkit" }
+insta = { workspace = true }
 # Compares the LSP's folder session with the one `ry check` builds.
 ry-lsp = { path = "../ry-lsp", features = ["test-util"] }
 

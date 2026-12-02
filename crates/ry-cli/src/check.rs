@@ -265,7 +265,7 @@ pub(crate) fn run_check(
     let mut result = run_check_once(
         &all_paths,
         overlay.as_ref(),
-        &state.check_context(min_confidence),
+        &state.check_context(min_confidence, statistics),
     )?;
     let mut fixes = crate::fix::Summary::default();
     if fix {
@@ -281,11 +281,15 @@ pub(crate) fn run_check(
             if !wrote {
                 break;
             }
-            result = run_check_once(&all_paths, None, &state.check_context(min_confidence))?;
+            result = run_check_once(
+                &all_paths,
+                None,
+                &state.check_context(min_confidence, statistics),
+            )?;
         }
         fixes.report();
     }
-    result.print_diagnostics(&state.check_context(min_confidence))?;
+    result.print_diagnostics(&state.check_context(min_confidence, statistics))?;
     if explain_files {
         for pkg in &result.resolved_packages {
             match pkg.version.as_deref() {
@@ -366,8 +370,12 @@ pub(crate) fn run_check(
         report_read_errors(&current.read_errors);
         // Clear the screen with ANSI escapes instead of spawning `clear`.
         crate::eprint_safe!("\x1b[2J\x1b[H");
-        let result = run_check_once(&all_paths, None, &state.check_context(min_confidence))?;
-        result.print_diagnostics(&state.check_context(min_confidence))?;
+        let result = run_check_once(
+            &all_paths,
+            None,
+            &state.check_context(min_confidence, statistics),
+        )?;
+        result.print_diagnostics(&state.check_context(min_confidence, statistics))?;
         result.print_summary(state.format(), statistics);
     }
 }
@@ -449,8 +457,13 @@ impl WatchState {
         self.format
     }
 
-    fn check_context(&self, min_confidence: ry_checker::Confidence) -> CheckContext<'_> {
+    fn check_context(
+        &self,
+        min_confidence: ry_checker::Confidence,
+        statistics: bool,
+    ) -> CheckContext<'_> {
         CheckContext {
+            statistics,
             filter: &self.filter,
             scoped_policy: &self.scoped_policy,
             format: self.format,
@@ -746,6 +759,9 @@ pub(crate) struct CheckResult {
     /// The file each parsed display path was read from, for `--fix`;
     /// `None` when several native files share that display path.
     native_paths: HashMap<String, Option<PathBuf>>,
+    /// Per checked file, its opacity statistics; empty without
+    /// `--statistics` (#809).
+    opacity: Vec<(String, ry_checker::OpacitySummary)>,
 }
 
 /// Whether parser recovery indicates that a file is probably not R source.
@@ -803,6 +819,9 @@ impl CheckResult {
                 self.file_count,
                 self.diagnostics.len()
             );
+            if !self.opacity.is_empty() {
+                crate::eprint_safe!("{}", crate::opacity::render_text(&self.opacity));
+            }
             self.print_degraded();
             return;
         }
@@ -870,6 +889,8 @@ impl CheckResult {
 /// the file set is checked under. The file set itself stays a parameter
 /// of `run_check_once` because watch iterations change it.
 pub(crate) struct CheckContext<'a> {
+    /// `--statistics`: also capture opacity statistics (#809).
+    statistics: bool,
     filter: &'a ry_checker::SeverityFilter,
     scoped_policy: &'a ry_checker::ScopedRulePolicy,
     format: ry_checker::format::OutputFormat,
@@ -1000,6 +1021,7 @@ fn run_check_once(
     // Suppression comments and the severity filter run per file here.
     // `post_demotion` then runs on the collected result below.
     let mut resolved_packages = std::collections::BTreeMap::new();
+    let mut opacity = Vec::new();
     for group in groups {
         let files: Vec<_> = group
             .indices
@@ -1025,7 +1047,11 @@ fn run_check_once(
         }
         let input =
             pipeline::CheckInput::new(&parsed, &group.indices, &ctx.user_stubs, group.context);
-        let checked = check_project(input, adopted.records);
+        let checked = check_project(
+            input,
+            adopted.records,
+            ctx.statistics.then_some(&mut opacity),
+        );
         debug_assert_eq!(files.len(), checked.len());
         for (file, (path, diagnostics)) in files.iter().zip(checked) {
             let filter = ctx
@@ -1075,6 +1101,10 @@ fn run_check_once(
         resolved_packages: resolved_packages.into_values().collect(),
         srcs,
         native_paths,
+        opacity: opacity
+            .into_iter()
+            .map(|(path, file)| (path, file.summary()))
+            .collect(),
     })
 }
 
@@ -1556,6 +1586,7 @@ mod tests {
             paths,
             None,
             &CheckContext {
+                statistics: false,
                 filter: &filter,
                 scoped_policy: &ry_checker::ScopedRulePolicy::default(),
                 format: ry_checker::format::OutputFormat::Json,
@@ -1622,6 +1653,7 @@ mod tests {
         let filter = ry_checker::SeverityFilter::default();
         let resolution_config = config::Config::default();
         let ctx = CheckContext {
+            statistics: false,
             filter: &filter,
             scoped_policy: &ry_checker::ScopedRulePolicy::default(),
             format: ry_checker::format::OutputFormat::Json,

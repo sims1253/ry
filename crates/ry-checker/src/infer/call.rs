@@ -2,6 +2,7 @@ use super::callee::{CallHead, CallHeadFunctionEvidence};
 use super::*;
 use crate::definitions::{S4Call, S4Selection};
 use crate::higher_order::s3_group_generic;
+use crate::opacity::OpacityReason;
 use ry_core::walk::{AstNode, Descend, Walk, walk_expr};
 use std::ops::ControlFlow;
 
@@ -66,6 +67,7 @@ impl Checker {
         let result = self.infer_call_inner(func, args, scope, span, environment_known_before_call);
         self.apply_visible_frame_writes(func, args, scope);
         let result = kind.unwrap_or(result);
+        self.observe_call_opacity(span, &result);
         scope.uncertainty.unseen_rebinds |= !keeps_bindings;
         self.apply_call_effect(&effect, scope);
         if !pure {
@@ -337,6 +339,7 @@ impl Checker {
         // local or project function is selected instead (call-head rule),
         // so only an unshadowed qualified head reaches the namespace.
         self.maybe_check_failed_namespace_access(&name, span_of(func), scope);
+        self.note_call_head_namespace(span, &name, scope);
 
         // An explicitly qualified typed package value is known not to be
         // callable. Bare names wait until after lexical callable lookup below,
@@ -694,7 +697,10 @@ impl Checker {
         };
         match self.fn_table.functions.select_s4(s4_call) {
             S4Selection::Method(method) => return self.read_return_slot(method.return_slot),
-            S4Selection::Uncertain => return RType::unknown(),
+            S4Selection::Uncertain => {
+                self.note_opaque_call(span, OpacityReason::S4Uncertain, &semantic_name);
+                return RType::unknown();
+            }
             S4Selection::NoCandidate => {}
         }
 
@@ -747,6 +753,12 @@ impl Checker {
                 .first()
                 .is_some_and(|argument| argument.class.is_unknown())
             {
+                // No stub at all is a missing stub, not a dispatch failure.
+                if call.head.is_unresolved() {
+                    self.note_missing_stub(span, &semantic_name, &lookup_name, scope);
+                } else if call.head.selects_stub() {
+                    self.note_s3_unknown_class(span, &semantic_name, &lookup_name, args);
+                }
                 return RType::unknown();
             }
         }
@@ -894,6 +906,9 @@ impl Checker {
         }
 
         // Unknown function: opaque.
+        if call.head.is_unresolved() {
+            self.note_missing_stub(span, &semantic_name, &lookup_name, scope);
+        }
         RType::unknown()
     }
 

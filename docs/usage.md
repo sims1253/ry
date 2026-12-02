@@ -110,7 +110,12 @@ still matches the current text of the document.
 
 `--output-format github` emits GitHub Actions annotations. Use `gitlab` for
 GitLab Code Quality reports or `junit` for JUnit XML reports. `--statistics` prints
-per-rule counts after a run. Once ry is installed, a GitHub Actions step
+per-rule counts after a run. It also prints how many call results ry could not
+type and why: a callee with no stub, a `NAMESPACE` import with no stub, S3
+dispatch on a value of unknown class, or an uncertain S4 method. The most
+opaque files and the unstubbed callees with the most call sites come next;
+that list is a stub backlog. The statistics go to stderr and never change
+diagnostics or the exit code. Once ry is installed, a GitHub Actions step
 can run:
 
 ``` yaml
@@ -355,7 +360,8 @@ and scope limits.
 ## Exporting analysis facts
 
 Use `ry dump-facts R/ --format json` to export versioned scope snapshots as
-JSON. Add `--references` to include reference facts. See the
+JSON. Add `--references` to include reference facts, or `--opacity` to include
+per-file and per-function opacity statistics. See the
 [structured facts reference](facts.md) for schemas, output fields, and limits.
 
 ## Reducing a false positive

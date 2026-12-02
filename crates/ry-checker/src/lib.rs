@@ -27,6 +27,8 @@ mod higher_order;
 mod infer;
 mod literal_values;
 mod nse;
+mod opacity;
+pub use opacity::{CallOpacity, FileOpacity, FunctionOpacity, OpacityReason, OpacitySummary};
 pub mod post_process;
 pub mod project;
 mod reference_facts;
@@ -516,6 +518,8 @@ pub struct Checker {
     // double-capturing a body.
     capture_scopes: bool,
     capture_references: bool,
+    // Opacity statistics (#809), recorded only when `Some`.
+    opacity: Option<Box<opacity::OpacityCapture>>,
     reference_capture: Option<Box<reference_facts::ReferenceCapture>>,
     scope_records: Vec<ScopeRecord>,
     // One frame per function body walked while `capture_scopes` is set:
@@ -780,6 +784,7 @@ impl Checker {
             boolean_context_span: None,
             capture_scopes: false,
             capture_references: false,
+            opacity: None,
             reference_capture: None,
             scope_records: Vec::new(),
             scope_exit_paths: Vec::new(),
@@ -973,6 +978,8 @@ impl Checker {
         self.formal_shadows.clear();
         self.formal_reads.clear();
         self.assertion_probe_spans.clear();
+        // Opacity statistics describe only the latest check (#809).
+        self.reset_opacity_capture();
         infer::vacuous::index_statement_continuations(
             &file.stmts,
             &mut self.stmt_continuations,
@@ -1047,6 +1054,9 @@ impl Checker {
             // Declarations are semantic claims too. A repaired AST cannot
             // establish their attachment or a call/return mismatch.
             self.declaration_findings.clear();
+            // So are opacity statistics: calls in a repaired tree may not
+            // exist in the source.
+            self.reset_opacity_capture();
         } else {
             self.diagnostics
                 .extend(diagnostics::invalid_suppression_diagnostics(

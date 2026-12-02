@@ -73,9 +73,10 @@ fn stub_ladder_reads_import_then_search_path_order() {
     checker.set_bare_loaded(HashSet::from(["Matrix".to_string()]));
     // An R script reaches the attached Matrix before base (#933).
     assert_eq!(from_matrix("diag", &checker), Some(true));
-    // Package code without whole-package imports reads base first.
+    // Package code reads base before an attached package it does not
+    // import whole.
     checker.set_package_facts(ry_workspace::PackageFacts {
-        base_before_search_path: true,
+        namespace_imports: Some(HashSet::new()),
         ..Default::default()
     });
     assert_eq!(from_matrix("diag", &checker), Some(false));

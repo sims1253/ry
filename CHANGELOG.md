@@ -45,8 +45,9 @@ All notable changes to ry are documented in this file.
   RY090 and RY091 no longer report it as unknown or missing.
 - Bare calls now resolve package stubs in R's search-path order: a later
   `library()` masks an earlier one, and an attached package masks base, so
-  `library(lubridate); date(t) + 1` no longer reports RY040. Package code
-  without whole-package imports still finds base first (#933).
+  `library(lubridate); date(t) + 1` no longer reports RY040. Code in a
+  package namespace still finds base before any package it does not
+  `import()` whole (#933).
 
 ## [0.13.0] - 2026-12-01
 

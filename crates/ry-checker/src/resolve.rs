@@ -168,9 +168,10 @@ impl Checker {
     /// 2. A bare name with an `importFrom` binding: that package's stub.
     /// 3. The attached packages, in [`Self::search_path`] order.
     /// 4. The base database, which also holds R's other default packages and
-    ///    so sits below every attached package on the search path. Package
-    ///    `R/` code without whole-package imports looks up base before the
-    ///    search path, so there the base database comes first.
+    ///    so sits below every attached package on the search path. Code that
+    ///    runs in a package namespace reads its whole-package imports, then
+    ///    base, then the rest of the search path
+    ///    ([`ry_workspace::PackageFacts::namespace_imports`]).
     fn stub_ladder<'s, 'n>(
         &'s self,
         name: &'n str,
@@ -217,17 +218,28 @@ impl Checker {
         } else {
             &self.bare_loaded
         };
-        let base = Some((self.typeshed.as_ref(), SchemaProvider::Base));
-        let (before, after) = if self.package_facts.base_before_search_path {
-            (base, None)
-        } else {
-            (None, base)
+        let masks_base = move |package: &&str| {
+            self.package_facts
+                .namespace_imports
+                .as_ref()
+                .is_none_or(|imports| imports.contains(*package))
         };
-        let packages = self.search_path(attached).filter_map(|package| {
+        let stub = |package: &str| {
             self.package_typeshed(package)
                 .map(|typeshed| (typeshed, SchemaProvider::Package))
-        });
-        before.into_iter().chain(packages).chain(after)
+        };
+        self.search_path(attached)
+            .filter(masks_base)
+            .filter_map(stub)
+            .chain(std::iter::once((
+                self.typeshed.as_ref(),
+                SchemaProvider::Base,
+            )))
+            .chain(
+                self.search_path(attached)
+                    .filter(move |package| !masks_base(package))
+                    .filter_map(stub),
+            )
     }
 
     /// The `attached` packages in R's search-path order, most recently

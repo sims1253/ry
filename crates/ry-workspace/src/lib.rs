@@ -619,6 +619,9 @@ fn resolve_workspace_context_with_libraries(
             }
             if package_r_file || relative.is_some_and(is_testthat_runner_file) {
                 file_attached.extend(metadata.imported_packages.iter().cloned());
+                if root.join("NAMESPACE").is_file() {
+                    file_package_facts.namespace_imports = Some(metadata.imported_packages.clone());
+                }
                 // Without a NAMESPACE, R installs one that imports every
                 // Imports/Depends package.
                 if package_r_file

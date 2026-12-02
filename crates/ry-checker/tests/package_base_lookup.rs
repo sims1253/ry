@@ -124,10 +124,14 @@ fn search_path_package_masks_base_only_when_imported() {
     assert!(codes.is_empty(), "{codes:?}");
     // Without one, R looks up base before the search path, so a Depends
     // package does not mask base's `date()`.
+    let base_date = "f <- function() date() + 1\n";
+    let codes = check_package_depending(&["lubridate"], Some("export(f)\n"), &[("f.R", base_date)]);
+    assert_eq!(codes, ["RY040"]);
+    // Importing another package whole does not let a Depends one mask base.
     let codes = check_package_depending(
         &["lubridate"],
-        Some("export(f)\n"),
-        &[("f.R", "f <- function() date() + 1\n")],
+        Some("import(stats)\n"),
+        &[("f.R", base_date)],
     );
     assert_eq!(codes, ["RY040"]);
 }

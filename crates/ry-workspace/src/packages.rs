@@ -30,6 +30,12 @@ pub struct PackageFacts {
     /// there. Set only without whole-package `import()`s: an installed export
     /// list does not prove an import lacks a base name.
     pub base_before_search_path: bool,
+    /// The whole-package `import()`s of a NAMESPACE, for code that runs in
+    /// the package namespace (`R/` sources and testthat runner files). R
+    /// looks there up the imports, then base, then the search path, so only
+    /// these packages mask base. `None` for scripts, and for a package
+    /// without a NAMESPACE, where R imports every Imports/Depends package.
+    pub namespace_imports: Option<HashSet<String>>,
     /// Class and function names each fully read `RCPP_MODULE` in `src/`
     /// declares, for `Rcpp::loadModule(module, TRUE)`. Read only for a
     /// package whose R code calls `loadModule()`.

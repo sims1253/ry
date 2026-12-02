@@ -19,7 +19,7 @@ fn finding<'a>(publish: &'a Value, code: &str) -> Option<&'a Value> {
 }
 
 /// `None` for a null response, else whether any hint was returned.
-async fn hints(session: &mut ClientSession, uri: &str) -> Option<bool> {
+fn hints(session: &mut ClientSession, uri: &str) -> Option<bool> {
     let hints = session
         .request(
             "textDocument/inlayHint",
@@ -28,40 +28,33 @@ async fn hints(session: &mut ClientSession, uri: &str) -> Option<bool> {
                 "range": {"start": {"line": 0, "character": 0}, "end": {"line": 4, "character": 0}}
             }),
         )
-        .await
         .unwrap();
     (!hints.is_null()).then(|| hints.as_array().is_some_and(|hints| !hints.is_empty()))
 }
 
 /// Rewrite `ry.toml`, announce it, and return `uri`'s next publication.
-async fn write_config(
+fn write_config(
     session: &mut ClientSession,
     fixture: &FixtureProject,
     uri: &str,
     config: &str,
 ) -> Value {
     fixture.write_file("ry.toml", config).unwrap();
-    sync_barrier(session, uri).await;
+    sync_barrier(session, uri);
     let mark = session.publication_mark();
-    notify_changed(session, &file_uri(&fixture.path("ry.toml"))).await;
-    session
-        .published_diagnostics_after(uri, mark)
-        .await
-        .unwrap()
+    notify_changed(session, &file_uri(&fixture.path("ry.toml")));
+    session.published_diagnostics_after(uri, mark).unwrap()
 }
 
 /// Replace `uri`'s text (or apply `changes`) and return its next publication.
-async fn change(session: &mut ClientSession, uri: &str, version: i32, changes: Value) -> Value {
+fn change(session: &mut ClientSession, uri: &str, version: i32, changes: Value) -> Value {
     let mark = session.publication_mark();
-    session.change(uri, version, changes).await.unwrap();
-    session
-        .published_diagnostics_after(uri, mark)
-        .await
-        .unwrap()
+    session.change(uri, version, changes).unwrap();
+    session.published_diagnostics_after(uri, mark).unwrap()
 }
 
-#[tokio::test]
-async fn disabled_reports_never_supply_inlay_hints_even_after_config_toggles() {
+#[test]
+fn disabled_reports_never_supply_inlay_hints_even_after_config_toggles() {
     let fixture = FixtureProject::empty().unwrap();
     let outside = FixtureProject::empty().unwrap();
     fixture.write_file("ry.toml", DISABLED).unwrap();
@@ -69,50 +62,50 @@ async fn disabled_reports_never_supply_inlay_hints_even_after_config_toggles() {
     let report_uri = file_uri(&fixture.write_file("memo.qmd", source).unwrap());
     let outside_uri = file_uri(&outside.write_file("outside.qmd", source).unwrap());
     let ordinary_uri = file_uri(&fixture.write_file("ordinary.R", "x <- 1L\n").unwrap());
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    session.open(&report_uri, 1, source).await.unwrap();
-    session.open(&outside_uri, 1, source).await.unwrap();
-    session.open(&ordinary_uri, 1, "x <- 1L\n").await.unwrap();
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    session.open(&report_uri, 1, source).unwrap();
+    session.open(&outside_uri, 1, source).unwrap();
+    session.open(&ordinary_uri, 1, "x <- 1L\n").unwrap();
     for (config, reports) in [
         (None, false),
         (Some(ENABLED), true),
         (Some(DISABLED), false),
     ] {
         if let Some(config) = config {
-            write_config(&mut session, &fixture, &report_uri, config).await;
+            write_config(&mut session, &fixture, &report_uri, config);
         }
         let expected = reports.then_some(true);
-        assert_eq!(hints(&mut session, &report_uri).await, expected);
-        assert_eq!(hints(&mut session, &outside_uri).await, expected);
-        assert_eq!(hints(&mut session, &ordinary_uri).await, Some(true));
+        assert_eq!(hints(&mut session, &report_uri), expected);
+        assert_eq!(hints(&mut session, &outside_uri), expected);
+        assert_eq!(hints(&mut session, &ordinary_uri), Some(true));
     }
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
-#[tokio::test]
-async fn report_config_toggle_rechecks_an_open_buffer() {
+#[test]
+fn report_config_toggle_rechecks_an_open_buffer() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("ry.toml", DISABLED).unwrap();
     let source = "```{r}\n\"a\" + 1L\n```\n";
     let uri = file_uri(&fixture.write_file("memo.qmd", source).unwrap());
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    let initial = open_published(&mut session, &uri, 1, source).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    let initial = open_published(&mut session, &uri, 1, source);
     assert!(finding(&initial, "RY040").is_none(), "{initial}");
-    let enabled = write_config(&mut session, &fixture, &uri, ENABLED).await;
+    let enabled = write_config(&mut session, &fixture, &uri, ENABLED);
     assert!(finding(&enabled, "RY040").is_some(), "{enabled}");
-    let disabled = write_config(&mut session, &fixture, &uri, DISABLED).await;
+    let disabled = write_config(&mut session, &fixture, &uri, DISABLED);
     assert!(finding(&disabled, "RY040").is_none(), "{disabled}");
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
-#[tokio::test]
-async fn warm_report_execution_identity_edits_republish_the_same_uri() {
+#[test]
+fn warm_report_execution_identity_edits_republish_the_same_uri() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("ry.toml", ENABLED).unwrap();
     let source = "😀 prose\r\n```{r, Eval=FALSE}\r\n'a' + 1L\r\n```\r\n";
     let uri = file_uri(&fixture.write_file("memo.qmd", source).unwrap());
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    let active = open_published(&mut session, &uri, 1, source).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    let active = open_published(&mut session, &uri, 1, source);
     assert!(finding(&active, "RY040").is_some(), "{active}");
 
     // Each edit either runs `'a' + 1L` (RY040), stops at RY121, or neither.
@@ -151,17 +144,17 @@ async fn warm_report_execution_identity_edits_republish_the_same_uri() {
         ),
     ];
     for (version, (source, expected)) in (2..).zip(cases) {
-        let published = change_published(&mut session, &uri, version, &source).await;
+        let published = change_published(&mut session, &uri, version, &source);
         for code in ["RY040", "RY121"] {
             let found = finding(&published, code).is_some();
             assert_eq!(found, expected == Some(code), "{code}: {published}");
         }
     }
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
-#[tokio::test]
-async fn warm_report_prose_and_option_edits_keep_original_utf16_positions() {
+#[test]
+fn warm_report_prose_and_option_edits_keep_original_utf16_positions() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("ry.toml", ENABLED).unwrap();
     let report = |prose: &str, eval: &str| {
@@ -178,8 +171,8 @@ async fn warm_report_prose_and_option_edits_keep_original_utf16_positions() {
     };
     let first = report("😀 prose", "true");
     let uri = file_uri(&fixture.write_file("memo.qmd", &first).unwrap());
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    let published = open_published(&mut session, &uri, 1, &first).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    let published = open_published(&mut session, &uri, 1, &first);
     assert_eq!(start(&published, "RY040"), (6, 0), "{published}");
     let bad = finding(&published, "RY040").unwrap();
     let action = session
@@ -191,7 +184,6 @@ async fn warm_report_prose_and_option_edits_keep_original_utf16_positions() {
                 "context": {"diagnostics": [bad], "only": ["quickfix"]},
             }),
         )
-        .await
         .unwrap();
     assert!(action.is_null(), "report edits are refused: {action}");
 
@@ -201,52 +193,50 @@ async fn warm_report_prose_and_option_edits_keep_original_utf16_positions() {
         "start": {"line": 0, "character": 0},
         "end": {"line": 0, "character": 0}
     }, "text": "界"}]);
-    let prose = change(&mut session, &uri, 2, insert).await;
+    let prose = change(&mut session, &uri, 2, insert);
     assert_eq!(start(&prose, "RY040"), (6, 0), "{prose}");
-    let disabled = change_published(&mut session, &uri, 3, &report("界 prose", "false")).await;
+    let disabled = change_published(&mut session, &uri, 3, &report("界 prose", "false"));
     assert!(finding(&disabled, "RY040").is_none(), "{disabled}");
     let moved = change_published(
         &mut session,
         &uri,
         4,
         &report("界 prose\r\nextra prose", "true"),
-    )
-    .await;
+    );
     assert_eq!(start(&moved, "RY040"), (7, 0), "{moved}");
     let broken = change_published(
         &mut session,
         &uri,
         5,
         "界 prose\r\n```{r}\r\nx <- (\r\n```\r\n",
-    )
-    .await;
+    );
     assert_eq!(start(&broken, "RY000"), (2, 2), "{broken}");
     assert!(finding(&broken, "RY040").is_none(), "{broken}");
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 /// A range edit that disables a chunk masks text outside the edited range.
 /// Reusing the previous masked tree would keep that chunk's stale nodes.
-#[tokio::test]
-async fn range_edit_that_disables_a_chunk_reparses_the_whole_report() {
+#[test]
+fn range_edit_that_disables_a_chunk_reparses_the_whole_report() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("ry.toml", ENABLED).unwrap();
     let source = "```{r, eval=TRUE}\nf <- function(x) x\n\"a\" + 1L\n```\n";
     let uri = file_uri(&fixture.write_file("memo.qmd", source).unwrap());
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    let active = open_published(&mut session, &uri, 1, source).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    let active = open_published(&mut session, &uri, 1, source);
     assert!(finding(&active, "RY040").is_some(), "{active}");
     let edit = json!([{"range": {
         "start": {"line": 0, "character": 12},
         "end": {"line": 0, "character": 16}
     }, "text": "FALSE"}]);
-    let disabled = change(&mut session, &uri, 2, edit).await;
+    let disabled = change(&mut session, &uri, 2, edit);
     assert_eq!(disabled["params"]["diagnostics"], json!([]), "{disabled}");
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
-#[tokio::test]
-async fn oversized_report_refusal_does_not_reuse_its_empty_parse_tree_after_shrink() {
+#[test]
+fn oversized_report_refusal_does_not_reuse_its_empty_parse_tree_after_shrink() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file(
@@ -256,26 +246,26 @@ async fn oversized_report_refusal_does_not_reuse_its_empty_parse_tree_after_shri
         .unwrap();
     let huge = "é".repeat(ry_workspace::reports::MAX_REPORT_BYTES / 2 + 1);
     let uri = file_uri(&fixture.write_file("memo.qmd", &huge).unwrap());
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    let capped = open_published(&mut session, &uri, 1, &huge).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    let capped = open_published(&mut session, &uri, 1, &huge);
     assert!(finding(&capped, "RY120").is_some(), "{capped}");
-    let admitted = change_published(&mut session, &uri, 2, "```{r}\n\"x\" + 1L\n```\n").await;
+    let admitted = change_published(&mut session, &uri, 2, "```{r}\n\"x\" + 1L\n```\n");
     assert!(finding(&admitted, "RY120").is_none(), "{admitted}");
     assert!(finding(&admitted, "RY040").is_some(), "{admitted}");
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
-#[tokio::test]
-async fn two_open_reports_keep_independent_r_bindings() {
+#[test]
+fn two_open_reports_keep_independent_r_bindings() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("ry.toml", ENABLED).unwrap();
     let first = "```{r}\nx <- 1L\n```\n";
     let second = "```{r}\nx + 1L\n```\n";
     let first_uri = file_uri(&fixture.write_file("first.qmd", first).unwrap());
     let second_uri = file_uri(&fixture.write_file("second.qmd", second).unwrap());
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    session.open(&first_uri, 1, first).await.unwrap();
-    let published = open_published(&mut session, &second_uri, 1, second).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    session.open(&first_uri, 1, first).unwrap();
+    let published = open_published(&mut session, &second_uri, 1, second);
     assert!(finding(&published, "RY010").is_some(), "{published}");
-    join_session(session, server).await;
+    join_session(session, server);
 }

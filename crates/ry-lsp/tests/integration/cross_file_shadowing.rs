@@ -32,8 +32,8 @@ const USE: &str = "x <- f() + 1L\n";
 /// Opening and closing unchanged files in any order keeps `z.R`'s integer
 /// `f` winning, and a cold session that opens the definitions in the other
 /// order publishes the same diagnostics.
-#[tokio::test]
-async fn opening_and_closing_unchanged_documents_never_flips_use_r() {
+#[test]
+fn opening_and_closing_unchanged_documents_never_flips_use_r() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("a.R", A_CHAR).unwrap();
     fixture.write_file("z.R", F_INT).unwrap();
@@ -41,10 +41,10 @@ async fn opening_and_closing_unchanged_documents_never_flips_use_r() {
     let a_uri = file_uri(&fixture.path("a.R"));
     let z_uri = file_uri(&fixture.path("z.R"));
     let use_uri = file_uri(&fixture.path("use.R"));
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    sync_barrier(&mut session, &use_uri).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    sync_barrier(&mut session, &use_uri);
 
-    let only_use = harness::open_published(&mut session, &use_uri, 1, USE).await;
+    let only_use = harness::open_published(&mut session, &use_uri, 1, USE);
     assert!(!has_ry040(&only_use), "only use.R open: {only_use}");
     let mut states = Vec::new();
     for (step, uri, open) in [
@@ -55,32 +55,26 @@ async fn opening_and_closing_unchanged_documents_never_flips_use_r() {
     ] {
         let mark = session.publication_mark();
         match open {
-            Some((version, text)) => session.open(uri, version, text).await.unwrap(),
-            None => session.close(uri).await.unwrap(),
+            Some((version, text)) => session.open(uri, version, text).unwrap(),
+            None => session.close(uri).unwrap(),
         }
-        let publish = session
-            .published_diagnostics_after(&use_uri, mark)
-            .await
-            .unwrap();
+        let publish = session.published_diagnostics_after(&use_uri, mark).unwrap();
         assert!(
             !has_ry040(&publish),
             "{step} must keep use.R clean: {publish}"
         );
         states.push(publish);
     }
-    join_session(session, server).await;
+    join_session(session, server);
 
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    sync_barrier(&mut session, &use_uri).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    sync_barrier(&mut session, &use_uri);
     let mark = session.publication_mark();
-    session.open(&z_uri, 1, F_INT).await.unwrap();
-    session.open(&a_uri, 1, A_CHAR).await.unwrap();
-    session.open(&use_uri, 1, USE).await.unwrap();
-    let reverse = session
-        .published_diagnostics_after(&use_uri, mark)
-        .await
-        .unwrap();
-    join_session(session, server).await;
+    session.open(&z_uri, 1, F_INT).unwrap();
+    session.open(&a_uri, 1, A_CHAR).unwrap();
+    session.open(&use_uri, 1, USE).unwrap();
+    let reverse = session.published_diagnostics_after(&use_uri, mark).unwrap();
+    join_session(session, server);
     assert_eq!(
         normalize_diagnostics(&reverse),
         // The state after "open z.R": every file open.
@@ -93,8 +87,8 @@ async fn opening_and_closing_unchanged_documents_never_flips_use_r() {
 /// only `f` and holds the character variant on disk. Editing the buffer to
 /// the integer variant must clean `use.R`, like `ry check` on a tree whose
 /// `a.R` holds the buffer bytes.
-#[tokio::test]
-async fn same_path_buffer_replaces_its_own_disk_bytes() {
+#[test]
+fn same_path_buffer_replaces_its_own_disk_bytes() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("a.R", A_CHAR).unwrap();
     fixture.write_file("use.R", USE).unwrap();
@@ -119,11 +113,11 @@ async fn same_path_buffer_replaces_its_own_disk_bytes() {
 
     let a_uri = file_uri(&fixture.path("a.R"));
     let use_uri = file_uri(&fixture.path("use.R"));
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    sync_barrier(&mut session, &use_uri).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    sync_barrier(&mut session, &use_uri);
 
     // The disk bytes resolve while a.R is closed: char f wins.
-    let disk_state = harness::open_published(&mut session, &use_uri, 1, USE).await;
+    let disk_state = harness::open_published(&mut session, &use_uri, 1, USE);
     assert!(
         has_ry040(&disk_state),
         "the on-disk character f must flag use.R while a.R is closed"
@@ -135,42 +129,37 @@ async fn same_path_buffer_replaces_its_own_disk_bytes() {
     // open+change could be satisfied by the pre-change state when
     // the debounce lands between them.
     let open_mark = session.publication_mark();
-    session.open(&a_uri, 1, A_CHAR).await.unwrap();
+    session.open(&a_uri, 1, A_CHAR).unwrap();
     let _ = session
         .published_diagnostics_after(&use_uri, open_mark)
-        .await
         .unwrap();
-    drain_publications(&mut session, &use_uri).await;
+    drain_publications(&mut session, &use_uri);
     let edit_mark = session.publication_mark();
-    session
-        .change(&a_uri, 2, json!([{"text": F_INT}]))
-        .await
-        .unwrap();
+    session.change(&a_uri, 2, json!([{"text": F_INT}])).unwrap();
     let edited = session
         .published_diagnostics_after(&use_uri, edit_mark)
-        .await
         .unwrap();
     assert!(
         !has_ry040(&edited),
         "the unsaved integer buffer must replace a.R's own disk bytes: {edited}"
     );
 
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 /// An open buffer gets no priority over a different closed file that sorts
 /// after it. Both files define the integer `f` on disk and the open `a.R`
 /// buffer holds the character variant: `z.R` still sorts last and wins.
-#[tokio::test]
-async fn open_buffer_does_not_outrank_a_later_sorted_closed_file() {
+#[test]
+fn open_buffer_does_not_outrank_a_later_sorted_closed_file() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("a.R", F_INT).unwrap();
     fixture.write_file("z.R", F_INT).unwrap();
     fixture.write_file("use.R", USE).unwrap();
     let a_uri = file_uri(&fixture.path("a.R"));
     let use_uri = file_uri(&fixture.path("use.R"));
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    sync_barrier(&mut session, &use_uri).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    sync_barrier(&mut session, &use_uri);
 
     // Opening a.R with the character variant in the buffer: the
     // buffer owns a.R's path, but z.R (closed, on disk) still sorts
@@ -179,28 +168,27 @@ async fn open_buffer_does_not_outrank_a_later_sorted_closed_file() {
     // use.R, awaited, then a separate mark before opening a.R, so
     // the assertion observes the post-open-a.R publication instead
     // of whichever debounced intermediate lands first.
-    let _ = harness::open_published(&mut session, &use_uri, 1, USE).await;
-    drain_publications(&mut session, &use_uri).await;
+    let _ = harness::open_published(&mut session, &use_uri, 1, USE);
+    drain_publications(&mut session, &use_uri);
 
     let open_a_mark = session.publication_mark();
-    session.open(&a_uri, 1, A_CHAR).await.unwrap();
+    session.open(&a_uri, 1, A_CHAR).unwrap();
     let opened = session
         .published_diagnostics_after(&use_uri, open_a_mark)
-        .await
         .unwrap();
     assert!(
         !has_ry040(&opened),
         "opening a.R alone must not flip the winner to its buffer: {opened}"
     );
 
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 /// For every subset of {a.R, z.R, use.R} opened with their disk bytes,
 /// `use.R` publishes exactly what `ry check` reports: nothing. With no file
 /// open, nothing schedules a pass, so a watched event forces one.
-#[tokio::test]
-async fn open_closed_subsets_agree_with_the_fresh_project() {
+#[test]
+fn open_closed_subsets_agree_with_the_fresh_project() {
     // The fresh-project oracle the subsets must converge to, run
     // explicitly instead of hardcoded: the integer `f` sorts last,
     // so the whole tree checks clean.
@@ -232,30 +220,27 @@ async fn open_closed_subsets_agree_with_the_fresh_project() {
         let a_uri = file_uri(&fixture.path("a.R"));
         let z_uri = file_uri(&fixture.path("z.R"));
         let use_uri = file_uri(&fixture.path("use.R"));
-        let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-        sync_barrier(&mut session, &use_uri).await;
+        let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+        sync_barrier(&mut session, &use_uri);
 
         let mark = session.publication_mark();
         if subset[0] {
-            session.open(&a_uri, 1, A_CHAR).await.unwrap();
+            session.open(&a_uri, 1, A_CHAR).unwrap();
         }
         if subset[1] {
-            session.open(&z_uri, 1, F_INT).await.unwrap();
+            session.open(&z_uri, 1, F_INT).unwrap();
         }
         if subset[2] {
-            session.open(&use_uri, 1, USE).await.unwrap();
+            session.open(&use_uri, 1, USE).unwrap();
         }
-        let store = session
-            .quiesce_diagnostics(&use_uri, mark, DRAIN)
-            .await
-            .unwrap();
+        let store = session.quiesce_diagnostics(&use_uri, mark, DRAIN).unwrap();
         let use_diags = store.get(&use_uri).expect("use.R must be analyzed");
         assert!(
             use_diags.is_empty(),
             "subset {subset:?}: use.R must match the clean CLI oracle exactly, got: {use_diags:?}"
         );
 
-        join_session(session, server).await;
+        join_session(session, server);
     }
 
     // All-closed state: a fresh watching session never opens a
@@ -265,18 +250,15 @@ async fn open_closed_subsets_agree_with_the_fresh_project() {
     fixture.write_file("z.R", F_INT).unwrap();
     fixture.write_file("use.R", USE).unwrap();
     let use_uri = file_uri(&fixture.path("use.R"));
-    let (mut session, server) = spawn_watching_session(&[fixture.root()]).await;
-    sync_barrier(&mut session, &use_uri).await;
+    let (mut session, server) = spawn_watching_session(&[fixture.root()]);
+    sync_barrier(&mut session, &use_uri);
     let mark = session.publication_mark();
-    notify_changed(&mut session, &use_uri).await;
-    let store = session
-        .quiesce_diagnostics(&use_uri, mark, DRAIN)
-        .await
-        .unwrap();
+    notify_changed(&mut session, &use_uri);
+    let store = session.quiesce_diagnostics(&use_uri, mark, DRAIN).unwrap();
     let use_diags = store.get(&use_uri).expect("use.R must be analyzed");
     assert!(
         use_diags.is_empty(),
         "all-closed state must match the clean CLI oracle exactly, got: {use_diags:?}"
     );
-    join_session(session, server).await;
+    join_session(session, server);
 }

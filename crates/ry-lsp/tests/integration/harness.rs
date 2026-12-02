@@ -8,12 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
-pub type ClientSession = LspSession<
-    tokio::io::ReadHalf<tokio::io::DuplexStream>,
-    tokio::io::WriteHalf<tokio::io::DuplexStream>,
->;
+pub type ClientSession = LspSession;
 
-pub type Server = tokio::task::JoinHandle<ExitCode>;
+pub type Server = std::thread::JoinHandle<ExitCode>;
 
 // ──────────────────────────────────────────────────────────────────────────
 // Session plumbing
@@ -68,93 +65,86 @@ pub fn assert_converges(live: &Value, fresh: &Value, context: &str) {
 
 /// Deliver a watched creation event for `uri`, the way the client reports
 /// a file generated outside the editor.
-pub async fn notify_created(session: &mut ClientSession, uri: &str) {
-    notify_watched(session, uri, 1).await;
+pub fn notify_created(session: &mut ClientSession, uri: &str) {
+    notify_watched(session, uri, 1);
 }
 
 /// Send a `workspace/didChangeWatchedFiles` change event for `uri`.
-pub async fn notify_changed(session: &mut ClientSession, uri: &str) {
-    notify_watched(session, uri, 2).await;
+pub fn notify_changed(session: &mut ClientSession, uri: &str) {
+    notify_watched(session, uri, 2);
 }
 
 /// Send a `workspace/didChangeWatchedFiles` deletion event for `uri`.
-pub async fn notify_deleted(session: &mut ClientSession, uri: &str) {
-    notify_watched(session, uri, 3).await;
+pub fn notify_deleted(session: &mut ClientSession, uri: &str) {
+    notify_watched(session, uri, 3);
 }
 
-async fn notify_watched(session: &mut ClientSession, uri: &str, kind: u8) {
+fn notify_watched(session: &mut ClientSession, uri: &str, kind: u8) {
     session
         .notify(
             "workspace/didChangeWatchedFiles",
             json!({"changes": [{"uri": uri, "type": kind}]}),
         )
-        .await
         .unwrap();
 }
 
 /// Open `uri` and return its next publication.
-pub async fn open_published(
-    session: &mut ClientSession,
-    uri: &str,
-    version: i32,
-    text: &str,
-) -> Value {
+pub fn open_published(session: &mut ClientSession, uri: &str, version: i32, text: &str) -> Value {
     let mark = session.publication_mark();
-    session.open(uri, version, text).await.unwrap();
-    session
-        .published_diagnostics_after(uri, mark)
-        .await
-        .unwrap()
+    session.open(uri, version, text).unwrap();
+    session.published_diagnostics_after(uri, mark).unwrap()
 }
 
 /// Replace the text of `uri` and return its next publication.
-pub async fn change_published(
-    session: &mut ClientSession,
-    uri: &str,
-    version: i32,
-    text: &str,
-) -> Value {
+pub fn change_published(session: &mut ClientSession, uri: &str, version: i32, text: &str) -> Value {
     let mark = session.publication_mark();
     session
         .change(uri, version, json!([{"text": text}]))
-        .await
         .unwrap();
-    session
-        .published_diagnostics_after(uri, mark)
-        .await
-        .unwrap()
+    session.published_diagnostics_after(uri, mark).unwrap()
 }
 
 /// Consume every queued or in-flight publication for `uri` until 500ms
 /// pass without one, so a later mark sees only publications that later
 /// actions cause. More than 16 publications means the server is stuck.
-pub async fn drain_publications(session: &mut ClientSession, uri: &str) {
+pub fn drain_publications(session: &mut ClientSession, uri: &str) {
     for _ in 0..16 {
         let mark = session.publication_mark();
-        let wait = session.published_diagnostics_after(uri, mark);
-        match tokio::time::timeout(Duration::from_millis(500), wait).await {
-            Ok(received) => {
-                received.expect("publication receive error during drain");
-            }
-            Err(_) => return,
+        match session.published_diagnostics_within(uri, mark, Duration::from_millis(500)) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return,
+            Err(error) => panic!("publication receive error during drain: {error}"),
         }
     }
     panic!("{uri} kept publishing after 16 drained publications");
 }
 
-/// Start a server on an in-memory duplex pair. The caller initializes it.
+/// Start an in-process server on a pair of pipes. It shares this
+/// thread's test seams. The caller initializes it.
 pub fn spawn_server() -> (ClientSession, Server) {
-    let (client_stream, server_stream) = tokio::io::duplex(128 * 1024);
-    let (client_reader, client_writer) = tokio::io::split(client_stream);
-    let (server_reader, server_writer) = tokio::io::split(server_stream);
-    let server = tokio::spawn(ry_lsp::run_with(server_reader, server_writer));
+    let (server_reader, client_writer) = std::io::pipe().expect("client-to-server pipe");
+    let (client_reader, server_writer) = std::io::pipe().expect("server-to-client pipe");
+    let server = ry_lsp::spawn_with(server_reader, server_writer);
     (LspSession::new(client_reader, client_writer), server)
+}
+
+/// Wait up to `limit` for the server thread to return its exit code.
+pub fn join_server(server: Server, limit: Duration) -> ExitCode {
+    let deadline = std::time::Instant::now() + limit;
+    while !server.is_finished() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "server did not stop within {limit:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    server.join().expect("server thread completes")
 }
 
 /// Spawn a server and initialize it with `roots` as workspace folders (the
 /// first is also the root URI). Tests using the pull path answer the
 /// server's `workspace/configuration` request themselves.
-pub async fn spawn_session(
+pub fn spawn_session(
     roots: &[&Path],
     capabilities: Value,
     initialization_options: Option<Value>,
@@ -178,20 +168,17 @@ pub async fn spawn_session(
     if let Some(options) = initialization_options {
         params["initializationOptions"] = options;
     }
-    session.request("initialize", params).await.unwrap();
-    session.notify("initialized", json!({})).await.unwrap();
+    session.request("initialize", params).unwrap();
+    session.notify("initialized", json!({})).unwrap();
     (session, server)
 }
 
 /// Shut down a session and require the server to exit successfully
 /// within 10s, which leaves room for a loaded CI runner.
-pub async fn join_session(mut session: ClientSession, server: Server) {
-    session.shutdown().await.expect("clean shutdown");
+pub fn join_session(mut session: ClientSession, server: Server) {
+    session.shutdown().expect("clean shutdown");
     drop(session);
-    let code = tokio::time::timeout(Duration::from_secs(10), server)
-        .await
-        .expect("server stops after exit")
-        .expect("server task completes");
+    let code = join_server(server, Duration::from_secs(10));
     assert_eq!(code, ExitCode::SUCCESS, "server exit code");
 }
 
@@ -201,10 +188,9 @@ pub fn watching_capabilities() -> Value {
 
 /// Answer the `client/registerCapability` request a watching client must
 /// receive, returning the registered watchers.
-pub async fn answer_watcher_registration(session: &mut ClientSession) -> Vec<Value> {
+pub fn answer_watcher_registration(session: &mut ClientSession) -> Vec<Value> {
     let request = session
         .respond_to_request("client/registerCapability", Value::Null)
-        .await
         .expect("a watching session must request watcher registration");
     request["params"]["registrations"]
         .as_array()
@@ -221,25 +207,23 @@ pub async fn answer_watcher_registration(session: &mut ClientSession) -> Vec<Val
 
 /// Spawn a session advertising dynamic watched-file registration and
 /// answer the registration request.
-pub async fn spawn_watching_session(roots: &[&Path]) -> (ClientSession, Server) {
-    let (mut session, server) = spawn_session(roots, watching_capabilities(), None).await;
-    answer_watcher_registration(&mut session).await;
+pub fn spawn_watching_session(roots: &[&Path]) -> (ClientSession, Server) {
+    let (mut session, server) = spawn_session(roots, watching_capabilities(), None);
+    answer_watcher_registration(&mut session);
     (session, server)
 }
 
 /// Synchronization barrier: a request/response round-trip that drains
 /// leftover publications so the next `publication_mark` captures only
 /// future arrivals. See `LspSession::publication_mark`.
-pub async fn sync_barrier(session: &mut ClientSession, uri: &str) {
-    let _ = session
-        .request(
-            "textDocument/inlayHint",
-            json!({
-                "textDocument": {"uri": uri},
-                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
-            }),
-        )
-        .await;
+pub fn sync_barrier(session: &mut ClientSession, uri: &str) {
+    let _ = session.request(
+        "textDocument/inlayHint",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
+        }),
+    );
 }
 
 // ──────────────────────────────────────────────────────────────────────────

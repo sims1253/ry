@@ -3,7 +3,6 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -57,6 +56,18 @@ impl JsonRpcProcess {
             "id": id,
             "method": method,
             "params": params,
+        }))?;
+        Ok(id)
+    }
+
+    /// Send a request with no `params` member, as `shutdown` requires.
+    pub fn request_without_params(&mut self, method: &str) -> io::Result<u64> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
         }))?;
         Ok(id)
     }
@@ -185,28 +196,42 @@ fn kill_and_wait(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// A framed JSON-RPC client over arbitrary async streams, used with
-/// `ry_lsp::run_with` and Tokio duplex streams.
-pub struct AsyncJsonRpcClient<R, W> {
-    reader: tokio::io::BufReader<R>,
-    writer: W,
+/// A framed JSON-RPC client over arbitrary byte streams, used with
+/// `ry_lsp::spawn_with` and in-process pipes or a child's stdio. A reader
+/// thread decodes server output, so every receive can carry a deadline.
+pub struct JsonRpcClient {
+    incoming: std::sync::mpsc::Receiver<io::Result<Value>>,
+    writer: Box<dyn Write + Send>,
     next_id: u64,
 }
 
-impl<R, W> AsyncJsonRpcClient<R, W>
-where
-    R: AsyncRead + Unpin,
-    W: AsyncWrite + Unpin,
-{
-    pub fn new(reader: R, writer: W) -> Self {
+impl JsonRpcClient {
+    pub fn new(
+        reader: impl std::io::Read + Send + 'static,
+        writer: impl Write + Send + 'static,
+    ) -> Self {
+        let (sender, incoming) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("json-rpc-client-reader".to_owned())
+            .spawn(move || {
+                let mut reader = BufReader::new(reader);
+                loop {
+                    let message = decode_blocking(&mut reader);
+                    let failed = message.is_err();
+                    if sender.send(message).is_err() || failed {
+                        return;
+                    }
+                }
+            })
+            .expect("spawn the JSON-RPC reader thread");
         Self {
-            reader: tokio::io::BufReader::new(reader),
-            writer,
+            incoming,
+            writer: Box::new(writer),
             next_id: 1,
         }
     }
 
-    pub async fn request(&mut self, method: &str, params: Value) -> io::Result<u64> {
+    pub fn request(&mut self, method: &str, params: Value) -> io::Result<u64> {
         let id = self.next_id;
         self.next_id += 1;
         self.send(&json!({
@@ -214,49 +239,64 @@ where
             "id": id,
             "method": method,
             "params": params,
-        }))
-        .await?;
+        }))?;
         Ok(id)
     }
 
-    pub async fn request_without_params(&mut self, method: &str) -> io::Result<u64> {
+    pub fn request_without_params(&mut self, method: &str) -> io::Result<u64> {
         let id = self.next_id;
         self.next_id += 1;
         self.send(&json!({
             "jsonrpc": "2.0",
             "id": id,
             "method": method,
-        }))
-        .await?;
+        }))?;
         Ok(id)
     }
 
-    pub async fn notify(&mut self, method: &str, params: Value) -> io::Result<()> {
+    pub fn notify(&mut self, method: &str, params: Value) -> io::Result<()> {
         self.send(&json!({
             "jsonrpc": "2.0",
             "method": method,
             "params": params,
         }))
-        .await
     }
 
-    pub async fn send(&mut self, message: &Value) -> io::Result<()> {
+    pub fn send(&mut self, message: &Value) -> io::Result<()> {
         let frame = encode(message)?;
-        self.writer.write_all(&frame).await?;
-        self.writer.flush().await
+        self.writer.write_all(&frame)?;
+        self.writer.flush()
     }
 
-    pub async fn receive(&mut self) -> io::Result<Value> {
-        decode_async(&mut self.reader).await
+    /// The next message, waiting as long as it takes.
+    pub fn receive(&mut self) -> io::Result<Value> {
+        self.incoming
+            .recv()
+            .unwrap_or_else(|_| Err(server_output_closed()))
     }
 
-    pub async fn receive_until(
+    /// The next message, or a `TimedOut` error at `deadline`. A message
+    /// already decoded is delivered even past the deadline, as tokio's
+    /// `timeout_at` did: it shows the server was not idle.
+    pub fn receive_deadline(&mut self, deadline: Instant) -> io::Result<Value> {
+        let timeout = deadline.saturating_duration_since(Instant::now());
+        match self.incoming.recv_timeout(timeout) {
+            Ok(message) => message,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "JSON-RPC receive timed out",
+            )),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(server_output_closed()),
+        }
+    }
+
+    pub fn receive_until(
         &mut self,
         mut predicate: impl FnMut(&Value) -> bool,
         message_limit: usize,
     ) -> io::Result<Value> {
         for _ in 0..message_limit {
-            let message = self.receive().await?;
+            let message = self.receive()?;
             if predicate(&message) {
                 return Ok(message);
             }
@@ -266,6 +306,10 @@ where
             format!("no matching JSON-RPC message in {message_limit} messages"),
         ))
     }
+}
+
+fn server_output_closed() -> io::Error {
+    io::Error::new(io::ErrorKind::UnexpectedEof, "server output closed")
 }
 
 fn encode(message: &Value) -> io::Result<Vec<u8>> {
@@ -303,40 +347,6 @@ fn decode_blocking(reader: &mut impl BufRead) -> io::Result<Value> {
     let length = checked_length(content_length)?;
     let mut body = vec![0; length];
     reader.read_exact(&mut body)?;
-    serde_json::from_slice(&body).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
-}
-
-async fn decode_async<R>(reader: &mut tokio::io::BufReader<R>) -> io::Result<Value>
-where
-    R: AsyncRead + Unpin,
-{
-    let mut content_length = None;
-    let mut header_bytes = 0;
-    loop {
-        let mut header = String::new();
-        let remaining = MAX_MESSAGE_BYTES - header_bytes;
-        let mut limited = reader.take((remaining + 1) as u64);
-        let bytes_read = limited.read_line(&mut header).await?;
-        if bytes_read > remaining {
-            return Err(headers_too_large());
-        }
-        if bytes_read == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "server output closed",
-            ));
-        }
-        header_bytes += bytes_read;
-        if header == "\r\n" || header == "\n" {
-            break;
-        }
-        if let Some(length) = parse_content_length(&header)? {
-            content_length = Some(length);
-        }
-    }
-    let length = checked_length(content_length)?;
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body).await?;
     serde_json::from_slice(&body).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
@@ -453,29 +463,40 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn async_decoder_rejects_oversized_headers() {
-        let bytes = vec![b'x'; MAX_MESSAGE_BYTES + 1];
-        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(bytes));
-
-        let error = decode_async(&mut reader).await.unwrap_err();
-
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        assert_eq!(
-            error.to_string(),
-            format!("JSON-RPC headers exceed {MAX_MESSAGE_BYTES} bytes")
-        );
-    }
-
-    #[tokio::test]
-    async fn async_decoder_accepts_framed_message() {
+    #[test]
+    fn client_receives_framed_messages_and_times_out_when_idle() {
         let message = json!({"jsonrpc": "2.0", "id": 1, "result": "ok"});
-        let frame = encode(&message).expect("encode");
-        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(frame));
+        let (reader, mut server) = std::io::pipe().unwrap();
+        let mut client = JsonRpcClient::new(reader, std::io::sink());
+        server.write_all(&encode(&message).unwrap()).unwrap();
 
-        let decoded = decode_async(&mut reader).await.expect("decode");
+        assert_eq!(client.receive().unwrap(), message);
+        let idle = client
+            .receive_deadline(Instant::now() + Duration::from_millis(20))
+            .unwrap_err();
+        assert_eq!(idle.kind(), io::ErrorKind::TimedOut);
 
-        assert_eq!(decoded, message);
+        // Once decoded, a message arrives even past the deadline.
+        server.write_all(&encode(&message).unwrap()).unwrap();
+        let past = Instant::now();
+        let give_up = past + Duration::from_secs(10);
+        let late = loop {
+            match client.receive_deadline(past) {
+                Ok(late) => break late,
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                    assert!(
+                        Instant::now() < give_up,
+                        "the buffered message never arrived"
+                    );
+                    std::thread::yield_now();
+                }
+                Err(error) => panic!("{error}"),
+            }
+        };
+        assert_eq!(late, message);
+        drop(server);
+        let closed = client.receive().unwrap_err();
+        assert_eq!(closed.kind(), io::ErrorKind::UnexpectedEof);
     }
 
     // ── cross-mode subprocess framing ──────────────────────────

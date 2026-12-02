@@ -10,7 +10,7 @@ use harness::{Published, cli_diagnostics, file_uri, published_from_lsp, ry_binar
 
 /// Open `target` in a fresh server initialized with one folder's settings
 /// and return its first publication.
-async fn lsp_diagnostics(
+fn lsp_diagnostics(
     fixture: &FixtureProject,
     target: &str,
     initialization_settings: Value,
@@ -22,12 +22,11 @@ async fn lsp_diagnostics(
             "settings": [initialization_settings],
             "globalSettings": {}
         })),
-    )
-    .await;
+    );
     let path = fixture.path(target);
     let text = std::fs::read_to_string(&path).unwrap();
-    let publish = harness::open_published(&mut session, &file_uri(&path), 1, &text).await;
-    harness::join_session(session, server).await;
+    let publish = harness::open_published(&mut session, &file_uri(&path), 1, &text);
+    harness::join_session(session, server);
     published_from_lsp(&publish, &path, fixture.root())
 }
 
@@ -50,8 +49,8 @@ enum Expect {
     Bound(&'static str),
 }
 
-#[tokio::test]
-async fn cli_and_run_with_publish_the_same_single_root_matrix() {
+#[test]
+fn cli_and_run_with_publish_the_same_single_root_matrix() {
     let inline = |files: &[(&str, &str)]| {
         let fixture = FixtureProject::empty().unwrap();
         for (path, text) in files {
@@ -167,7 +166,7 @@ async fn cli_and_run_with_publish_the_same_single_root_matrix() {
             .into_iter()
             .filter(|d| d.path == target)
             .collect::<Vec<_>>();
-        let lsp = lsp_diagnostics(&fixture, target, settings(&fixture)).await;
+        let lsp = lsp_diagnostics(&fixture, target, settings(&fixture));
         assert_eq!(
             lsp, cli,
             "row {index} ({target}): published diagnostics differ"
@@ -190,8 +189,8 @@ async fn cli_and_run_with_publish_the_same_single_root_matrix() {
 /// package's `tests/`) carry the same medium-confidence RY010 as the `R/`
 /// controls. `non-source-plain-tests` has a `tests/` directory with no
 /// `DESCRIPTION` above it, so nothing is demoted.
-#[tokio::test]
-async fn non_source_trees_demote_before_the_threshold_in_both_modes() {
+#[test]
+fn non_source_trees_demote_before_the_threshold_in_both_modes() {
     let cases = [
         ("filtering/non-source-demotion", "R/control.R", true),
         ("filtering/non-source-demotion", "subpkg/R/control.R", true),
@@ -226,7 +225,7 @@ async fn non_source_trees_demote_before_the_threshold_in_both_modes() {
             visible,
             "{fixture_name}/{target}: `ry check` visibility is wrong"
         );
-        let lsp = lsp_diagnostics(&fixture, target, settings(&fixture)).await;
+        let lsp = lsp_diagnostics(&fixture, target, settings(&fixture));
         assert_eq!(
             lsp, cli,
             "{fixture_name}/{target}: the editor must demote exactly when `ry check` does"
@@ -236,25 +235,23 @@ async fn non_source_trees_demote_before_the_threshold_in_both_modes() {
 
 /// Diagnostics for indexed files that were never opened take their UTF-16
 /// ranges from the checked source.
-#[tokio::test]
-async fn indexed_unopened_diagnostics_use_the_checked_source_for_utf16_ranges() {
+#[test]
+fn indexed_unopened_diagnostics_use_the_checked_source_for_utf16_ranges() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file("disk.R", "emoji <- \"😀\"; length(xx = 1L)\r\n")
         .unwrap();
     fixture.write_file("trigger.R", "ok <- 1L\n").unwrap();
-    let (mut session, server) = harness::spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = harness::spawn_session(&[fixture.root()], json!({}), None);
     let disk_uri = file_uri(&fixture.path("disk.R"));
     let mark = session.publication_mark();
     session
         .open(&file_uri(&fixture.path("trigger.R")), 1, "ok <- 1L\n")
-        .await
         .unwrap();
     let publication = session
         .published_diagnostics_after(&disk_uri, mark)
-        .await
         .unwrap();
-    harness::join_session(session, server).await;
+    harness::join_session(session, server);
 
     let diagnostics = publication["params"]["diagnostics"].as_array().unwrap();
     let range = |code: &str| {
@@ -345,7 +342,7 @@ fn cross_mode_subprocess_framing_survives_multi_round_exchange() {
     );
 
     // Round 3: shutdown request → response, then exit notification.
-    let shutdown_id = client.request("shutdown", Value::Null).unwrap();
+    let shutdown_id = client.request_without_params("shutdown").unwrap();
     let shutdown_response = client
         .receive_until(|m| m.get("id") == Some(&json!(shutdown_id)), 8)
         .unwrap();

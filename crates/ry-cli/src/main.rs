@@ -357,15 +357,9 @@ fn main() -> Result<ExitCode> {
                 .with_env_filter(filter)
                 .try_init()
                 .ok();
-            // Only the server needs a tokio runtime.
-            let rt = tokio::runtime::Runtime::new()
-                .map_err(|e| miette::miette!("failed to start tokio runtime: {}", e))?;
-            let code = rt.block_on(ry_lsp::run());
-            // Tokio's stdin reader is a blocking read that cannot be
-            // cancelled; waiting for it would keep the process alive until
-            // the client closes stdin.
-            rt.shutdown_background();
-            Ok(code)
+            // Returning ends the process, along with the stdin reader
+            // thread a client may keep blocked after `exit`.
+            Ok(ry_lsp::run())
         }
         Cmd::Version { output_format } => {
             print_version(&output_format)?;

@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 /// `exclude` covers `pkgA/R/generated/gen.R` and not the uncovered file,
 /// whichever folder layout or `configuration` setting locates the config.
-#[tokio::test]
-async fn exclude_anchors_at_the_config_directory() {
+#[test]
+fn exclude_anchors_at_the_config_directory() {
     const SOURCE: &str = "x <- never_bound_here\n";
     let parent = ("ry.toml", "exclude = [\"pkgA/R/generated/**\"]\n");
     let external = json!({
@@ -75,30 +75,30 @@ async fn exclude_anchors_at_the_config_directory() {
 
         let folders: Vec<_> = folders.iter().map(|folder| fixture.path(folder)).collect();
         let roots: Vec<_> = folders.iter().map(|folder| folder.as_path()).collect();
-        let (mut session, server) = spawn_session(&roots, json!({}), options).await;
+        let (mut session, server) = spawn_session(&roots, json!({}), options);
         let gen_uri = file_uri(&fixture.path("pkgA/R/generated/gen.R"));
-        let gen_publish = harness::open_published(&mut session, &gen_uri, 1, SOURCE).await;
+        let gen_publish = harness::open_published(&mut session, &gen_uri, 1, SOURCE);
         assert_eq!(
             count_code(&gen_publish, "RY010"),
             0,
             "{name}: gen.R must be excluded: {gen_publish}"
         );
         let keep_uri = file_uri(&fixture.path(keep));
-        let keep_publish = harness::open_published(&mut session, &keep_uri, 1, SOURCE).await;
+        let keep_publish = harness::open_published(&mut session, &keep_uri, 1, SOURCE);
         assert_eq!(
             count_code(&keep_publish, "RY010"),
             1,
             "{name}: {keep} is not covered and must still report: {keep_publish}"
         );
-        join_session(session, server).await;
+        join_session(session, server);
     }
 }
 
 /// A CLI-generated baseline uses config-directory-relative keys, so a
 /// `ry.toml` above the folder must anchor key normalization at its own
 /// directory or every baselined finding reappears in the editor.
-#[tokio::test]
-async fn parent_config_baseline_keys_match_in_the_editor() {
+#[test]
+fn parent_config_baseline_keys_match_in_the_editor() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file("ry.toml", "baseline = \"baseline.json\"\n")
@@ -137,12 +137,12 @@ async fn parent_config_baseline_keys_match_in_the_editor() {
         .unwrap();
 
     let folder = fixture.path("pkgA");
-    let (mut session, server) = spawn_session(&[&folder], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[&folder], json!({}), None);
     let diag_uri = file_uri(&fixture.path("pkgA/R/diag.R"));
     let other_uri = file_uri(&fixture.path("pkgA/R/other.R"));
 
     let diag_publish =
-        harness::open_published(&mut session, &diag_uri, 1, "x <- never_bound_here\n").await;
+        harness::open_published(&mut session, &diag_uri, 1, "x <- never_bound_here\n");
     assert_eq!(
         count_code(&diag_publish, "RY010"),
         0,
@@ -150,13 +150,13 @@ async fn parent_config_baseline_keys_match_in_the_editor() {
     );
 
     let other_publish =
-        harness::open_published(&mut session, &other_uri, 1, "z <- length(xx = 1L)\n").await;
+        harness::open_published(&mut session, &other_uri, 1, "z <- length(xx = 1L)\n");
     assert_eq!(
         count_code(&other_publish, "RY090"),
         1,
         "an unbaselined finding in the same folder must still publish: {other_publish}"
     );
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 /// A parent config's `include-build-ignored` brings a package's
@@ -164,8 +164,8 @@ async fn parent_config_baseline_keys_match_in_the_editor() {
 /// resolves. Without the include, the binding stays unresolved. The caller
 /// is a script outside `R/`: indexed vendor code never joins the package
 /// namespace that `R/` code resolves against (#804).
-#[tokio::test]
-async fn parent_config_include_build_ignored_reindexes_vendor_code() {
+#[test]
+fn parent_config_include_build_ignored_reindexes_vendor_code() {
     for (config, unresolved) in [
         ("include-build-ignored = [\"pkgA/vendor/**\"]\n", 0),
         ("", 1),
@@ -185,17 +185,16 @@ async fn parent_config_include_build_ignored_reindexes_vendor_code() {
             .write_file("pkgA/inst/main.R", "x <- answer + 1L\n")
             .unwrap();
         let folder = fixture.path("pkgA");
-        let (mut session, server) = spawn_session(&[&folder], json!({}), None).await;
+        let (mut session, server) = spawn_session(&[&folder], json!({}), None);
         let main_uri = file_uri(&fixture.path("pkgA/inst/main.R"));
-        sync_barrier(&mut session, &main_uri).await;
-        let publish =
-            harness::open_published(&mut session, &main_uri, 1, "x <- answer + 1L\n").await;
+        sync_barrier(&mut session, &main_uri);
+        let publish = harness::open_published(&mut session, &main_uri, 1, "x <- answer + 1L\n");
         assert_eq!(
             count_code(&publish, "RY010"),
             unresolved,
             "{config:?}: {publish}"
         );
-        join_session(session, server).await;
+        join_session(session, server);
     }
 }
 
@@ -206,8 +205,8 @@ async fn parent_config_include_build_ignored_reindexes_vendor_code() {
 /// key shape (`R/diag.R` under the new root versus `R/diag.R` under the
 /// config subdirectory) would be silently absorbed. The reload must
 /// clear the baseline instead.
-#[tokio::test]
-async fn retained_baseline_stays_paired_with_its_config_origin() {
+#[test]
+fn retained_baseline_stays_paired_with_its_config_origin() {
     let fixture = FixtureProject::empty().unwrap();
     // The covered finding lives under the config directory so its
     // baseline key (`R/diag.R`) is relative to that directory.
@@ -251,20 +250,18 @@ async fn retained_baseline_stays_paired_with_its_config_origin() {
             "settings": [{"configuration": "cfg/ry.toml"}],
             "globalSettings": {}
         })),
-    )
-    .await;
+    );
     let covered_uri = file_uri(&fixture.path("cfg/R/diag.R"));
     let uncovered_uri = file_uri(&fixture.path("R/diag.R"));
 
-    let covered =
-        harness::open_published(&mut session, &covered_uri, 1, "x <- never_bound_here\n").await;
+    let covered = harness::open_published(&mut session, &covered_uri, 1, "x <- never_bound_here\n");
     assert_eq!(
         count_code(&covered, "RY010"),
         0,
         "the baselined finding is suppressed under the cfg/ config: {covered}"
     );
     let uncovered =
-        harness::open_published(&mut session, &uncovered_uri, 1, "x <- never_bound_here\n").await;
+        harness::open_published(&mut session, &uncovered_uri, 1, "x <- never_bound_here\n");
     assert_eq!(
         count_code(&uncovered, "RY010"),
         1,
@@ -276,23 +273,21 @@ async fn retained_baseline_stays_paired_with_its_config_origin() {
     fixture
         .write_file("ry.toml", "baseline = \"missing.json\"\n")
         .unwrap();
-    sync_barrier(&mut session, &uncovered_uri).await;
+    sync_barrier(&mut session, &uncovered_uri);
     let mark = session.publication_mark();
     session
         .notify(
             "workspace/didChangeConfiguration",
             json!({ "settings": { "configuration": "ry.toml" } }),
         )
-        .await
         .unwrap();
     let after = session
         .published_diagnostics_after(&uncovered_uri, mark)
-        .await
         .unwrap();
     assert_eq!(
         count_code(&after, "RY010"),
         1,
         "the moved config's failed baseline must be cleared, not retained against the new anchor: {after}"
     );
-    join_session(session, server).await;
+    join_session(session, server);
 }

@@ -20,8 +20,8 @@ fn has_ry010_for(publish: &Value, name: &str) -> bool {
     })
 }
 
-#[tokio::test]
-async fn watched_events_with_no_open_documents_republish_closed_files() {
+#[test]
+fn watched_events_with_no_open_documents_republish_closed_files() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file(
@@ -35,35 +35,33 @@ async fn watched_events_with_no_open_documents_republish_closed_files() {
         .unwrap();
     let main_uri = file_uri(&fixture.path("main.R"));
     let util_uri = file_uri(&fixture.path("util.R"));
-    let (mut session, server) = spawn_watching_session(&[fixture.root()]).await;
-    sync_barrier(&mut session, &main_uri).await;
+    let (mut session, server) = spawn_watching_session(&[fixture.root()]);
+    sync_barrier(&mut session, &main_uri);
 
     // Opening clean `main.R` runs a pass that also publishes RY010 for the
     // never-opened `util.R`. Publication waits for the initial index.
     let mark = session.publication_mark();
-    let main_publish = open_published(&mut session, &main_uri, 1, "w <- 1L\n").await;
+    let main_publish = open_published(&mut session, &main_uri, 1, "w <- 1L\n");
     assert!(
         normalize_diagnostics(&main_publish).is_empty(),
         "main.R must be clean: {main_publish}"
     );
     let stale = session
         .published_diagnostics_after(&util_uri, mark)
-        .await
         .unwrap();
     assert!(
         has_ry010_for(&stale, "never_bound_here"),
         "the pass must publish RY010 for closed util.R: {stale}"
     );
     // The closed `util.R` keeps its diagnostics.
-    session.close(&main_uri).await.unwrap();
-    sync_barrier(&mut session, &main_uri).await;
+    session.close(&main_uri).unwrap();
+    sync_barrier(&mut session, &main_uri);
 
     std::fs::write(fixture.path("util.R"), "x <- 1L\n").unwrap();
     let mark = session.publication_mark();
-    notify_changed(&mut session, &util_uri).await;
+    notify_changed(&mut session, &util_uri);
     let fixed = session
         .published_diagnostics_after(&util_uri, mark)
-        .await
         .unwrap();
     assert!(
         normalize_diagnostics(&fixed).is_empty(),
@@ -74,11 +72,8 @@ async fn watched_events_with_no_open_documents_republish_closed_files() {
     fixture.write_file("new.R", "y <- my_global\n").unwrap();
     let new_uri = file_uri(&fixture.path("new.R"));
     let mark = session.publication_mark();
-    notify_created(&mut session, &new_uri).await;
-    let created = session
-        .published_diagnostics_after(&new_uri, mark)
-        .await
-        .unwrap();
+    notify_created(&mut session, &new_uri);
+    let created = session.published_diagnostics_after(&new_uri, mark).unwrap();
     assert!(
         !has_ry010_for(&created, "my_global"),
         "the created file must resolve the configured global: {created}"
@@ -97,10 +92,9 @@ async fn watched_events_with_no_open_documents_republish_closed_files() {
         .unwrap();
     let loader_uri = file_uri(&fixture.path("loader.R"));
     let mark = session.publication_mark();
-    notify_created(&mut session, &loader_uri).await;
+    notify_created(&mut session, &loader_uri);
     let created = session
         .published_diagnostics_after(&loader_uri, mark)
-        .await
         .unwrap();
     let ry010_lines: Vec<_> = normalize_diagnostics(&created)
         .iter()
@@ -112,10 +106,9 @@ async fn watched_events_with_no_open_documents_republish_closed_files() {
 
     std::fs::write(fixture.path("loader.R"), "load(\"data.rda\")\na\na\n").unwrap();
     let mark = session.publication_mark();
-    notify_changed(&mut session, &loader_uri).await;
+    notify_changed(&mut session, &loader_uri);
     let moved = session
         .published_diagnostics_after(&loader_uri, mark)
-        .await
         .unwrap();
     assert!(
         normalize_diagnostics(&moved)
@@ -130,41 +123,39 @@ async fn watched_events_with_no_open_documents_republish_closed_files() {
         .unwrap();
     let memo_uri = file_uri(&fixture.path("memo.qmd"));
     let mark = session.publication_mark();
-    notify_created(&mut session, &memo_uri).await;
+    notify_created(&mut session, &memo_uri);
     let report = session
         .published_diagnostics_after(&memo_uri, mark)
-        .await
         .unwrap();
     assert!(
         !has_ry010_for(&report, "my_global"),
         "the created report must resolve the configured global: {report}"
     );
 
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 /// Closing the last open document before its debounced pass ran ends with
 /// the close's empty publication: the pending pass must not republish the
 /// file's disk diagnostics afterwards.
-#[tokio::test]
-async fn closing_the_last_document_before_its_pass_publishes_nothing_more() {
+#[test]
+fn closing_the_last_document_before_its_pass_publishes_nothing_more() {
     let fixture = FixtureProject::empty().unwrap();
     let source = "x <- never_bound_here\n";
     fixture.write_file("util.R", source).unwrap();
     let util_uri = file_uri(&fixture.path("util.R"));
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    sync_barrier(&mut session, &util_uri).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    sync_barrier(&mut session, &util_uri);
 
     let mark = session.publication_mark();
-    session.open(&util_uri, 1, source).await.unwrap();
-    session.close(&util_uri).await.unwrap();
+    session.open(&util_uri, 1, source).unwrap();
+    session.close(&util_uri).unwrap();
     // A pass may legitimately publish while the buffer is open; the
     // close's clear is the last word.
     let mut mark = mark;
     loop {
         let publish = session
             .published_diagnostics_after(&util_uri, mark)
-            .await
             .unwrap();
         if normalize_diagnostics(&publish).is_empty() {
             break;
@@ -172,16 +163,16 @@ async fn closing_the_last_document_before_its_pass_publishes_nothing_more() {
         mark = session.publication_mark();
     }
     let after = session.publication_mark();
-    let leaked = tokio::time::timeout(
+    let leaked = session.published_diagnostics_within(
+        &util_uri,
+        after,
         std::time::Duration::from_millis(700),
-        session.published_diagnostics_after(&util_uri, after),
-    )
-    .await;
+    );
     assert!(
-        leaked.is_err(),
+        matches!(&leaked, Err(e) if e.kind() == std::io::ErrorKind::TimedOut),
         "no publication may follow the close's clear; got {:?}",
         leaked.ok()
     );
 
-    join_session(session, server).await;
+    join_session(session, server);
 }

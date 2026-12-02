@@ -41,8 +41,8 @@ fn assert_ry010(store: &BTreeMap<String, Vec<Value>>, uri: &str) {
 /// Configuration and disk changes that drop documents from analysis clear
 /// each of them, not only the last one scheduled. `a.R`, `b.R`, and `c.R`
 /// are open. `d.R` and `e.R` stay closed and publish through the index.
-#[tokio::test]
-async fn config_transitions_clear_every_dropped_document() {
+#[test]
+fn config_transitions_clear_every_dropped_document() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("ry.toml", "\n").unwrap();
     let names = ["a", "b", "c", "d", "e"];
@@ -59,17 +59,16 @@ async fn config_transitions_clear_every_dropped_document() {
         })
         .collect();
     let [a, b, c, d, e] = [0, 1, 2, 3, 4].map(|index| uris[index].as_str());
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    sync_barrier(&mut session, a).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    sync_barrier(&mut session, a);
 
     let mark = session.publication_mark();
     for (uri, name) in [(a, "a"), (b, "b"), (c, "c")] {
         session
             .open(uri, 1, &format!("{name}_value <- never_bound_here\n"))
-            .await
             .unwrap();
     }
-    let initial = session.quiesce_diagnostics(a, mark, DRAIN).await.unwrap();
+    let initial = session.quiesce_diagnostics(a, mark, DRAIN).unwrap();
     for uri in [a, b, c, d, e] {
         assert_ry010(&initial, uri);
     }
@@ -83,9 +82,8 @@ async fn config_transitions_clear_every_dropped_document() {
                 "workspace/didChangeConfiguration",
                 json!({ "settings": { "ry": { "enable": enable } } }),
             )
-            .await
             .unwrap();
-        let store = session.quiesce_diagnostics(a, mark, DRAIN).await.unwrap();
+        let store = session.quiesce_diagnostics(a, mark, DRAIN).unwrap();
         for uri in [a, b, c] {
             if expect_cleared {
                 assert_cleared(&store, uri);
@@ -99,8 +97,8 @@ async fn config_transitions_clear_every_dropped_document() {
     // not trigger one, so the event is an `ry.toml` change.
     std::fs::remove_file(fixture.path("e.R")).unwrap();
     let mark = session.publication_mark();
-    notify_changed(&mut session, &file_uri(&fixture.path("ry.toml"))).await;
-    let deleted = session.quiesce_diagnostics(b, mark, DRAIN).await.unwrap();
+    notify_changed(&mut session, &file_uri(&fixture.path("ry.toml")));
+    let deleted = session.quiesce_diagnostics(b, mark, DRAIN).unwrap();
     assert_cleared(&deleted, e);
     assert_ry010(&deleted, b);
 
@@ -115,21 +113,20 @@ async fn config_transitions_clear_every_dropped_document() {
             "workspace/didChangeConfiguration",
             json!({ "settings": {} }),
         )
-        .await
         .unwrap();
-    let excluded = session.quiesce_diagnostics(b, mark, DRAIN).await.unwrap();
+    let excluded = session.quiesce_diagnostics(b, mark, DRAIN).unwrap();
     for uri in [a, c, d] {
         assert_cleared(&excluded, uri);
     }
     assert_ry010(&excluded, b);
 
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 /// Removing a workspace folder clears the closed files published under it.
 /// `keep.R` in the surviving folder stays open and drives the republish.
-#[tokio::test]
-async fn removing_a_folder_clears_its_closed_disk_files() {
+#[test]
+fn removing_a_folder_clears_its_closed_disk_files() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file("A/keep.R", "w <- never_bound_here\n")
@@ -142,18 +139,14 @@ async fn removing_a_folder_clears_its_closed_disk_files() {
     let folder_b_uri = file_uri(&folder_b);
     let a_uri = file_uri(&fixture.path("B/a.R"));
     let keep_uri = file_uri(&fixture.path("A/keep.R"));
-    let (mut session, server) = spawn_session(&[&folder_a, &folder_b], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[&folder_a, &folder_b], json!({}), None);
 
-    sync_barrier(&mut session, &keep_uri).await;
+    sync_barrier(&mut session, &keep_uri);
     let mark = session.publication_mark();
     session
         .open(&keep_uri, 1, "w <- never_bound_here\n")
-        .await
         .unwrap();
-    let initial = session
-        .quiesce_diagnostics(&keep_uri, mark, DRAIN)
-        .await
-        .unwrap();
+    let initial = session.quiesce_diagnostics(&keep_uri, mark, DRAIN).unwrap();
     assert_ry010(&initial, &a_uri);
     assert_ry010(&initial, &keep_uri);
 
@@ -168,24 +161,20 @@ async fn removing_a_folder_clears_its_closed_disk_files() {
                 }
             }),
         )
-        .await
         .unwrap();
-    let removed = session
-        .quiesce_diagnostics(&keep_uri, mark, DRAIN)
-        .await
-        .unwrap();
+    let removed = session.quiesce_diagnostics(&keep_uri, mark, DRAIN).unwrap();
     assert_cleared(&removed, &a_uri);
     assert_ry010(&removed, &keep_uri);
 
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 /// Removing the last workspace folder stops analysis of its closed files.
 /// The client's `rootUri` named the removed folder, and neither a later
 /// configuration change (a rescan) nor a watched-file event may index the
 /// removed directory again through that root.
-#[tokio::test]
-async fn removing_every_folder_never_reindexes_the_removed_root() {
+#[test]
+fn removing_every_folder_never_reindexes_the_removed_root() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file("open.R", "w <- never_bound_here\n")
@@ -196,18 +185,14 @@ async fn removing_every_folder_never_reindexes_the_removed_root() {
     let root_uri = file_uri(fixture.root());
     let open_uri = file_uri(&fixture.path("open.R"));
     let closed_uri = file_uri(&fixture.path("closed.R"));
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
 
-    sync_barrier(&mut session, &open_uri).await;
+    sync_barrier(&mut session, &open_uri);
     let mark = session.publication_mark();
     session
         .open(&open_uri, 1, "w <- never_bound_here\n")
-        .await
         .unwrap();
-    let initial = session
-        .quiesce_diagnostics(&open_uri, mark, DRAIN)
-        .await
-        .unwrap();
+    let initial = session.quiesce_diagnostics(&open_uri, mark, DRAIN).unwrap();
     assert_ry010(&initial, &closed_uri);
 
     let mark = session.publication_mark();
@@ -216,11 +201,9 @@ async fn removing_every_folder_never_reindexes_the_removed_root() {
             "workspace/didChangeWorkspaceFolders",
             json!({"event": {"added": [], "removed": [{"uri": root_uri, "name": "root"}]}}),
         )
-        .await
         .unwrap();
     let removed = session
         .quiesce_diagnostics(&closed_uri, mark, DRAIN)
-        .await
         .unwrap();
     assert_cleared(&removed, &closed_uri);
 
@@ -237,16 +220,13 @@ async fn removing_every_folder_never_reindexes_the_removed_root() {
         ),
     ] {
         let mark = session.publication_mark();
-        session.notify(method, params).await.unwrap();
-        let store = session
-            .quiesce_diagnostics(&open_uri, mark, DRAIN)
-            .await
-            .unwrap();
+        session.notify(method, params).unwrap();
+        let store = session.quiesce_diagnostics(&open_uri, mark, DRAIN).unwrap();
         assert!(
             store.get(&closed_uri).is_none_or(Vec::is_empty),
             "{method} re-indexed the removed folder: {store:?}"
         );
     }
 
-    join_session(session, server).await;
+    join_session(session, server);
 }

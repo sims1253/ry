@@ -24,8 +24,8 @@ fn related(published: &Value) -> Vec<Value> {
         .collect()
 }
 
-#[tokio::test]
-async fn related_information_follows_the_capability_and_edits() {
+#[test]
+fn related_information_follows_the_capability_and_edits() {
     let fixture = FixtureProject::empty().unwrap();
     let path = fixture.write_file("uni.R", SOURCE).unwrap();
     let uri = file_uri(&path);
@@ -41,25 +41,19 @@ async fn related_information_follows_the_capability_and_edits() {
 
     let capabilities =
         json!({"textDocument": {"publishDiagnostics": {"relatedInformation": true}}});
-    let (mut session, server) = spawn_session(&[fixture.root()], capabilities, None).await;
-    let published = harness::open_published(&mut session, &uri, 1, SOURCE).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], capabilities, None);
+    let published = harness::open_published(&mut session, &uri, 1, SOURCE);
     assert_eq!(related(&published), [declared(1)], "{published}");
 
     let mark = session.publication_mark();
     let moved = format!("\n{SOURCE}");
-    session
-        .change(&uri, 2, json!([{"text": moved}]))
-        .await
-        .unwrap();
-    let published = session
-        .published_diagnostics_after(&uri, mark)
-        .await
-        .unwrap();
+    session.change(&uri, 2, json!([{"text": moved}])).unwrap();
+    let published = session.published_diagnostics_after(&uri, mark).unwrap();
     assert_eq!(related(&published), [declared(2)], "{published}");
-    join_session(session, server).await;
+    join_session(session, server);
 
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    let published = harness::open_published(&mut session, &uri, 1, SOURCE).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    let published = harness::open_published(&mut session, &uri, 1, SOURCE);
     assert_eq!(related(&published), [Value::Null], "{published}");
-    join_session(session, server).await;
+    join_session(session, server);
 }

@@ -16,13 +16,13 @@ use harness::{
     spawn_watching_session, sync_barrier,
 };
 use ry_lsp::test_seam::Seam;
-use ry_testkit::{FixtureProject, rpc_receive_timeout};
+use ry_testkit::FixtureProject;
 use serde_json::{Value, json};
 
 /// Await the next publication for `uri` whose diagnostics satisfy
 /// `matches`, skipping intermediate publications from earlier passes.
 /// Bounded by `tries` awaited publications.
-async fn await_diagnostics_where(
+fn await_diagnostics_where(
     session: &mut ClientSession,
     uri: &str,
     matches: impl Fn(&[Value]) -> bool,
@@ -32,7 +32,6 @@ async fn await_diagnostics_where(
     for attempt in 0..tries {
         let publish = session
             .published_diagnostics_after(uri, mark)
-            .await
             .unwrap_or_else(|error| {
                 panic!("publication await failed on attempt {attempt}: {error}")
             });
@@ -79,20 +78,19 @@ struct Settled {
 }
 
 impl Settled {
-    async fn watched(&mut self, uri: &str) {
+    fn watched(&mut self, uri: &str) {
         self.session
             .notify(
                 "workspace/didChangeWatchedFiles",
                 json!({"changes": [{"uri": uri, "type": 2}]}),
             )
-            .await
             .unwrap();
     }
 }
 
 /// [`settled_in`] with `a.R` at the root and no extra files.
-async fn settled(a_initial: &str) -> Settled {
-    settled_in("a.R", a_initial, &[]).await
+fn settled(a_initial: &str) -> Settled {
+    settled_in("a.R", a_initial, &[])
 }
 
 /// A watching session over `main.R` (clean), `a_relative` (`a_initial`),
@@ -100,7 +98,7 @@ async fn settled(a_initial: &str) -> Settled {
 /// (its pass also publishes `a.R`), and closing it again leaves no
 /// document open; the close's clear is the last thing the writer does
 /// for it, so the writer is idle on return.
-async fn settled_in(a_relative: &str, a_initial: &str, extra: &[(&str, &[u8])]) -> Settled {
+fn settled_in(a_relative: &str, a_initial: &str, extra: &[(&str, &[u8])]) -> Settled {
     let fixture = FixtureProject::empty().unwrap();
     for (relative, bytes) in extra {
         fixture.write_file(relative, *bytes).unwrap();
@@ -113,19 +111,15 @@ async fn settled_in(a_relative: &str, a_initial: &str, extra: &[(&str, &[u8])]) 
     let a_uri = file_uri(&fixture.path(a_relative));
     let b_uri = file_uri(&fixture.path("b.R"));
     let c_uri = file_uri(&fixture.path("c.R"));
-    let (mut session, server) = spawn_watching_session(&[fixture.root()]).await;
-    sync_barrier(&mut session, &main_uri).await;
+    let (mut session, server) = spawn_watching_session(&[fixture.root()]);
+    sync_barrier(&mut session, &main_uri);
 
     let mark = session.publication_mark();
-    session.open(&main_uri, 1, "w <- 1L\n").await.unwrap();
+    session.open(&main_uri, 1, "w <- 1L\n").unwrap();
     session
         .published_diagnostics_after(&main_uri, mark)
-        .await
         .unwrap();
-    session
-        .published_diagnostics_after(&a_uri, mark)
-        .await
-        .unwrap();
+    session.published_diagnostics_after(&a_uri, mark).unwrap();
 
     let close_mark = session.publication_mark();
     session
@@ -133,14 +127,12 @@ async fn settled_in(a_relative: &str, a_initial: &str, extra: &[(&str, &[u8])]) 
             "textDocument/didClose",
             json!({"textDocument": {"uri": main_uri}}),
         )
-        .await
         .unwrap();
     let cleared = session
         .published_diagnostics_after(&main_uri, close_mark)
-        .await
         .unwrap();
     assert!(normalize_diagnostics(&cleared).is_empty());
-    sync_barrier(&mut session, &main_uri).await;
+    sync_barrier(&mut session, &main_uri);
 
     Settled {
         fixture,
@@ -154,135 +146,124 @@ async fn settled_in(a_relative: &str, a_initial: &str, extra: &[(&str, &[u8])]) 
 
 /// Send a watched event for a nonexistent `DESCRIPTION`, which the server
 /// classifies as a resolution change: a full scan the test can park.
-async fn trigger_full_scan(settled: &mut Settled) {
+fn trigger_full_scan(settled: &mut Settled) {
     let fake = format!("{}/DESCRIPTION", file_uri(settled.fixture.root()));
-    settled.watched(&fake).await;
+    settled.watched(&fake);
 }
 
 /// Events that arrive while a full scan is in flight queue behind it and
 /// still converge: `a.R` is fixed and `b.R` broken on disk while the scan
 /// that read the old bytes waits to install, then silence.
-#[tokio::test]
-async fn events_queued_behind_a_scan_converge() {
-    let mut settled = settled("x <- never_bound_here\n").await;
+#[test]
+fn events_queued_behind_a_scan_converge() {
+    let mut settled = settled("x <- never_bound_here\n");
     assert!(cli_flags(&settled.fixture, "a.R"));
 
     ry_lsp::test_seam::arm(Seam::Scan);
-    trigger_full_scan(&mut settled).await;
-    tokio::time::timeout(
-        rpc_receive_timeout(),
-        ry_lsp::test_seam::wait_arrived(Seam::Scan),
-    )
-    .await
-    .expect("the scan must park before its install");
+    trigger_full_scan(&mut settled);
+    ry_lsp::test_seam::wait_arrived(Seam::Scan);
 
     settled.fixture.write_file("a.R", "x <- 1L\n").unwrap();
     let a_uri = settled.a_uri.clone();
-    settled.watched(&a_uri).await;
+    settled.watched(&a_uri);
     settled
         .fixture
         .write_file("b.R", "o <- never_bound_midflight\n")
         .unwrap();
     let b_uri = settled.b_uri.clone();
-    settled.watched(&b_uri).await;
+    settled.watched(&b_uri);
     ry_lsp::test_seam::release(Seam::Scan);
 
-    let a = await_diagnostics_where(&mut settled.session, &a_uri, |d| !has_ry010(d), 4).await;
+    let a = await_diagnostics_where(&mut settled.session, &a_uri, |d| !has_ry010(d), 4);
     assert!(
         !has_ry010(&a),
         "a.R must converge to its fixed bytes: {a:?}"
     );
-    let b = await_diagnostics_where(&mut settled.session, &b_uri, has_ry010, 4).await;
+    let b = await_diagnostics_where(&mut settled.session, &b_uri, has_ry010, 4);
     assert!(has_ry010(&b), "b.R's event must not be lost: {b:?}");
     assert!(!cli_flags(&settled.fixture, "a.R") && cli_flags(&settled.fixture, "b.R"));
 
-    join_session(settled.session, settled.server).await;
+    join_session(settled.session, settled.server);
 }
 
 /// A burst of events over two paths, delivered back to back, converges
 /// to the final bytes of both.
-#[tokio::test]
-async fn event_burst_converges() {
-    let mut settled = settled("x <- 1L\n").await;
+#[test]
+fn event_burst_converges() {
+    let mut settled = settled("x <- 1L\n");
     let (b_uri, c_uri) = (settled.b_uri.clone(), settled.c_uri.clone());
     for index in 0..6 {
         settled
             .fixture
             .write_file("b.R", format!("o <- {index}L\n"))
             .unwrap();
-        settled.watched(&b_uri).await;
+        settled.watched(&b_uri);
         settled
             .fixture
             .write_file("c.R", format!("p <- never_bound_{index}\n"))
             .unwrap();
-        settled.watched(&c_uri).await;
+        settled.watched(&c_uri);
     }
     settled
         .fixture
         .write_file("b.R", "o <- never_bound_final\n")
         .unwrap();
-    settled.watched(&b_uri).await;
+    settled.watched(&b_uri);
     settled.fixture.write_file("c.R", "p <- 1L\n").unwrap();
-    settled.watched(&c_uri).await;
+    settled.watched(&c_uri);
 
-    let b = await_diagnostics_where(&mut settled.session, &b_uri, has_ry010, 6).await;
+    let b = await_diagnostics_where(&mut settled.session, &b_uri, has_ry010, 6);
     assert!(
         has_ry010(&b),
         "the burst's final broken b.R must reach the client"
     );
-    let c = await_diagnostics_where(&mut settled.session, &c_uri, |d| !has_ry010(d), 6).await;
+    let c = await_diagnostics_where(&mut settled.session, &c_uri, |d| !has_ry010(d), 6);
     assert!(
         !has_ry010(&c),
         "the burst's final clean c.R must reach the client"
     );
     assert!(cli_flags(&settled.fixture, "b.R") && !cli_flags(&settled.fixture, "c.R"));
 
-    join_session(settled.session, settled.server).await;
+    join_session(settled.session, settled.server);
 }
 
 /// Shutdown requested while the writer is busy with a scan and a watched
 /// refresh is queued behind it: the response arrives once the writer
 /// stopped, no publication follows it, and `exit` still ends the server.
-#[tokio::test]
-async fn shutdown_with_queued_work_publishes_nothing_afterwards() {
-    let mut settled = settled("x <- never_bound_here\n").await;
+#[test]
+fn shutdown_with_queued_work_publishes_nothing_afterwards() {
+    let mut settled = settled("x <- never_bound_here\n");
 
     ry_lsp::test_seam::arm(Seam::Scan);
-    trigger_full_scan(&mut settled).await;
-    tokio::time::timeout(
-        rpc_receive_timeout(),
-        ry_lsp::test_seam::wait_arrived(Seam::Scan),
-    )
-    .await
-    .expect("the scan must park before its install");
+    trigger_full_scan(&mut settled);
+    ry_lsp::test_seam::wait_arrived(Seam::Scan);
     settled.fixture.write_file("a.R", "x <- 1L\n").unwrap();
     let a_uri = settled.a_uri.clone();
-    settled.watched(&a_uri).await;
+    settled.watched(&a_uri);
 
     // The raw request/response pair, not `LspSession::shutdown`, which
     // also sends `exit` and would end the server regardless.
-    let (response, ()) = tokio::join!(settled.session.request_without_params("shutdown"), async {
-        ry_lsp::test_seam::release(Seam::Scan)
-    },);
-    response.unwrap();
+    let shutdown = settled
+        .session
+        .start_request_without_params("shutdown")
+        .unwrap();
+    ry_lsp::test_seam::release(Seam::Scan);
+    settled.session.response("shutdown", shutdown).unwrap();
     let mark = settled.session.publication_mark();
-    let leaked = tokio::time::timeout(
+    let leaked = settled.session.published_diagnostics_within(
+        &a_uri,
+        mark,
         std::time::Duration::from_millis(700),
-        settled.session.published_diagnostics_after(&a_uri, mark),
-    )
-    .await;
+    );
     assert!(
-        leaked.is_err(),
+        matches!(&leaked, Err(e) if e.kind() == std::io::ErrorKind::TimedOut),
         "no publication may follow the shutdown response; got {:?}",
         leaked.ok()
     );
 
-    settled.session.notify("exit", Value::Null).await.unwrap();
+    settled.session.notify("exit", Value::Null).unwrap();
     drop(settled.session);
-    let code = tokio::time::timeout(std::time::Duration::from_secs(3), settled.server)
-        .await
-        .expect("server stops after exit")
-        .expect("server task completes");
+    let code = harness::join_server(settled.server, std::time::Duration::from_secs(3));
     assert_eq!(code, std::process::ExitCode::SUCCESS, "exit after shutdown");
 }
 
@@ -290,8 +271,8 @@ async fn shutdown_with_queued_work_publishes_nothing_afterwards() {
 /// behind an in-flight scan, converge the package's load inventory: the
 /// final bytes move the `load()` call below one use of `a`, so only the
 /// use above the call reports.
-#[tokio::test]
-async fn package_edits_queued_behind_a_scan_converge_its_load_inventory() {
+#[test]
+fn package_edits_queued_behind_a_scan_converge_its_load_inventory() {
     let mut settled = settled_in(
         "pkgA/a.R",
         "load(\"data.rda\")\na\n",
@@ -302,22 +283,16 @@ async fn package_edits_queued_behind_a_scan_converge_its_load_inventory() {
                 include_bytes!("../../../ry-testkit/testdata/complete-package/data/ordinary.rda"),
             ),
         ],
-    )
-    .await;
+    );
     assert!(!cli_flags(&settled.fixture, "a.R"));
 
     ry_lsp::test_seam::arm(Seam::Scan);
-    trigger_full_scan(&mut settled).await;
-    tokio::time::timeout(
-        rpc_receive_timeout(),
-        ry_lsp::test_seam::wait_arrived(Seam::Scan),
-    )
-    .await
-    .expect("the scan must park before its install");
+    trigger_full_scan(&mut settled);
+    ry_lsp::test_seam::wait_arrived(Seam::Scan);
     let a_uri = settled.a_uri.clone();
     for bytes in ["load(\"data.rda\")\na\na\n", "a\nload(\"data.rda\")\na\n"] {
         settled.fixture.write_file("pkgA/a.R", bytes).unwrap();
-        settled.watched(&a_uri).await;
+        settled.watched(&a_uri);
     }
     ry_lsp::test_seam::release(Seam::Scan);
 
@@ -326,8 +301,7 @@ async fn package_edits_queued_behind_a_scan_converge_its_load_inventory() {
         &a_uri,
         |d| has_ry010_for_a_at_line(d, 0) && !has_ry010_for_a_at_line(d, 2),
         6,
-    )
-    .await;
+    );
     assert!(
         has_ry010_for_a_at_line(&a, 0) && !has_ry010_for_a_at_line(&a, 2),
         "only the use above the moved load() call may report: {a:?}"
@@ -337,5 +311,5 @@ async fn package_edits_queued_behind_a_scan_converge_its_load_inventory() {
         "true-positive control: the CLI flags the use above the load() call"
     );
 
-    join_session(settled.session, settled.server).await;
+    join_session(settled.session, settled.server);
 }

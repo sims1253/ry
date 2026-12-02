@@ -16,8 +16,8 @@ fn severity(publish: &Value, code: &str) -> Option<i64> {
         .and_then(|finding| finding["severity"].as_i64())
 }
 
-#[tokio::test]
-async fn path_policy_matches_cli_and_reloads_in_editor() {
+#[test]
+fn path_policy_matches_cli_and_reloads_in_editor() {
     let fixture = FixtureProject::empty().unwrap();
     let initial = "warn = [\"RY040\"]\n[[rule-overrides]]\npaths = [\"R/**\"]\nerror = [\"RY040\"]\n[[rule-overrides]]\npaths = [\"R/scratch/**\"]\nwarn = [\"RY040\"]\n";
     fixture.write_file("ry.toml", initial).unwrap();
@@ -34,18 +34,18 @@ async fn path_policy_matches_cli_and_reloads_in_editor() {
         );
     }
 
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
     let main_uri = file_uri(&fixture.path("R/main.R"));
     let scratch_uri = file_uri(&fixture.path("R/scratch/try.R"));
-    let main = harness::open_published(&mut session, &main_uri, 1, source).await;
+    let main = harness::open_published(&mut session, &main_uri, 1, source);
     assert_eq!(severity(&main, "RY040"), Some(1), "{main}");
-    let scratch = harness::open_published(&mut session, &scratch_uri, 1, source).await;
+    let scratch = harness::open_published(&mut session, &scratch_uri, 1, source);
     assert_eq!(severity(&scratch, "RY040"), Some(2), "{scratch}");
 
     // Spell the unsaved buffer under the resolved folder the server was
     // given, as an editor would; `fixture.path` may be an 8.3 alias on Windows.
     let unsaved_uri = format!("{}/unsaved.R", file_uri(&fixture.path("R")));
-    let unsaved = harness::open_published(&mut session, &unsaved_uri, 1, source).await;
+    let unsaved = harness::open_published(&mut session, &unsaved_uri, 1, source);
     assert_eq!(severity(&unsaved, "RY040"), Some(1), "{unsaved}");
 
     fixture
@@ -56,19 +56,18 @@ async fn path_policy_matches_cli_and_reloads_in_editor() {
         .unwrap();
     // Opening the unsaved buffer can republish `main`; drain that so the
     // next publication is the one the config change causes.
-    harness::drain_publications(&mut session, &main_uri).await;
+    harness::drain_publications(&mut session, &main_uri);
     let mark = session.publication_mark();
-    notify_changed(&mut session, &file_uri(&fixture.path("ry.toml"))).await;
+    notify_changed(&mut session, &file_uri(&fixture.path("ry.toml")));
     let changed = session
         .published_diagnostics_after(&main_uri, mark)
-        .await
         .unwrap();
     assert_eq!(severity(&changed, "RY040"), None, "{changed}");
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
-#[tokio::test]
-async fn explicit_editor_rule_choice_wins_over_matching_path_table() {
+#[test]
+fn explicit_editor_rule_choice_wins_over_matching_path_table() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file(
@@ -85,16 +84,15 @@ async fn explicit_editor_rule_choice_wins_over_matching_path_table() {
             "settings": [{"lint": {"error": ["RY040"]}}],
             "globalSettings": {}
         })),
-    )
-    .await;
+    );
     let uri = file_uri(&fixture.path("R/main.R"));
-    let publish = harness::open_published(&mut session, &uri, 1, source).await;
+    let publish = harness::open_published(&mut session, &uri, 1, source);
     assert_eq!(severity(&publish, "RY040"), Some(1), "{publish}");
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
-#[tokio::test]
-async fn editor_ignore_list_replacement_survives_unrelated_path_table() {
+#[test]
+fn editor_ignore_list_replacement_survives_unrelated_path_table() {
     for (settings, expected) in [
         (json!({"lint": {"ignore": [], "error": ["RY040"]}}), Some(1)),
         (json!({"lint": {"error": ["RY040"]}}), None),
@@ -113,13 +111,12 @@ async fn editor_ignore_list_replacement_survives_unrelated_path_table() {
             &[fixture.root()],
             json!({}),
             Some(json!({"settings": [settings], "globalSettings": {}})),
-        )
-        .await;
+        );
         for uri in &uris {
-            let publish = harness::open_published(&mut session, uri, 1, source).await;
+            let publish = harness::open_published(&mut session, uri, 1, source);
             assert_eq!(severity(&publish, "RY040"), expected, "{publish}");
         }
-        harness::sync_barrier(&mut session, &uris[0]).await;
+        harness::sync_barrier(&mut session, &uris[0]);
 
         fixture
             .write_file(
@@ -128,21 +125,18 @@ async fn editor_ignore_list_replacement_survives_unrelated_path_table() {
             )
             .unwrap();
         let mark = session.publication_mark();
-        notify_changed(&mut session, &file_uri(&fixture.path("ry.toml"))).await;
+        notify_changed(&mut session, &file_uri(&fixture.path("ry.toml")));
         for uri in &uris {
-            let publish = session
-                .published_diagnostics_after(uri, mark)
-                .await
-                .unwrap();
+            let publish = session.published_diagnostics_after(uri, mark).unwrap();
             assert_eq!(severity(&publish, "RY040"), expected, "{publish}");
         }
-        join_session(session, server).await;
+        join_session(session, server);
     }
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn symlinked_workspace_config_root_keeps_scoped_editor_severity() {
+#[test]
+fn symlinked_workspace_config_root_keeps_scoped_editor_severity() {
     use std::os::unix::fs::symlink;
 
     let fixture = FixtureProject::empty().unwrap();
@@ -158,9 +152,9 @@ async fn symlinked_workspace_config_root_keeps_scoped_editor_severity() {
     let linked_root = aliases.path("linked-root");
     symlink(fixture.root(), &linked_root).unwrap();
 
-    let (mut session, server) = spawn_session(&[&linked_root], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[&linked_root], json!({}), None);
     let uri = file_uri(&linked_root.join("R/a.R"));
-    let publish = harness::open_published(&mut session, &uri, 1, source).await;
+    let publish = harness::open_published(&mut session, &uri, 1, source);
     assert_eq!(severity(&publish, "RY040"), Some(1), "{publish}");
-    join_session(session, server).await;
+    join_session(session, server);
 }

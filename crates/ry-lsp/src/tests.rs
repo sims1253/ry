@@ -5,10 +5,10 @@ use crate::diagnostics::{
 use crate::hints::collect_inlay_hints;
 use crate::positions::*;
 use crate::settings::LintSettings;
+use lsp_types::Diagnostic as LspDiagnostic;
+use lsp_types::*;
 use ry_checker::{Diagnostic, Severity};
 use ry_core::{RParser, SourceFile, Span};
-use tower_lsp::lsp_types::Diagnostic as LspDiagnostic;
-use tower_lsp::lsp_types::*;
 
 #[test]
 fn multi_char_range_from_source() {

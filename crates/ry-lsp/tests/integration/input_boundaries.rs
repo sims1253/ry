@@ -8,8 +8,8 @@ use ry_lsp::test_seam::Seam;
 use ry_testkit::FixtureProject;
 use serde_json::json;
 
-#[tokio::test]
-async fn first_diagnostics_wait_for_initial_workspace_bindings() {
+#[test]
+fn first_diagnostics_wait_for_initial_workspace_bindings() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file(
@@ -20,39 +20,36 @@ async fn first_diagnostics_wait_for_initial_workspace_bindings() {
     fixture.write_file("main.R", "profile_binding\n").unwrap();
     let uri = file_uri(&fixture.path("main.R"));
     ry_lsp::test_seam::arm(Seam::Scan);
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    ry_lsp::test_seam::wait_arrived(Seam::Scan).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    ry_lsp::test_seam::wait_arrived(Seam::Scan);
     // The document opens while the initial scan is parked before its
     // install; its publication must wait for the installed bindings.
     let mark = session.publication_mark();
-    session.open(&uri, 1, "profile_binding\n").await.unwrap();
-    sync_barrier(&mut session, &uri).await;
+    session.open(&uri, 1, "profile_binding\n").unwrap();
+    sync_barrier(&mut session, &uri);
     ry_lsp::test_seam::release(Seam::Scan);
-    let first = session
-        .published_diagnostics_after(&uri, mark)
-        .await
-        .unwrap();
+    let first = session.published_diagnostics_after(&uri, mark).unwrap();
     assert!(
         !normalize_diagnostics(&first)
             .iter()
             .any(|d| d["code"] == "RY010"),
         "the first publication must use the configured host bindings: {first}"
     );
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
-#[tokio::test]
-async fn removing_all_folders_during_initial_index_releases_diagnostics() {
+#[test]
+fn removing_all_folders_during_initial_index_releases_diagnostics() {
     let fixture = FixtureProject::empty().unwrap();
     let outside = FixtureProject::empty().unwrap();
     let source = "1L + 'bad'\n";
     outside.write_file("main.R", source).unwrap();
     let uri = file_uri(&outside.path("main.R"));
     ry_lsp::test_seam::arm(Seam::Scan);
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    ry_lsp::test_seam::wait_arrived(Seam::Scan).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    ry_lsp::test_seam::wait_arrived(Seam::Scan);
     let mark = session.publication_mark();
-    session.open(&uri, 1, source).await.unwrap();
+    session.open(&uri, 1, source).unwrap();
     session
         .notify(
             "workspace/didChangeWorkspaceFolders",
@@ -60,30 +57,26 @@ async fn removing_all_folders_during_initial_index_releases_diagnostics() {
                 "uri": file_uri(fixture.root()), "name": "removed"
             }]}}),
         )
-        .await
         .unwrap();
     // The removal queues behind the parked initial scan. Once it runs, no
     // folder is left to index, and the outside document must become
     // checkable.
     ry_lsp::test_seam::release(Seam::Scan);
-    let publish = session
-        .published_diagnostics_after(&uri, mark)
-        .await
-        .unwrap();
+    let publish = session.published_diagnostics_after(&uri, mark).unwrap();
     assert!(
         normalize_diagnostics(&publish)
             .iter()
             .any(|d| d["code"] == "RY040")
     );
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 /// An unopened sibling that is not clean UTF-8 is analyzed from its
 /// decoded disk bytes with an RY000 encoding flag, as in `ry check`.
 /// Opening it with client-decoded text clears the flag, and opening or
 /// closing it leaves the diagnostics of the file that uses it unchanged.
-#[tokio::test]
-async fn non_utf8_siblings_are_flagged_and_survive_open_and_close() {
+#[test]
+fn non_utf8_siblings_are_flagged_and_survive_open_and_close() {
     let source = "value <- make_label() + 1\n";
     // (helper bytes on disk, helper text the client decodes, whether
     // `main.R` reports RY040)
@@ -118,12 +111,11 @@ async fn non_utf8_siblings_are_flagged_and_survive_open_and_close() {
         );
         let main_uri = file_uri(&fixture.path("main.R"));
         let helper_uri = file_uri(&fixture.path("helper.R"));
-        let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+        let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
         let mark = session.publication_mark();
-        session.open(&main_uri, 1, source).await.unwrap();
+        session.open(&main_uri, 1, source).unwrap();
         let published = session
             .quiesce_diagnostics(&main_uri, mark, std::time::Duration::from_millis(60))
-            .await
             .unwrap();
         let expected = sorted_diagnostics(&published[&main_uri]);
         assert_eq!(
@@ -138,10 +130,9 @@ async fn non_utf8_siblings_are_flagged_and_survive_open_and_close() {
         );
 
         let mark = session.publication_mark();
-        session.open(&helper_uri, 1, decoded).await.unwrap();
+        session.open(&helper_uri, 1, decoded).unwrap();
         let republished = session
             .quiesce_diagnostics(&helper_uri, mark, std::time::Duration::from_millis(60))
-            .await
             .unwrap();
         let helper = republished
             .get(&helper_uri)
@@ -151,20 +142,20 @@ async fn non_utf8_siblings_are_flagged_and_survive_open_and_close() {
             helper.iter().all(|d| d["code"] != "RY000"),
             "an opened buffer is client-decoded text and carries no disk flag: {helper:?}"
         );
-        sync_barrier(&mut session, &main_uri).await;
-        let reopened = change_published(&mut session, &main_uri, 2, source).await;
+        sync_barrier(&mut session, &main_uri);
+        let reopened = change_published(&mut session, &main_uri, 2, source);
         assert_eq!(normalize_diagnostics(&reopened), expected);
 
-        session.close(&helper_uri).await.unwrap();
-        sync_barrier(&mut session, &main_uri).await;
-        let closed = change_published(&mut session, &main_uri, 3, source).await;
+        session.close(&helper_uri).unwrap();
+        sync_barrier(&mut session, &main_uri);
+        let closed = change_published(&mut session, &main_uri, 3, source);
         assert_eq!(normalize_diagnostics(&closed), expected);
-        join_session(session, server).await;
+        join_session(session, server);
     }
 }
 
-#[tokio::test]
-async fn environment_paths_are_anchored_globs_in_both_frontends() {
+#[test]
+fn environment_paths_are_anchored_globs_in_both_frontends() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("ry.toml", "[[environments]]\nname = 'shiny'\nbindings = ['profile_binding']\npaths = ['pkg/inst/shiny/**', 'pkg/exact.R']\n").unwrap();
     fixture
@@ -180,7 +171,7 @@ async fn environment_paths_are_anchored_globs_in_both_frontends() {
     for path in paths {
         fixture.write_file(path, "profile_binding\n").unwrap();
     }
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
     for (index, path) in paths.iter().enumerate() {
         let expected_unbound = index >= 3;
         let findings = cli_diagnostics(fixture.root(), path, &[]);
@@ -190,7 +181,7 @@ async fn environment_paths_are_anchored_globs_in_both_frontends() {
             "{path}: {findings:?}"
         );
         let uri = file_uri(&fixture.path(path));
-        let publish = harness::open_published(&mut session, &uri, 1, "profile_binding\n").await;
+        let publish = harness::open_published(&mut session, &uri, 1, "profile_binding\n");
         assert_eq!(
             normalize_diagnostics(&publish)
                 .iter()
@@ -199,15 +190,15 @@ async fn environment_paths_are_anchored_globs_in_both_frontends() {
             "{path}: {publish}"
         );
     }
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 /// An open buffer ry cannot parse at all (here one call nested past R's
 /// limit of 49 brackets and ry's of 128 levels) publishes the one RY000
 /// `ry check` reports for it, at the same position, in place of its earlier
 /// findings. The RY000 clears once the buffer parses again (#785).
-#[tokio::test]
-async fn unparseable_open_buffer_publishes_the_cli_ry000_until_it_parses() {
+#[test]
+fn unparseable_open_buffer_publishes_the_cli_ry000_until_it_parses() {
     let nested = format!("{}1{}\n", "f(".repeat(512), ")".repeat(512));
     let fixture = FixtureProject::empty().unwrap();
     let path = fixture.write_file("deep.R", &nested).unwrap();
@@ -217,14 +208,14 @@ async fn unparseable_open_buffer_publishes_the_cli_ry000_until_it_parses() {
         "{cli:?}"
     );
     let uri = file_uri(&path);
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    sync_barrier(&mut session, &uri).await;
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    sync_barrier(&mut session, &uri);
 
     let unbound = "x <- never_bound_here\n";
-    let publish = harness::open_published(&mut session, &uri, 1, unbound).await;
+    let publish = harness::open_published(&mut session, &uri, 1, unbound);
     assert_eq!(count_code(&publish, "RY010"), 1, "{publish}");
 
-    let publish = change_published(&mut session, &uri, 2, &nested).await;
+    let publish = change_published(&mut session, &uri, 2, &nested);
     assert_eq!(
         published_from_lsp(&publish, &path, fixture.root()),
         cli,
@@ -243,7 +234,7 @@ async fn unparseable_open_buffer_publishes_the_cli_ry000_until_it_parses() {
     let wide = format!("{prefix}{nested}");
     std::fs::write(&path, &wide).unwrap();
     let cli = cli_diagnostics(fixture.root(), "deep.R", &[]);
-    let publish = change_published(&mut session, &uri, 3, &wide).await;
+    let publish = change_published(&mut session, &uri, 3, &wide);
     let shifted = plain["character"].as_u64().unwrap() + prefix.encode_utf16().count() as u64;
     assert_eq!(
         start(&publish),
@@ -256,7 +247,7 @@ async fn unparseable_open_buffer_publishes_the_cli_ry000_until_it_parses() {
         "{publish}"
     );
 
-    let publish = change_published(&mut session, &uri, 4, "x <- 1\n").await;
+    let publish = change_published(&mut session, &uri, 4, "x <- 1\n");
     assert!(normalize_diagnostics(&publish).is_empty(), "{publish}");
-    join_session(session, server).await;
+    join_session(session, server);
 }

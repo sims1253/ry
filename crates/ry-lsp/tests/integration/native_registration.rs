@@ -17,8 +17,8 @@ fn unbound(message: &Value, name: &str) -> bool {
         })
 }
 
-#[tokio::test]
-async fn native_registration_edits_refresh_open_document_bindings() {
+#[test]
+fn native_registration_edits_refresh_open_document_bindings() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file("DESCRIPTION", "Package: example\nVersion: 1.0\n")
@@ -30,8 +30,8 @@ async fn native_registration_edits_refresh_open_document_bindings() {
     fixture.write_file("R/main.R", source).unwrap();
     fixture.write_file("src/init.c", "").unwrap();
     let (mut session, server) =
-        spawn_session(&[fixture.root()], harness::watching_capabilities(), None).await;
-    let watchers = harness::answer_watcher_registration(&mut session).await;
+        spawn_session(&[fixture.root()], harness::watching_capabilities(), None);
+    let watchers = harness::answer_watcher_registration(&mut session);
     assert!(
         watchers
             .iter()
@@ -42,12 +42,11 @@ async fn native_registration_edits_refresh_open_document_bindings() {
     let uri = file_uri(&fixture.path("R/main.R"));
     let init_uri = file_uri(&fixture.path("src/init.c"));
     let mark = session.publication_mark();
-    session.open(&uri, 1, source).await.unwrap();
+    session.open(&uri, 1, source).unwrap();
     session
         .notification_after(mark, "textDocument/publishDiagnostics", |message| {
             unbound(message, "native_entry_xyz") && unbound(message, "other_missing")
         })
-        .await
         .unwrap();
     let registration = r#"
 static const R_CallMethodDef calls[] = { {"native_entry_xyz", (DL_FUNC)&implementation, 0}, {NULL, NULL, 0} };
@@ -56,13 +55,12 @@ void R_init_example(DllInfo *dll) { R_registerRoutines(dll, NULL, calls, NULL, N
     for (contents, missing) in [(registration, false), ("", true)] {
         fixture.write_file("src/init.c", contents).unwrap();
         let mark = session.publication_mark();
-        notify_changed(&mut session, &init_uri).await;
+        notify_changed(&mut session, &init_uri);
         session
             .notification_after(mark, "textDocument/publishDiagnostics", |message| {
                 unbound(message, "native_entry_xyz") == missing && unbound(message, "other_missing")
             })
-            .await
             .unwrap();
     }
-    join_session(session, server).await;
+    join_session(session, server);
 }

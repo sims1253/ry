@@ -1,10 +1,42 @@
-//! LSP request and notification handlers.
+//! LSP request and notification handlers, and the tables that route
+//! messages to them. A new request handler takes `&Backend` and its typed
+//! params, returns its typed result, and gets one `.on` line below.
 
 use super::*;
+use crate::server::{NotificationDispatcher, RequestDispatcher};
+use lsp_types::notification::{
+    DidChangeConfiguration, DidChangeTextDocument, DidChangeWatchedFiles,
+    DidChangeWorkspaceFolders, DidCloseTextDocument, DidOpenTextDocument, Initialized,
+};
+use lsp_types::request::{CodeActionRequest, InlayHintRequest, Shutdown};
 
-#[tower_lsp::async_trait]
-impl LanguageServer for Backend {
-    async fn initialize(&self, params: InitializeParams) -> LspResult<InitializeResult> {
+/// Route a request after `initialize`. Each handler runs on its own thread.
+pub(crate) fn handle_request(dispatcher: RequestDispatcher<'_>) {
+    dispatcher
+        .on::<Shutdown>(|backend, ()| backend.shutdown())
+        .on::<InlayHintRequest>(Backend::inlay_hint)
+        .on::<CodeActionRequest>(Backend::code_action)
+        .finish();
+}
+
+/// Route a notification after `initialize`. Each handler runs on the main
+/// loop, in arrival order.
+pub(crate) fn handle_notification(dispatcher: NotificationDispatcher<'_>) {
+    dispatcher
+        .on::<Initialized>(Backend::initialized)
+        .on::<DidOpenTextDocument>(Backend::did_open)
+        .on::<DidChangeTextDocument>(Backend::did_change)
+        .on::<DidChangeConfiguration>(Backend::did_change_configuration)
+        .on::<DidChangeWorkspaceFolders>(Backend::did_change_workspace_folders)
+        .on::<DidChangeWatchedFiles>(Backend::did_change_watched_files)
+        .on::<DidCloseTextDocument>(Backend::did_close)
+        .finish();
+}
+
+impl Backend {
+    /// Answer `initialize`. It runs on the main loop, before any other
+    /// message is handled.
+    pub(crate) fn initialize(&self, params: InitializeParams) -> InitializeResult {
         let root = params.root_uri.and_then(|uri| uri.to_file_path().ok());
 
         // initializationOptions is the only settings channel Zed can
@@ -69,16 +101,10 @@ impl LanguageServer for Backend {
         };
         let settings = server_settings.clone();
         let fallback_root = root.unwrap_or_default();
-        let (folder_contexts, fallback) = tokio::task::spawn_blocking(move || {
-            (
-                load_folder_contexts(&ws_folder_paths, &settings),
-                FolderAnalysisContext::load(fallback_root, fallback_settings, None),
-            )
-        })
-        .await
-        .unwrap_or_default();
+        let folder_contexts = load_folder_contexts(&ws_folder_paths, &settings);
+        let fallback = FolderAnalysisContext::load(fallback_root, fallback_settings, None);
 
-        let mut state = self.state.lock().await;
+        let mut state = lock(&self.state);
         state.fallback = fallback;
         state.server_settings = server_settings;
         state.supports_workspace_configuration = supports_workspace_configuration;
@@ -89,7 +115,7 @@ impl LanguageServer for Backend {
         state.supports_did_change_watched_files = supports_did_change_watched_files;
         state.supports_relative_patterns = supports_relative_patterns;
         state.folder_contexts = folder_contexts;
-        Ok(InitializeResult {
+        InitializeResult {
             capabilities: ServerCapabilities {
                 // Every position conversion here is UTF-16.
                 position_encoding: Some(PositionEncodingKind::UTF16),
@@ -115,16 +141,16 @@ impl LanguageServer for Backend {
                 name: "ry".to_string(),
                 version: Some(env!("CARGO_PKG_VERSION").to_string()),
             }),
-        })
+        }
     }
 
-    async fn initialized(&self, _: InitializedParams) {
+    fn initialized(&self, _: InitializedParams) {
         tracing::info!("ry LSP initialized");
 
         // If the client supports workspace/configuration, the writer pulls
         // the `ry.*` section before the first scan. This is the primary
         // settings path for VS Code and supersedes initializationOptions.
-        let should_pull = self.state.lock().await.supports_workspace_configuration;
+        let should_pull = lock(&self.state).supports_workspace_configuration;
         // Documents opened meanwhile publish only after the first scan
         // installed their workspace bindings and package metadata.
         self.send(Work::Configure {
@@ -133,10 +159,10 @@ impl LanguageServer for Backend {
         });
     }
 
-    async fn did_open(&self, params: DidOpenTextDocumentParams) {
+    fn did_open(&self, params: DidOpenTextDocumentParams) {
         let document = params.text_document;
         let path = uri_to_path(&document.uri);
-        let mut state = self.state.lock().await;
+        let mut state = lock(&self.state);
         state
             .docs
             .open(document.uri, document.text, document.version);
@@ -144,30 +170,22 @@ impl LanguageServer for Backend {
         self.send(Work::Publish(path));
     }
 
-    async fn did_change(&self, params: DidChangeTextDocumentParams) {
+    fn did_change(&self, params: DidChangeTextDocumentParams) {
         let uri = params.text_document.uri.clone();
         let path = uri_to_path(&uri);
         let version = params.text_document.version;
-        #[cfg(feature = "test-util")]
-        let paused_transition = crate::test_seam::pause(Seam::ChangeTransition).await;
-        {
-            let mut state = self.state.lock().await;
-            if state.docs.change(&uri, params.content_changes, version) {
-                state.diag_generation = state.diag_generation.wrapping_add(1);
-                self.send(Work::Publish(path));
-                #[cfg(feature = "test-util")]
-                crate::test_seam::signal(Seam::DidChange);
-            }
-        }
-        #[cfg(feature = "test-util")]
-        if paused_transition {
-            crate::test_seam::landed(Seam::ChangeTransition);
+        let mut state = lock(&self.state);
+        if state.docs.change(&uri, params.content_changes, version) {
+            state.diag_generation = state.diag_generation.wrapping_add(1);
+            self.send(Work::Publish(path));
+            #[cfg(feature = "test-util")]
+            crate::test_seam::signal(Seam::DidChange);
         }
     }
 
-    async fn did_change_configuration(&self, params: DidChangeConfigurationParams) {
+    fn did_change_configuration(&self, params: DidChangeConfigurationParams) {
         // Pull-capable clients re-pull `ry.*`; others send settings inline.
-        let should_pull = self.state.lock().await.supports_workspace_configuration;
+        let should_pull = lock(&self.state).supports_workspace_configuration;
         let settings = if should_pull {
             Some(SettingsUpdate::Pull)
         } else {
@@ -185,7 +203,7 @@ impl LanguageServer for Backend {
         });
     }
 
-    async fn did_change_workspace_folders(&self, params: DidChangeWorkspaceFoldersParams) {
+    fn did_change_workspace_folders(&self, params: DidChangeWorkspaceFoldersParams) {
         let paths = |folders: &[WorkspaceFolder]| -> Vec<PathBuf> {
             folders
                 .iter()
@@ -198,43 +216,40 @@ impl LanguageServer for Backend {
         });
     }
 
-    async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
+    fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
         self.send(Work::Watched(params.changes));
     }
 
-    async fn did_close(&self, params: DidCloseTextDocumentParams) {
+    fn did_close(&self, params: DidCloseTextDocumentParams) {
         let uri = params.text_document.uri;
         let path = uri_to_path(&uri);
-        let mut state = self.state.lock().await;
+        let mut state = lock(&self.state);
         state.docs.close(&uri);
         let shared = state.docs.contains(&path);
         state.diag_generation = state.diag_generation.wrapping_add(1);
         self.send(Work::Closed { uri, path, shared });
     }
 
-    async fn shutdown(&self) -> LspResult<()> {
+    fn shutdown(&self) {
         // Answered once the writer finished its current work, so no
         // publication follows the response.
-        let (done, stopped) = tokio::sync::oneshot::channel();
+        let (done, stopped) = crossbeam_channel::bounded(1);
         self.send(Work::Shutdown(done));
-        let _ = stopped.await;
-        Ok(())
+        let _ = stopped.recv();
     }
 
-    async fn inlay_hint(&self, params: InlayHintParams) -> LspResult<Option<Vec<InlayHint>>> {
+    fn inlay_hint(&self, params: InlayHintParams) -> Option<Vec<InlayHint>> {
         let uri = params.text_document.uri.clone();
         let path = uri_to_path(&uri);
         let range = params.range;
 
         // Hints are document-local, so they ignore the size and depth caps
         // but not a disabled folder or an unopted report.
-        if self.state.lock().await.analysis_disabled(&path) {
-            return Ok(None);
+        if lock(&self.state).analysis_disabled(&path) {
+            return None;
         }
 
-        let Some(mut hints) = self.hints_for(&path).await else {
-            return Ok(None);
-        };
+        let mut hints = self.hints_for(&path)?;
 
         // Keep the hints inside the requested range.
         hints.retain(|h| {
@@ -246,20 +261,16 @@ impl LanguageServer for Backend {
                     && h.position.character <= range.end.character);
             within_start && within_end
         });
-        if hints.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(hints))
-        }
+        if hints.is_empty() { None } else { Some(hints) }
     }
 
-    async fn code_action(&self, params: CodeActionParams) -> LspResult<Option<CodeActionResponse>> {
+    fn code_action(&self, params: CodeActionParams) -> Option<CodeActionResponse> {
         if params.context.only.as_ref().is_some_and(|kinds| {
             !kinds
                 .iter()
                 .any(|kind| *kind == CodeActionKind::EMPTY || *kind == CodeActionKind::QUICKFIX)
         }) {
-            return Ok(None);
+            return None;
         }
         if !params
             .context
@@ -267,30 +278,28 @@ impl LanguageServer for Backend {
             .iter()
             .any(|diag| diag.source.as_deref() == Some("ry"))
         {
-            return Ok(None);
+            return None;
         }
         let uri = params.text_document.uri.clone();
         let path = uri_to_path(&uri);
         if ry_workspace::reports::is_report_path(std::path::Path::new(&path)) {
             // Masked prose and cell metadata are not editable R source.
-            return Ok(None);
+            return None;
         }
 
         // Skip the parse for paths that cannot get actions anyway.
         {
-            let state = self.state.lock().await;
+            let state = lock(&self.state);
             if !state.eligibility_for_path(&path) || state.docs.at(&path).len() > 1 {
-                return Ok(None);
+                return None;
             }
         }
-        let Ok((file, _)) = parsed_file(&self.state, &path).await else {
-            return Ok(None);
+        let Ok((file, _)) = parsed_file(&self.state, &path) else {
+            return None;
         };
         let (versioned_edits, required_origin) = {
-            let state = self.state.lock().await;
-            let Some(doc) = state.docs.active(&path) else {
-                return Ok(None);
-            };
+            let state = lock(&self.state);
+            let doc = state.docs.active(&path)?;
             // Another URI at this display path may own the parse, so no
             // edit can be tied to the requesting buffer.
             if !doc
@@ -300,7 +309,7 @@ impl LanguageServer for Backend {
                 || state.docs.at(&path).len() > 1
                 || !state.eligibility_for_path(&path)
             {
-                return Ok(None);
+                return None;
             }
             (
                 state.supports_document_changes.then_some(doc.version),
@@ -324,7 +333,7 @@ impl LanguageServer for Backend {
         // Stale ranges must not suppress unrelated current lines. Requiring
         // preserved data is safe only for clients that negotiated it.
         if diagnostics.is_empty() {
-            return Ok(None);
+            return None;
         }
 
         // One quick fix per suppressible diagnostic, reusing a single parser
@@ -371,9 +380,9 @@ impl LanguageServer for Backend {
         }
 
         if actions.is_empty() {
-            Ok(None)
+            None
         } else {
-            Ok(Some(actions))
+            Some(actions)
         }
     }
 }

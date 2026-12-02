@@ -15,11 +15,10 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
 use std::time::{Duration, Instant};
-use tokio::process::{Child, ChildStdin, ChildStdout};
 
-type Session = LspSession<ChildStdout, ChildStdin>;
+type Session = LspSession;
 const DRAIN_IDLE: Duration = Duration::from_millis(60);
 
 #[derive(Deserialize)]
@@ -43,7 +42,7 @@ struct Replay {
     live: FixtureProject,
     fresh: FixtureProject,
     session: Session,
-    child: Child,
+    child: ServerProcess,
     binary: PathBuf,
     sources: BTreeMap<String, String>,
     versions: BTreeMap<String, i32>,
@@ -53,7 +52,7 @@ struct Replay {
 }
 
 impl Replay {
-    async fn start(binary: &Path, workload: &Workload) -> Result<(Self, u64), DriverError> {
+    fn start(binary: &Path, workload: &Workload) -> Result<(Self, u64), DriverError> {
         let live = FixtureProject::empty()?;
         let fresh = FixtureProject::empty()?;
         let mut uri_to_path = BTreeMap::new();
@@ -63,35 +62,30 @@ impl Replay {
             uri_to_path.insert(file_uri(&live.path(path))?, path.clone());
         }
 
-        let mut command = tokio::process::Command::new(binary);
+        let mut command = Command::new(binary);
         let started = Instant::now();
-        let mut child = command
-            .arg("server")
-            .current_dir(live.root())
-            .kill_on_drop(true)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::inherit())
-            .spawn()?;
-        let stdout = child.stdout.take().ok_or("server stdout is not piped")?;
-        let stdin = child.stdin.take().ok_or("server stdin is not piped")?;
+        let mut child = ServerProcess(
+            command
+                .arg("server")
+                .current_dir(live.root())
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::inherit())
+                .spawn()?,
+        );
+        let stdout = child.0.stdout.take().ok_or("server stdout is not piped")?;
+        let stdin = child.0.stdin.take().ok_or("server stdin is not piped")?;
         let mut session = LspSession::new(stdout, stdin);
-        session
-            .initialize_with_capabilities(
-                live.root(),
-                json!({"textDocument": {"publishDiagnostics": {"dataSupport": true}}}),
-            )
-            .await?;
+        session.initialize_with_capabilities(
+            live.root(),
+            json!({"textDocument": {"publishDiagnostics": {"dataSupport": true}}}),
+        )?;
         let mark = session.publication_mark();
         for (path, source) in &workload.files {
-            session
-                .open(&file_uri(&live.path(path))?, 1, source)
-                .await?;
+            session.open(&file_uri(&live.path(path))?, 1, source)?;
         }
         let local_uri = file_uri(&live.path("R/local.R"))?;
-        let checkpoint = session
-            .quiesce_diagnostics_timed(&local_uri, mark, DRAIN_IDLE)
-            .await?;
+        let checkpoint = session.quiesce_diagnostics_timed(&local_uri, mark, DRAIN_IDLE)?;
         let startup_ns = nanos(checkpoint.first_received_at.duration_since(started));
         assert_eq!(checkpoint.first.pointer("/params/version"), Some(&json!(1)));
         let last_generation = completion_generation(&checkpoint.first, None)?
@@ -157,12 +151,7 @@ impl Replay {
         Ok(())
     }
 
-    async fn edit(
-        &mut self,
-        path: &str,
-        text: &str,
-        completion: &str,
-    ) -> Result<Value, DriverError> {
+    fn edit(&mut self, path: &str, text: &str, completion: &str) -> Result<Value, DriverError> {
         self.fresh.write_file(path, text)?;
         self.sources.insert(path.to_string(), text.to_string());
         let expected = self.cli_diagnostics()?;
@@ -186,12 +175,10 @@ impl Replay {
         let mark = self.session.publication_mark();
         let started = Instant::now();
         self.session
-            .change(&edited_uri, edited_version, json!([{"text": text}]))
-            .await?;
+            .change(&edited_uri, edited_version, json!([{"text": text}]))?;
         let checkpoint = self
             .session
-            .quiesce_diagnostics_timed(&target_uri, mark, DRAIN_IDLE)
-            .await?;
+            .quiesce_diagnostics_timed(&target_uri, mark, DRAIN_IDLE)?;
         assert_eq!(
             checkpoint.first.pointer("/params/version"),
             Some(&json!(target_version)),
@@ -223,21 +210,45 @@ impl Replay {
         }))
     }
 
-    async fn reset_all(&mut self, workload: &Workload) -> Result<(), DriverError> {
+    fn reset_all(&mut self, workload: &Workload) -> Result<(), DriverError> {
         for (path, initial) in &workload.files {
             if self.sources.get(path) != Some(initial) {
-                self.edit(path, initial, path).await?;
+                self.edit(path, initial, path)?;
             }
         }
         self.assert_fresh()
     }
 
-    async fn finish(mut self) -> Result<(), DriverError> {
-        self.session.shutdown().await?;
+    fn finish(mut self) -> Result<(), DriverError> {
+        self.session.shutdown()?;
         drop(self.session);
-        let status = tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await??;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = self.child.0.try_wait()? {
+                break status;
+            }
+            if Instant::now() > deadline {
+                return Err("server did not exit within 5s".into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
         assert!(status.success(), "server did not exit cleanly: {status}");
         Ok(())
+    }
+}
+
+/// The server child, killed if the replay ends without a clean exit.
+///
+/// Kill-on-drop is right only once every session holding the child's
+/// stdio pipes has dropped: `Replay` declares `session` before `child`
+/// (fields drop in declaration order), and `start` and `finish` must drop
+/// their session before this wrapper.
+struct ServerProcess(Child);
+
+impl Drop for ServerProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
@@ -291,8 +302,8 @@ fn required_count(name: &str, default: usize) -> usize {
     })
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn server_edit_replay_matches_fresh_cli() -> Result<(), DriverError> {
+#[test]
+fn server_edit_replay_matches_fresh_cli() -> Result<(), DriverError> {
     let workload_path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/server-replay/v1.json");
     let workload_bytes = fs::read(&workload_path)?;
@@ -319,33 +330,27 @@ async fn server_edit_replay_matches_fresh_cli() -> Result<(), DriverError> {
 
     let mut startup_ns = Vec::new();
     for _ in 0..startups {
-        let (replay, duration) = Replay::start(&binary, &workload).await?;
+        let (replay, duration) = Replay::start(&binary, &workload)?;
         startup_ns.push(duration);
-        replay.finish().await?;
+        replay.finish()?;
     }
 
-    let (mut replay, _) = Replay::start(&binary, &workload).await?;
+    let (mut replay, _) = Replay::start(&binary, &workload)?;
     let mut warm = BTreeMap::new();
     for scenario in &workload.scenarios {
         let mut observations = Vec::new();
         for sample in 0..samples {
-            replay.reset_all(&workload).await?;
+            replay.reset_all(&workload)?;
             let reset = scenario.reset.replace("{sample}", &sample.to_string());
             if replay.sources.get(&scenario.edit) != Some(&reset) {
-                replay
-                    .edit(&scenario.edit, &reset, &scenario.completion)
-                    .await?;
+                replay.edit(&scenario.edit, &reset, &scenario.completion)?;
             }
             let final_text = scenario.final_text.replace("{sample}", &sample.to_string());
-            observations.push(
-                replay
-                    .edit(&scenario.edit, &final_text, &scenario.completion)
-                    .await?,
-            );
+            observations.push(replay.edit(&scenario.edit, &final_text, &scenario.completion)?);
         }
         warm.insert(scenario.id.clone(), observations);
     }
-    replay.finish().await?;
+    replay.finish()?;
 
     if let Some(path) = output {
         let version = Command::new(&binary).arg("--version").output()?;

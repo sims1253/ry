@@ -2,7 +2,7 @@
 //! publications with `ry check` or with a fresh server on the same files.
 
 use ry_lsp::test_seam::Seam;
-use ry_testkit::{AsyncJsonRpcClient, FixtureProject, normalize_path};
+use ry_testkit::{FixtureProject, JsonRpcClient, normalize_path};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -13,16 +13,13 @@ use harness::{
     spawn_session, sync_barrier,
 };
 
-#[tokio::test]
-async fn assignment_hints_keep_source_types_across_edits_and_ranges() {
+#[test]
+fn assignment_hints_keep_source_types_across_edits_and_ranges() {
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("main.R", "").unwrap();
     let uri = file_uri(&fixture.path("main.R"));
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    session
-        .open(&uri, 1, "x <- 1L\nx <- \"later\"\n")
-        .await
-        .unwrap();
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    session.open(&uri, 1, "x <- 1L\nx <- \"later\"\n").unwrap();
     let request = json!({
         "textDocument": {"uri": uri},
         "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 10}}
@@ -30,26 +27,21 @@ async fn assignment_hints_keep_source_types_across_edits_and_ranges() {
     for _ in 0..2 {
         let hints = session
             .request("textDocument/inlayHint", request.clone())
-            .await
             .unwrap();
         assert_eq!(hints.as_array().unwrap().len(), 1, "{hints}");
         assert_eq!(hints[0]["label"], ": integer<len=1>");
     }
     session
         .change(&uri, 2, json!([{"text": "x <- FALSE\nx <- 1L\n"}]))
-        .await
         .unwrap();
-    let hints = session
-        .request("textDocument/inlayHint", request)
-        .await
-        .unwrap();
+    let hints = session.request("textDocument/inlayHint", request).unwrap();
     assert_eq!(hints.as_array().unwrap().len(), 1, "{hints}");
     assert_eq!(hints[0]["label"], ": logical<len=1>");
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
-#[tokio::test]
-async fn assignment_hints_refresh_when_local_stubs_change() {
+#[test]
+fn assignment_hints_refresh_when_local_stubs_change() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file("ry.toml", "typeshed = [\"stubs\"]\n")
@@ -64,39 +56,28 @@ async fn assignment_hints_refresh_when_local_stubs_change() {
     write_stub("integer");
     fixture.write_file("main.R", "").unwrap();
     let uri = file_uri(&fixture.path("main.R"));
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    session
-        .open(&uri, 1, "x <- localdep::value()\n")
-        .await
-        .unwrap();
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    session.open(&uri, 1, "x <- localdep::value()\n").unwrap();
     let request = json!({
         "textDocument": {"uri": uri},
         "range": {"start": {"line": 0, "character": 0}, "end": {"line": 1, "character": 0}}
     });
     let hints = session
         .request("textDocument/inlayHint", request.clone())
-        .await
         .unwrap();
     assert_eq!(hints[0]["label"], ": integer<len=1>");
     // Finish the initial publication before using the config-triggered
     // publication as proof that the asynchronous reload has completed.
-    session.published_diagnostics_after(&uri, 0).await.unwrap();
+    session.published_diagnostics_after(&uri, 0).unwrap();
     write_stub("character");
     let mark = session.publication_mark();
     session
         .notify("workspace/didChangeConfiguration", json!({"settings": {}}))
-        .await
         .unwrap();
-    session
-        .published_diagnostics_after(&uri, mark)
-        .await
-        .unwrap();
-    let hints = session
-        .request("textDocument/inlayHint", request)
-        .await
-        .unwrap();
+    session.published_diagnostics_after(&uri, mark).unwrap();
+    let hints = session.request("textDocument/inlayHint", request).unwrap();
     assert_eq!(hints[0]["label"], ": character<len=1>");
-    join_session(session, server).await;
+    join_session(session, server);
 }
 
 fn cli_diagnostics_in_dir(dir: &Path, extra: &[&str]) -> Vec<Published> {
@@ -105,15 +86,12 @@ fn cli_diagnostics_in_dir(dir: &Path, extra: &[&str]) -> Vec<Published> {
 
 /// Open `R/main.R` in each root and return its publication, relative to
 /// that root.
-async fn open_each_main(
-    session: &mut harness::ClientSession,
-    roots: &[PathBuf],
-) -> Vec<Vec<Published>> {
+fn open_each_main(session: &mut harness::ClientSession, roots: &[PathBuf]) -> Vec<Vec<Published>> {
     let mut published = Vec::new();
     for root in roots {
         let path = root.join("R/main.R");
         let text = std::fs::read_to_string(&path).unwrap();
-        let publish = open_published(session, &file_uri(&path), 1, &text).await;
+        let publish = open_published(session, &file_uri(&path), 1, &text);
         published.push(published_from_lsp(&publish, &path, root));
     }
     published
@@ -125,8 +103,8 @@ async fn open_each_main(
 
 /// Each root publishes what `ry check` reports in that root. Root A ignores
 /// RY002 in `ry.toml` and in its editor settings. Root B does not.
-#[tokio::test]
-async fn two_roots_different_editor_settings_differential() {
+#[test]
+fn two_roots_different_editor_settings_differential() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file("root-a/ry.toml", "ignore = [\"RY002\"]\n")
@@ -150,18 +128,17 @@ async fn two_roots_different_editor_settings_differential() {
             "settings": [{"lint": {"ignore": ["RY002"]}}, {}],
             "globalSettings": {}
         })),
-    )
-    .await;
-    let lsp = open_each_main(&mut session, &roots).await;
-    join_session(session, server).await;
+    );
+    let lsp = open_each_main(&mut session, &roots);
+    join_session(session, server);
     assert_eq!(lsp, cli, "each root must match an independent CLI run");
 }
 
 /// Two roots define the stub package `localdep` with different return types
 /// for `my_func`. Root B's list return makes `if (my_func())` fire RY001.
 /// Each root publishes what `ry check` reports in that root.
-#[tokio::test]
-async fn colliding_local_stubs_isolation() {
+#[test]
+fn colliding_local_stubs_isolation() {
     let fixture = FixtureProject::empty().unwrap();
     for (root, return_mode) in [("root-a", "integer"), ("root-b", "list")] {
         fixture
@@ -205,16 +182,16 @@ async fn colliding_local_stubs_isolation() {
         .collect();
     assert_ne!(cli[0], cli[1], "roots must produce different CLI output");
 
-    let (mut session, server) = spawn_session(&[&roots[0], &roots[1]], json!({}), None).await;
-    let lsp = open_each_main(&mut session, &roots).await;
-    join_session(session, server).await;
+    let (mut session, server) = spawn_session(&[&roots[0], &roots[1]], json!({}), None);
+    let lsp = open_each_main(&mut session, &roots);
+    join_session(session, server);
     assert_eq!(lsp, cli, "each root must match an independent CLI run");
 }
 
 /// Removing a workspace folder clears the diagnostics of its open document:
 /// the next publication for it is empty, or none arrives.
-#[tokio::test]
-async fn workspace_folder_add_remove_convergence() {
+#[test]
+fn workspace_folder_add_remove_convergence() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file("root-a/R/main.R", "length(xx = 1L)\n")
@@ -226,9 +203,9 @@ async fn workspace_folder_add_remove_convergence() {
     let root_b = fixture.path("root-b");
     let main_a_uri = file_uri(&root_a.join("R/main.R"));
     let main_b_uri = file_uri(&root_b.join("R/main.R"));
-    let (mut session, server) = spawn_session(&[&root_a, &root_b], json!({}), None).await;
-    sync_barrier(&mut session, &main_a_uri).await;
-    open_published(&mut session, &main_b_uri, 1, "length(xx = 1L)\n").await;
+    let (mut session, server) = spawn_session(&[&root_a, &root_b], json!({}), None);
+    sync_barrier(&mut session, &main_a_uri);
+    open_published(&mut session, &main_b_uri, 1, "length(xx = 1L)\n");
 
     session
         .notify(
@@ -240,19 +217,18 @@ async fn workspace_folder_add_remove_convergence() {
                 }
             }),
         )
-        .await
         .unwrap();
-    sync_barrier(&mut session, &main_a_uri).await;
+    sync_barrier(&mut session, &main_a_uri);
     let clear_mark = session.publication_mark();
-    let republish = tokio::time::timeout(
+    let republish = session.published_diagnostics_within(
+        &main_b_uri,
+        clear_mark,
         std::time::Duration::from_secs(2),
-        session.published_diagnostics_after(&main_b_uri, clear_mark),
-    )
-    .await;
-    join_session(session, server).await;
+    );
+    join_session(session, server);
 
     match republish {
-        Ok(Ok(publish)) => {
+        Ok(publish) => {
             let diags = publish
                 .pointer("/params/diagnostics")
                 .and_then(Value::as_array);
@@ -262,8 +238,9 @@ async fn workspace_folder_add_remove_convergence() {
                 publish.pointer("/params/diagnostics")
             );
         }
-        Ok(Err(e)) => panic!("transport error during republish: {e}"),
-        Err(_) => { /* timeout: server quiesced, diagnostics may already be cleared */ }
+        // Timeout: server quiesced, diagnostics may already be cleared.
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+        Err(e) => panic!("transport error during republish: {e}"),
     }
 }
 
@@ -279,15 +256,15 @@ async fn workspace_folder_add_remove_convergence() {
 /// ordering without any sleeps. The seam controls scheduling only. The
 /// rejection is production code: `backend::parsed_file` keeps a parse only
 /// if the document's edit stamp has not changed.
-#[tokio::test]
-async fn version_stamped_tree_cache_rejects_stale_parse() {
+#[test]
+fn version_stamped_tree_cache_rejects_stale_parse() {
     let fixture = FixtureProject::empty().unwrap();
     let source_v1 = "x <- 1L\ny <- 2L\n";
     let source_v2 = "z <- length(xx = 1L)\n"; // triggers RY090 after edit
     fixture.write_file("main.R", source_v1).unwrap();
 
     let main_uri = file_uri(&fixture.path("main.R"));
-    let (mut live, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut live, server) = spawn_session(&[fixture.root()], json!({}), None);
 
     // Force the parse/didChange interleaving; the sequence is documented
     // at the `maybe_pause` call site in `backend::parsed_file`.
@@ -296,23 +273,22 @@ async fn version_stamped_tree_cache_rejects_stale_parse() {
 
     // Open version 1. `schedule_diagnostics` debounces 180 ms, then
     // `publish_diagnostics` calls `parsed_file` → barrier pauses.
-    live.open(&main_uri, 1, source_v1).await.unwrap();
+    live.open(&main_uri, 1, source_v1).unwrap();
 
     // Wait for the parse of version 1 to start: `parsed_file` has read
     // the v1 text/version/tree and is now paused.
-    ry_lsp::test_seam::wait_arrived(Seam::Parse).await;
+    ry_lsp::test_seam::wait_arrived(Seam::Parse);
 
     // Install version 2 while the version-1 parse is paused.
     live.change(&main_uri, 2, json!([{"text": source_v2}]))
-        .await
         .unwrap();
 
     // Wait for didChange to be fully processed: document updated,
-    // version bumped, diagnostics re-scheduled. This sync point is
-    // necessary because tower-lsp dispatches handlers concurrently —
-    // without it the barrier release could race ahead of the document
-    // update and the stale parse would not be detected.
-    ry_lsp::test_seam::wait_landed(Seam::DidChange).await;
+    // version bumped, diagnostics re-scheduled. The change applies on the
+    // server's main loop while the parse is parked on another thread, so
+    // without this sync point the release could race ahead of the
+    // document update and the stale parse would not be detected.
+    ry_lsp::test_seam::wait_landed(Seam::DidChange);
 
     // Release the barrier: the version-1 parse finishes, `parsed_file`
     // discards it because the document's edit stamp moved, and the retry
@@ -322,10 +298,7 @@ async fn version_stamped_tree_cache_rejects_stale_parse() {
     // Collect diagnostics for version 2. The didChange triggered
     // `schedule_diagnostics(gen=2)`, which publishes after the debounce.
     let mark = live.publication_mark();
-    let publish_v2 = live
-        .published_diagnostics_after(&main_uri, mark)
-        .await
-        .unwrap();
+    let publish_v2 = live.published_diagnostics_after(&main_uri, mark).unwrap();
 
     let v2_codes: Vec<&str> = publish_v2["params"]["diagnostics"]
         .as_array()
@@ -337,7 +310,7 @@ async fn version_stamped_tree_cache_rejects_stale_parse() {
         v2_codes.contains(&"RY090"),
         "version 2 must produce RY090 after the stale parse is rejected; got: {v2_codes:?}"
     );
-    join_session(live, server).await;
+    join_session(live, server);
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -358,8 +331,8 @@ fn diagnostic_codes(publish: &Value) -> Vec<String> {
 
 /// A corrupt baseline keeps the last valid one, so RY002 stays suppressed.
 /// A valid empty baseline then lets RY002 back, matching a fresh server.
-#[tokio::test]
-async fn baseline_reload_keeps_the_last_valid_baseline_and_converges() {
+#[test]
+fn baseline_reload_keeps_the_last_valid_baseline_and_converges() {
     const SOURCE: &str = "if (c(TRUE, FALSE)) print(1)\n";
     let fixture = FixtureProject::empty().unwrap();
     fixture
@@ -372,9 +345,9 @@ async fn baseline_reload_keeps_the_last_valid_baseline_and_converges() {
     fixture.write_file("main.R", SOURCE).unwrap();
     let main_uri = file_uri(&fixture.path("main.R"));
     let baseline_uri = file_uri(&fixture.path("baseline.json"));
-    let (mut live, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut live, server) = spawn_session(&[fixture.root()], json!({}), None);
 
-    let opened = open_published(&mut live, &main_uri, 1, SOURCE).await;
+    let opened = open_published(&mut live, &main_uri, 1, SOURCE);
     assert!(
         !diagnostic_codes(&opened).contains(&"RY002".to_string()),
         "the valid baseline must suppress RY002: {opened}"
@@ -386,22 +359,22 @@ async fn baseline_reload_keeps_the_last_valid_baseline_and_converges() {
         (3, r#"{"version": 1, "entries": []}"#),
     ] {
         std::fs::write(fixture.path("baseline.json"), baseline).unwrap();
-        harness::notify_changed(&mut live, &baseline_uri).await;
-        sync_barrier(&mut live, &main_uri).await;
-        reloaded = diagnostic_codes(
-            &harness::change_published(&mut live, &main_uri, version, SOURCE).await,
-        );
+        harness::notify_changed(&mut live, &baseline_uri);
+        sync_barrier(&mut live, &main_uri);
+        reloaded = diagnostic_codes(&harness::change_published(
+            &mut live, &main_uri, version, SOURCE,
+        ));
         assert_eq!(
             reloaded.contains(&"RY002".to_string()),
             version == 3,
             "after writing {baseline:?}: {reloaded:?}"
         );
     }
-    join_session(live, server).await;
+    join_session(live, server);
 
-    let (mut fresh, server) = spawn_session(&[fixture.root()], json!({}), None).await;
-    let fresh_codes = diagnostic_codes(&open_published(&mut fresh, &main_uri, 1, SOURCE).await);
-    join_session(fresh, server).await;
+    let (mut fresh, server) = spawn_session(&[fixture.root()], json!({}), None);
+    let fresh_codes = diagnostic_codes(&open_published(&mut fresh, &main_uri, 1, SOURCE));
+    join_session(fresh, server);
     assert_eq!(
         reloaded, fresh_codes,
         "the reload must converge to a fresh server"
@@ -412,10 +385,8 @@ async fn baseline_reload_keeps_the_last_valid_baseline_and_converges() {
 /// context at initialize. Emptying the file afterwards, with no
 /// didChangeWatchedFiles to trigger a reload, must not bring back the
 /// finding it suppresses.
-#[tokio::test]
-async fn publish_uses_the_baseline_loaded_at_initialize() {
-    use ry_testkit::LspSession;
-
+#[test]
+fn publish_uses_the_baseline_loaded_at_initialize() {
     let fixture = FixtureProject::empty().unwrap();
     fixture
         .write_file("ry.toml", "baseline = \"baseline.json\"\n")
@@ -430,12 +401,8 @@ async fn publish_uses_the_baseline_loaded_at_initialize() {
 
     let main_uri = file_uri(&fixture.path("main.R"));
 
-    let (cs, ss) = tokio::io::duplex(128 * 1024);
-    let (cr, cw) = tokio::io::split(cs);
-    let (sr, sw) = tokio::io::split(ss);
-    let server = tokio::spawn(async move { ry_lsp::run_with(sr, sw).await });
-    let mut live = LspSession::new(cr, cw);
-    live.initialize(fixture.root()).await.unwrap();
+    let (mut live, server) = harness::spawn_server();
+    live.initialize(fixture.root()).unwrap();
 
     fixture
         .write_file("baseline.json", r#"{"version": 1, "entries": []}"#)
@@ -449,31 +416,22 @@ async fn publish_uses_the_baseline_loaded_at_initialize() {
             "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
         }),
     )
-    .await
     .ok();
     let mark = live.publication_mark();
     live.open(&main_uri, 1, "if (c(TRUE, FALSE)) print(1)\n")
-        .await
         .unwrap();
-    let opened = live
-        .published_diagnostics_after(&main_uri, mark)
-        .await
-        .unwrap();
+    let opened = live.published_diagnostics_after(&main_uri, mark).unwrap();
     let mark2 = live.publication_mark();
     live.change(
         &main_uri,
         2,
         json!([{"text": "if (c(TRUE, FALSE)) print(1)\n"}]),
     )
-    .await
     .unwrap();
-    let changed = live
-        .published_diagnostics_after(&main_uri, mark2)
-        .await
-        .unwrap();
-    let _ = live.shutdown().await;
+    let changed = live.published_diagnostics_after(&main_uri, mark2).unwrap();
+    let _ = live.shutdown();
     drop(live);
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), server).await;
+    let _ = harness::join_server(server, std::time::Duration::from_secs(3));
 
     for publication in [opened, changed] {
         assert_eq!(
@@ -496,8 +454,8 @@ async fn publish_uses_the_baseline_loaded_at_initialize() {
 ///
 /// A control session on a valid root with the same stubs shows the probe
 /// fires RY001 when the stubs apply, so the RY001 absence is not vacuous.
-#[tokio::test]
-async fn invalid_root_rytoml_degrades_entirely_to_defaults() {
+#[test]
+fn invalid_root_rytoml_degrades_entirely_to_defaults() {
     let fixture = FixtureProject::empty().unwrap();
     // Top-level keys precede `[index]` so the file deserializes fully as
     // a `Config` and `validate()` rejects it, not the TOML parser.
@@ -537,18 +495,17 @@ async fn invalid_root_rytoml_degrades_entirely_to_defaults() {
 
     /// The (code, severity) pairs published for the probe in a session on
     /// `root`.
-    async fn open_unowned_and_collect(root: &Path, uri: &str, text: &str) -> Vec<(String, u64)> {
+    fn open_unowned_and_collect(root: &Path, uri: &str, text: &str) -> Vec<(String, u64)> {
         let (mut session, server) = harness::spawn_server();
         let init = session
             .initialize(root)
-            .await
             .expect("initialize must succeed despite an invalid root ry.toml");
         assert!(
             init.get("capabilities").is_some(),
             "initialize must return capabilities despite an invalid root ry.toml"
         );
-        let publish = open_published(&mut session, uri, 1, text).await;
-        join_session(session, server).await;
+        let publish = open_published(&mut session, uri, 1, text);
+        join_session(session, server);
         publish["params"]["diagnostics"]
             .as_array()
             .unwrap()
@@ -562,7 +519,7 @@ async fn invalid_root_rytoml_degrades_entirely_to_defaults() {
             .collect()
     }
 
-    let valid_pairs = open_unowned_and_collect(&fixture.path("valid"), &doc_uri, probe).await;
+    let valid_pairs = open_unowned_and_collect(&fixture.path("valid"), &doc_uri, probe);
     assert!(
         valid_pairs.iter().any(|(code, _)| code == "RY001"),
         "control: valid root config must apply the stubs and fire RY001; got {valid_pairs:?}"
@@ -572,7 +529,7 @@ async fn invalid_root_rytoml_degrades_entirely_to_defaults() {
         "control: RY002 must fire under the valid root config; got {valid_pairs:?}"
     );
 
-    let broken_pairs = open_unowned_and_collect(&fixture.path("broken"), &doc_uri, probe).await;
+    let broken_pairs = open_unowned_and_collect(&fixture.path("broken"), &doc_uri, probe);
     assert!(
         broken_pairs.iter().any(|(code, _)| code == "RY002"),
         "default filter must hold: RY002 must survive the broken config's ignore entry; got {broken_pairs:?}"
@@ -594,8 +551,8 @@ async fn invalid_root_rytoml_degrades_entirely_to_defaults() {
 /// Several files with different diagnostics in one folder each publish
 /// exactly what `ry check` reports for that file. Differing codes, lines,
 /// and counts make a mix-up between files visible.
-#[tokio::test]
-async fn per_file_publication_matches_cli_across_differing_files() {
+#[test]
+fn per_file_publication_matches_cli_across_differing_files() {
     let fixture = FixtureProject::empty().unwrap();
     let files: &[(&str, &str)] = &[
         // RY090 (partial argument name) at line 0.
@@ -631,20 +588,16 @@ async fn per_file_publication_matches_cli_across_differing_files() {
         "files must produce differing diagnostics; got {a:?}, {b:?}, {c:?}"
     );
 
-    let (mut client, server) = spawn_session(&[fixture.root()], json!({}), None).await;
+    let (mut client, server) = spawn_session(&[fixture.root()], json!({}), None);
     // Opening the clean file publishes every indexed file in one pass.
     let mark = client.publication_mark();
     client
         .open(&file_uri(&fixture.path("d.R")), 1, "ok <- 1L\n")
-        .await
         .unwrap();
     let mut lsp: Vec<Published> = Vec::new();
     for (name, _) in files {
         let uri = file_uri(&fixture.path(name));
-        let publish = client
-            .published_diagnostics_after(&uri, mark)
-            .await
-            .unwrap();
+        let publish = client.published_diagnostics_after(&uri, mark).unwrap();
         lsp.extend(published_from_lsp(
             &publish,
             &fixture.path(name),
@@ -652,7 +605,7 @@ async fn per_file_publication_matches_cli_across_differing_files() {
         ));
     }
     lsp.sort();
-    join_session(client, server).await;
+    join_session(client, server);
 
     assert_eq!(
         lsp, cli,
@@ -670,8 +623,8 @@ async fn per_file_publication_matches_cli_across_differing_files() {
 /// a diagnostic so the discovery set is observable through published
 /// diagnostic paths. The closed `other.R` must be published, so the
 /// absence of the skipped files means the LSP did not discover them.
-#[tokio::test]
-async fn cli_lsp_discovery_set_equality() {
+#[test]
+fn cli_lsp_discovery_set_equality() {
     let fixture = FixtureProject::empty().unwrap();
     // Normal files with a diagnostic. Only `normal.R` is opened.
     fixture.write_file("normal.R", "length(xx = 1L)\n").unwrap();
@@ -696,15 +649,14 @@ async fn cli_lsp_discovery_set_equality() {
     // The server sees the resolved root (`/private/var/...` for macOS's
     // `/var` temp dir, a long name for an 8.3 Windows one), so published
     // URIs are relativized against that root rather than `root`.
-    let lsp_root = tower_lsp::lsp_types::Url::parse(&root_uri)
+    let lsp_root = lsp_types::Url::parse(&root_uri)
         .unwrap()
         .to_file_path()
         .unwrap();
-    let (client_stream, server_stream) = tokio::io::duplex(128 * 1024);
-    let (client_reader, client_writer) = tokio::io::split(client_stream);
-    let (server_reader, server_writer) = tokio::io::split(server_stream);
-    let server = tokio::spawn(async move { ry_lsp::run_with(server_reader, server_writer).await });
-    let mut client = AsyncJsonRpcClient::new(client_reader, client_writer);
+    let (server_reader, client_writer) = std::io::pipe().unwrap();
+    let (client_reader, server_writer) = std::io::pipe().unwrap();
+    let server = ry_lsp::spawn_with(server_reader, server_writer);
+    let mut client = JsonRpcClient::new(client_reader, client_writer);
 
     let init_id = client
         .request(
@@ -716,20 +668,18 @@ async fn cli_lsp_discovery_set_equality() {
                 "workspaceFolders": [{"uri": root_uri, "name": "fixture"}]
             }),
         )
-        .await
         .unwrap();
     client
         .receive_until(|m| m.get("id") == Some(&json!(init_id)), 16)
-        .await
         .unwrap();
-    client.notify("initialized", json!({})).await.unwrap();
+    client.notify("initialized", json!({})).unwrap();
 
     // Open normal.R to trigger the background index.
     let normal_uri = file_uri(&fixture.path("normal.R"));
     let normal_text = std::fs::read_to_string(fixture.path("normal.R")).unwrap();
     client.notify("textDocument/didOpen", json!({
         "textDocument": {"uri": normal_uri, "languageId": "r", "version": 1, "text": normal_text}
-    })).await.unwrap();
+    })).unwrap();
 
     // Record every published path, in any order.
     let mut lsp_uris: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -738,45 +688,38 @@ async fn cli_lsp_discovery_set_equality() {
             return;
         }
         if let Some(uri) = message.pointer("/params/uri").and_then(Value::as_str) {
-            let path = tower_lsp::lsp_types::Url::parse(uri)
-                .unwrap()
-                .to_file_path()
-                .unwrap();
+            let path = lsp_types::Url::parse(uri).unwrap().to_file_path().unwrap();
             lsp_uris.insert(normalize_path(path, &lsp_root));
         }
     };
     // Wait for every path the CLI found, with a deadline. An idle gap between
     // publications does not prove the background pass is over.
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while !cli_paths.is_subset(&lsp_uris) {
-            let message = client.receive().await.unwrap();
-            record(&mut lsp_uris, &message);
-        }
-    })
-    .await;
-
-    // Then drain any extra publications the CLI does not expect (bounded).
-    for _ in 0..128 {
-        match tokio::time::timeout(std::time::Duration::from_millis(500), client.receive()).await {
-            Ok(Ok(message)) => {
-                record(&mut lsp_uris, &message);
-            }
-            Ok(Err(e)) => panic!("transport error during drain: {e}"),
-            Err(_) => break, // timeout: server has quiesced
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !cli_paths.is_subset(&lsp_uris) {
+        match client.receive_deadline(deadline) {
+            Ok(message) => record(&mut lsp_uris, &message),
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => break,
+            Err(e) => panic!("transport error: {e}"),
         }
     }
 
-    let shutdown_id = client.request("shutdown", Value::Null).await.unwrap();
+    // Then drain any extra publications the CLI does not expect (bounded).
+    for _ in 0..128 {
+        let idle = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        match client.receive_deadline(idle) {
+            Ok(message) => record(&mut lsp_uris, &message),
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => break, // server has quiesced
+            Err(e) => panic!("transport error during drain: {e}"),
+        }
+    }
+
+    let shutdown_id = client.request_without_params("shutdown").unwrap();
     client
         .receive_until(|m| m.get("id") == Some(&json!(shutdown_id)), 16)
-        .await
         .unwrap();
-    client.notify("exit", Value::Null).await.unwrap();
+    client.notify("exit", Value::Null).unwrap();
     drop(client);
-    let code = tokio::time::timeout(std::time::Duration::from_secs(3), server)
-        .await
-        .unwrap()
-        .unwrap();
+    let code = harness::join_server(server, std::time::Duration::from_secs(3));
     assert_eq!(code, std::process::ExitCode::SUCCESS);
 
     // Convert LSP URIs to normalized paths and compare with CLI.
@@ -785,4 +728,46 @@ async fn cli_lsp_discovery_set_equality() {
         "CLI and LSP must discover the same file set; \
          CLI: {cli_paths:?}, LSP: {lsp_uris:?}"
     );
+}
+
+/// A client that exits without answering the server's
+/// `workspace/configuration` pull still gets its pipelined `shutdown`
+/// answered, and the server exits cleanly: `exit` fails the pending pull
+/// instead of letting it hold the shutdown past the drain bound.
+#[test]
+fn exit_answers_shutdown_while_a_configuration_pull_is_unanswered() {
+    let fixture = FixtureProject::empty().unwrap();
+    fixture.write_file("main.R", "x <- 1L\n").unwrap();
+    let (mut session, server) = spawn_session(
+        &[fixture.root()],
+        json!({"workspace": {"configuration": true}}),
+        None,
+    );
+    // The writer now waits on this pull, which is never answered.
+    session
+        .server_request_after(0, "workspace/configuration")
+        .unwrap();
+    let shutdown = session.start_request_without_params("shutdown").unwrap();
+    session.notify("exit", Value::Null).unwrap();
+    let response = session.response("shutdown", shutdown);
+    assert!(
+        response.as_ref().is_ok_and(Value::is_null),
+        "shutdown must be answered; got {response:?}"
+    );
+    let code = harness::join_server(server, std::time::Duration::from_secs(5));
+    assert_eq!(code, std::process::ExitCode::SUCCESS);
+}
+
+/// A `shutdown` carrying params, even `null`, is refused and leaves the server running:
+/// a later valid `shutdown` succeeds and `exit` then reports success.
+#[test]
+fn shutdown_with_params_is_refused_without_shutting_down() {
+    let fixture = FixtureProject::empty().unwrap();
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    for params in [json!({"now": true}), Value::Null] {
+        let refused = session.request("shutdown", params);
+        let error = refused.expect_err("shutdown with params must fail");
+        assert!(error.to_string().contains("-32602"), "{error}");
+    }
+    harness::join_session(session, server);
 }

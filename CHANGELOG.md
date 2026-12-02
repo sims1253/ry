@@ -40,6 +40,9 @@ All notable changes to ry are documented in this file.
   cross-compiled binaries ship without PGO for now (#854).
 - Internal: ry-core's `parser.rs` and `types.rs` are split into smaller
   modules by concern. Parsing and diagnostics are unchanged.
+- The language server now runs on rust-analyzer's `lsp-server` with plain
+  threads instead of `tower-lsp` and `tokio`, which leave the `ry` binary.
+  Protocol behaviour is unchanged (#951).
 
 ### Fixed
 

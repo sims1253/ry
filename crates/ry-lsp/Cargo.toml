@@ -13,9 +13,9 @@ ry-checker = { path = "../ry-checker" }
 ry-typeshed = { path = "../ry-typeshed" }
 ry-config = { path = "../ry-config" }
 ry-workspace = { path = "../ry-workspace" }
-tower-lsp = "0.20"
-tower-service = "0.3"
-tokio = { workspace = true, features = ["rt", "io-std", "macros", "sync", "time"] }
+lsp-server = { workspace = true }
+lsp-types = { workspace = true }
+crossbeam-channel = { workspace = true }
 # Parallel workspace indexing on a bounded pool. Not a new cost in the
 # shipped `ry` binary: ry-cli already depends on rayon, and the Zed
 # extension does not build this crate.
@@ -34,7 +34,6 @@ ry-lsp = { path = ".", features = ["test-util"] }
 ry-testkit = { path = "../ry-testkit" }
 proptest = { workspace = true }
 sha2 = { workspace = true }
-tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread"] }
 
 [lints]
 workspace = true

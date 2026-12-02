@@ -113,7 +113,9 @@ fn start(
     server.requests.wait_idle(Instant::now() + EXIT_DRAIN_LIMIT);
     server.requests.cancel_all(&client);
     client.close();
-    let _ = written.recv_timeout(EXIT_FLUSH_LIMIT);
+    if written.recv_timeout(EXIT_FLUSH_LIMIT) == Err(crossbeam_channel::RecvTimeoutError::Timeout) {
+        tracing::warn!("the final output did not drain in time; it may end mid-message");
+    }
     Ok(code)
 }
 
@@ -264,9 +266,13 @@ impl Server {
         match (self.phase, request.method.as_str()) {
             (Phase::Uninitialized, "initialize") => match serde_json::from_value(request.params) {
                 Ok(params) => {
-                    let result = self.backend.initialize(params);
-                    self.client.respond(Response::new_ok(id, result));
-                    self.phase = Phase::Initialized;
+                    let backend = &self.backend;
+                    let response = respond_with("initialize", id, || backend.initialize(params));
+                    // A failed `initialize` leaves the server uninitialized.
+                    if response.response_result.is_ok() {
+                        self.phase = Phase::Initialized;
+                    }
+                    self.client.respond(response);
                 }
                 Err(error) => refuse(ErrorCode::InvalidParams, &error.to_string()),
             },
@@ -347,12 +353,17 @@ struct Tickets {
 }
 
 impl InFlight {
-    fn start(&self, id: RequestId) -> u64 {
+    /// A ticket for request `id`, or `None` while a request with the same
+    /// id is still running.
+    fn start(&self, id: RequestId) -> Option<u64> {
         let mut tickets = self.tickets();
+        if tickets.running.contains_key(&id) {
+            return None;
+        }
         tickets.next += 1;
         let ticket = tickets.next;
         tickets.running.insert(id, ticket);
-        ticket
+        Some(ticket)
     }
 
     /// Whether `ticket` still holds its request.
@@ -407,15 +418,42 @@ impl InFlight {
     }
 }
 
-/// Run `handler` and turn its result, or its panic, into the response.
-fn respond_with<T: serde::Serialize>(id: RequestId, handler: impl FnOnce() -> T) -> Response {
-    match catch_unwind(AssertUnwindSafe(handler)) {
-        Ok(result) => Response::new_ok(id, result),
-        Err(_) => Response::new_err(
+/// Run a handler for `method`, logging a panic instead of unwinding.
+fn contain<T>(method: &str, handler: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(handler))
+        .map_err(|payload| {
+            let detail = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("a non-string panic payload");
+            tracing::error!(method, detail, "the handler panicked");
+        })
+        .ok()
+}
+
+/// Run the handler of request `id` and turn its result, or its panic, into
+/// the response.
+fn respond_with<T: serde::Serialize>(
+    method: &str,
+    id: RequestId,
+    handler: impl FnOnce() -> T,
+) -> Response {
+    let internal_error = |id, message: &str| {
+        Response::new_err(id, ErrorCode::InternalError as i32, message.to_owned())
+    };
+    let Some(result) = contain(method, handler) else {
+        return internal_error(id, "the request handler panicked");
+    };
+    match serde_json::to_value(result) {
+        Ok(result) => Response {
             id,
-            ErrorCode::InternalError as i32,
-            "the request handler panicked".to_owned(),
-        ),
+            response_result: Ok(result),
+        },
+        Err(error) => {
+            tracing::error!(method, %error, "cannot serialize a request result");
+            internal_error(id, "the request result could not be serialized")
+        }
     }
 }
 
@@ -452,19 +490,30 @@ impl RequestDispatcher<'_> {
                 return self;
             }
         };
-        let ticket = self.requests.start(id.clone());
+        let Some(ticket) = self.requests.start(id.clone()) else {
+            self.client.respond(Response::new_err(
+                id,
+                ErrorCode::InvalidRequest as i32,
+                "a request with this id is still running".to_owned(),
+            ));
+            return self;
+        };
         let backend = self.backend.clone();
         let client = self.client.clone();
         let requests = Arc::clone(self.requests);
-        let job: Job = Box::new(move || {
-            // A request cancelled while queued never runs.
-            if requests.holds(&id, ticket) {
-                let response = respond_with(id, || handler(&backend, params));
-                requests.answer(&client, ticket, response);
+        let job: Job = Box::new({
+            let id = id.clone();
+            move || {
+                // A request cancelled while queued never runs.
+                if requests.holds(&id, ticket) {
+                    let response = respond_with(R::METHOD, id, || handler(&backend, params));
+                    requests.answer(&client, ticket, response);
+                }
             }
         });
         if self.jobs.send(job).is_err() {
             tracing::error!(method = R::METHOD, "the request workers stopped");
+            self.requests.cancel(self.client, id);
         }
         self
     }
@@ -500,7 +549,10 @@ impl NotificationDispatcher<'_> {
             return self;
         };
         match serde_json::from_value(notification.params) {
-            Ok(params) => handler(self.backend, params),
+            // One bad notification must not end the main loop.
+            Ok(params) => {
+                contain(N::METHOD, || handler(self.backend, params));
+            }
             Err(error) => {
                 tracing::warn!(method = N::METHOD, %error, "ignoring malformed notification")
             }
@@ -541,10 +593,11 @@ mod tests {
         let client = Client::new(outgoing);
         let requests = InFlight::default();
         let id = RequestId::from(7);
-        let stale = requests.start(id.clone());
+        let stale = requests.start(id.clone()).unwrap();
         requests.cancel(&client, id.clone());
-        let fresh = requests.start(id.clone());
+        let fresh = requests.start(id.clone()).unwrap();
         assert!(!requests.holds(&id, stale));
+        assert_eq!(requests.start(id.clone()), None, "the id is in flight");
         requests.answer(&client, stale, Response::new_ok(id.clone(), "stale"));
         requests.answer(&client, fresh, Response::new_ok(id.clone(), "fresh"));
         let ids_and_results: Vec<_> = sent(&receiver)
@@ -559,7 +612,7 @@ mod tests {
 
     #[test]
     fn a_panicking_handler_answers_with_an_internal_error() {
-        let response = respond_with(RequestId::from(1), || -> () { panic!("boom") });
+        let response = respond_with("test", RequestId::from(1), || -> () { panic!("boom") });
         let error = response.response_result.expect_err("an error response");
         assert_eq!(error.code, ErrorCode::InternalError as i32);
     }

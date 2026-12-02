@@ -263,15 +263,11 @@ impl JsonRpcClient {
             .unwrap_or_else(|_| Err(server_output_closed()))
     }
 
-    /// The next message, or a `TimedOut` error at `deadline`.
+    /// The next message, or a `TimedOut` error at `deadline`. A message
+    /// already decoded is delivered even past the deadline, as tokio's
+    /// `timeout_at` did: it shows the server was not idle.
     pub fn receive_deadline(&mut self, deadline: Instant) -> io::Result<Value> {
-        // Checked first, so a steady stream cannot run past the deadline.
-        let Some(timeout) = deadline.checked_duration_since(Instant::now()) else {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "JSON-RPC receive timed out",
-            ));
-        };
+        let timeout = deadline.saturating_duration_since(Instant::now());
         match self.incoming.recv_timeout(timeout) {
             Ok(message) => message,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(io::Error::new(
@@ -467,6 +463,25 @@ mod tests {
             .receive_deadline(Instant::now() + Duration::from_millis(20))
             .unwrap_err();
         assert_eq!(idle.kind(), io::ErrorKind::TimedOut);
+
+        // Once decoded, a message arrives even past the deadline.
+        server.write_all(&encode(&message).unwrap()).unwrap();
+        let past = Instant::now();
+        let give_up = past + Duration::from_secs(10);
+        let late = loop {
+            match client.receive_deadline(past) {
+                Ok(late) => break late,
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                    assert!(
+                        Instant::now() < give_up,
+                        "the buffered message never arrived"
+                    );
+                    std::thread::yield_now();
+                }
+                Err(error) => panic!("{error}"),
+            }
+        };
+        assert_eq!(late, message);
         drop(server);
         let closed = client.receive().unwrap_err();
         assert_eq!(closed.kind(), io::ErrorKind::UnexpectedEof);

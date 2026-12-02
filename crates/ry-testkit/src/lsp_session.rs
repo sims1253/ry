@@ -70,7 +70,7 @@ pub fn rpc_receive_timeout() -> std::time::Duration {
 
 /// Stateful, protocol-only LSP client for production-path integration tests.
 ///
-/// Unlike `AsyncJsonRpcClient::receive_until`, this router retains messages
+/// Unlike `JsonRpcClient::receive_until`, this router retains messages
 /// interleaved before the sought response/publication. Every routed wait
 /// (response, publication, or server-initiated request) is bounded by
 /// [`rpc_receive_timeout`]; the quiesce drain additionally enforces its

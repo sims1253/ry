@@ -1123,6 +1123,15 @@ impl Checker {
                     }
                 };
                 arg_types.push(inferred);
+            } else if resolved_sig.is_none()
+                && user_function.is_none()
+                && head.lexical_binding.is_none()
+            {
+                // No signature, project body, or local binding says how this
+                // callee evaluates the actual, and it may quote it (#969).
+                let previous = std::mem::replace(&mut scope.unseen_callee_argument, true);
+                arg_types.push(self.infer_with_injection(&a.value, scope, injection));
+                scope.unseen_callee_argument = previous;
             } else {
                 arg_types.push(self.infer_with_injection(&a.value, scope, injection));
             }

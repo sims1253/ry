@@ -970,8 +970,9 @@ impl Checker {
                 // be an atomic vector whose type degraded). A column named
                 // like a function (`month`, `table`, `count`) is data
                 // there, so the function-value rungs below are shadowed.
-                let functions_shadowed_by_mask =
-                    under_unknown_data_mask || scope.data_mask_columns_first();
+                let functions_shadowed_by_mask = under_unknown_data_mask
+                    || scope.data_mask_columns_first()
+                    || scope.unseen_callee_argument;
                 // Typed package values take precedence over existence-only
                 // import bindings so constants retain their declared type.
                 if let Some(value_type) = self.resolve_typeshed_value(name) {
@@ -1412,7 +1413,16 @@ impl Checker {
                             // drop (issue #367). Receivers that are provably
                             // base objects still error, and the diagnostic is
                             // unaffected outside subscripts.
-                            if !select_subscript_form(scope.select_subscript.as_ref(), *op, t.mode)
+                            // An unseen callee may read `-"col"` as a
+                            // tidyselect drop (#969).
+                            let unseen_selection =
+                                scope.unseen_callee_argument && t.mode == Mode::Character;
+                            if !unseen_selection
+                                && !select_subscript_form(
+                                    scope.select_subscript.as_ref(),
+                                    *op,
+                                    t.mode,
+                                )
                             {
                                 self.emit(
                                     Severity::Error,

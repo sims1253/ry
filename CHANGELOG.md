@@ -105,6 +105,10 @@ All notable changes to ry are documented in this file.
   guarded `NULL` no longer flows past it into RY001 (#971).
 - RY091 no longer reports a formal that the body may assign before reading
   it, such as `if (init) x <- 1; x + 1` or a loop body that binds it (#979).
+- Arguments of a call to a function ry has no stub or body for are no longer
+  typed as forced values: such a callee may evaluate them in a data mask or as
+  a tidyselect selection, so `pkg::filt(d, max >= 2)` no longer reports RY030
+  and `pkg::rl(d, select = -".grp")` no longer reports RY020 (#969).
 - Actuals that a project function collects in `...` but never reads are no
   longer checked as if R evaluated them, as with a local
   `switch <- function(...) 1L` (#323).

@@ -1579,3 +1579,34 @@ l <- function() {
 # expect: RY060
 d <- data.frame(a = 1)
 data.frame(d)$b
+
+## case: an unseen callee may mask a column named like a base function
+# no-diag
+# Without a signature, ry cannot tell whether the callee evaluates `max`
+# in a data mask (`datawizard::data_filter(d, max >= 2)`, #969).
+f <- function(d) somepkg::filt(d, max >= 2)
+g <- function(d) filt(d, max >= 2)
+
+## case: an unseen callee may read a negated string as a selection
+# no-diag
+# `datawizard::reshape_longer(out, select = -".grp")` drops `.grp` (#969).
+f <- function(out) somepkg::rl(out, select = -".grp")
+
+## case: a modeled callee still forces a function-valued comparison
+# expect: RY030
+f <- function(d) sum(max >= 2)
+
+## case: a modeled callee still rejects a negated string
+# expect: RY020
+f <- function() print(-".grp")
+
+## case: a local closure forces its argument like a modeled callee
+# expect: RY020
+f <- function() {
+  id <- function(x) x
+  id(-".grp")
+}
+
+## case: an unseen callee's argument keeps its literal type errors
+# expect: RY040
+f <- function() somepkg::foo(1L + "a")

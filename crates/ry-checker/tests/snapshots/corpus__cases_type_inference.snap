@@ -966,3 +966,31 @@ expression: rows
       line: 1581
       message: "column `b` not found in data frame schema; available columns: a"
       severity: error
+- case: an unseen callee may mask a column named like a base function
+  diagnostics: []
+- case: an unseen callee may read a negated string as a selection
+  diagnostics: []
+- case: a modeled callee still forces a function-valued comparison
+  diagnostics:
+    - code: RY030
+      line: 1597
+      message: "cannot compare `function` with `double`"
+      severity: error
+- case: a modeled callee still rejects a negated string
+  diagnostics:
+    - code: RY020
+      line: 1601
+      message: "cannot apply unary `-` to `character`"
+      severity: error
+- case: a local closure forces its argument like a modeled callee
+  diagnostics:
+    - code: RY020
+      line: 1607
+      message: "cannot apply unary `-` to `character`"
+      severity: error
+- case: "an unseen callee's argument keeps its literal type errors"
+  diagnostics:
+    - code: RY040
+      line: 1612
+      message: "cannot apply arithmetic op to `integer` and `character`"
+      severity: error

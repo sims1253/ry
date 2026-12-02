@@ -18,6 +18,11 @@ All notable changes to ry are documented in this file.
   a baseline whose directory became unreadable instead of treating it as
   deleted, and `--watch` no longer keeps baseline entries across a move to
   a different `ry.toml` (#933).
+- Release binaries for Linux (x86_64 and aarch64, glibc and musl) and
+  x86_64 Windows are now profile-guided (PGO), trained on `ry check` over
+  the checker's test corpus. On x86_64 Linux, `ry check` ran about 10%
+  faster on five packages outside that corpus. The macOS and
+  cross-compiled binaries ship without PGO for now (#854).
 
 ## [0.13.0] - 2026-12-01
 

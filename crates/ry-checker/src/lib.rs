@@ -445,8 +445,12 @@ pub struct Checker {
     /// oldest first. A later attachment masks an earlier one on R's search
     /// path; see [`Self::search_path`].
     pub(crate) attach_order: Vec<String>,
-    /// The `attach_order` packages whose `library()` call eager top-level
-    /// code has already run. Until then, eager code finds them below base.
+    /// The `attach_order` packages with a `library()` call outside every
+    /// function body, whose position on the search path ry can see. Only
+    /// these mask base in a script; see [`Self::open_stubs`].
+    pub(crate) eager_attachments: HashSet<String>,
+    /// The `eager_attachments` whose `library()` call eager top-level code
+    /// has already run. Until then, eager code finds them below base.
     pub(crate) executed_attachments: HashSet<String>,
     // Opaque names proven to exist by metadata for the current source file.
     // Kept separate from the project-wide FnTable so imports from one R
@@ -641,8 +645,7 @@ impl Checker {
             self.box_modules.forget_inventories();
         }
         self.box_package_cache.clear();
-        self.attach_order = self.harvest_attached_packages(&file.stmts);
-        self.executed_attachments.clear();
+        self.reset_attachments(&file.stmts);
         self.escaped_operator_bindings = self
             .external_bindings
             .iter()
@@ -749,6 +752,7 @@ impl Checker {
             loaded: Arc::new(HashSet::new()),
             bare_loaded: Arc::new(HashSet::new()),
             attach_order: Vec::new(),
+            eager_attachments: HashSet::new(),
             executed_attachments: HashSet::new(),
             external_bindings: HashSet::new(),
             package_facts: Default::default(),
@@ -817,6 +821,7 @@ impl Checker {
         self.native_path.clone_from(&file.native_path);
         self.collect_fns(&file.stmts);
         self.harvest_attached_packages(&file.stmts)
+            .0
             .into_iter()
             .collect()
     }
@@ -830,29 +835,58 @@ impl Checker {
     /// unreachable (past a `stop()`) are now included — the safe
     /// direction for a project-wide union — while the rare alias
     /// indirection `lib <- library; lib(dplyr)` is not.
-    fn harvest_attached_packages(&self, stmts: &[Stmt]) -> Vec<String> {
+    /// Read this file's attachments before inferring it; none has run yet.
+    fn reset_attachments(&mut self, stmts: &[Stmt]) {
+        let (order, eager) = self.harvest_attached_packages(stmts);
+        self.attach_order = order;
+        self.eager_attachments = eager;
+        self.executed_attachments.clear();
+    }
+
+    /// The file's attachments in search-path source order, and the subset
+    /// attached outside every function body.
+    fn harvest_attached_packages(&self, stmts: &[Stmt]) -> (Vec<String>, HashSet<String>) {
         use ry_core::walk::{AstNode, Descend, Walk, walk_stmts};
         use std::ops::ControlFlow;
 
-        let mut attached = Vec::new();
-        let _ = walk_stmts(
-            stmts,
-            Walk::ALL,
-            |node: AstNode<'_>, _: usize| -> ControlFlow<(), Descend> {
-                if let AstNode::Expr(Expr::Call { func, args, .. }) = node
-                    && binding_name(func).is_some_and(ry_workspace::is_attach_call_name)
-                    && let Some(package) = attached_package_name(args)
-                {
-                    for package in ry_workspace::attaching(package, &self.user_stubs) {
-                        if !attached.iter().any(|seen| seen == package) {
-                            attached.push(package.to_owned());
+        let collect = |policy: Walk, attached: &mut Vec<String>| {
+            let _ = walk_stmts(
+                stmts,
+                policy,
+                |node: AstNode<'_>, _: usize| -> ControlFlow<(), Descend> {
+                    if let AstNode::Expr(Expr::Call { func, args, .. }) = node
+                        && binding_name(func).is_some_and(ry_workspace::is_attach_call_name)
+                        && let Some(package) = attached_package_name(args)
+                    {
+                        for package in ry_workspace::attaching(package, &self.user_stubs) {
+                            if !attached.iter().any(|seen| seen == package) {
+                                attached.push(package.to_owned());
+                            }
                         }
                     }
-                }
-                ControlFlow::Continue(Descend::Into)
+                    ControlFlow::Continue(Descend::Into)
+                },
+            );
+        };
+        // Source order of the attachments that run as the file is sourced
+        // decides the search path. A package attached only inside a function
+        // body has no known position, so it ranks oldest (lowest priority
+        // among this file's attachments) instead of taking a position from
+        // where its function happens to be defined.
+        let mut eager = Vec::new();
+        collect(
+            Walk {
+                fn_bodies: false,
+                ..Walk::ALL
             },
+            &mut eager,
         );
-        attached
+        let mut every = Vec::new();
+        collect(Walk::ALL, &mut every);
+        every.retain(|package| !eager.contains(package));
+        let eager_set = eager.iter().cloned().collect();
+        every.extend(eager);
+        (every, eager_set)
     }
 
     /// Overlay previously-refined return types onto the current return slots.
@@ -911,8 +945,7 @@ impl Checker {
         self.native_path.clone_from(&file.native_path);
         self.source.clone_from(&file.source);
         self.declaration_findings.clear();
-        self.attach_order = self.harvest_attached_packages(&file.stmts);
-        self.executed_attachments.clear();
+        self.reset_attachments(&file.stmts);
         self.escaped_operator_bindings = self
             .external_bindings
             .iter()

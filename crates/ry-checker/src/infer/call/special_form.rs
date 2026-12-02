@@ -539,7 +539,7 @@ impl Checker {
                         scope.mark_search_path_unknown();
                     }
                     Arc::make_mut(&mut self.loaded).insert(package.clone());
-                    if self.runs_eagerly() {
+                    if self.runs_eagerly() && !self.in_dead_arm {
                         self.executed_attachments.insert(package.clone());
                     }
                     Arc::make_mut(&mut self.bare_loaded).insert(package);

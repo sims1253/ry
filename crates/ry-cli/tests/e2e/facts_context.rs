@@ -210,6 +210,10 @@ fn whole_import_changes_invalidate_unchanged_source() {
     .unwrap();
     let after = dump(temp.path(), &["R/main.R"]);
     assert_context_changed(&before, &after, "R/main.R");
+    assert_ne!(
+        context(&before, file(&before, "R/main.R"))["inputs"]["workspace_hash"],
+        context(&after, file(&after, "R/main.R"))["inputs"]["workspace_hash"]
+    );
 }
 
 #[test]

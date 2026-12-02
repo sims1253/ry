@@ -170,6 +170,13 @@ fn eager_code_sees_only_attachments_that_already_ran() {
     // A function body runs when called, after the whole file attached.
     let codes = check_script("f <- function() date(Sys.time()) + 1\nlibrary(lubridate)\n");
     assert!(codes.is_empty(), "{codes:?}");
+    // A package attached only inside a function, or before the file runs,
+    // has no search-path position ry can see; base stays first.
+    let codes = check_script("g <- function() library(lubridate)\nd <- date() + 1\n");
+    assert_eq!(codes, ["RY040"]);
+    // A dead branch never attaches.
+    let codes = check_script("if (FALSE) library(lubridate)\nd <- date() + 1\n");
+    assert_eq!(codes, ["RY040"]);
 }
 
 #[test]

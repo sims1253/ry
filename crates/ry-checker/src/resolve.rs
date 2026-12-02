@@ -223,15 +223,16 @@ impl Checker {
         };
         // Eager top-level code cannot see a package before its `library()`
         // call runs; it keeps base ahead of it.
-        let eager = self.runs_eagerly();
-        let masks_base = move |package: &&str| {
-            self.package_facts
-                .namespace_imports
-                .as_ref()
-                .is_none_or(|imports| imports.contains(*package))
-                && !(eager
-                    && self.attach_order.iter().any(|seen| seen == package)
-                    && !self.executed_attachments.contains(*package))
+        let masks_base = move |package: &&str| match &self.package_facts.namespace_imports {
+            // Namespace code: whole imports sit above base from load time,
+            // whatever this file's own `library()` calls have done.
+            Some(imports) => imports.contains(*package),
+            // A script: only a package this file attaches outside function
+            // bodies has a known search-path position, and eager code sees
+            // it once its `library()` has run. Packages attached before the
+            // file (DESCRIPTION, ry.toml, helpers) or only inside a function
+            // stay below base, as before #933.
+            None => self.eager_attachments.contains(*package) && !self.attachment_pending(package),
         };
         let stub = |package: &str| {
             self.package_typeshed(package)
@@ -249,6 +250,14 @@ impl Checker {
                     .filter(move |package| !masks_base(package))
                     .filter_map(stub),
             )
+    }
+
+    /// Whether eager code is running before this file's own `library()`
+    /// call for `package` has executed, so R has not attached it yet.
+    fn attachment_pending(&self, package: &str) -> bool {
+        self.runs_eagerly()
+            && self.eager_attachments.contains(package)
+            && !self.executed_attachments.contains(package)
     }
 
     /// Whether the code being inferred runs as the file is sourced, rather
@@ -284,10 +293,16 @@ impl Checker {
     /// the others as in R, then the rest in the fixed order.
     pub(crate) fn package_scan_order(&self) -> impl Iterator<Item = &str> + '_ {
         let attached: &HashSet<String> = &self.bare_loaded;
-        self.search_path(attached).chain(
-            self.available_package_names()
-                .filter(move |package| !attached.contains(*package)),
-        )
+        // An in-file attachment that has not run yet keeps its fixed-order
+        // place, as on main, rather than outranking the packages before it.
+        let prioritized =
+            move |package: &str| attached.contains(package) && !self.attachment_pending(package);
+        self.search_path(attached)
+            .filter(move |package| !self.attachment_pending(package))
+            .chain(
+                self.available_package_names()
+                    .filter(move |package| !prioritized(package)),
+            )
     }
 
     /// Resolve only signatures that declare checker schema semantics. Unlike

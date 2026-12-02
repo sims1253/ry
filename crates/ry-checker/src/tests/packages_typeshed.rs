@@ -71,7 +71,13 @@ fn stub_ladder_reads_import_then_search_path_order() {
     };
     let mut checker = Checker::new("test.R");
     checker.set_bare_loaded(HashSet::from(["Matrix".to_string()]));
-    // An R script reaches the attached Matrix before base (#933).
+    // A package attached before the script runs has no position ry can
+    // see, so base stays first.
+    assert_eq!(from_matrix("diag", &checker), Some(false));
+    // A script that ran `library(Matrix)` reaches it before base (#933).
+    checker.attach_order = vec!["Matrix".into()];
+    checker.eager_attachments = HashSet::from(["Matrix".to_string()]);
+    checker.executed_attachments = HashSet::from(["Matrix".to_string()]);
     assert_eq!(from_matrix("diag", &checker), Some(true));
     // Package code reads base before an attached package it does not
     // import whole.
@@ -89,6 +95,42 @@ fn stub_ladder_reads_import_then_search_path_order() {
     assert_eq!(from_matrix("stats::diag", &checker), Some(false));
     assert_eq!(from_matrix("Matrix::diag", &checker), Some(true));
     assert_eq!(from_matrix("dplyr::diag", &checker), None);
+}
+
+#[test]
+fn attachments_inside_functions_rank_below_top_level_ones() {
+    // R attaches Matrix last at top level; an uncalled function's earlier
+    // `library(Matrix)` must not move it behind lubridate (#933).
+    let file = parse_file(
+        "test.R",
+        "f <- function() library(Matrix)\nlibrary(lubridate)\nlibrary(Matrix)\ng <- function() library(data.table)\n",
+    );
+    let checker = Checker::new("test.R");
+    let (order, eager) = checker.harvest_attached_packages(&file.stmts);
+    assert_eq!(order, ["data.table", "lubridate", "Matrix"]);
+    assert_eq!(
+        eager,
+        HashSet::from(["lubridate".to_string(), "Matrix".to_string()])
+    );
+}
+
+#[test]
+fn eager_package_scans_skip_attachments_that_have_not_run() {
+    let mut checker = Checker::new("test.R");
+    checker.set_bare_loaded(HashSet::from(["Matrix".into(), "lubridate".into()]));
+    checker.attach_order = vec!["Matrix".into(), "lubridate".into()];
+    checker.eager_attachments = checker.attach_order.iter().cloned().collect();
+    let first = |checker: &Checker| checker.package_scan_order().next().map(str::to_owned);
+    checker.executed_attachments = HashSet::from(["Matrix".into(), "lubridate".into()]);
+    assert_eq!(first(&checker).as_deref(), Some("lubridate"));
+    // Eager code before `library(lubridate)` runs scans Matrix first.
+    checker.executed_attachments = HashSet::from(["Matrix".into()]);
+    assert_eq!(first(&checker).as_deref(), Some("Matrix"));
+    assert!(
+        checker
+            .package_scan_order()
+            .any(|package| package == "lubridate")
+    );
 }
 
 #[test]

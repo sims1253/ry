@@ -4,10 +4,11 @@
 use super::*;
 
 impl Checker {
-    /// The complete slot set of project class `class`, when nothing in the
+    /// The complete slots and prototype attributes of project class
+    /// `class`, when nothing in the
     /// project can change which slots its instances carry or how `new()`
     /// and `@` treat them.
-    pub(crate) fn s4_class_slots(&self, class: &str) -> Option<FxSet<String>> {
+    pub(crate) fn s4_class_shape(&self, class: &str) -> Option<crate::definitions::S4Shape> {
         let table = &self.fn_table;
         if table.may_install_bindings || table.has_escaped_slot_names || table.r6.runtime_dispatch {
             return None;
@@ -46,7 +47,7 @@ impl Checker {
         if !s4.instances_exact() {
             return None;
         }
-        s4.class_slots(class)
+        s4.class_shape(class)
     }
 
     /// RY090 for each `new("A", name = v)` argument that names no slot of
@@ -59,7 +60,15 @@ impl Checker {
         class_index: usize,
         scope: &Scope,
     ) {
-        if self.discarding || scope.data_mask.is_some() {
+        // A dot-name such as `.Object` may replace the object, which then
+        // takes the other names as its own slots.
+        let replaced = args.iter().any(|argument| {
+            argument
+                .name
+                .as_deref()
+                .is_some_and(|name| semantic_argument_name(name).starts_with('.'))
+        });
+        if self.discarding || scope.data_mask.is_some() || replaced {
             return;
         }
         for (index, argument) in args.iter().enumerate() {
@@ -67,10 +76,8 @@ impl Checker {
                 continue;
             };
             let slot = semantic_argument_name(tag);
-            // A dot-name may match an `initialize` formal (`.Object`).
             if index == class_index
                 || slot.is_empty()
-                || slot.starts_with('.')
                 || slot.contains('\\')
                 || slots.contains(slot)
             {
@@ -118,10 +125,10 @@ impl Checker {
         {
             return;
         }
-        let Some(slots) = self.s4_class_slots(class) else {
+        let Some(shape) = self.s4_class_shape(class) else {
             return;
         };
-        if slots.contains(slot) {
+        if shape.slots.contains(slot) || shape.attributes.contains(slot) {
             return;
         }
         // `attr(x, "name") <- v` adds what `x@name` then reads, a replacement
@@ -135,7 +142,6 @@ impl Checker {
         {
             return;
         }
-        let class = class.to_string();
         self.emit(
             Severity::Error,
             span,

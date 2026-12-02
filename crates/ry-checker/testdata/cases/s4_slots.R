@@ -74,6 +74,11 @@ define <- function() setClass("Pt", representation(x = "numeric", yy = "numeric"
 setClass("Pt", representation(x = "numeric"))
 new("Pt", yy = 2)
 
+## case: a class defined only inside a top-level if is not proven
+# no-diag
+if (TRUE) setClass("Pt", representation(x = "numeric"))
+new("Pt", yy = 2)
+
 ## case: a class defined by name through do.call is not proven
 # no-diag
 setClass("Pt", representation(x = "numeric"))
@@ -131,6 +136,12 @@ setClass("Pt", contains = "Base", prototype = prototype(addon = 42))
 pt <- new("Pt")
 pt@addon
 
+## case: new() still rejects a prototype attribute that is not a slot
+# expect: RY090
+setClass("Base", slots = c(a = "numeric"))
+setClass("Pt", contains = "Base", prototype = prototype(addon = 42))
+new("Pt", addon = 43)
+
 ## case: structure() can add what @ reads
 # no-diag
 setClass("Pt", slots = c(a = "numeric"))
@@ -153,6 +164,20 @@ setClass("Pt", slots = c(a = "numeric"))
 setClass("Pt2", slots = c(addon = "numeric"), contains = "Pt")
 pt <- new("Pt", .Object = new("Pt2", addon = 42))
 pt@addon
+
+## case: .Object replaces the object, whose slots the other names fill
+# no-diag
+setClass("Pt", slots = c(a = "numeric"))
+setClass("Pt2", slots = c(extra = "numeric"), contains = "Pt")
+pt <- new("Pt", .Object = new("Pt2"), extra = 42)
+pt@extra
+
+## case: an unnamed superclass instance leaves the result unmarked
+# no-diag
+setClass("Pt", slots = c(a = "numeric"))
+setClass("Pt2", slots = c(extra = "numeric"), contains = "Pt")
+pt <- new("Pt2", new("Pt", a = 1))
+pt@other_slot
 
 ## case: an unnamed instance argument passes its attributes on
 # no-diag

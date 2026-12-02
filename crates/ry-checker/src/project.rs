@@ -187,7 +187,8 @@ struct TableSnapshot {
     escaped_operator_names: bool,
     escaped_slot_names: bool,
     may_install_bindings: bool,
-    /// R6 generators and name uses decide other files' member checks.
+    /// R6 generators, S4 classes and name uses decide other files' member
+    /// and slot checks.
     r6: crate::collect::R6Fingerprint,
     /// Another file's `<<-` widens bindings read in function bodies.
     superassigned: HashSet<String>,
@@ -207,7 +208,9 @@ impl TableSnapshot {
             escaped_operator_names: table.has_escaped_operator_names,
             escaped_slot_names: table.has_escaped_slot_names,
             may_install_bindings: table.may_install_bindings,
-            r6: table.r6.fingerprint(),
+            r6: table
+                .r6
+                .fingerprint(table.functions.s4().declares_classes()),
             superassigned: table.superassigned.clone(),
         }
     }
@@ -908,7 +911,11 @@ impl Project {
             || prev.escaped_operator_names != self.fn_table.has_escaped_operator_names
             || prev.escaped_slot_names != self.fn_table.has_escaped_slot_names
             || prev.may_install_bindings != self.fn_table.may_install_bindings
-            || prev.r6 != self.fn_table.r6.fingerprint()
+            || prev.r6
+                != self
+                    .fn_table
+                    .r6
+                    .fingerprint(self.fn_table.functions.s4().declares_classes())
             // A registration changes another file's method frame.
             || prev.registered_s3_methods != self.fn_table.registered_s3_methods
         {
@@ -1630,6 +1637,49 @@ mod tests {
             .into(),
         );
         assert!(codes(&assert_matches_cold(&mut project)).is_empty());
+        // A violation that survives the next edit shows the checks re-ran
+        // rather than going silent.
+        project.update_file(
+            "class.R".into(),
+            parse_file(
+                "class.R",
+                "setClass(\"Pt\", representation(x = \"numeric\", y = \"numeric\"))\n",
+            )
+            .into(),
+        );
+        assert_eq!(
+            codes(&assert_matches_cold(&mut project)),
+            ["RY090", "RY060"]
+        );
+    }
+
+    #[test]
+    fn editing_a_probe_re_emits_s4_slot_reads_elsewhere() {
+        let mut project = Project::new();
+        project.add_file(
+            "class.R".into(),
+            parse_file(
+                "class.R",
+                "setClass(\"Pt\", representation(x = \"numeric\"))\n",
+            ),
+        );
+        project.add_file(
+            "use.R".into(),
+            parse_file("use.R", "p <- new(\"Pt\")\np@extra\n"),
+        );
+        project.add_file("probe.R".into(), parse_file("probe.R", "\"extra\"\n"));
+        let codes = |diagnostics: &[(String, Vec<Diagnostic>)]| -> Vec<String> {
+            diagnostics
+                .iter()
+                .flat_map(|(_, diagnostics)| diagnostics.iter().map(|d| d.code.to_string()))
+                .collect()
+        };
+        assert!(codes(&project.check()).is_empty());
+        project.update_file(
+            "probe.R".into(),
+            parse_file("probe.R", "\"other\"\n").into(),
+        );
+        assert_eq!(codes(&assert_matches_cold(&mut project)), ["RY060"]);
     }
 
     #[test]

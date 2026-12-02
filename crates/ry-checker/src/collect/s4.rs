@@ -193,7 +193,7 @@ fn literal_set_class(args: &[Arg]) -> Option<(String, S4Class)> {
         }
         for argument in args {
             class
-                .slots
+                .attributes
                 .push(semantic_argument_name(argument.name.as_deref()?).to_string());
         }
     }

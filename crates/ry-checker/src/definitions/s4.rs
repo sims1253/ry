@@ -49,8 +49,20 @@ pub(crate) struct S4Inventory {
 pub(crate) struct S4Class {
     /// Own slot names.
     pub(crate) slots: Vec<String>,
+    /// Prototype entries: instances carry them as attributes, which `@`
+    /// reads, but `new()` accepts only slots.
+    pub(crate) attributes: Vec<String>,
     /// Direct superclasses, `VIRTUAL` excluded.
     pub(crate) contains: Vec<String>,
+}
+
+/// What a proven class chain declares for its instances.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct S4Shape {
+    /// Slots `new()` accepts by name.
+    pub(crate) slots: FxSet<String>,
+    /// Prototype attributes `@` can also read.
+    pub(crate) attributes: FxSet<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -168,6 +180,11 @@ impl S4Inventory {
         self.classes.insert(name.to_string(), class);
     }
 
+    /// Whether some literal top-level `setClass()` declares a class.
+    pub(crate) fn declares_classes(&self) -> bool {
+        !self.classes.is_empty()
+    }
+
     /// Count a call that defines or changes class `name`; `None` when the
     /// name is computed.
     pub(crate) fn note_class_definition(&mut self, name: Option<&str>) {
@@ -181,8 +198,8 @@ impl S4Inventory {
     /// literal top-level `setClass()`, and so is every superclass's. `None`
     /// when any class in the chain may be defined differently at run time
     /// or extends a class from outside the project.
-    pub(crate) fn class_slots(&self, name: &str) -> Option<FxSet<String>> {
-        let mut slots = FxSet::default();
+    pub(crate) fn class_shape(&self, name: &str) -> Option<S4Shape> {
+        let mut shape = S4Shape::default();
         let mut pending = vec![name];
         let mut seen = FxSet::default();
         while let Some(class_name) = pending.pop() {
@@ -193,10 +210,11 @@ impl S4Inventory {
                 return None;
             }
             let class = self.classes.get(class_name)?;
-            slots.extend(class.slots.iter().cloned());
+            shape.slots.extend(class.slots.iter().cloned());
+            shape.attributes.extend(class.attributes.iter().cloned());
             pending.extend(class.contains.iter().map(String::as_str));
         }
-        Some(slots)
+        Some(shape)
     }
 
     /// Merge a later file's registrations after this table's.

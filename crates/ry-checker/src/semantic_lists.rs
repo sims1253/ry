@@ -510,9 +510,11 @@ pub const SET_CLASS_FORMALS: &[&str] = &[
     "slots",
 ];
 
-/// The [`SET_CLASS_FORMALS`] that cannot add slots, change what `new()`
-/// accepts, or install the class elsewhere: a `setClass()` call that uses
-/// only these proves its slot set.
+/// The [`SET_CLASS_FORMALS`] whose effect on the class the checker computes
+/// from their literal arguments (`representation`, `slots`, `contains`,
+/// `prototype`) or that cannot change it (`Class`, `sealed`, `package`). A
+/// `setClass()` call supplying only these proves its slot set; any other
+/// formal (`validity`, `where`, ...) keeps the class unchecked.
 pub const INERT_SET_CLASS_FORMALS: &[&str] = &[
     "Class",
     "representation",
@@ -601,7 +603,7 @@ pub fn registry() -> Vec<SemanticList> {
             name: "INERT_SET_CLASS_FORMALS",
             items: INERT_SET_CLASS_FORMALS,
             check: CheckKind::ROracle,
-            claim: "setClass formals that cannot add slots or change what new() accepts",
+            claim: "setClass formals whose effect the checker computes from their literal arguments, so a call supplying only these proves its slot set",
         },
         SemanticList {
             name: "R6_CLASS_FORMALS",

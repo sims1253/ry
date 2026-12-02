@@ -358,11 +358,16 @@ fn r6_class_formals_match_r_oracle() {
 }
 
 /// SET_CLASS_FORMALS is `names(formals(methods::setClass))`, in order, and
-/// INERT_SET_CLASS_FORMALS is a subset of it.
+/// INERT_SET_CLASS_FORMALS is a subset of it. Requires R >= 4.3.0, when
+/// `setClass()` gained the `slots` formal.
 #[test]
 fn set_class_formals_match_r_oracle() {
     if !rscript_available() {
         eprintln!("Rscript not on PATH; skipping oracle check");
+        return;
+    }
+    if r_eval("cat(getRversion() >= \"4.3.0\", \"\\n\")").trim() != "TRUE" {
+        eprintln!("R < 4.3.0 lacks setClass(slots =); skipping oracle check");
         return;
     }
     let output = r_eval("cat(names(formals(methods::setClass)), sep=\"\\n\")");

@@ -11,6 +11,7 @@ mod facts_context;
 mod facts_e2e;
 mod facts_oracle;
 mod facts_references;
+mod fixes;
 mod observation_fixtures;
 mod parse_failures;
 mod reduce_e2e;

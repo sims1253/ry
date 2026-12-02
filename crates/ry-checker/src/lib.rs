@@ -17,6 +17,7 @@ mod collect;
 mod declaration_check;
 mod definitions;
 pub mod diagnostics;
+pub mod fixes;
 mod fixpoint;
 mod fn_table;
 pub mod format;
@@ -59,6 +60,7 @@ pub use diagnostics::{
     filter_suppressed_with_comments, has_file_suppression_from_comments, is_suppressed,
     parse_suppressions_from_comments,
 };
+pub use fixes::{Applicability, Edit, Fix};
 pub use post_process::PostProcess;
 
 // These builders live here, not in ry-config, because ry-checker depends

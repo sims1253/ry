@@ -38,6 +38,7 @@ pub(crate) fn run_check(
         output_format,
         color,
         watch,
+        fix,
         statistics,
         explain_files,
         write_baseline,
@@ -55,6 +56,9 @@ pub(crate) fn run_check(
     };
     if watch && stdin_path.is_some() {
         return Err(miette::miette!("--watch cannot be used with stdin (`-`)"));
+    }
+    if fix && stdin_path.is_some() {
+        return Err(miette::miette!("--fix cannot be used with stdin (`-`)"));
     }
     if stdin_path.as_ref().is_some_and(|path| path.is_dir()) {
         return Err(miette::miette!(
@@ -263,6 +267,25 @@ pub(crate) fn run_check(
         overlay.as_ref(),
         &state.check_context(min_confidence),
     )?;
+    let mut fixes = crate::fix::Summary::default();
+    if fix {
+        // Fix, then re-check what the edits produced, until a pass
+        // applies nothing. The final pass is the one reported.
+        for _ in 0..crate::fix::MAX_PASSES {
+            let wrote = crate::fix::apply_safe_fixes(
+                &result.diagnostics,
+                &result.srcs,
+                &result.native_paths,
+                &mut fixes,
+            );
+            if !wrote {
+                break;
+            }
+            result = run_check_once(&all_paths, None, &state.check_context(min_confidence))?;
+        }
+        fixes.report();
+    }
+    result.print_diagnostics(&state.check_context(min_confidence))?;
     if explain_files {
         for pkg in &result.resolved_packages {
             match pkg.version.as_deref() {
@@ -297,6 +320,10 @@ pub(crate) fn run_check(
     result.print_summary(state.format(), statistics);
 
     if !watch {
+        // A file `--fix` could not read or write fails the run.
+        if fixes.failed() {
+            return Ok(ExitCode::FAILURE);
+        }
         return Ok(result.exit_code(state.config()));
     }
     if !state.format().is_human() {
@@ -340,6 +367,7 @@ pub(crate) fn run_check(
         // Clear the screen with ANSI escapes instead of spawning `clear`.
         crate::eprint_safe!("\x1b[2J\x1b[H");
         let result = run_check_once(&all_paths, None, &state.check_context(min_confidence))?;
+        result.print_diagnostics(&state.check_context(min_confidence))?;
         result.print_summary(state.format(), statistics);
     }
 }
@@ -713,6 +741,11 @@ pub(crate) struct CheckResult {
     /// Installed packages resolved from R libraries during workspace context
     /// resolution, reported by `--explain-files` on stderr (#812).
     resolved_packages: Vec<ry_workspace::ResolvedPackage>,
+    /// The checked text by display path, for rendering and `--fix`.
+    srcs: HashMap<String, String>,
+    /// The file each parsed display path was read from, for `--fix`;
+    /// `None` when several native files share that display path.
+    native_paths: HashMap<String, Option<PathBuf>>,
 }
 
 /// Whether parser recovery indicates that a file is probably not R source.
@@ -729,6 +762,17 @@ fn is_probably_not_r_source(file: &ry_core::SourceFile) -> bool {
 }
 
 impl CheckResult {
+    /// Diagnostics go to stdout (matches ruff/ty): `ry check > log`
+    /// captures the diagnostics, while the summary line and watch-mode
+    /// chrome go to stderr.
+    fn print_diagnostics(&self, ctx: &CheckContext) -> Result<()> {
+        let rendered = render_diagnostics(&self.diagnostics, ctx.format, &self.srcs, ctx.color);
+        if !rendered.is_empty() {
+            crate::output::write_stdout(&rendered)?;
+        }
+        Ok(())
+    }
+
     fn print_summary(&self, format: ry_checker::format::OutputFormat, statistics: bool) {
         // Suppress the human summary line for machine-readable formats
         // so it can't corrupt JSON/Github/Gitlab/Junit output (it goes
@@ -873,6 +917,7 @@ fn run_check_once(
 ) -> Result<CheckResult> {
     let mut all_diagnostics: Vec<ry_checker::Diagnostic> = Vec::new();
     let mut srcs: HashMap<String, String> = HashMap::new();
+    let mut native_paths: HashMap<String, Option<PathBuf>> = HashMap::new();
     let mut parse_errors = 0usize;
     let mut file_count = 0usize;
     let mut synthetic_diagnostics = Vec::new();
@@ -914,6 +959,14 @@ fn run_check_once(
         file_count += 1;
         srcs.insert(parsed_file.path.clone(), parsed_file.source.clone());
         let native_path = parsed_file.native_or_display_path();
+        native_paths
+            .entry(parsed_file.path.clone())
+            .and_modify(|known| {
+                if known.as_deref() != Some(native_path) {
+                    *known = None;
+                }
+            })
+            .or_insert_with(|| Some(native_path.to_path_buf()));
         if !ry_workspace::reports::is_report_path(native_path)
             && is_probably_not_r_source(&parsed_file)
         {
@@ -1005,13 +1058,12 @@ fn run_check_once(
     post.post_demotion(&mut all_diagnostics);
 
     sort_and_deduplicate_diagnostics(&mut all_diagnostics);
-
-    let rendered = render_diagnostics(&all_diagnostics, ctx.format, &srcs, ctx.color);
-    if !rendered.is_empty() {
-        // Diagnostics go to stdout (matches ruff/ty): `ry check > log`
-        // captures the diagnostics, while the summary line and watch-
-        // mode chrome go to stderr.
-        crate::output::write_stdout(&rendered)?;
+    // A display path several native files share names no one source, so
+    // neither JSON nor `--fix` may locate an edit in it.
+    for diagnostic in &mut all_diagnostics {
+        if native_paths.get(&diagnostic.path) == Some(&None) {
+            diagnostic.fix = None;
+        }
     }
 
     Ok(CheckResult {
@@ -1021,6 +1073,8 @@ fn run_check_once(
         degraded: degraded.into_iter().collect(),
         discovery_errors: 0,
         resolved_packages: resolved_packages.into_values().collect(),
+        srcs,
+        native_paths,
     })
 }
 

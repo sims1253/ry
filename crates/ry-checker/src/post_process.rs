@@ -178,13 +178,21 @@ impl PostProcess<'_> {
                 {
                     continue;
                 }
-                audit.push(Diagnostic::new(
-                    crate::Severity::Warning,
-                    directive.span,
-                    path,
-                    crate::rules::UNUSED_IGNORE,
-                    format!("unused ry ignore for `{code}`"),
-                ));
+                audit.push(
+                    Diagnostic::new(
+                        crate::Severity::Warning,
+                        directive.span,
+                        path,
+                        crate::rules::UNUSED_IGNORE,
+                        format!("unused ry ignore for `{code}`"),
+                    )
+                    .with_fix(crate::fixes::remove_ignore_code(
+                        &file.source,
+                        path,
+                        directive,
+                        code,
+                    )),
+                );
             }
         }
         audit
@@ -270,6 +278,7 @@ mod tests {
             message: "same message".to_string(),
             confidence,
             related: Vec::new(),
+            fix: None,
         }
     }
 

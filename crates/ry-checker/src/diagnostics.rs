@@ -5,6 +5,7 @@ use std::borrow::Cow;
 
 use ry_core::Span;
 
+use crate::fixes::Fix;
 use crate::rules;
 
 pub use ry_core::{Confidence, Severity};
@@ -30,6 +31,9 @@ pub struct Diagnostic {
     /// Secondary locations backing the primary finding, at most
     /// [`MAX_RELATED`]. Never part of `message`, suppression, or baseline keys.
     pub related: Vec<Related>,
+    /// A machine-applicable fix, attached only when the edit is unique.
+    /// Never part of `message`, suppression, or baseline keys.
+    pub fix: Option<Fix>,
 }
 
 /// Renderers show at most this many related items per diagnostic.
@@ -91,7 +95,14 @@ impl Diagnostic {
                 default_confidence_for(code)
             },
             related: Vec::new(),
+            fix: None,
         }
+    }
+
+    /// Attach a fix, when there is one.
+    pub fn with_fix(mut self, fix: Option<Fix>) -> Self {
+        self.fix = fix;
+        self
     }
 
     /// Attach related locations, keeping the first [`MAX_RELATED`].
@@ -440,13 +451,25 @@ pub fn invalid_suppression_diagnostics(
             let SuppressionKind::Invalid(reason) = directive.kind else {
                 return None;
             };
-            Some(Diagnostic::new(
-                Severity::Warning,
-                directive.span,
+            // Deleting the directive drops the author's intent to
+            // suppress something, so the fix is unsafe.
+            let fix = crate::fixes::remove_directive(
+                src,
                 path,
-                rules::INVALID_IGNORE,
-                format!("invalid ry ignore directive: {reason}"),
-            ))
+                directive.span.start..directive.span.end,
+                crate::Applicability::Unsafe,
+                "remove the invalid ignore directive",
+            );
+            Some(
+                Diagnostic::new(
+                    Severity::Warning,
+                    directive.span,
+                    path,
+                    rules::INVALID_IGNORE,
+                    format!("invalid ry ignore directive: {reason}"),
+                )
+                .with_fix(fix),
+            )
         })
         .collect()
 }

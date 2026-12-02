@@ -88,8 +88,16 @@ fn diag_full(
     &str,
     ry_checker::Severity,
     ry_checker::Confidence,
+    Option<&ry_checker::Fix>,
 ) {
-    (d.code, d.span, &d.message, d.severity, d.confidence)
+    (
+        d.code,
+        d.span,
+        &d.message,
+        d.severity,
+        d.confidence,
+        d.fix.as_ref(),
+    )
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -360,6 +368,14 @@ fn shift_diagnostic(
                 ..related.clone()
             })
             .collect(),
+        fix: d.fix.clone().map(|mut fix| {
+            for edit in &mut fix.edits {
+                if edit.range.start >= offset + inserted_len {
+                    edit.range = edit.range.start - inserted_len..edit.range.end - inserted_len;
+                }
+            }
+            fix
+        }),
     }
 }
 

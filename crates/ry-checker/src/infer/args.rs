@@ -819,7 +819,52 @@ impl Checker {
                 .and_then(|name| names.iter().position(|formal| *formal == name))
                 .map(|index| formal(index, format!("`{}` is declared here", names[index])))
                 .unwrap_or_default();
-            self.emit_related(Severity::Warning, argument.span, "RY090", message, related);
+            // Renaming the argument changes which formal it binds: unsafe.
+            let token = argument.span.start..argument.span.start + argument_name.len();
+            self.emit_fixable(
+                Severity::Warning,
+                argument.span,
+                "RY090",
+                message,
+                related,
+                |source, path| {
+                    // Only where every tag and formal is a plain name does
+                    // the matcher bind as R does (quoted, backticked,
+                    // escaped, and raw spellings decode differently). Then
+                    // the one formal in range must be unbound, so the
+                    // rename cannot match twice or unbind another.
+                    // Forwarded `...` may already supply any formal, and a
+                    // quoted symbol such as `` `\x2e..` `` may spell it.
+                    let quoted_symbol = args.iter().any(|other| {
+                        matches!(&other.value, Expr::Ident { name, .. } if name.starts_with('`'))
+                    });
+                    if forwards_dots
+                        || quoted_symbol
+                        || !names
+                            .iter()
+                            .all(|name| *name == "..." || crate::fixes::plain_name(name))
+                        || !args
+                            .iter()
+                            .filter_map(|other| other.name.as_deref())
+                            .all(crate::fixes::plain_name)
+                    {
+                        return None;
+                    }
+                    let name = crate::fixes::sole_candidate(
+                        argument_name,
+                        names.iter().copied().filter(|name| *name != "..."),
+                    )
+                    .filter(|name| Some(*name) == suggestion)
+                    .filter(|name| {
+                        names
+                            .iter()
+                            .position(|formal| formal == name)
+                            .is_some_and(|index| !bindings.bound_params[index])
+                    })?;
+                    let message = format!("rename argument `{argument_name}` to `{name}`");
+                    crate::fixes::rename(source, path, token, argument_name, name, message)
+                },
+            );
         }
     }
 
@@ -901,7 +946,7 @@ fn closest_parameter<'a>(argument: &str, parameters: &'a [&str]) -> Option<&'a s
     let mut minimum_is_tied = false;
 
     for parameter in parameters.iter().copied().filter(|name| *name != "...") {
-        let distance = edit_distance(argument, parameter);
+        let distance = crate::fixes::edit_distance(argument, parameter);
         if distance > 2 {
             continue;
         }
@@ -917,25 +962,6 @@ fn closest_parameter<'a>(argument: &str, parameters: &'a [&str]) -> Option<&'a s
     }
 
     if minimum_is_tied { None } else { closest }
-}
-
-fn edit_distance(left: &str, right: &str) -> usize {
-    let right_chars: Vec<char> = right.chars().collect();
-    let mut previous: Vec<usize> = (0..=right_chars.len()).collect();
-    for (left_index, left_char) in left.chars().enumerate() {
-        let mut current = Vec::with_capacity(right_chars.len() + 1);
-        current.push(left_index + 1);
-        for (right_index, right_char) in right_chars.iter().enumerate() {
-            let substitution = previous[right_index] + usize::from(left_char != *right_char);
-            current.push(
-                (current[right_index] + 1)
-                    .min(previous[right_index + 1] + 1)
-                    .min(substitution),
-            );
-        }
-        previous = current;
-    }
-    previous[right_chars.len()]
 }
 
 /// Whether RY092 should defer its argument mode check: a classed or NULL

@@ -140,8 +140,13 @@ impl Checker {
                 }
                 // Other indexed assignments `x[i] <- v` etc. are too
                 // dynamic for v1; still infer the target so diagnostics on
-                // the base expression fire.
+                // the base expression fire. A name there may be one the
+                // assignment creates, so they carry no rename fix.
+                let emitted = self.diagnostics.len();
                 self.infer(target, scope);
+                for diagnostic in &mut self.diagnostics[emitted..] {
+                    diagnostic.fix = None;
+                }
             }
             // `f(x, ...) <- v` calls `f<-`, never the getter `f`, so only
             // the arguments are evaluated here.
@@ -618,7 +623,7 @@ impl Checker {
                         && schema.get(field).is_none()
                         && schema.names().iter().any(|name| name.starts_with(field))
                     {
-                        self.emit_undefined_column(field, schema, span);
+                        self.emit_undefined_column(field, schema, span, None);
                     }
                 }
             }

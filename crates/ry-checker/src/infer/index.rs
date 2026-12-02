@@ -302,7 +302,12 @@ impl Checker {
                             {
                                 return t;
                             }
-                            self.emit_undefined_column(name, schema, span);
+                            // The name token ends the `$` expression.
+                            let token = span
+                                .end
+                                .checked_sub(name.len())
+                                .map(|start| start..span.end);
+                            self.emit_undefined_column(name, schema, span, token);
                             // Fall through to the conservative default so
                             // downstream code still has *a* type to work
                             // with after the diagnostic.
@@ -334,7 +339,7 @@ impl Checker {
                 // ONLY on data frames (class data.frame). For plain
                 // lists, string access is dynamic and we don't flag it.
                 let arg_expr = args.first().map(|a| &a.value);
-                if let Some(Expr::String(name, _)) = arg_expr {
+                if let Some(Expr::String(name, literal)) = arg_expr {
                     if let Some(schema) = &bt.columns {
                         if let Some(t) = schema.get(name) {
                             return t;
@@ -343,7 +348,8 @@ impl Checker {
                         // Lists created by lapply etc. have internal
                         // [[N]] schemas; string access is dynamic.
                         if bt.class.contains("data.frame") && schema.complete {
-                            self.emit_undefined_column(name, schema, span);
+                            let token = Some(literal.start..literal.end);
+                            self.emit_undefined_column(name, schema, span, token);
                         }
                     }
                     return conservative_element_type(&bt);
@@ -863,8 +869,15 @@ impl Checker {
 
     /// Emit RY060 for a column access whose name is not in the schema.
     /// Lists the first 5 available column names so the user has
-    /// something to act on.
-    pub(crate) fn emit_undefined_column(&mut self, col: &str, schema: &ColumnSchema, span: Span) {
+    /// something to act on. With the name's source `token`, a unique
+    /// close column becomes an unsafe rename fix.
+    pub(crate) fn emit_undefined_column(
+        &mut self,
+        col: &str,
+        schema: &ColumnSchema,
+        span: Span,
+        token: Option<std::ops::Range<usize>>,
+    ) {
         let names = schema.names();
         let preview: Vec<&str> = names.iter().take(5).cloned().collect();
         let available = if names.len() > 5 {
@@ -874,7 +887,7 @@ impl Checker {
         } else {
             preview.join(", ")
         };
-        self.emit(
+        self.emit_fixable(
             Severity::Error,
             span,
             "RY060",
@@ -882,6 +895,13 @@ impl Checker {
                 "column `{}` not found in data frame schema; available columns: {}",
                 col, available
             ),
+            Vec::new(),
+            |source, path| {
+                let token = token?;
+                let new = crate::fixes::sole_candidate(col, names.iter().copied())?;
+                let message = format!("replace `{col}` with column `{new}`");
+                crate::fixes::rename(source, path, token, col, new, message)
+            },
         );
     }
 

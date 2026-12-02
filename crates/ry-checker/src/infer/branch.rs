@@ -233,12 +233,17 @@ impl Checker {
             (false, true, true) => Some(&then_delta),
             _ => None,
         };
-        let continuation_facts: Vec<_> = continuation
+        let continuation_facts: Vec<ContinuationFact> = continuation
             .into_iter()
             .flat_map(|delta| {
                 narrowed.iter().map(|name| {
                     let binding = delta.binding(scope, name, scope.get(name));
-                    (name.clone(), binding.ty.cloned(), binding.default_parameter)
+                    ContinuationFact {
+                        name: name.clone(),
+                        ty: binding.ty.cloned(),
+                        default_parameter: binding.default_parameter,
+                        guard_narrowed: binding.narrowed,
+                    }
                 })
             })
             .collect();
@@ -474,10 +479,24 @@ impl Checker {
         {
             scope.invalidate_data_mask_env();
         }
-        for (name, ty, default_parameter) in continuation_facts {
+        for ContinuationFact {
+            name,
+            ty,
+            default_parameter,
+            guard_narrowed,
+        } in continuation_facts
+        {
             if let Some(ty) = ty {
                 if default_parameter {
-                    scope.insert_parameter_default(name, ty);
+                    // An opaque formal keeps the guard's proof that its
+                    // default cannot reach the continuation (#970).
+                    let guarded =
+                        BranchGuardView::new(Some(&ty), guard_narrowed, default_parameter)
+                            .is_unknown_narrowing();
+                    scope.insert_parameter_default(name.clone(), ty.clone());
+                    if guarded {
+                        scope.insert_narrowed(name, ty);
+                    }
                 } else {
                     scope.insert(name, ty);
                 }
@@ -517,6 +536,15 @@ impl Checker {
 /// narrowing refinement, and whether the binding is a defaulted
 /// parameter whose recorded type only describes the omitted-argument
 /// call shape.
+/// One guard-narrowed binding as the surviving arm leaves it for the
+/// code after the `if`.
+struct ContinuationFact {
+    name: String,
+    ty: Option<RType>,
+    default_parameter: bool,
+    guard_narrowed: bool,
+}
+
 pub(crate) struct BranchGuardView<'a> {
     pub ty: Option<&'a RType>,
     pub narrowed: bool,

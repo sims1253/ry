@@ -305,3 +305,88 @@ f <- function(x = NULL) {
   }
 }
 f()
+
+## case: an early is.null return keeps a NULL default from a switch
+# no-diag
+# parameters' `.extract_htest_es` returns before `switch(es_type, ...)`
+# when `es_type` is NULL (#970).
+f <- function(es_type = NULL) {
+  if (!requireNamespace("stats", quietly = TRUE) || is.null(es_type)) {
+    return(1)
+  }
+  switch(es_type, a = 1, 2)
+}
+
+## case: a !is.null conjunct keeps a NULL default from a switch
+# no-diag
+f <- function(format = NULL) {
+  if (!is.null(format) && format != "text") {
+    footer <- switch(format, html = 1, 2)
+  }
+}
+
+## case: a stop() guard keeps a NULL default from a switch
+# no-diag
+f <- function(format = NULL) {
+  if (is.null(format)) stop("`format` is required")
+  switch(format, html = 1, 2)
+}
+
+## case: a plain early is.null return keeps a NULL default from a switch
+# no-diag
+f <- function(x = NULL) {
+  if (is.null(x)) return(NULL)
+  switch(x, a = 1L)
+}
+f("a")
+
+## case: a mode test NULL fails keeps a NULL default from a switch
+# no-diag
+# `is.character(NULL)` and `is.numeric(NULL)` are FALSE, so the omitted
+# call never reaches these switches.
+f <- function(x = NULL) {
+  if (is.character(x)) switch(x, a = 1L, 2L) else 0L
+}
+g <- function(x = NULL) {
+  if (is.numeric(x)) switch(x, 1L, 2L) else 0L
+}
+f("a")
+g(1)
+
+## case: the else arm of a mode test still reaches the NULL default
+# expect: RY001
+f <- function(x = NULL) {
+  if (is.character(x)) 0L else switch(x, a = 1L, 2L)
+}
+f("a")
+
+## case: a mode test or-ed with is.null still reaches the NULL default
+# expect: RY001
+f <- function(x = NULL) {
+  if (is.null(x) || is.character(x)) switch(x, a = 1L, 2L) else 0L
+}
+f("a")
+
+## case: a !is.null guard does not hide a non-scalar non-NULL default
+# expect: RY001
+f <- function(format = c("html", "text")) {
+  if (!is.null(format)) switch(format, html = 1, 2)
+}
+
+## case: a switch inside the is.null branch still fires
+# expect: RY001
+f <- function(format = NULL) {
+  if (is.null(format)) switch(format, html = 1, 2)
+}
+
+## case: a switch inside an inherits(x, "NULL") branch still fires
+# expect: RY001
+f <- function(format = NULL) {
+  if (inherits(format, "NULL")) switch(format, html = 1, 2)
+}
+
+## case: an unguarded switch on a NULL default still fires
+# expect: RY001
+f <- function(format = NULL) {
+  switch(format, html = 1, 2)
+}

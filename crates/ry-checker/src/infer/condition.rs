@@ -494,6 +494,19 @@ impl Checker {
         let Some(default_type) = self.enclosing_formals[owner].authored_defaults.get(name) else {
             return;
         };
+        // A non-NULL guard on the formal keeps a NULL default from this
+        // read (#970). `if (is.null(x)) return()` and `!is.null(x) &&`
+        // leave the formal narrowed and exactly opaque; a mode test that
+        // NULL fails (`is.character(x)`, `is.numeric(x)`) leaves it
+        // narrowed to that mode. A guard that keeps NULL possible
+        // (`is.null(x)`, `inherits(x, "NULL")`) leaves a NULL or classed
+        // opaque type instead.
+        if default_type.mode == Mode::Null
+            && scope.narrowed_bindings.contains(name)
+            && guard_excludes_null(selector_type)
+        {
+            return;
+        }
         if switch_expr_length_rejected(default_type) {
             let name = semantic_argument_name(name);
             self.emit(
@@ -764,5 +777,24 @@ fn carries_zero_length_leaf(t: &RType) -> bool {
             .as_ref()
             .is_some_and(|members| members.iter().any(carries_zero_length_leaf)),
         _ => matches!(t.length, Length::Zero),
+    }
+}
+
+/// Whether a guard-narrowed type proves the value is not NULL: exactly
+/// opaque (what a non-NULL guard leaves on an opaque formal) or a concrete
+/// mode, or a union of them, that NULL never has. A classed opaque type
+/// (`inherits(x, "NULL")`) proves nothing.
+fn guard_excludes_null(ty: &RType) -> bool {
+    if ty.mode.is_unknown() {
+        return *ty == RType::unknown();
+    }
+    match ty.mode {
+        Mode::Null => false,
+        Mode::Union => ty.members.as_ref().is_some_and(|members| {
+            members.iter().all(|member| {
+                !member.mode.is_unknown() && !matches!(member.mode, Mode::Null | Mode::Union)
+            })
+        }),
+        _ => true,
     }
 }

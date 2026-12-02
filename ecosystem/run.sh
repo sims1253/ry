@@ -11,11 +11,13 @@ check=false
 local_only=false
 tier=full
 reports_out=""
+timings_dir=""
 
 usage() {
   cat <<'EOF'
 Usage: ecosystem/run.sh [--check] [--local] [--manifest FILE]
                         [--ledger FILE] [--tier {fast,full}] [--reports-out DIR]
+                        [--timings DIR]
 
   --check        Compare generated reports with committed snapshots.
   --local        Check only the locally vendored glue R/ sources; do not clone.
@@ -26,6 +28,11 @@ Usage: ecosystem/run.sh [--check] [--local] [--manifest FILE]
                  full = every package in the manifest (default).
   --reports-out D Export this successful non-local --check's fresh reports to
                   a new directory for ledger mutation tests; never a cache.
+  --timings D    Write per-package wall and CPU time, peak RSS, and reports
+                 to D (default: ecosystem/.cache/timings/<corpus>). D must be
+                 new or an earlier timing artifact, which is replaced whole. Compare two artifacts with
+                 `ecosystem/timing.py compare BASE HEAD`. Timing never enters
+                 the committed reports, and it is written before the gates run.
 
 A manifest may carry a `# ledger: <path-relative-to-repo>` directive selecting
 the corpus its hermetic root reports reconcile against, and a `# === full tier`
@@ -42,6 +49,8 @@ while (($#)); do
     --ledger) [[ $# -ge 2 ]] || { echo "ecosystem: --ledger requires a value" >&2; usage >&2; exit 2; }; audit_corpus="$2"; shift ;;
     --tier) [[ $# -ge 2 ]] || { echo "ecosystem: --tier requires a value" >&2; usage >&2; exit 2; }; tier="$2"; shift ;;
     --reports-out) [[ $# -ge 2 ]] || { echo "ecosystem: --reports-out requires a value" >&2; usage >&2; exit 2; }; reports_out="$2"; shift ;;
+    # A trailing slash would put the sibling staging dir inside DIR.
+    --timings) [[ $# -ge 2 ]] || { echo "ecosystem: --timings requires a value" >&2; usage >&2; exit 2; }; timings_dir="${2%"${2##*[!/]}"}"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -112,6 +121,7 @@ require_command() {
 }
 
 require_command Rscript
+require_command python3
 if ! $local_only; then
   require_command git
 fi
@@ -125,6 +135,31 @@ work_dir="$(mktemp -d "${TMPDIR:-/tmp}/ry-ecosystem.XXXXXX")"
 trap 'rm -rf "$work_dir"' EXIT
 generated_dir="$work_dir/reports"
 mkdir -p "$generated_dir"
+
+# Timing is a side artifact (#821): one unpinned run is nondeterministic, so it
+# lives outside the reconciled reports and never decides an exit status.
+if [[ -z "$timings_dir" ]]; then
+  timings_dir="$cache_dir/timings/${corpus_slug:-tidyverse}"
+  if $local_only; then timings_dir="$timings_dir-local"; fi
+fi
+# The artifact is replaced whole, so D must be new, empty, or an earlier
+# artifact: a regular timings.tsv that starts with its `# ry:` line.
+if [[ -e "$timings_dir" || -L "$timings_dir" ]] &&
+  { [[ -L "$timings_dir" || ! -d "$timings_dir" || ! -r "$timings_dir" ]] ||
+    { [[ -n "$(ls -A "$timings_dir")" ]] &&
+      { [[ -L "$timings_dir/timings.tsv" || ! -f "$timings_dir/timings.tsv" ]] ||
+        [[ "$(head -c 6 "$timings_dir/timings.tsv")" != "# ry: " ]]; }; }; }; then
+  echo "ecosystem: --timings needs a new directory or an earlier timing artifact: $timings_dir" >&2
+  exit 2
+fi
+# Stage next to D so publishing is a rename; this also fails fast when the
+# parent is not writable.
+mkdir -p "$(dirname "$timings_dir")"
+timings_work="$(mktemp -d "$timings_dir.tmp.XXXXXX")"
+timings_old="$timings_dir.old.$$"
+trap 'rm -rf "$work_dir" "$timings_work"' EXIT
+mkdir -p "$timings_work/reports"
+printf 'package\tsuite\twall_s\tcpu_s\tmax_rss_kib\tdiagnostics\n' > "$timings_work/timings.tsv"
 
 if [[ -n "${RY_BINARY:-}" ]]; then
   binary="$RY_BINARY"
@@ -224,16 +259,22 @@ run_suite() {
   local target="$3"
   local report_stem="$4"
   local suite_label="$5"
+  local suite="$6"
   local json="$work_dir/$report_stem.json"
+  local measured
 
   echo "ecosystem: checking $name ($suite_label)"
-  "$binary" check --output-format json --exit-zero "$target" > "$json"
+  measured="$(python3 "$ecosystem_dir/timing.py" run "$json" -- \
+    "$binary" check --output-format json --exit-zero "$target")"
   write_report \
     "$json" \
     "$package_dir" \
     "$generated_dir/$report_stem.txt" \
     "$generated_dir/$report_stem.full.txt"
   processed_reports+=("$report_stem")
+  cp "$generated_dir/$report_stem.txt" "$timings_work/reports/$name.$suite.txt"
+  printf '%s\t%s\t%s\t%s\n' "$name" "$suite" "$measured" \
+    "$(wc -l < "$generated_dir/$report_stem.txt" | tr -d ' ')" >> "$timings_work/timings.tsv"
 }
 
 processed_packages=()
@@ -313,9 +354,9 @@ while IFS= read -r raw || [[ -n "${raw:-}" ]]; do
     exit 1
   fi
 
-  run_suite "$name" "$package_dir" "$package_dir/R" "$report_prefix$name" "R/"
+  run_suite "$name" "$package_dir" "$package_dir/R" "$report_prefix$name" "R/" R
   if ! $local_only; then
-    run_suite "$name" "$package_dir" "$package_dir" "$report_prefix$name.root" "package root"
+    run_suite "$name" "$package_dir" "$package_dir" "$report_prefix$name.root" "package root" root
     root_packages+=("$name")
   fi
   processed_packages+=("$name")
@@ -325,6 +366,24 @@ if ((${#processed_packages[@]} == 0)); then
   echo "ecosystem: no packages were processed" >&2
   exit 1
 fi
+
+{
+  printf '# ry: %s\n' "$("$binary" --version | head -n1)"
+  printf '# manifest: %s (tier %s)\n' "${corpus_slug:-tidyverse}" "$tier"
+  cat "$timings_work/timings.tsv"
+} > "$timings_work/timings.tsv.tmp"
+mv "$timings_work/timings.tsv.tmp" "$timings_work/timings.tsv"
+# Swap whole generations: readers see the old or the new artifact, never a mix.
+# The old generation stays out of the EXIT trap and comes back if the swap fails.
+if [[ -e "$timings_dir" ]]; then mv "$timings_dir" "$timings_old"; fi
+if ! mv "$timings_work" "$timings_dir"; then
+  if [[ -e "$timings_old" ]]; then mv "$timings_old" "$timings_dir"; fi
+  exit 1
+fi
+# The new artifact is in place; a leftover old one must not fail the gates.
+rm -rf "$timings_old" 2>/dev/null ||
+  echo "ecosystem: warning: could not remove the previous timing artifact $timings_old" >&2
+echo "ecosystem: timings written to $timings_dir/timings.tsv"
 
 generate_summary() {
   local suffix="$1"

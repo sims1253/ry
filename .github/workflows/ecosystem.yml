@@ -61,6 +61,10 @@ jobs:
         run: ecosystem/test-drift-detection.sh
       - name: Parse differential gating test
         run: python3 ecosystem/test-parse-differential.py
+      - name: Timing comparison test
+        run: python3 ecosystem/test-timing.py
+      - name: Timing artifact directory test
+        run: ecosystem/test-timing-dir.sh
       - name: Manifest isolation integration test
         run: ecosystem/test-manifest-isolation.sh
       - name: Reconciliation gating test

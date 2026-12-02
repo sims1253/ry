@@ -1395,6 +1395,10 @@ mod tests {
         }
         let _unlock = Unlock(&locked);
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // A privileged runner reads through the mode bits; nothing to test.
+        if std::fs::read_dir(&locked).is_ok() {
+            return;
+        }
         state.reload();
         assert_eq!(state.config_root(), Some(sub.as_path()));
         assert!(state.session.baseline().is_none());

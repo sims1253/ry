@@ -445,6 +445,9 @@ pub struct Checker {
     /// oldest first. A later attachment masks an earlier one on R's search
     /// path; see [`Self::search_path`].
     pub(crate) attach_order: Vec<String>,
+    /// The `attach_order` packages whose `library()` call eager top-level
+    /// code has already run. Until then, eager code finds them below base.
+    pub(crate) executed_attachments: HashSet<String>,
     // Opaque names proven to exist by metadata for the current source file.
     // Kept separate from the project-wide FnTable so imports from one R
     // package cannot suppress RY010 in an unrelated package checked in the
@@ -639,6 +642,7 @@ impl Checker {
         }
         self.box_package_cache.clear();
         self.attach_order = self.harvest_attached_packages(&file.stmts);
+        self.executed_attachments.clear();
         self.escaped_operator_bindings = self
             .external_bindings
             .iter()
@@ -745,6 +749,7 @@ impl Checker {
             loaded: Arc::new(HashSet::new()),
             bare_loaded: Arc::new(HashSet::new()),
             attach_order: Vec::new(),
+            executed_attachments: HashSet::new(),
             external_bindings: HashSet::new(),
             package_facts: Default::default(),
             namespace: None,
@@ -907,6 +912,7 @@ impl Checker {
         self.source.clone_from(&file.source);
         self.declaration_findings.clear();
         self.attach_order = self.harvest_attached_packages(&file.stmts);
+        self.executed_attachments.clear();
         self.escaped_operator_bindings = self
             .external_bindings
             .iter()

@@ -28,11 +28,23 @@ fn check_package_depending(
     if let Some(namespace) = namespace {
         std::fs::write(dir.path().join("NAMESPACE"), namespace).unwrap();
     }
+    check_files(dir.path(), "R", files)
+}
+
+/// A standalone script, checked like the CLI does: the workspace attaches
+/// every `library()` in the file before the checker runs.
+fn check_script(source: &str) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    check_files(dir.path(), "", &[("script.R", source)])
+}
+
+fn check_files(root: &std::path::Path, subdir: &str, files: &[(&str, &str)]) -> Vec<String> {
     let mut parser = RParser::new().unwrap();
     let parsed: Vec<_> = files
         .iter()
         .map(|(name, source)| {
-            let path = dir.path().join("R").join(name);
+            let path = root.join(subdir).join(name);
+            std::fs::write(&path, source).unwrap();
             (
                 path.to_string_lossy().into_owned(),
                 parser.parse(path.to_str().unwrap(), source).unwrap(),
@@ -40,7 +52,7 @@ fn check_package_depending(
         })
         .collect();
     let context = ry_workspace::resolve_workspace_context(
-        dir.path(),
+        root,
         &Config::default(),
         parsed.iter().map(|(_, file)| file).collect(),
         &Default::default(),
@@ -144,6 +156,33 @@ fn search_path_package_masks_base_only_when_imported() {
         &["lubridate"],
         Some("import(stats)\n"),
         &[("f.R", base_date)],
+    );
+    assert_eq!(codes, ["RY040"]);
+}
+
+#[test]
+fn eager_code_sees_only_attachments_that_already_ran() {
+    // R calls base `date()` before `library(lubridate)` runs (#933).
+    let codes = check_script("d <- date() + 1\nlibrary(lubridate)\n");
+    assert_eq!(codes, ["RY040"]);
+    let codes = check_script("library(lubridate)\nd <- date(Sys.time()) + 1\n");
+    assert!(codes.is_empty(), "{codes:?}");
+    // A function body runs when called, after the whole file attached.
+    let codes = check_script("f <- function() date(Sys.time()) + 1\nlibrary(lubridate)\n");
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn helper_returns_keep_base_ahead_of_depends_packages() {
+    // The return-type pass has no per-file search path. It must not let a
+    // Depends package mask base in package code, which the call site reads.
+    let codes = check_package_depending(
+        &["lubridate"],
+        Some("export(g)\n"),
+        &[
+            ("f.R", "f <- function() date()\n"),
+            ("g.R", "g <- function() f() + 1\n"),
+        ],
     );
     assert_eq!(codes, ["RY040"]);
 }

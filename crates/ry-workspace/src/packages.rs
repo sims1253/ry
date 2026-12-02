@@ -418,8 +418,17 @@ my_library(dplyr)
                 "import(dplyr, except = filter)\nimport(rlang, except = c(abort, warn))\n",
             )
             .unwrap();
+        let metadata = namespace_metadata(&file);
         assert_eq!(
-            namespace_metadata(&file).imported_packages,
+            metadata.imported_packages,
+            HashSet::from(["dplyr".to_string(), "rlang".to_string()])
+        );
+        assert!(metadata.whole_imports.is_empty());
+        let file = parser
+            .parse("NAMESPACE", "import(dplyr, \"rlang\")\n")
+            .unwrap();
+        assert_eq!(
+            namespace_metadata(&file).whole_imports,
             HashSet::from(["dplyr".to_string(), "rlang".to_string()])
         );
     }

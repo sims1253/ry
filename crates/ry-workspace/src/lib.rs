@@ -619,15 +619,14 @@ fn resolve_workspace_context_with_libraries(
             }
             if package_r_file || relative.is_some_and(is_testthat_runner_file) {
                 file_attached.extend(metadata.imported_packages.iter().cloned());
-                if root.join("NAMESPACE").is_file() {
+                let has_namespace = root.join("NAMESPACE").is_file();
+                if has_namespace {
                     file_package_facts.namespace_imports = Some(metadata.whole_imports.clone());
                 }
                 // Without a NAMESPACE, R installs one that imports every
-                // Imports/Depends package.
-                if package_r_file
-                    && metadata.imported_packages.is_empty()
-                    && root.join("NAMESPACE").is_file()
-                {
+                // Imports/Depends package. Any `import()`, even one with
+                // exclusions, keeps the conservative builtin guard.
+                if package_r_file && metadata.imported_packages.is_empty() && has_namespace {
                     file_package_facts.base_before_search_path = true;
                 }
                 // Packages that rely on DESCRIPTION Depends may omit a

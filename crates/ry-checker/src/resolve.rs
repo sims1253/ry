@@ -217,11 +217,17 @@ impl Checker {
         } else {
             &self.bare_loaded
         };
+        // Eager top-level code cannot see a package before its `library()`
+        // call runs; it keeps base ahead of it.
+        let eager = self.runs_eagerly();
         let masks_base = move |package: &&str| {
             self.package_facts
                 .namespace_imports
                 .as_ref()
                 .is_none_or(|imports| imports.contains(*package))
+                && !(eager
+                    && self.attach_order.iter().any(|seen| seen == package)
+                    && !self.executed_attachments.contains(*package))
         };
         let stub = |package: &str| {
             self.package_typeshed(package)
@@ -239,6 +245,12 @@ impl Checker {
                     .filter(move |package| !masks_base(package))
                     .filter_map(stub),
             )
+    }
+
+    /// Whether the code being inferred runs as the file is sourced, rather
+    /// than in a function body that may run after every attachment.
+    pub(crate) fn runs_eagerly(&self) -> bool {
+        self.enclosing_formals.is_empty() && self.inferring.is_empty()
     }
 
     /// The `attached` packages in R's search-path order, most recently

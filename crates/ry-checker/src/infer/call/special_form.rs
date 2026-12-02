@@ -539,6 +539,9 @@ impl Checker {
                         scope.mark_search_path_unknown();
                     }
                     Arc::make_mut(&mut self.loaded).insert(package.clone());
+                    if self.runs_eagerly() {
+                        self.executed_attachments.insert(package.clone());
+                    }
                     Arc::make_mut(&mut self.bare_loaded).insert(package);
                 }
             } else if ry_workspace::packages::character_only_may_be_true(args) {

@@ -161,7 +161,10 @@ impl Checker {
         }
         let semantic_name = scope.function_alias(name).unwrap_or(name).to_owned();
         let lookup_name = crate::semantic_lists::bare_name(&semantic_name);
-        if !self.call_head_masked(&semantic_name, lookup_name, scope) {
+        if !self
+            .call_head_binding(&semantic_name, lookup_name, scope)
+            .is_local()
+        {
             self.record_call_head(name, &semantic_name, lookup_name, span, scope);
         }
     }

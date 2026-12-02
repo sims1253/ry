@@ -6,6 +6,8 @@ ignore("oops" + 1L)
 second <- function(value, unused) value
 second(1L, "oops" + 1L)
 second(unused = "oops" + 1L, value = 2L)
+# R matches a quoted tag by its name.
+second(`value` = 2L, `unused` = "oops" + 1L)
 
 after_dots <- function(..., unused) 1L
 after_dots(unused = "oops" + 1L)

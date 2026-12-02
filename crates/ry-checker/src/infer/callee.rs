@@ -181,7 +181,7 @@ impl Checker {
             .map(UserFn::id);
         let generic_receiver =
             self.user_generic_receiver(name, lookup_name, function.as_ref(), args, scope);
-        let unforced_args = self.unforced_arguments(name, semantic_name, args, scope);
+        let unforced_args = self.unforced_arguments(name, semantic_name, args, scope, call_span);
         let lexical_binding = (!qualified)
             .then(|| scope.get(lookup_name).cloned())
             .flatten();
@@ -275,24 +275,29 @@ impl Checker {
     /// Per actual, whether it binds a formal (`...` included) the called
     /// definition can never force. Only a direct, unaliased call to one
     /// exact literal qualifies, and forwarded `...` leaves the positional
-    /// binding unknown.
+    /// binding unknown. A top-level call before the definition in the same
+    /// file reaches whatever the name named then.
     fn unforced_arguments(
         &self,
         name: &str,
         semantic_name: &str,
         args: &[Arg],
         scope: &Scope,
+        call_span: Span,
     ) -> Vec<bool> {
         if name != semantic_name
             || name.contains("::")
-            || args
-                .iter()
-                .any(|arg| matches!(&arg.value, Expr::Ident { name, .. } if name == "..."))
+            || args.iter().any(|arg| {
+                matches!(&arg.value, Expr::Ident { name, .. } if semantic_argument_name(name) == "...")
+            })
         {
             return Vec::new();
         }
         let Some(function) = self.declaration_helper(name, scope).filter(|function| {
             function.params.iter().any(|parameter| parameter.unforced)
+                && (!self.enclosing_formals.is_empty()
+                    || function.source_path != self.path
+                    || function.definition_span.start < call_span.start)
                 && !self
                     .fn_table
                     .was_rebound_after_capture(&function.source_path, function.definition_span)

@@ -153,9 +153,11 @@ fn mention_step(node: AstNode<'_>, parameter: &str) -> ControlFlow<(), Descend> 
         AstNode::Expr(Expr::Ident { name, .. }) => {
             let name = semantic_argument_name(name);
             name == parameter
-                // `...elt(n)` forces a dots element; `..1` lowers to
-                // `Expr::Unknown`, which already counts.
-                || (parameter == "..." && bare_name(name) == "...elt")
+                // `...elt(n)` forces a dots element; bare `..1` lowers to
+                // `Expr::Unknown`, which already counts, but `` `..1` `` is
+                // an identifier.
+                || (parameter == "..."
+                    && (bare_name(name) == "...elt" || is_dot_dot_number(name)))
                 || FRAME_REFLECTION.contains(&bare_name(name))
         }
         AstNode::Expr(Expr::String(text, _)) => {
@@ -179,6 +181,12 @@ fn mention_step(node: AstNode<'_>, parameter: &str) -> ControlFlow<(), Descend> 
     } else {
         ControlFlow::Continue(Descend::Into)
     }
+}
+
+/// Whether `name` is a `..1`-style reference to one dots element.
+fn is_dot_dot_number(name: &str) -> bool {
+    name.strip_prefix("..")
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether `text` contains `word` delimited by non-identifier characters,

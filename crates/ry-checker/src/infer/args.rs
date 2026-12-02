@@ -265,6 +265,13 @@ pub(crate) fn match_argument_names<'a>(
     param_names: &[&str],
     names: impl Iterator<Item = Option<&'a str>> + Clone,
 ) -> ArgumentMatch {
+    // R matches a quoted tag (`` `x` = ``) or formal by its name.
+    let names = names.map(|name| name.map(semantic_argument_name));
+    let param_names: Vec<&str> = param_names
+        .iter()
+        .map(|name| semantic_argument_name(name))
+        .collect();
+    let param_names = param_names.as_slice();
     let dots = param_names.iter().position(|name| *name == "...");
     let partial_end = dots.unwrap_or(param_names.len());
     let mut result = ArgumentMatch {

@@ -41,7 +41,8 @@ caller <- function(bins = NULL) { length(bins) <- 1L; return(callee(bins)) }
 z <- caller()
 
 ## case: assign('bins', 1L) drops the forwarded default
-# expect: RY090
+# no-diag
+# R matches the quoted tag `bins` to formal `bins`.
 callee <- function(bins = 30) { if (bins == 1) 1L else 2L }
 caller <- function(bins = NULL) { assign('bins', 1L); callee(`bins` = bins) }
 z <- caller()

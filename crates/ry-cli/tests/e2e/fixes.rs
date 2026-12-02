@@ -116,6 +116,7 @@ h(scale = 2L, x = 1)
 f(\"sca\" = 2L, sclae = 3L, x = 1)
 f(r\"(scale)\" = 2L, sclae = 3L, x = 1)
 f(sca = 2L, sclae = 3L, x = 1)
+wrap <- function(...) f(sclae = 1, ...)
 ",
     );
     let output = ry(&files, &["a.R", "--output-format", "json", "--exit-zero"]);

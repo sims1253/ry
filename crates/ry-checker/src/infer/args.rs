@@ -837,7 +837,9 @@ impl Checker {
                         name.chars()
                             .all(|c| c.is_alphanumeric() || c == '.' || c == '_')
                     };
-                    if !names.iter().all(|name| *name == "..." || plain(name))
+                    // Forwarded `...` may already supply any formal.
+                    if forwards_dots
+                        || !names.iter().all(|name| *name == "..." || plain(name))
                         || !args
                             .iter()
                             .filter_map(|other| other.name.as_deref())

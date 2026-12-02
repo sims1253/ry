@@ -488,7 +488,11 @@ impl WatchState {
                     self.config_broken = false;
                     crate::eprintln_safe!("ry: ry.toml parses again; reloaded configuration");
                 }
-                session.set_baseline(self.session.baseline().cloned());
+                // Baseline keys are relative to the config root, so the last
+                // good entries carry over only while it stays put.
+                if session.config_root() == self.session.config_root() {
+                    session.set_baseline(self.session.baseline().cloned());
+                }
                 self.session = session;
                 self.format = format;
                 self.filter = ry_checker::filter_from_config(self.session.config());
@@ -1350,6 +1354,52 @@ mod tests {
         assert!(state.session.baseline().is_none());
     }
 
+    /// Baseline keys are relative to the config root, so a reload that
+    /// moves it never keeps the old entries, even when the new baseline is
+    /// unreadable.
+    #[cfg(unix)]
+    #[test]
+    fn watch_drops_the_baseline_when_the_config_root_moves() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let sub = root.join("sub");
+        let locked = sub.join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        let baseline =
+            r#"{"version":1,"entries":[{"path":"a.R","code":"RY003","message":"m","count":1}]}"#;
+        std::fs::write(root.join("base.json"), baseline).unwrap();
+        std::fs::write(locked.join("base.json"), baseline).unwrap();
+        std::fs::write(root.join("ry.toml"), "baseline = \"base.json\"\n").unwrap();
+        let overrides = config::CliOverrides::default();
+        let session =
+            ry_workspace::AnalysisSession::load(&session_spec(&sub, &overrides, true), None)
+                .session;
+        assert_eq!(session.config_root(), Some(root));
+        assert!(session.baseline().is_some());
+        let mut state = WatchState::new(
+            &sub,
+            session,
+            ry_checker::SeverityFilter::default(),
+            ry_checker::format::OutputFormat::Full,
+            crate::ColorChoice::Never,
+            overrides,
+        );
+        std::fs::write(sub.join("ry.toml"), "baseline = \"locked/base.json\"\n").unwrap();
+        // Restores the mode even on panic, so the temp dir can be removed.
+        struct Unlock<'a>(&'a Path);
+        impl Drop for Unlock<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        let _unlock = Unlock(&locked);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        state.reload();
+        assert_eq!(state.config_root(), Some(sub.as_path()));
+        assert!(state.session.baseline().is_none());
+    }
+
     /// `ry check` and the language server build the same session for one
     /// project: config, config root, baseline, stubs, and excludes. The
     /// editor's `baseline` setting matches `--baseline`.
@@ -1392,14 +1442,16 @@ mod tests {
             baseline: Some(root.join("explicit.json")),
             ..Default::default()
         };
-        for (cli, lsp) in [
+        for (cli, lsp, selected) in [
             (
                 cli(Default::default()),
                 ry_lsp::folder_session(root, serde_json::json!({})),
+                "R/a.R",
             ),
             (
                 cli(explicit),
                 ry_lsp::folder_session(root, serde_json::json!({"baseline": "explicit.json"})),
+                "R/b.R",
             ),
         ] {
             assert_eq!(cli.config_root(), Some(root));
@@ -1409,7 +1461,7 @@ mod tests {
                 cli.baseline().map(|baseline| &baseline.entries),
                 lsp.baseline().map(|baseline| &baseline.entries)
             );
-            assert!(cli.baseline().is_some());
+            assert_eq!(cli.baseline().unwrap().entries[0].path, selected);
             assert_eq!(
                 cli.stubs().keys().collect::<Vec<_>>(),
                 lsp.stubs().keys().collect::<Vec<_>>()

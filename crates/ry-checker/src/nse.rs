@@ -322,6 +322,19 @@ impl Checker {
         scope.insert(".data", pronoun);
         scope.insert(".env", RType::unknown());
         if !complete_frame(df_type) {
+            // Any enclosing mask column this data does not list may be one
+            // of its columns, which R finds before the outer mask (#933).
+            let listed = |name: &str| {
+                df_type
+                    .columns
+                    .as_ref()
+                    .is_some_and(|schema| schema.get(name).is_some())
+            };
+            for name in enclosing.into_iter().flat_map(|frame| frame.columns.iter()) {
+                if !listed(name) {
+                    scope.insert(name.clone(), RType::unknown());
+                }
+            }
             scope = scope.with_unknown_data_mask();
         }
         scope

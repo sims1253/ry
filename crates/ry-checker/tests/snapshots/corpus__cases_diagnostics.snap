@@ -454,3 +454,13 @@ expression: rows
       severity: error
 - case: "a project mutate wrapper does not read the data's column types (#933)"
   diagnostics: []
+- case: "a wrapper's unknown mask hides an enclosing mask's columns (#933)"
+  diagnostics: []
+- case: "data of unknown shape hides an enclosing mask's columns (#933)"
+  diagnostics: []
+- case: "a known inner column still overrides the enclosing mask (#933)"
+  diagnostics:
+    - code: RY040
+      line: 508
+      message: "cannot apply arithmetic op to `character` and `integer`"
+      severity: error

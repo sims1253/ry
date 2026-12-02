@@ -488,3 +488,21 @@ f <- function(x) { base::stopifnot(is.character(x)); x + 1 }
 library(dplyr)
 mutate <- function(.data, ...) dplyr::mutate(.data, ...)
 x <- mutate(data.frame(b = "text"), b = 1L, c = b + 1L)
+
+## case: a wrapper's unknown mask hides an enclosing mask's columns (#933)
+# no-diag
+library(dplyr)
+mutate <- function(.data, ...) dplyr::mutate(.data, ...)
+df <- data.frame(b = 1L)
+x <- with(list(b = "text"), mutate(df, c = b + 1L))
+
+## case: data of unknown shape hides an enclosing mask's columns (#933)
+# no-diag
+library(dplyr)
+x <- with(list(b = "text"), dplyr::mutate(get("df"), c = b + 1L))
+
+## case: a known inner column still overrides the enclosing mask (#933)
+# expect: RY040
+library(dplyr)
+df <- data.frame(b = "text")
+x <- with(list(b = 1L), dplyr::mutate(df, c = b + 1L))

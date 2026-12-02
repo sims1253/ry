@@ -11,11 +11,13 @@ check=false
 local_only=false
 tier=full
 reports_out=""
+timings_dir=""
 
 usage() {
   cat <<'EOF'
 Usage: ecosystem/run.sh [--check] [--local] [--manifest FILE]
                         [--ledger FILE] [--tier {fast,full}] [--reports-out DIR]
+                        [--timings DIR]
 
   --check        Compare generated reports with committed snapshots.
   --local        Check only the locally vendored glue R/ sources; do not clone.
@@ -26,6 +28,11 @@ Usage: ecosystem/run.sh [--check] [--local] [--manifest FILE]
                  full = every package in the manifest (default).
   --reports-out D Export this successful non-local --check's fresh reports to
                   a new directory for ledger mutation tests; never a cache.
+  --timings D    Write per-package wall and CPU time, peak RSS, and reports
+                 to D (default: ecosystem/.cache/timings/<corpus>). D must be
+                 new or an earlier timing artifact. Compare two artifacts with
+                 `ecosystem/timing.py compare BASE HEAD`. Timing never enters
+                 the committed reports, and it is written before the gates run.
 
 A manifest may carry a `# ledger: <path-relative-to-repo>` directive selecting
 the corpus its hermetic root reports reconcile against, and a `# === full tier`
@@ -42,6 +49,7 @@ while (($#)); do
     --ledger) [[ $# -ge 2 ]] || { echo "ecosystem: --ledger requires a value" >&2; usage >&2; exit 2; }; audit_corpus="$2"; shift ;;
     --tier) [[ $# -ge 2 ]] || { echo "ecosystem: --tier requires a value" >&2; usage >&2; exit 2; }; tier="$2"; shift ;;
     --reports-out) [[ $# -ge 2 ]] || { echo "ecosystem: --reports-out requires a value" >&2; usage >&2; exit 2; }; reports_out="$2"; shift ;;
+    --timings) [[ $# -ge 2 ]] || { echo "ecosystem: --timings requires a value" >&2; usage >&2; exit 2; }; timings_dir="$2"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -112,6 +120,7 @@ require_command() {
 }
 
 require_command Rscript
+require_command python3
 if ! $local_only; then
   require_command git
 fi
@@ -125,6 +134,21 @@ work_dir="$(mktemp -d "${TMPDIR:-/tmp}/ry-ecosystem.XXXXXX")"
 trap 'rm -rf "$work_dir"' EXIT
 generated_dir="$work_dir/reports"
 mkdir -p "$generated_dir"
+
+# Timing is a side artifact (#821): one unpinned run is nondeterministic, so it
+# lives outside the reconciled reports and never decides an exit status.
+if [[ -z "$timings_dir" ]]; then
+  timings_dir="$cache_dir/timings/${corpus_slug:-tidyverse}"
+  if $local_only; then timings_dir="$timings_dir-local"; fi
+fi
+if [[ -e "$timings_dir" && ! -f "$timings_dir/timings.tsv" ]] &&
+  [[ -n "$(ls -A "$timings_dir")" ]]; then
+  echo "ecosystem: --timings needs a new directory or an earlier timing artifact: $timings_dir" >&2
+  exit 2
+fi
+timings_work="$work_dir/timings"
+mkdir -p "$timings_work/reports"
+printf 'package\tsuite\twall_s\tcpu_s\tmax_rss_kib\tdiagnostics\n' > "$timings_work/timings.tsv"
 
 if [[ -n "${RY_BINARY:-}" ]]; then
   binary="$RY_BINARY"
@@ -224,16 +248,22 @@ run_suite() {
   local target="$3"
   local report_stem="$4"
   local suite_label="$5"
+  local suite="$6"
   local json="$work_dir/$report_stem.json"
+  local measured
 
   echo "ecosystem: checking $name ($suite_label)"
-  "$binary" check --output-format json --exit-zero "$target" > "$json"
+  measured="$(python3 "$ecosystem_dir/timing.py" run "$json" -- \
+    "$binary" check --output-format json --exit-zero "$target")"
   write_report \
     "$json" \
     "$package_dir" \
     "$generated_dir/$report_stem.txt" \
     "$generated_dir/$report_stem.full.txt"
   processed_reports+=("$report_stem")
+  cp "$generated_dir/$report_stem.txt" "$timings_work/reports/$name.$suite.txt"
+  printf '%s\t%s\t%s\t%s\n' "$name" "$suite" "$measured" \
+    "$(wc -l < "$generated_dir/$report_stem.txt" | tr -d ' ')" >> "$timings_work/timings.tsv"
 }
 
 processed_packages=()
@@ -313,9 +343,9 @@ while IFS= read -r raw || [[ -n "${raw:-}" ]]; do
     exit 1
   fi
 
-  run_suite "$name" "$package_dir" "$package_dir/R" "$report_prefix$name" "R/"
+  run_suite "$name" "$package_dir" "$package_dir/R" "$report_prefix$name" "R/" R
   if ! $local_only; then
-    run_suite "$name" "$package_dir" "$package_dir" "$report_prefix$name.root" "package root"
+    run_suite "$name" "$package_dir" "$package_dir" "$report_prefix$name.root" "package root" root
     root_packages+=("$name")
   fi
   processed_packages+=("$name")
@@ -325,6 +355,17 @@ if ((${#processed_packages[@]} == 0)); then
   echo "ecosystem: no packages were processed" >&2
   exit 1
 fi
+
+{
+  printf '# ry: %s\n' "$("$binary" --version)"
+  printf '# manifest: %s (tier %s)\n' "${corpus_slug:-tidyverse}" "$tier"
+  cat "$timings_work/timings.tsv"
+} > "$timings_work/timings.tsv.tmp"
+mv "$timings_work/timings.tsv.tmp" "$timings_work/timings.tsv"
+rm -rf "$timings_dir"
+mkdir -p "$(dirname "$timings_dir")"
+cp -R "$timings_work" "$timings_dir"
+echo "ecosystem: timings written to $timings_dir/timings.tsv"
 
 generate_summary() {
   local suffix="$1"

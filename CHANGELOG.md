@@ -4,6 +4,13 @@ All notable changes to ry are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `ecosystem/run.sh` records per-package wall time, CPU time, and peak RSS in an
+  uncommitted side artifact (`--timings DIR`), and `ecosystem/timing.py compare`
+  reports the largest slowdowns, speedups, and diagnostic-set changes between
+  two ry revisions without failing on them (#821).
+
 ### Changed
 
 - Internal: the checker's `infer/mod.rs` and `infer/call.rs` are split into

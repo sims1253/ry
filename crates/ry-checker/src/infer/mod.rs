@@ -447,7 +447,7 @@ impl Checker {
                     {
                         let bare = crate::semantic_lists::bare_name(name);
                         if bare == "return" || bare == "invisible" {
-                            self.record_call_head(name, name, bare, *head_span, scope);
+                            self.record_statement_exit_head(name, *head_span, scope);
                             let t = args
                                 .first()
                                 .map(|a| self.infer(&a.value, scope))

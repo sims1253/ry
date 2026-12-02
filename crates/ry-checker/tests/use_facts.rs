@@ -153,3 +153,18 @@ fn an_import_from_a_base_package_names_that_package() {
         "{call:?}"
     );
 }
+
+#[test]
+fn a_masked_statement_exit_head_records_no_callee() {
+    // The walk gives a statement `invisible(...)` base semantics by name, so
+    // its recorded result would be the argument's type. A user function
+    // masks base here, so hover shows no callee rather than a wrong result.
+    let source = "invisible <- function(x) \"s\"\nh <- function() {\n  invisible(1L)\n}\n";
+    let facts = call_facts(source, |_| {});
+    let at = source.find("invisible(1L)").unwrap();
+    assert!(
+        !matches!(facts.at(at), Some(UseFact::Call(..))),
+        "{:?}",
+        facts.at(at)
+    );
+}

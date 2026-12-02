@@ -144,8 +144,25 @@ impl Checker {
             capture
                 .reads
                 .entry(span)
-                .and_modify(|previous| *previous = previous.clone().join(ty.clone()))
+                .and_modify(|previous| {
+                    *previous = std::mem::replace(previous, RType::unknown()).join(ty.clone());
+                })
                 .or_insert_with(|| ty.clone());
+        }
+    }
+
+    /// Record a statement-position `return()` or `invisible()` head, which
+    /// the walk gives base semantics by name. A head a local or project
+    /// binding masks is skipped, since the result recorded there is not
+    /// what that function returns.
+    pub(crate) fn record_statement_exit_head(&mut self, name: &str, span: Span, scope: &Scope) {
+        if self.use_capture.is_none() || self.discarding {
+            return;
+        }
+        let semantic_name = scope.function_alias(name).unwrap_or(name).to_owned();
+        let lookup_name = crate::semantic_lists::bare_name(&semantic_name);
+        if !self.call_head_masked(&semantic_name, lookup_name, scope) {
+            self.record_call_head(name, &semantic_name, lookup_name, span, scope);
         }
     }
 

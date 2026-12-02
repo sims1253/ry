@@ -691,7 +691,7 @@ impl Backend {
                     Analysis {
                         hints: collect_inlay_hints(&checker.take_assignment_types(), &text),
                         uses: checker.take_use_facts(),
-                        text: text.clone(),
+                        text,
                     }
                 })?
             } else {
@@ -793,7 +793,7 @@ impl Backend {
                     Analysis {
                         hints: collect_inlay_hints(&facts.assignments, &text),
                         uses: facts.uses,
-                        text: text.clone(),
+                        text,
                     }
                 })?
             };
@@ -826,7 +826,8 @@ impl Backend {
 
 /// Run a hint computation, turning a panic into `None` after logging it.
 fn catch_unwind<T>(f: impl FnOnce() -> T) -> Option<T> {
-    crate::server::contain("textDocument/inlayHint", f)
+    // One analysis serves inlay hints and hover.
+    crate::server::contain("editor analysis", f)
 }
 
 fn custom_config_paths(state: &State) -> Vec<PathBuf> {

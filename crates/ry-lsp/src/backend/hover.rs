@@ -51,13 +51,18 @@ impl Backend {
         };
         let state = lock(&self.state);
         let source_text = if source == path {
-            Some(text.to_owned())
+            Some(text)
         } else {
             state
                 .docs
                 .active(source)
-                .map(|doc| doc.text.clone())
-                .or_else(|| state.disk_files.get(source).map(|file| file.source.clone()))
+                .map(|doc| doc.text.as_str())
+                .or_else(|| {
+                    state
+                        .disk_files
+                        .get(source)
+                        .map(|file| file.source.as_str())
+                })
         };
         let shown = state
             .folder_context_for_path(source)
@@ -65,7 +70,7 @@ impl Backend {
             .map_or_else(|| source.clone(), |relative| relative.display().to_string());
         Some(match source_text {
             Some(source_text) => {
-                let line = byte_offset_to_position(&source_text, definition.start).line + 1;
+                let line = byte_offset_to_position(source_text, definition.start).line + 1;
                 format!("{shown}:{line}")
             }
             None => shown,
@@ -99,7 +104,7 @@ fn details(ty: &RType) -> Option<String> {
     })
 }
 
-pub(super) fn read_markdown(name: &str, ty: &RType) -> String {
+fn read_markdown(name: &str, ty: &RType) -> String {
     if ty.mode.is_unknown() {
         return format!(
             "{}\n\nry has no type for `{name}` here.",
@@ -114,7 +119,7 @@ pub(super) fn read_markdown(name: &str, ty: &RType) -> String {
     markdown
 }
 
-pub(super) fn call_markdown(call: &CallFact, definition: Option<&str>) -> String {
+fn call_markdown(call: &CallFact, definition: Option<&str>) -> String {
     let signature = match call.callee {
         CalleeOrigin::Local | CalleeOrigin::Unknown => format!("{}(...)", call.name),
         _ => format!("{}({})", call.name, call.params.join(", ")),

@@ -287,7 +287,11 @@ impl Checker {
                 // real expression to be inferred: doing so would emit a
                 // spurious RY010 on the column name. So we deliberately
                 // do not call `infer` on it.
-                let col = args.first().and_then(|a| a.name.as_deref());
+                // `d$`b c`` names the column `b c`, like `d[["b c"]]`.
+                let col = args
+                    .first()
+                    .and_then(|a| a.name.as_deref())
+                    .map(semantic_argument_name);
                 if let Some(name) = col {
                     if let Some(schema) = &bt.columns {
                         if let Some(t) = schema.get(name) {

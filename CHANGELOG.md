@@ -62,6 +62,9 @@ All notable changes to ry are documented in this file.
 
 ### Fixed
 
+- `$` with a backticked or quoted name, such as ``d$`b c` ``, now reads and
+  writes the column `b c`, so it no longer reports RY060 against `d[["b c"]]`
+  (#966).
 - Actuals that a project function collects in `...` but never reads are no
   longer checked as if R evaluated them, as with a local
   `switch <- function(...) 1L` (#323).

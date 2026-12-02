@@ -392,3 +392,11 @@ expression: rows
       severity: error
 - case: "the earlier attachment loses when the order flips (#933)"
   diagnostics: []
+- case: "`$` with a quoted name reads and writes the unquoted column"
+  diagnostics: []
+- case: "`$` with a quoted name still flags a missing column"
+  diagnostics:
+    - code: RY060
+      line: 884
+      message: "column `b d` not found in data frame schema; available columns: a, b c"
+      severity: error

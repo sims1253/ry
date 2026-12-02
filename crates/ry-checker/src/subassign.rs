@@ -4,7 +4,11 @@ use super::*;
 
 pub(crate) fn assigned_column_name(kind: IndexKind, args: &[Arg]) -> Option<&str> {
     match kind {
-        IndexKind::Dollar => args.first().and_then(|arg| arg.name.as_deref()),
+        // `d$`b c`` names the column `b c`, like `d[["b c"]]`.
+        IndexKind::Dollar => args
+            .first()
+            .and_then(|arg| arg.name.as_deref())
+            .map(crate::infer::semantic_argument_name),
         IndexKind::Double => match args.first().map(|arg| &arg.value) {
             Some(Expr::String(name, _)) => Some(name.as_str()),
             _ => None,
@@ -112,7 +116,7 @@ pub(crate) fn type_after_classless_subassignment(
         IndexKind::Dollar => args
             .first()
             .and_then(|arg| arg.name.as_deref())
-            .map(str::to_owned),
+            .map(|name| crate::infer::semantic_argument_name(name).to_owned()),
         IndexKind::Single | IndexKind::Double => {
             // `x[c("a")] <- v` names one element, like `x["a"] <- v`.
             // A multi-element character subscript may add several names,

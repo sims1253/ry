@@ -868,3 +868,17 @@ x <- set_names(1:3, c("a", "b", "c")) + "a"
 library(purrr)
 library(magrittr)
 x <- set_names(1:3, c("a", "b", "c")) + "a"
+
+## case: `$` with a quoted name reads and writes the unquoted column
+# no-diag
+# `d$`b c`` is the column `b c`, the same one `d[["b c"]]` names (#966).
+f1 <- function() { d <- data.frame(a = 1); d$`b c` <- 2; d[["b c"]] }
+f2 <- function() { d <- data.frame(a = 1); d$`bc` <- 2; d[["bc"]] }
+f3 <- function() { d <- data.frame(a = 1); d[["b c"]] <- 2; d$`b c` }
+f4 <- function() { d <- data.frame(`b c` = 1, check.names = FALSE); d$"b c" }
+
+## case: `$` with a quoted name still flags a missing column
+# expect: RY060
+d <- data.frame(a = 1)
+d$`b c` <- 2
+d$`b d`

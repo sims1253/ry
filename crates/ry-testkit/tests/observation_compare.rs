@@ -62,9 +62,22 @@ fn unsound_conflict_exits_one() {
 
 #[test]
 fn invalid_input_exits_two() {
-    let output = Command::new(env!("CARGO_BIN_EXE_ry-observation-compare"))
-        .args(["--facts", "missing.json"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
+    for args in [
+        &["--facts", "missing.json"][..],
+        &[
+            "--facts",
+            "a.json",
+            "--facts",
+            "b.json",
+            "--observed",
+            "c.json",
+        ],
+        &["--facts", "--report", "out.json", "--observed", "c.json"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_ry-observation-compare"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+    }
 }

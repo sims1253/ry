@@ -553,7 +553,7 @@ cargo run -p ry-testkit --bin ry-observation-compare -- \
 | `scopes[].kind` | `"top"` or `"function"`. |
 | `scopes[].span.bytes` | Zero-based UTF-8 byte range of the `function` literal (the top scope starts at 0). Byte offsets, not character columns. |
 | `scopes[].calls` | How many times the scope was entered. |
-| `bindings[].name` | The R symbol name, without backticks. |
+| `bindings[].name` | The R symbol name, without backticks. Scope keys and binding names are unique; the tool rejects repeats. |
 | `bindings[].observed[]` | One entry per scope exit that had the binding. |
 | `exit` | `"normal"` (end of body or `return()`) or `"error"` (left by a condition). |
 | `mode` | ry's mode vocabulary: `typeof()` mapped to `logical`, `integer`, `double`, `complex`, `character`, `raw`, `list`, `null`, `function` (closure, builtin, special), `environment`, `language` (symbol, call), or `other` for any type ry does not model. `NULL` is spelled `null`. |
@@ -588,7 +588,7 @@ Each binding gets one verdict:
 | `agree` | Every comparable observation matches, and the fact was precise. |
 | `opportunity` | Every comparable observation matches, but the fact left mode or length open, or claimed no class where the run saw one. |
 | `conflict` | Some observation does not match. `conflict` says which kind (below). |
-| `incomparable` | No observation could be compared: unrecognized values or a stale file. |
+| `incomparable` | No conflict, but some observation could not be compared: unrecognized values or a stale file. |
 | `unobserved` | The profile has no observation for the binding. |
 
 A conflict is `unsound` when a normal exit of an ordinary binding
@@ -596,7 +596,7 @@ contradicts the fact. That is a ry bug. Otherwise it is `unmodelled_path`
 when an unflagged error exit contradicts it, because scope-exit facts
 describe normal exits. It is `artefact` when only `active_binding` or
 `unforced_promise` observations contradict it. Bindings in a facts scope
-of an unrecognized kind are `incomparable`; a profile scope of an
+of an unrecognized kind or with `span: null`, and escaped names, are `incomparable`; a profile scope of an
 unrecognized kind joins nothing and is listed as unmatched. A
 backtick-quoted fact name matches only the profile's bare symbol, and is
 `incomparable` when the profile also has the backticked spelling. The JSON report lists every binding with its

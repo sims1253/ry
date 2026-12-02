@@ -7,7 +7,7 @@
 //! the scope span), and only `param` and `local` bindings are compared.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -251,7 +251,8 @@ pub struct BindingReport {
     pub path: String,
     pub scope_kind: ScopeKind,
     pub scope_name: Option<String>,
-    pub scope_start: u64,
+    /// Byte offset of the scope span; `null` when the facts scope has none.
+    pub scope_start: Option<u64>,
     pub name: String,
     pub binding_kind: BindingKind,
     #[serde(flatten)]
@@ -331,7 +332,9 @@ impl Report {
                     out,
                     "{label}: {}@{} {}: {}",
                     binding.path,
-                    binding.scope_start,
+                    binding
+                        .scope_start
+                        .map_or_else(|| "?".to_string(), |start| start.to_string()),
                     binding.name,
                     binding.reason.as_deref().unwrap_or("")
                 );
@@ -369,6 +372,24 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
         if observed.insert(path.clone(), file).is_some() {
             return Err(format!("observed profile lists {path} twice"));
         }
+        // A repeated record would hide the observations of all but one copy.
+        let mut keys = BTreeSet::new();
+        for scope in &file.scopes {
+            let key = (scope.kind, scope.span.bytes[0]);
+            if scope.kind != ScopeKind::Other && !keys.insert(key) {
+                return Err(format!(
+                    "observed profile lists {path} scope {:?}@{} twice",
+                    key.0, key.1
+                ));
+            }
+            let mut names = BTreeSet::new();
+            if let Some(binding) = scope.bindings.iter().find(|b| !names.insert(&b.name)) {
+                return Err(format!(
+                    "observed profile lists binding {} in {path} scope @{} twice",
+                    binding.name, key.1
+                ));
+            }
+        }
     }
 
     let mut bindings = Vec::new();
@@ -388,10 +409,11 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
             }
         }
         for scope in &file.scopes {
-            let Some(span) = scope.span else { continue };
-            let key = (scope.kind, span.bytes[0]);
-            let profile_scope = scopes.get(&key).copied();
-            if profile_scope.is_some() {
+            // Scopes synthesized during analysis have no span and cannot join.
+            let start = scope.span.map(|span| span.bytes[0]);
+            let key = start.map(|start| (scope.kind, start));
+            let profile_scope = key.and_then(|key| scopes.get(&key).copied());
+            if let (Some(key), Some(_)) = (key, profile_scope) {
                 matched_scopes.entry(path.clone()).or_default().push(key);
             }
             for binding in &scope.bindings {
@@ -419,6 +441,16 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
                         Verdict::Incomparable,
                         Some("unrecognized scope kind".to_string()),
                     )
+                } else if start.is_none() {
+                    (
+                        Verdict::Incomparable,
+                        Some("facts scope has no span".to_string()),
+                    )
+                } else if decoded.contains('\\') {
+                    (
+                        Verdict::Incomparable,
+                        Some("escaped names are not decoded".to_string()),
+                    )
                 } else {
                     match (find(decoded), literal) {
                         (Some(_), Some(_)) => (
@@ -435,7 +467,7 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
                     path: path.clone(),
                     scope_kind: scope.kind,
                     scope_name: scope.name.clone(),
-                    scope_start: span.bytes[0],
+                    scope_start: start,
                     name: binding.name.clone(),
                     binding_kind: binding.kind,
                     verdict,
@@ -447,7 +479,7 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
 
     let mut unmatched_files = Vec::new();
     let mut unmatched_scopes = Vec::new();
-    let facts_paths: Vec<String> = facts
+    let facts_paths: BTreeSet<String> = facts
         .files
         .iter()
         .map(|f| join_path(&f.path, root))
@@ -546,7 +578,8 @@ fn judge(ty: &FactType, observations: &[Observation]) -> (Verdict, Option<String
     }
     match conflict {
         Some((conflict, reason)) => (Verdict::Conflict { conflict }, Some(reason)),
-        None if !any_member => (Verdict::Incomparable, incomparable),
+        // An observation that could not be judged must not vanish into `agree`.
+        None if !any_member || incomparable.is_some() => (Verdict::Incomparable, incomparable),
         None if imprecise => (
             Verdict::Opportunity,
             Some("observations are more precise than the fact".to_string()),
@@ -564,6 +597,14 @@ fn fit(ty: &FactType, observation: &Observation) -> Fit {
     }
     if let Some(reason) = unrecognized(ty) {
         return Fit::Incomparable(reason.to_string());
+    }
+    // Mode first, so a wrong mode is the reason given even when length differs too.
+    if !matches!(ty.mode, Mode::Opaque | Mode::Union) && ty.mode != observation.mode {
+        return Fit::Misfit(format!(
+            "fact mode {} but observed {}",
+            mode_name(ty.mode),
+            describe(observation)
+        ));
     }
     let length = match fit_length(&ty.length, observation.length) {
         Fit::Member { precise } => precise,
@@ -592,14 +633,7 @@ fn fit(ty: &FactType, observation: &Observation) -> Fit {
                 )),
             };
         }
-        (mode, _) if mode == observation.mode => true,
-        (mode, _) => {
-            return Fit::Misfit(format!(
-                "fact mode {} but observed {}",
-                mode_name(mode),
-                describe(observation)
-            ));
-        }
+        _ => true,
     };
     Fit::Member {
         precise: mode && length && class,
@@ -890,6 +924,27 @@ mod tests {
     }
 
     #[test]
+    fn an_unjudgeable_observation_is_never_agree() {
+        let mut timeout = obs("integer", 1);
+        timeout["exit"] = json!("timeout");
+        assert_eq!(
+            verdict(scalar("integer"), vec![obs("integer", 1), timeout.clone()]).0,
+            Verdict::Incomparable
+        );
+        // A real conflict still wins.
+        assert_eq!(
+            verdict(scalar("integer"), vec![obs("double", 1), timeout]).0,
+            UNSOUND
+        );
+    }
+
+    #[test]
+    fn mode_is_the_reason_when_mode_and_length_differ() {
+        let (_, reason) = verdict(scalar("integer"), vec![obs("double", 2)]);
+        assert!(reason.unwrap().starts_with("fact mode integer"));
+    }
+
+    #[test]
     fn class_comparison() {
         let mut classed = scalar("integer");
         classed["class"]["names"] = json!(["factor"]);
@@ -1043,6 +1098,36 @@ mod tests {
         .unwrap();
         assert_eq!(report.summary.unobserved, 2);
         assert_eq!(report.unmatched_files.len(), 2);
+    }
+
+    #[test]
+    fn duplicate_profile_records_are_rejected() {
+        let facts = facts_with("a.R", "sha256:1");
+        let mut scopes = profile_with("a.R", "sha256:1", 5);
+        let copy = serde_json::from_value(json!({
+            "kind": "function", "span": {"bytes": [5, 20]}, "calls": 1, "bindings": []
+        }))
+        .unwrap();
+        scopes.files[0].scopes.push(copy);
+        assert!(compare(&facts, scopes, Path::new("/")).is_err());
+
+        let mut names = profile_with("a.R", "sha256:1", 5);
+        names.files[0].scopes[0].bindings[1].name = "x".to_string();
+        assert!(compare(&facts, names, Path::new("/")).is_err());
+    }
+
+    #[test]
+    fn spanless_scopes_and_escaped_names_are_incomparable() {
+        let mut facts = facts_with("a.R", "sha256:1");
+        facts.files[0].scopes[0].bindings[0].name = "`\\x78`".to_string();
+        let report = compare(&facts, profile_with("a.R", "sha256:1", 5), Path::new("/")).unwrap();
+        assert_eq!(report.bindings[0].verdict, Verdict::Incomparable);
+
+        facts.files[0].scopes[0].span = None;
+        let report = compare(&facts, profile_with("a.R", "sha256:1", 5), Path::new("/")).unwrap();
+        assert_eq!(report.summary.incomparable, 2);
+        assert_eq!(report.bindings[0].scope_start, None);
+        assert_eq!(report.unmatched_scopes.len(), 1);
     }
 
     #[test]

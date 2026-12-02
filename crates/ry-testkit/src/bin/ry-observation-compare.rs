@@ -8,7 +8,7 @@
 //! Prints a text summary. `--report` also writes the JSON report. Exits 1 when
 //! any binding is an `unsound` conflict and 2 on invalid input.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ry_testkit::observation::{Facts, Profile, compare};
@@ -43,8 +43,11 @@ fn run() -> Result<bool, String> {
         };
         let value = args
             .next()
-            .ok_or_else(|| format!("{flag:?} needs a value"))?;
-        *slot = Some(PathBuf::from(value));
+            .filter(|value| !value.to_string_lossy().starts_with("--"))
+            .ok_or_else(|| format!("{flag:?} needs a value\n{USAGE}"))?;
+        if slot.replace(PathBuf::from(value)).is_some() {
+            return Err(format!("{flag:?} given more than once\n{USAGE}"));
+        }
     }
     let (Some(facts), Some(observed)) = (facts, observed) else {
         return Err(USAGE.to_string());
@@ -67,7 +70,7 @@ fn run() -> Result<bool, String> {
     Ok(report.has_unsound())
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &PathBuf) -> Result<T, String> {
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
     let text =
         std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))

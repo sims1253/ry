@@ -51,7 +51,7 @@ fn committed_profile_has_no_unsound_conflicts() {
         let found = report
             .bindings
             .iter()
-            .find(|b| b.path == path && b.scope_start == start && b.name == name)
+            .find(|b| b.path == path && b.scope_start == Some(start) && b.name == name)
             .unwrap_or_else(|| panic!("no binding {path}@{start} {name}"));
         assert_eq!(found.verdict, verdict, "{path}@{start} {name}: {found:?}");
     }

@@ -553,6 +553,6 @@ fn backquoted_call_heads_see_plain_project_bindings() {
     }
     assert_eq!(
         checker.call_head_binding("base::length", "length", &scope),
-        crate::resolve::CallHeadBinding::Package
+        crate::resolve::CallHeadBinding::Unmasked
     );
 }

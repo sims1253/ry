@@ -589,13 +589,12 @@ impl Checker {
     ) -> CallHeadBinding {
         let plain = lookup_name.trim_matches('`');
         let local = !semantic_name.contains("::")
-            && [plain.to_string(), format!("`{plain}`")]
-                .iter()
-                .any(|spelling| self.call_head_bound_locally(spelling, scope));
+            && (self.call_head_bound_locally(plain, scope)
+                || self.call_head_bound_locally(&format!("`{plain}`"), scope));
         if local {
             CallHeadBinding::Local
         } else {
-            CallHeadBinding::Package
+            CallHeadBinding::Unmasked
         }
     }
 
@@ -946,15 +945,12 @@ fn has_schema_semantics(signature: &FunctionSig) -> bool {
         )
 }
 
-/// Split `pkg::fun` / `pkg:::fun` into `(package, member)`. The triple-
-/// colon form splits as `("pkg:", "fun")`, so trailing colons are
-/// trimmed to recover the package name.
 /// What a call head selects, decided once before any builtin stage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CallHeadBinding {
     /// No local or project binding masks the name; builtin and package
-    /// semantics may apply.
-    Package,
+    /// semantics may apply. Not evidence of where the call resolves.
+    Unmasked,
     /// A local or project binding masks the name: an ordinary call.
     Local,
 }
@@ -965,6 +961,9 @@ impl CallHeadBinding {
     }
 }
 
+/// Split `pkg::fun` / `pkg:::fun` into `(package, member)`. The triple-
+/// colon form splits as `("pkg:", "fun")`, so trailing colons are
+/// trimmed to recover the package name.
 pub(crate) fn split_qualified(name: &str) -> Option<(&str, &str)> {
     let (pkg_raw, member) = name.rsplit_once("::")?;
     Some((pkg_raw.trim_end_matches(':'), member))

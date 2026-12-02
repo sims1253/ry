@@ -512,8 +512,8 @@ impl Checker {
         // spurious RY010 on every `library(magrittr)` etc. We ALSO record
         // the package, and any packages it attaches in turn, into
         // `self.loaded` so the dplyr NSE gating sees them after either call.
-        let package_head = head_binding == CallHeadBinding::Package;
-        if ry_workspace::is_attach_call_name(semantic_name) && package_head {
+        let unmasked = !head_binding.is_local();
+        if ry_workspace::is_attach_call_name(semantic_name) && unmasked {
             if let Some(pkg) = crate::attached_package_name(args) {
                 let attached: Vec<String> = ry_workspace::attaching(pkg, &self.user_stubs)
                     .map(str::to_owned)
@@ -560,7 +560,7 @@ impl Checker {
         // statements. Package/control arguments are not introduced. A local
         // `data` (Shiny's `data <- reactive(...)`) or `load` is an ordinary
         // call instead (#717).
-        if semantic_name == "data" && package_head {
+        if semantic_name == "data" && unmasked {
             scope.mark_search_path_unknown();
             for argument in args {
                 if argument.name.is_some() {
@@ -580,7 +580,7 @@ impl Checker {
             return Some(RType::new(Mode::Character, Length::Unknown));
         }
 
-        if semantic_name == "load" && package_head {
+        if semantic_name == "load" && unmasked {
             scope.mark_search_path_unknown();
             self.infer_args_for_diagnostics(args, scope);
             if let Some(bindings) = self.load_bindings.get(&span.start).cloned() {

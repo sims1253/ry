@@ -849,8 +849,10 @@ fn normalize_path(path: &Path) -> PathBuf {
 
 /// The session a folder's settings ask for: the editor's `configuration`
 /// file or the nearest `ry.toml`, and its `baseline` as an explicit
-/// override, like `--baseline`. A relative path resolves against `root`;
-/// without a root, neither applies and the defaults are used.
+/// override, like `--baseline`. A relative path resolves against `root`.
+/// Without a root, the config falls back to the defaults and only an
+/// absolute `baseline` still applies. Config anchors are normalized to
+/// the clean absolute paths client events carry.
 pub(super) fn session_spec(root: &Path, settings: &FolderSettings) -> ry_workspace::SessionSpec {
     let rooted = (!root.is_empty()).then_some(root);
     let config = match (rooted, &settings.configuration) {
@@ -858,16 +860,18 @@ pub(super) fn session_spec(root: &Path, settings: &FolderSettings) -> ry_workspa
         (Some(root), Some(path)) => {
             ry_workspace::ConfigSource::File(normalize_path(&root.join(path)))
         }
-        (Some(root), None) => ry_workspace::ConfigSource::Discover(root.to_path_buf()),
+        (Some(root), None) => ry_workspace::ConfigSource::Discover(normalize_path(root)),
     };
     let baseline = settings
         .baseline
         .as_deref()
         .map(PathBuf::from)
-        .and_then(|path| match rooted {
-            _ if path.is_absolute() => Some(path),
-            Some(root) => Some(root.join(path)),
-            None => None,
+        .and_then(|path| {
+            if path.is_absolute() {
+                Some(path)
+            } else {
+                rooted.map(|root| root.join(path))
+            }
         });
     ry_workspace::SessionSpec {
         config,
@@ -892,8 +896,8 @@ fn log_session_problem(root: &Path, problem: &ry_workspace::SessionProblem) {
             root = %root,
             "every configured typeshed directory failed to load; retaining previous stubs"
         ),
-        SessionProblem::Baseline { error, .. } => {
-            tracing::warn!(root = %root, %error, "failed to load baseline");
+        SessionProblem::Baseline { error, explicit } => {
+            tracing::warn!(root = %root, %error, explicit, "failed to load baseline");
         }
     }
 }

@@ -3,6 +3,16 @@
 
 use super::*;
 
+/// The base replacement function a subassignment of this kind calls.
+fn replacement_operator(kind: IndexKind) -> Option<&'static str> {
+    match kind {
+        IndexKind::Single => Some("[<-"),
+        IndexKind::Double => Some("[[<-"),
+        IndexKind::Dollar => Some("$<-"),
+        IndexKind::Slot => None,
+    }
+}
+
 impl Checker {
     /// Run the plain-assignment path: bind `target` (whose value was
     /// already inferred as `vt`) unless the statement is one of the two
@@ -120,7 +130,9 @@ impl Checker {
                 // before the precise handlers rewrite it; they are
                 // emitted only when a handler claims the target, since
                 // the `infer` fallback below reports through
-                // `infer_index` instead.
+                // `infer_index` instead. A receiver with no local binding
+                // (`iris[1:-2] <- v` on a dataset) gets no findings: a
+                // known false negative, as before #967.
                 let findings = match base.as_ref() {
                     Expr::Ident { name, .. } => scope
                         .get(name)
@@ -574,11 +586,8 @@ impl Checker {
         value: &RType,
         scope: &Scope,
     ) -> RType {
-        let operator = match kind {
-            IndexKind::Single => "[<-",
-            IndexKind::Double => "[[<-",
-            IndexKind::Dollar => "$<-",
-            IndexKind::Slot => return RType::unknown(),
+        let Some(operator) = replacement_operator(kind) else {
+            return RType::unknown();
         };
         if self.resolves_to_base(operator, scope)
             && !ops_chooser::operator_rebound(self, operator, scope)
@@ -653,11 +662,8 @@ impl Checker {
                 // anything. Attached packages export `$<-` methods, not a
                 // plain `$<-`, so the search path is not consulted.
                 let base_t = self.infer(base, scope);
-                let operator = match kind {
-                    IndexKind::Single => "[<-",
-                    IndexKind::Double => "[[<-",
-                    IndexKind::Dollar => "$<-",
-                    IndexKind::Slot => return true,
+                let Some(operator) = replacement_operator(kind) else {
+                    return true;
                 };
                 if base_t.columns.is_none()
                     || !self.resolves_to_base_lenient(operator, scope)

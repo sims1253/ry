@@ -164,10 +164,14 @@ fn mention_step(node: AstNode<'_>, parameter: &str) -> ControlFlow<(), Descend> 
                 || FRAME_REFLECTION.contains(&bare_name(name))
         }
         AstNode::Expr(Expr::String(text, _)) => {
-            mentions_word(text, parameter)
-                || FRAME_REFLECTION.contains(&text.as_str())
-                // A glue template reads dots as `{..1}` or `{...elt(1)}`.
-                || (parameter == "..." && mentions_dots(text))
+            FRAME_REFLECTION.contains(&text.as_str())
+                || if parameter == "..." {
+                    // Prose such as "loading..." never reads dots; a
+                    // glue or cli template reads them inside `{...}`.
+                    text == "..." || interpolation_mentions_dots(text)
+                } else {
+                    mentions_word(text, parameter)
+                }
         }
         AstNode::Expr(Expr::Unknown(_)) => true,
         // The walker enters nested bodies but not their formals.
@@ -189,7 +193,31 @@ fn mention_step(node: AstNode<'_>, parameter: &str) -> ControlFlow<(), Descend> 
     }
 }
 
-/// Whether `text` may read dots: any `...` or `..1`-style spelling.
+/// Whether an interpolation span of `text` (`{...}`, nested spans and
+/// `{{...}}` included) may read dots: a `...` or `..1`-style spelling
+/// between braces.
+fn interpolation_mentions_dots(text: &str) -> bool {
+    let mut depth = 0usize;
+    let mut span = String::new();
+    for c in text.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            _ if depth > 0 => span.push(c),
+            _ => {}
+        }
+        if depth == 0 && mentions_dots(&span) {
+            return true;
+        }
+        if depth == 0 {
+            span.clear();
+        }
+    }
+    // An unclosed span still reads dots once glue reports the error.
+    mentions_dots(&span)
+}
+
+/// Whether `text` spells a dots read: any `...` or `..1`-style name.
 fn mentions_dots(text: &str) -> bool {
     text.contains("...")
         || text

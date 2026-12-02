@@ -1,4 +1,4 @@
-# expect: RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY010
+# expect: RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY010
 # Actuals stay eagerly checked unless the exact callee provably never
 # forces their formal.
 use <- function(x) x + 1L
@@ -79,6 +79,8 @@ glue_index <- function(...) glue::glue("{..1}")
 glue_index("oops" + 1L)
 glue_element <- function(...) glue::glue("{...elt(1)}")
 glue_element("oops" + 1L)
+cli_nested <- function(...) cli::cli_text("loading {.val {length(list(...))}}")
+cli_nested("oops" + 1L)
 # A quoted `...` forwards dots too.
 quoted_forward <- function(...) first_formal(`...`, "oops" + 1L)
 first_formal <- function(x, ...) x

@@ -315,8 +315,7 @@ pub(crate) fn match_argument_names<'a>(
         if result.param_for_arg[argument_index].is_some() {
             continue;
         }
-        // R never partially matches an empty tag (`"" = v`).
-        let Some(name) = name.filter(|name| !name.is_empty()) else {
+        let Some(name) = name else {
             continue;
         };
         let mut candidates =
@@ -1058,9 +1057,12 @@ mod argument_matching_tests {
         let quoted_formal = match_arguments(&["`na.rm`"], &[argument(Some("na"))]);
         assert_eq!(quoted_formal.param_for_arg, vec![Some(0)]);
 
+        // An empty tag is a prefix of every formal, so R's psmatch binds
+        // it to a unique pre-dots formal. (R's parser rejects `"" = v`;
+        // only constructed calls carry one.)
         let empty = match_arguments(&["x"], &[argument(Some("\"\""))]);
-        assert_eq!(empty.param_for_arg, vec![None]);
-        assert_eq!(empty.unmatched_named, vec![0]);
+        assert_eq!(empty.param_for_arg, vec![Some(0)]);
+        assert!(empty.unmatched_named.is_empty());
     }
 
     #[test]

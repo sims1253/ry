@@ -33,6 +33,13 @@ pub(crate) fn spawn<T: Send + 'static>(
     name: &str,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> std::thread::JoinHandle<T> {
+    try_spawn(name, f).expect("spawn a language server thread")
+}
+
+fn try_spawn<T: Send + 'static>(
+    name: &str,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<T>> {
     #[cfg(feature = "test-util")]
     let f = {
         let gates = crate::test_seam::current();
@@ -41,10 +48,7 @@ pub(crate) fn spawn<T: Send + 'static>(
             f()
         }
     };
-    std::thread::Builder::new()
-        .name(name.to_owned())
-        .spawn(f)
-        .expect("spawn a language server thread")
+    std::thread::Builder::new().name(name.to_owned()).spawn(f)
 }
 
 pub(crate) fn serve(
@@ -71,10 +75,13 @@ pub(crate) fn serve(
     };
     let code = server.run(&incoming);
 
-    // Answer what is still in flight, then flush the output, within one
-    // shared bound.
+    // No client reply can arrive now, so handlers awaiting one fail at
+    // once. Then let the rest finish and flush the output, within one
+    // shared bound; what is still running is answered as cancelled.
+    client.stop_replies();
     let deadline = Instant::now() + EXIT_DRAIN_LIMIT;
     server.requests.wait_idle(deadline);
+    server.requests.cancel_all(&client);
     client.close();
     let _ = written.recv_deadline(deadline);
     code
@@ -134,8 +141,12 @@ fn read_frame(reader: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>> {
     let length = length.ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidData, "missing Content-Length")
     })?;
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body)?;
+    // Grow the buffer as bytes arrive rather than trusting the header.
+    let mut body = Vec::new();
+    reader.take(length as u64).read_to_end(&mut body)?;
+    if body.len() < length {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
     Ok(Some(body))
 }
 
@@ -250,14 +261,16 @@ impl Server {
             lsp_types::NumberOrString::Number(id) => RequestId::from(id),
             lsp_types::NumberOrString::String(id) => RequestId::from(id),
         };
-        if self.requests.finish(&id) {
-            self.client.respond(Response::new_err(
-                id,
-                ErrorCode::RequestCanceled as i32,
-                "Request cancelled".to_owned(),
-            ));
-        }
+        self.requests.answer(&self.client, cancelled(id));
     }
+}
+
+fn cancelled(id: RequestId) -> Response {
+    Response::new_err(
+        id,
+        ErrorCode::RequestCanceled as i32,
+        "Request cancelled".to_owned(),
+    )
 }
 
 /// Requests whose handlers are still running.
@@ -272,14 +285,23 @@ impl InFlight {
         self.ids().insert(id);
     }
 
-    /// Whether `id` was still unanswered; it no longer is.
-    fn finish(&self, id: &RequestId) -> bool {
+    /// Send `response` unless its request was already answered. Sending
+    /// under the lock orders it before the `exit` drain's writer stop.
+    fn answer(&self, client: &Client, response: Response) {
         let mut ids = self.ids();
-        let removed = ids.remove(id);
+        if ids.remove(&response.id) {
+            client.respond(response);
+        }
         if ids.is_empty() {
             self.idle.notify_all();
         }
-        removed
+    }
+
+    /// Answer every request still running as cancelled.
+    fn cancel_all(&self, client: &Client) {
+        for id in self.ids().drain() {
+            client.respond(cancelled(id));
+        }
     }
 
     fn wait_idle(&self, deadline: Instant) {
@@ -330,12 +352,20 @@ impl RequestDispatcher<'_> {
         let backend = self.backend.clone();
         let client = self.client.clone();
         let requests = Arc::clone(self.requests);
-        spawn(R::METHOD, move || {
-            let result = handler(&backend, params);
-            if requests.finish(&id) {
-                client.respond(Response::new_ok(id, result));
+        let worker = {
+            let (id, client, requests) = (id.clone(), client.clone(), Arc::clone(&requests));
+            move || {
+                let response = Response::new_ok(id, handler(&backend, params));
+                requests.answer(&client, response);
             }
-        });
+        };
+        if let Err(error) = try_spawn(R::METHOD, worker) {
+            let message = format!("cannot start a request thread: {error}");
+            requests.answer(
+                &client,
+                Response::new_err(id, ErrorCode::InternalError as i32, message),
+            );
+        }
         self
     }
 

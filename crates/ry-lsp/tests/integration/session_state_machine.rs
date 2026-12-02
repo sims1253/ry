@@ -1436,7 +1436,7 @@ fn utf16_transcript() {
                 invalid_change_mark,
                 Duration::from_millis(400)
             )
-            .is_err(),
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::TimedOut),
         "invalid-only change must not republish unchanged diagnostics"
     );
     // The rejected edit must leave the last-good parse serving content
@@ -1465,7 +1465,7 @@ fn utf16_transcript() {
                 out_of_range_change_mark,
                 Duration::from_millis(400)
             )
-            .is_err(),
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::TimedOut),
         "out-of-range change must not republish unchanged diagnostics"
     );
     let hints_after_out_of_range_change = hints_for_line(&mut session, &main_uri, 0);

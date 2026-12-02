@@ -154,10 +154,7 @@ impl LspSession {
         method: &str,
         result: Value,
     ) -> io::Result<Value> {
-        let request = self.receive_matching(mark.saturating_add(1), |message| {
-            message.get("method").and_then(Value::as_str) == Some(method)
-                && message.get("id").is_some()
-        })?;
+        let request = self.server_request_after(mark, method)?;
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         self.client.send(&json!({
             "jsonrpc": "2.0",
@@ -165,6 +162,15 @@ impl LspSession {
             "result": result,
         }))?;
         Ok(request)
+    }
+
+    /// Await a server-initiated request matching `method` received after
+    /// `mark`, without answering it.
+    pub fn server_request_after(&mut self, mark: u64, method: &str) -> io::Result<Value> {
+        self.receive_matching(mark.saturating_add(1), |message| {
+            message.get("method").and_then(Value::as_str) == Some(method)
+                && message.get("id").is_some()
+        })
     }
 
     pub fn request(&mut self, method: &str, params: Value) -> io::Result<Value> {

@@ -265,7 +265,13 @@ impl JsonRpcClient {
 
     /// The next message, or a `TimedOut` error at `deadline`.
     pub fn receive_deadline(&mut self, deadline: Instant) -> io::Result<Value> {
-        let timeout = deadline.saturating_duration_since(Instant::now());
+        // Checked first, so a steady stream cannot run past the deadline.
+        let Some(timeout) = deadline.checked_duration_since(Instant::now()) else {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "JSON-RPC receive timed out",
+            ));
+        };
         match self.incoming.recv_timeout(timeout) {
             Ok(message) => message,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(io::Error::new(

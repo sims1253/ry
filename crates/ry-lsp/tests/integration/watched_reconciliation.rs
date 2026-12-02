@@ -256,7 +256,7 @@ fn shutdown_with_queued_work_publishes_nothing_afterwards() {
         std::time::Duration::from_millis(700),
     );
     assert!(
-        leaked.is_err(),
+        matches!(&leaked, Err(e) if e.kind() == std::io::ErrorKind::TimedOut),
         "no publication may follow the shutdown response; got {:?}",
         leaked.ok()
     );

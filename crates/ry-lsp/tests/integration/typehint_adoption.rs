@@ -838,7 +838,7 @@ fn aborted_collision_edits_keep_active_uri_and_valid_prefix_still_commits() {
         assert!(
             session
                 .published_diagnostics_within(&uris[1], mark, Duration::from_millis(400))
-                .is_err(),
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::TimedOut),
             "inactive aborted edit cleared active diagnostics"
         );
     }

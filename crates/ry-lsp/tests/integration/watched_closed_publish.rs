@@ -169,7 +169,7 @@ fn closing_the_last_document_before_its_pass_publishes_nothing_more() {
         std::time::Duration::from_millis(700),
     );
     assert!(
-        leaked.is_err(),
+        matches!(&leaked, Err(e) if e.kind() == std::io::ErrorKind::TimedOut),
         "no publication may follow the close's clear; got {:?}",
         leaked.ok()
     );

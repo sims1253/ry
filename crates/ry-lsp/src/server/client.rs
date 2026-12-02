@@ -122,9 +122,14 @@ impl Client {
         }
     }
 
-    /// Fail every awaited request and stop the writer after what is queued.
-    pub(super) fn close(&self) {
+    /// Fail every awaited request, now and later: no reply arrives once
+    /// the input stopped.
+    pub(super) fn stop_replies(&self) {
         self.pending().take();
+    }
+
+    /// Stop the writer after what is queued.
+    pub(super) fn close(&self) {
         let _ = self.inner.outgoing.send(Outgoing::Close);
     }
 

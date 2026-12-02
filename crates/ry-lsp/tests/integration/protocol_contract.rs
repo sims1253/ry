@@ -729,3 +729,31 @@ fn cli_lsp_discovery_set_equality() {
          CLI: {cli_paths:?}, LSP: {lsp_uris:?}"
     );
 }
+
+/// A client that exits without answering the server's
+/// `workspace/configuration` pull still gets its pipelined `shutdown`
+/// answered, and the server exits cleanly: `exit` fails the pending pull
+/// instead of letting it hold the shutdown past the drain bound.
+#[test]
+fn exit_answers_shutdown_while_a_configuration_pull_is_unanswered() {
+    let fixture = FixtureProject::empty().unwrap();
+    fixture.write_file("main.R", "x <- 1L\n").unwrap();
+    let (mut session, server) = spawn_session(
+        &[fixture.root()],
+        json!({"workspace": {"configuration": true}}),
+        None,
+    );
+    // The writer now waits on this pull, which is never answered.
+    session
+        .server_request_after(0, "workspace/configuration")
+        .unwrap();
+    let shutdown = session.start_request_without_params("shutdown").unwrap();
+    session.notify("exit", Value::Null).unwrap();
+    let response = session.response("shutdown", shutdown);
+    assert!(
+        response.as_ref().is_ok_and(Value::is_null),
+        "shutdown must be answered; got {response:?}"
+    );
+    let code = harness::join_server(server, std::time::Duration::from_secs(5));
+    assert_eq!(code, std::process::ExitCode::SUCCESS);
+}

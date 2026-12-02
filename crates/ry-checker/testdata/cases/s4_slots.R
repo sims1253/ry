@@ -202,3 +202,18 @@ setClass("Pt", slots = c(a = "numeric"))
 pt <- new("Pt")
 data.table::setattr(pt, "addon", 42)
 pt@addon
+
+## case: a project prototype binding keeps the class unchecked
+# no-diag
+prototype <- function(...) methods::prototype(z = 1)
+setClass("Base", slots = c(a = "numeric"))
+setClass("Pt", contains = "Base", prototype = prototype(w = 2))
+pt <- new("Pt")
+pt@z
+
+## case: an unnamed prototype entry is the data part
+# no-diag
+setClass("Num", contains = "numeric", slots = c(unit = "character"), prototype = prototype(1, unit = "m"))
+n <- new("Num")
+n@.Data
+n@unit

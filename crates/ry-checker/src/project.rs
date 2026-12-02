@@ -208,9 +208,7 @@ impl TableSnapshot {
             escaped_operator_names: table.has_escaped_operator_names,
             escaped_slot_names: table.has_escaped_slot_names,
             may_install_bindings: table.may_install_bindings,
-            r6: table
-                .r6
-                .fingerprint(table.functions.s4().declares_classes()),
+            r6: table.member_fingerprint(),
             superassigned: table.superassigned.clone(),
         }
     }
@@ -911,11 +909,7 @@ impl Project {
             || prev.escaped_operator_names != self.fn_table.has_escaped_operator_names
             || prev.escaped_slot_names != self.fn_table.has_escaped_slot_names
             || prev.may_install_bindings != self.fn_table.may_install_bindings
-            || prev.r6
-                != self
-                    .fn_table
-                    .r6
-                    .fingerprint(self.fn_table.functions.s4().declares_classes())
+            || prev.r6 != self.fn_table.member_fingerprint()
             // A registration changes another file's method frame.
             || prev.registered_s3_methods != self.fn_table.registered_s3_methods
         {

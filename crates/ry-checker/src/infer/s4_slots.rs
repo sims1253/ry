@@ -8,7 +8,7 @@ impl Checker {
     /// `class`, when nothing in the
     /// project can change which slots its instances carry or how `new()`
     /// and `@` treat them.
-    pub(crate) fn s4_class_shape(&self, class: &str) -> Option<crate::definitions::S4Shape> {
+    pub(super) fn s4_class_shape(&self, class: &str) -> Option<crate::definitions::S4Shape> {
         let table = &self.fn_table;
         if table.may_install_bindings || table.has_escaped_slot_names || table.r6.runtime_dispatch {
             return None;
@@ -17,11 +17,7 @@ impl Checker {
         // slot lookup relies on, or of an `@` method.
         if table.r6.uses.iter().any(|(name, uses)| {
             (uses.bindings > 0 || uses.dynamic_writes)
-                && (name.starts_with('@')
-                    || matches!(
-                        name.as_str(),
-                        "setClass" | "representation" | "new" | "initialize" | "c" | "list"
-                    ))
+                && crate::semantic_lists::is_s4_slot_helper(name)
         }) {
             return None;
         }
@@ -62,13 +58,7 @@ impl Checker {
     ) {
         // A dot-name such as `.Object` may replace the object, which then
         // takes the other names as its own slots.
-        let replaced = args.iter().any(|argument| {
-            argument
-                .name
-                .as_deref()
-                .is_some_and(|name| semantic_argument_name(name).starts_with('.'))
-        });
-        if self.discarding || scope.data_mask.is_some() || replaced {
+        if self.discarding || scope.data_mask.is_some() || args.iter().any(replaces_object) {
             return;
         }
         for (index, argument) in args.iter().enumerate() {
@@ -149,4 +139,14 @@ impl Checker {
             format!("no slot of name `{slot}` for this object of class `{class}`"),
         );
     }
+}
+
+/// Whether a `new()` argument may replace the constructed object: a
+/// dot-name such as `.Object`, whose object then takes the other names as
+/// its own slots.
+pub(super) fn replaces_object(argument: &Arg) -> bool {
+    argument
+        .name
+        .as_deref()
+        .is_some_and(|name| semantic_argument_name(name).starts_with('.'))
 }

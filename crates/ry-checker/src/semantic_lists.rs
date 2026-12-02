@@ -494,6 +494,24 @@ pub fn s4_class_definer_formal(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Names whose project binding changes how a class definition,
+/// construction or `@` read behaves, which S4 slot checks rely on (#648).
+pub const S4_SLOT_HELPERS: &[&str] = &[
+    "setClass",
+    "representation",
+    "prototype",
+    "new",
+    "initialize",
+    "c",
+    "list",
+];
+
+/// Whether a project binding of `name` keeps S4 slot checks silent: one of
+/// the [`S4_SLOT_HELPERS`] or an `@` method.
+pub fn is_s4_slot_helper(name: &str) -> bool {
+    name.starts_with('@') || S4_SLOT_HELPERS.contains(&name)
+}
+
 /// `methods::setClass()`'s formals, in order.
 pub const SET_CLASS_FORMALS: &[&str] = &[
     "Class",

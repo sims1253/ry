@@ -20,12 +20,14 @@ use super::*;
 /// method the checker models by storage mode only, such as a base `Ops`
 /// method that falls through to the primitive (`Sys.Date() + 1`). Checks
 /// keep using the stored class; exported facts report it as unknown.
-/// Equality ignores the marker so it cannot change inference.
+/// Equality ignores the `storage_proxy` marker so it cannot change
+/// inference.
 ///
 /// `s4_instance` names the exact S4 class of a value built by a proven
 /// `methods::new()` call. The class vector itself stays a guard, since S3
 /// dispatch and `inherits()` also see the superclasses; the marker counts
-/// only while the first class still equals it.
+/// only while the first class still equals it. Equality compares it, so a
+/// proven instance never equals a plain guard of the same class.
 #[derive(Debug, Clone, Eq, Default)]
 pub struct ClassVector {
     pub names: [Option<Arc<str>>; 4],

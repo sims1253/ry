@@ -130,10 +130,7 @@ impl Checker {
                 // the result keeps, and `.Object` may replace the object.
                 let seeded = args.iter().enumerate().any(|(index, argument)| {
                     index != class_index
-                        && argument
-                            .name
-                            .as_deref()
-                            .is_none_or(|name| semantic_argument_name(name).starts_with('.'))
+                        && (argument.name.is_none() || super::s4_slots::replaces_object(argument))
                 });
                 let class_vector = if seeded {
                     ClassVector::guard(class)

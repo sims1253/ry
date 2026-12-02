@@ -84,3 +84,7 @@ expression: rows
   diagnostics: []
 - case: a by-reference attribute writer may add what @ reads
   diagnostics: []
+- case: a project prototype binding keeps the class unchecked
+  diagnostics: []
+- case: an unnamed prototype entry is the data part
+  diagnostics: []

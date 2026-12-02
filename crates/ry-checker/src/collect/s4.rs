@@ -192,9 +192,11 @@ fn literal_set_class(args: &[Arg]) -> Option<(String, S4Class)> {
             return None;
         }
         for argument in args {
-            class
-                .attributes
-                .push(semantic_argument_name(argument.name.as_deref()?).to_string());
+            if let Some(attribute) = argument.name.as_deref() {
+                class
+                    .attributes
+                    .push(semantic_argument_name(attribute).to_string());
+            }
         }
     }
     if let Some(contains) = argument("contains") {

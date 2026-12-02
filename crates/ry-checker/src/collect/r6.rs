@@ -134,20 +134,8 @@ impl R6Inventory {
             .iter()
             .filter(|(name, uses)| {
                 (uses.bindings > 0 || uses.dynamic_writes)
-                    && (name.starts_with('@')
-                        || matches!(
-                            name.as_str(),
-                            "$" | "$<-"
-                                | "[[<-"
-                                | "[<-"
-                                | "list"
-                                | "R6Class"
-                                | "setClass"
-                                | "representation"
-                                | "new"
-                                | "initialize"
-                                | "c"
-                        ))
+                    && (matches!(name.as_str(), "$" | "$<-" | "[[<-" | "[<-" | "R6Class")
+                        || crate::semantic_lists::is_s4_slot_helper(name))
             })
             .map(|(name, _)| name.clone())
             .collect();

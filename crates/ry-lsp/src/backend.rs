@@ -4,9 +4,10 @@
 
 mod documents;
 mod handlers;
+mod hover;
 mod writer;
 
-use documents::{CachedHints, Documents};
+use documents::{Analysis, CachedAnalysis, Documents};
 use writer::{IndexWriter, SettingsUpdate, Work};
 
 use crate::diagnostics::{
@@ -320,7 +321,7 @@ impl ProjectCache {
         }
     }
 
-    pub(super) fn assignment_types_for_with_workspace(
+    pub(super) fn editor_facts_for_with_workspace(
         &mut self,
         target_path: &str,
         files: Vec<(String, i32, Arc<SourceFile>)>,
@@ -328,9 +329,9 @@ impl ProjectCache {
         workspace: ry_workspace::WorkspaceContext,
         records: Vec<ry_core::declarations::DeclarationRecord>,
         open_paths: &HashSet<String>,
-    ) -> Vec<(ry_core::Span, ry_core::types::RType)> {
+    ) -> ry_checker::project::EditorFacts {
         let _ = self.sync_workspace(files, user_stubs, workspace, records, open_paths);
-        self.project.assignment_types_for(target_path)
+        self.project.editor_facts_for(target_path)
     }
 }
 
@@ -604,12 +605,14 @@ impl Backend {
         let _ = self.writer.send(work);
     }
 
-    /// Return inlay hints using the file's full project/workspace context
-    /// (`FnTable`, `WorkspaceContext`, stubs) when eligible, or single-file
-    /// fallback for size-gated buffers. Runs on the request's own thread, so
-    /// concurrent LSP requests do not stall (#930). A checker panic yields no
-    /// hints rather than an unanswered request.
-    fn hints_for(&self, path: &str) -> Option<Vec<InlayHint>> {
+    /// The inlay hints and per-use facts of `path`, from one capturing pass
+    /// with the file's full project/workspace context (`FnTable`,
+    /// `WorkspaceContext`, stubs) when eligible, or a single-file pass for
+    /// size-gated buffers. Cached per document until the next edit or
+    /// publication. Runs on the request's worker, so concurrent requests do
+    /// not stall (#930). A checker panic yields `None` rather than an
+    /// unanswered request.
+    fn analysis_for(&self, path: &str) -> Option<Arc<Analysis>> {
         // Retry if a concurrent `publish_diagnostics` advances `diag_generation`
         // while hints are being computed, so valid hints are not dropped.
         for _attempt in 0..3 {
@@ -617,11 +620,14 @@ impl Backend {
                 let state = lock(&self.state);
                 let generation = state.diag_generation;
                 let stubs = state.context_for_path(path).session.stubs();
-                if let Some(cached) = state.docs.active(path).and_then(|doc| doc.hints.as_ref())
+                if let Some(cached) = state
+                    .docs
+                    .active(path)
+                    .and_then(|doc| doc.analysis.as_ref())
                     && cached.generation == generation
                     && Arc::ptr_eq(&cached.stubs, stubs)
                 {
-                    return Some(cached.hints.clone());
+                    return Some(Arc::clone(&cached.analysis));
                 }
                 let eligible = state.docs.active(path).is_some_and(|doc| {
                     state.eligibility_for_path_with_len(path, Some(doc.text.len() as u64))
@@ -673,15 +679,20 @@ impl Backend {
 
             let (file, text) = parsed_file(&self.state, path).ok()?;
 
-            let hints = if !eligible {
+            let analysis = if !eligible {
                 // Over-cap buffers stay out of project-wide state while still
-                // serving local inlay hints.
+                // serving local hints and hover.
                 catch_unwind(|| {
                     let mut checker = ry_checker::Checker::new(path);
                     checker.set_user_stubs(Arc::clone(&user_stubs));
                     checker.enable_assignment_capture();
+                    checker.enable_use_capture();
                     checker.check(&file);
-                    collect_inlay_hints(&checker.take_assignment_types(), &text)
+                    Analysis {
+                        hints: collect_inlay_hints(&checker.take_assignment_types(), &text),
+                        uses: checker.take_use_facts(),
+                        text,
+                    }
                 })?
             } else {
                 // Group candidate paths using `group_by_package_root`
@@ -771,7 +782,7 @@ impl Backend {
                         .map(|(_, _, f)| Arc::clone(f))
                         .collect();
                     let adopted = ry_checker::frontend::adopted_records(&adoptable, &config);
-                    let types = guard.assignment_types_for_with_workspace(
+                    let facts = guard.editor_facts_for_with_workspace(
                         path,
                         group_files,
                         Arc::clone(&user_stubs),
@@ -779,7 +790,11 @@ impl Backend {
                         adopted.records,
                         &open_paths,
                     );
-                    collect_inlay_hints(&types, &text)
+                    Analysis {
+                        hints: collect_inlay_hints(&facts.assignments, &text),
+                        uses: facts.uses,
+                        text,
+                    }
                 })?
             };
 
@@ -797,12 +812,13 @@ impl Backend {
             }) else {
                 continue;
             };
-            doc.hints = Some(CachedHints {
+            let analysis = Arc::new(analysis);
+            doc.analysis = Some(CachedAnalysis {
                 generation,
                 stubs: user_stubs,
-                hints: hints.clone(),
+                analysis: Arc::clone(&analysis),
             });
-            return Some(hints);
+            return Some(analysis);
         }
         None
     }
@@ -810,7 +826,8 @@ impl Backend {
 
 /// Run a hint computation, turning a panic into `None` after logging it.
 fn catch_unwind<T>(f: impl FnOnce() -> T) -> Option<T> {
-    crate::server::contain("textDocument/inlayHint", f)
+    // One analysis serves inlay hints and hover.
+    crate::server::contain("editor analysis", f)
 }
 
 fn custom_config_paths(state: &State) -> Vec<PathBuf> {

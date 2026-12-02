@@ -2,7 +2,7 @@
 //!
 //! The checker and the disk index key files by the lossy display path from
 //! [`uri_to_path`], so two non-UTF-8 filenames can share one key. Each
-//! document keeps its own text, version, tree, parse, and hints, and the
+//! document keeps its own text, version, tree, parse, and analysis, and the
 //! most recently opened or edited document at a display path is the one
 //! that path analyzes.
 
@@ -14,13 +14,22 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub(super) struct CachedHints {
-    pub generation: u64,
-    pub stubs: Arc<std::collections::BTreeMap<String, ry_typeshed::Typeshed>>,
+/// What the editor features read from one capturing pass over a document.
+pub(super) struct Analysis {
     pub hints: Vec<InlayHint>,
+    pub uses: ry_checker::UseFacts,
+    /// The text the pass checked. `uses` spans index into it, so a reader
+    /// maps positions through it rather than through a newer buffer.
+    pub text: String,
 }
 
-/// One open buffer. `tree`, `parsed`, and `hints` describe the current
+pub(super) struct CachedAnalysis {
+    pub generation: u64,
+    pub stubs: Arc<std::collections::BTreeMap<String, ry_typeshed::Typeshed>>,
+    pub analysis: Arc<Analysis>,
+}
+
+/// One open buffer. `tree`, `parsed`, and `analysis` describe the current
 /// text and are dropped by every edit.
 pub(super) struct Document {
     pub uri: Url,
@@ -32,7 +41,7 @@ pub(super) struct Document {
     pub edit: u64,
     pub tree: Option<ry_core::Tree>,
     pub parsed: Option<Arc<SourceFile>>,
-    pub hints: Option<CachedHints>,
+    pub analysis: Option<CachedAnalysis>,
 }
 
 #[derive(Default)]
@@ -55,7 +64,7 @@ impl Documents {
             edit: self.edits,
             tree: None,
             parsed: None,
-            hints: None,
+            analysis: None,
         });
     }
 
@@ -109,7 +118,7 @@ impl Documents {
         doc.edit = self.edits;
         doc.version = version;
         doc.parsed = None;
-        doc.hints = None;
+        doc.analysis = None;
         let doc = docs.remove(index);
         docs.push(doc);
         true

@@ -34,6 +34,11 @@ All notable changes to ry are documented in this file.
   selection), the most opaque files, and the top unstubbed callees by call
   sites. `ry dump-facts --opacity` exports the same counts per file and per
   function. Diagnostics and exit codes do not change (#809).
+- Language server hover: on an identifier it shows the type ry inferred at
+  that use, and on a call head the resolved callee (a project function with
+  its definition site, a package stub, or a local binding), its formals, and
+  the call's result type. Hints and hover share one capturing pass per
+  document (#816).
 
 ### Changed
 

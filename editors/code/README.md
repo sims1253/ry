@@ -9,8 +9,9 @@
 <img align="right" src="https://github.com/sims1253/ry/raw/main/editors/code/images/icon.webp" alt="Hand-painted ry logo with rye stalks inside a circle" width="128" height="128">
 
 [ry](https://github.com/sims1253/ry) checks R code as you type. The extension
-provides project diagnostics, inlay hints for inferred types, and code actions
-to insert suppression comments. Hints and code actions apply to open documents.
+provides project diagnostics, inlay hints for inferred types, hover with the
+type at each use and each call's resolved function, and code actions to insert
+suppression comments. Hints, hover, and code actions apply to open documents.
 Type hints describe inferred assignment values, including locals in named
 functions. Unknown types and assignments the checker does not visit are omitted.
 

@@ -1,6 +1,6 @@
 //! ry language server. Publishes the diagnostics `ry check` produces and
-//! offers inlay hints and suppression quick fixes. It has no navigation
-//! features. The transport and request dispatch live in the private
+//! offers inlay hints, hover, and suppression quick fixes. It has no
+//! navigation features. The transport and request dispatch live in the private
 //! `server` module, request handling in `backend`.
 //!
 //! The protocol uses stdout for JSON-RPC framing, so log output on stdout

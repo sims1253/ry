@@ -28,6 +28,15 @@ struct FileEmission {
     read_fns: HashSet<String>,
 }
 
+/// What an editor reads from one file's capturing pass.
+#[derive(Clone, Debug, Default)]
+pub struct EditorFacts {
+    /// Assignment-site types, as [`crate::Checker::take_assignment_types`].
+    pub assignments: Vec<(ry_core::Span, ry_core::types::RType)>,
+    /// Per-use facts, as [`crate::Checker::take_use_facts`].
+    pub uses: crate::UseFacts,
+}
+
 /// A multi-file R project. Functions defined in any file are visible
 /// to all other files. If two files define a top-level function with the
 /// same name, the file added later wins, as with R's `source()` order.
@@ -475,17 +484,14 @@ impl Project {
         }
     }
 
-    /// Infer assignment-site types for one file using the project's full
-    /// cross-file `FnTable`, `ReturnSlots`, and workspace context (#930).
-    /// Brings the Pass 1 and Pass 2 tables current with
-    /// [`Self::check_incremental`] unless the last check left nothing to
-    /// redo, then runs a single assignment-capturing pass over `target_path`.
-    pub fn assignment_types_for(
-        &mut self,
-        target_path: &str,
-    ) -> Vec<(ry_core::Span, ry_core::types::RType)> {
+    /// Editor facts for one file (assignment-site types and per-use facts)
+    /// using the project's full cross-file `FnTable`, `ReturnSlots`, and
+    /// workspace context (#930). Brings the Pass 1 and Pass 2 tables
+    /// current with [`Self::check_incremental`] unless the last check left
+    /// nothing to redo, then runs a single capturing pass over `target_path`.
+    pub fn editor_facts_for(&mut self, target_path: &str) -> EditorFacts {
         if !self.files.iter().any(|(p, _)| p == target_path) {
-            return Vec::new();
+            return EditorFacts::default();
         }
         // Every input change marks a path dirty or, for a reorder, sets
         // `reordered`, and the check clears both, so a clean project's
@@ -501,7 +507,7 @@ impl Project {
             let _ = self.check_incremental();
         }
         let Some(index) = self.files.iter().position(|(p, _)| p == target_path) else {
-            return Vec::new();
+            return EditorFacts::default();
         };
         let box_modules = self.build_box_modules();
         // The tables are taken out for the walk. If it unwinds, a cleared
@@ -556,15 +562,19 @@ impl Project {
         );
         emitter.set_load_bindings(self.load_bindings.get(path).cloned().unwrap_or_default());
         emitter.enable_assignment_capture();
+        emitter.enable_use_capture();
         emitter.emit_diagnostics(file);
-        let types = emitter.take_assignment_types();
+        let facts = EditorFacts {
+            assignments: emitter.take_assignment_types(),
+            uses: emitter.take_use_facts(),
+        };
         drop(emitter);
 
         self.fn_table = Arc::unwrap_or_clone(fn_table);
         self.return_slots = Arc::unwrap_or_clone(return_slots);
         self.loaded = Arc::unwrap_or_clone(loaded);
         self.has_prev_emit = true;
-        types
+        facts
     }
 
     pub fn set_load_bindings(
@@ -1671,7 +1681,7 @@ mod tests {
         );
         project.add_file("caller.R".into(), parse_file("caller.R", "n <- make()\n"));
         let mode = |project: &mut Project| {
-            let types = project.assignment_types_for("caller.R");
+            let types = project.editor_facts_for("caller.R").assignments;
             let (_, ty) = types.first().expect("caller.R has one assignment");
             format!("{:?}", ty.mode)
         };
@@ -1712,7 +1722,7 @@ mod tests {
             project
         };
         let mode = |project: &mut Project| {
-            let types = project.assignment_types_for("caller.R");
+            let types = project.editor_facts_for("caller.R").assignments;
             let (_, ty) = types.first().expect("caller.R has one assignment");
             format!("{:?}", ty.mode)
         };

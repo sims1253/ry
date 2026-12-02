@@ -11,6 +11,7 @@ mod diagnostic_reconciliation;
 mod disk_index_admission;
 mod disk_index_freshness;
 mod harness;
+mod hover;
 mod incremental_index_budget;
 mod input_boundaries;
 mod native_registration;

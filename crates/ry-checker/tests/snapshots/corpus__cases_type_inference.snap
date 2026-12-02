@@ -958,3 +958,11 @@ expression: rows
       line: 1550
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
+- case: "`data.frame(x)` on an opaque or classed `x` keeps an open schema"
+  diagnostics: []
+- case: "`data.frame(x)` on a known data frame keeps its closed schema"
+  diagnostics:
+    - code: RY060
+      line: 1581
+      message: "column `b` not found in data frame schema; available columns: a"
+      severity: error

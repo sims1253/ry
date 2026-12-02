@@ -1548,3 +1548,34 @@ wrapper("oops" + 1L)
 cap <- function(`x`, ...) { force(`x`); quote(...) }
 wrapper <- function(p) cap(`x` = p)
 wrapper("oops" + 1L)
+
+## case: `data.frame(x)` on an opaque or classed `x` keeps an open schema
+# no-diag
+# `data.frame(x)` calls `as.data.frame(x)`, so a data frame, matrix, or
+# classed `x` keeps its own columns, not one named `x` (#968). ry does not
+# track `dim`, so even an atomic `x` may be a matrix.
+f <- function(x) {
+  x <- data.frame(x)
+  x$fit
+}
+g <- function() {
+  a <- anova(lm(mpg ~ wt, data = mtcars))
+  data.frame(a)$Df
+}
+h <- function() {
+  m <- matrix(1:4, 2, dimnames = list(NULL, c("p", "q")))
+  data.frame(m)$q
+}
+k <- function() {
+  m <- t(1:4)
+  data.frame(m)$X2
+}
+l <- function() {
+  x <- structure(list(a = 1), class = "foo")
+  data.frame(x)$b
+}
+
+## case: `data.frame(x)` on a known data frame keeps its closed schema
+# expect: RY060
+d <- data.frame(a = 1)
+data.frame(d)$b

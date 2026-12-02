@@ -17,3 +17,13 @@ outer <- function() {
   local_ignore <- function(x) 1L
   local_ignore("oops" + 1L)
 }
+
+# Dots the body never mentions are never forced, so their actuals never run.
+dots_ignored <- function(...) 1L
+dots_ignored("oops" + 1L, named = "oops" + 1L)
+first_only <- function(x, ...) x
+first_only(1L, "oops" + 1L)
+
+# A local closure that shadows a base special form is still a closure (#323).
+switch <- function(...) 1L
+switch("oops" + 1L)

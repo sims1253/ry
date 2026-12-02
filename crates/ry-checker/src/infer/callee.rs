@@ -272,9 +272,10 @@ impl Checker {
         ))
     }
 
-    /// Per actual, whether it binds a formal the called definition can never
-    /// force. Only a direct, unaliased call to one exact literal qualifies,
-    /// and forwarded `...` leaves the positional binding unknown.
+    /// Per actual, whether it binds a formal (`...` included) the called
+    /// definition can never force. Only a direct, unaliased call to one
+    /// exact literal qualifies, and forwarded `...` leaves the positional
+    /// binding unknown.
     fn unforced_arguments(
         &self,
         name: &str,
@@ -304,10 +305,15 @@ impl Checker {
             .iter()
             .map(|parameter| parameter.name.as_str())
             .collect();
-        match_arguments(&names, args)
+        let matched = match_arguments(&names, args);
+        matched
             .param_for_arg
             .iter()
-            .map(|formal| formal.is_some_and(|formal| function.params[formal].unforced))
+            .map(|formal| {
+                formal
+                    .or(matched.dots)
+                    .is_some_and(|formal| function.params[formal].unforced)
+            })
             .collect()
     }
 

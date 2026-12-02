@@ -92,7 +92,8 @@ pub(super) fn parameter_only_captured_by_defaults(
 /// only on some paths is not unforced.
 pub(super) fn parameter_is_unforced(body: &[Stmt], params: &[Param], parameter: &str) -> bool {
     // Alternate spellings (backticks, escapes) are not compared reliably.
-    if parameter == "..." || parameter.contains(['`', '\\']) {
+    // `...` qualifies too: `..1` and `...elt()` count as mentions.
+    if parameter.contains(['`', '\\']) {
         return false;
     }
     !params

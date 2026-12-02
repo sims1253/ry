@@ -1,4 +1,4 @@
-# expect: RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY010
+# expect: RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY040, RY010
 # Actuals stay eagerly checked unless the exact callee provably never
 # forces their formal.
 use <- function(x) x + 1L
@@ -44,6 +44,16 @@ spread <- function(...) pick(..., "oops" + 1L)
 rebound <- function(x) 1L
 rebound <- Vectorize(rebound)
 rebound("oops" + 1L)
+
+# Dots the body reads stay eagerly checked.
+dots_listed <- function(...) list(...)
+dots_listed("oops" + 1L)
+dots_indexed <- function(...) ..1
+dots_indexed("oops" + 1L)
+dots_element <- function(...) ...elt(1L)
+dots_element("oops" + 1L)
+dots_forwarded <- function(...) use(...)
+dots_forwarded("oops" + 1L)
 
 # An unforced actual never runs, so its assignment never binds.
 ignore({ assigned <- 1L })

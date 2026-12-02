@@ -41,6 +41,16 @@ pub(super) struct CallHead {
 }
 
 impl CallHead {
+    /// No local binding, project function, or stub selects this callee.
+    pub(super) fn is_unresolved(&self) -> bool {
+        matches!(self.target, CallTarget::Unknown)
+    }
+
+    /// A stub, not a local binding or project function, selects this callee.
+    pub(super) fn selects_stub(&self) -> bool {
+        matches!(self.target, CallTarget::Stub)
+    }
+
     pub(super) fn user_function(&self) -> Option<&UserFn> {
         match &self.target {
             CallTarget::User(function) => Some(function),

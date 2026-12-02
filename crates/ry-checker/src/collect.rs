@@ -18,7 +18,7 @@ pub(crate) use capture::{captured_arguments, formals_read_by, probes_promise};
 use force_flow::*;
 pub(crate) use parameter_use::parameter_is_defused;
 use parameter_use::*;
-pub(crate) use r6::R6Inventory;
+pub(crate) use r6::{R6Fingerprint, R6Inventory};
 use registration::*;
 use writes::*;
 pub(crate) use writes::{

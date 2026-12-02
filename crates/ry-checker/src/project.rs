@@ -163,6 +163,8 @@ struct TableSnapshot {
     escaped_operator_names: bool,
     escaped_slot_names: bool,
     may_install_bindings: bool,
+    /// R6 generators and name uses decide other files' member checks.
+    r6: crate::collect::R6Fingerprint,
     /// Another file's `<<-` widens bindings read in function bodies.
     superassigned: HashSet<String>,
 }
@@ -181,6 +183,7 @@ impl TableSnapshot {
             escaped_operator_names: table.has_escaped_operator_names,
             escaped_slot_names: table.has_escaped_slot_names,
             may_install_bindings: table.may_install_bindings,
+            r6: table.r6.fingerprint(),
             superassigned: table.superassigned.clone(),
         }
     }
@@ -733,6 +736,7 @@ impl Project {
             || prev.escaped_operator_names != self.fn_table.has_escaped_operator_names
             || prev.escaped_slot_names != self.fn_table.has_escaped_slot_names
             || prev.may_install_bindings != self.fn_table.may_install_bindings
+            || prev.r6 != self.fn_table.r6.fingerprint()
             // A registration changes another file's method frame.
             || prev.registered_s3_methods != self.fn_table.registered_s3_methods
         {
@@ -1376,6 +1380,37 @@ mod tests {
                 .any(|d| d.code == "RY010");
             assert_eq!(flagged, !registered);
         }
+    }
+
+    /// Editing an R6 generator re-emits files that call its instances'
+    /// members (#648).
+    #[test]
+    fn editing_an_r6_generator_re_emits_member_calls_elsewhere() {
+        let mut project = Project::new();
+        project.add_file(
+            "gen.R".into(),
+            parse_file("gen.R", "G <- R6::R6Class(\"A\")\n"),
+        );
+        project.add_file(
+            "use.R".into(),
+            parse_file("use.R", "x <- G$new()\nx$answer()\n"),
+        );
+        let codes = |diagnostics: &[(String, Vec<Diagnostic>)]| -> Vec<String> {
+            diagnostics
+                .iter()
+                .flat_map(|(_, diagnostics)| diagnostics.iter().map(|d| d.code.to_string()))
+                .collect()
+        };
+        assert_eq!(codes(&project.check()), ["RY070"]);
+        project.update_file(
+            "gen.R".into(),
+            parse_file(
+                "gen.R",
+                "G <- R6::R6Class(\"A\", public = list(answer = function() 42L))\n",
+            )
+            .into(),
+        );
+        assert!(codes(&assert_matches_cold(&mut project)).is_empty());
     }
 
     #[test]

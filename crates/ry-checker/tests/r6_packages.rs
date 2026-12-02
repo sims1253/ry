@@ -77,3 +77,15 @@ fn a_package_dollar_method_keeps_instances_unchecked() {
     ]);
     assert!(codes.is_empty(), "{codes:?}");
 }
+
+#[test]
+fn a_load_time_binding_installer_keeps_package_generators_open() {
+    let replace =
+        "invisible(list2env(list(Counter = R6::R6Class(\"B\")), envir = environment()))\n";
+    let codes = check_package(&[
+        ("counter.R", GENERATOR),
+        ("use.R", USE),
+        ("replace.R", replace),
+    ]);
+    assert!(codes.is_empty(), "{codes:?}");
+}

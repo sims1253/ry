@@ -48,10 +48,14 @@ pub(crate) struct R6NameUses {
     /// may change the class R dispatches `$` on, or rebind the name to any
     /// value the replacement function returns.
     pub(crate) replaced: bool,
+    /// The name is passed to a call that lists or probes an environment's
+    /// bindings (`names(x)`, `ls(x)`, `exists("m", x)`), which can guard a
+    /// member call by any spelling of the member, regex included.
+    pub(crate) introspected: bool,
 }
 
 /// The project's R6 generators and the uses of every name.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct R6Inventory {
     /// Top-level `Gen <- R6Class(...)` bindings whose member set is literal.
     pub(crate) generators: FxMap<String, R6Generator>,
@@ -63,6 +67,13 @@ pub(crate) struct R6Inventory {
     /// guarded by `"m" %in% names(x)` or `!is.null(x$m)` is then trusted
     /// to the guard.
     pub(crate) probed: FxSet<String>,
+    /// Top-level code may install bindings by computed name while a package
+    /// loads, before its namespace is locked.
+    pub(crate) load_time_installers: bool,
+    /// The project registers S3 methods or attaches environments at run
+    /// time (`registerS3method()`, `setHook()`, `attach()`), so `$` dispatch
+    /// and the meaning of `list` are not fixed by its source.
+    pub(crate) runtime_dispatch: bool,
 }
 
 impl R6Inventory {
@@ -88,8 +99,54 @@ impl R6Inventory {
             entry.modified |= uses.modified;
             entry.dynamic_writes |= uses.dynamic_writes;
             entry.replaced |= uses.replaced;
+            entry.introspected |= uses.introspected;
         }
+        self.load_time_installers |= other.load_time_installers;
+        self.runtime_dispatch |= other.runtime_dispatch;
         self.probed.extend(other.probed.iter().cloned());
+    }
+
+    /// What other files' R6 diagnostics depend on, for incremental
+    /// re-emission: nothing while the project has no generator, else the
+    /// closed generators, the probes, and the names written or listed in
+    /// ways that silence member checks. Raw read counts are left out.
+    pub(crate) fn fingerprint(&self) -> R6Fingerprint {
+        if self.generators.is_empty() {
+            return R6Fingerprint::default();
+        }
+        let mut closed: Vec<(String, R6Generator)> = self
+            .generators
+            .keys()
+            .filter_map(|name| Some((name.clone(), self.closed(name)?.clone())))
+            .collect();
+        closed.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut probed: Vec<String> = self.probed.iter().cloned().collect();
+        probed.sort();
+        let mut silenced: Vec<String> = self
+            .uses
+            .iter()
+            .filter(|(_, uses)| uses.dynamic_writes || uses.replaced || uses.introspected)
+            .map(|(name, _)| name.clone())
+            .collect();
+        silenced.sort();
+        let mut operators: Vec<String> = ["$", "$<-", "[[<-", "[<-", "list", "R6Class"]
+            .iter()
+            .filter(|name| {
+                self.uses
+                    .get(**name)
+                    .is_some_and(|uses| uses.bindings > 0 || uses.dynamic_writes)
+            })
+            .map(|name| name.to_string())
+            .collect();
+        operators.sort();
+        R6Fingerprint {
+            closed,
+            probed,
+            silenced,
+            operators,
+            load_time_installers: self.load_time_installers,
+            runtime_dispatch: self.runtime_dispatch,
+        }
     }
 
     /// A generator whose instances are exactly what its literal says: bound
@@ -108,6 +165,17 @@ impl R6Inventory {
 /// A symbol as R binds it: backticks and quotes are spelling only.
 fn symbol(name: &str) -> String {
     semantic_argument_name(name).to_string()
+}
+
+/// See [`R6Inventory::fingerprint`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct R6Fingerprint {
+    closed: Vec<(String, R6Generator)>,
+    probed: Vec<String>,
+    silenced: Vec<String>,
+    operators: Vec<String>,
+    load_time_installers: bool,
+    runtime_dispatch: bool,
 }
 
 /// Whether `func` names R6's class constructor.
@@ -159,20 +227,37 @@ impl Checker {
             dollar_args: false,
             ..Walk::ALL
         };
-        let _ = walk_stmts(stmts, policy, |node, _| -> ControlFlow<(), Descend> {
-            match node {
-                AstNode::Stmt(Stmt::Assign { target, .. }) => note_r6_target(target, &mut uses),
-                AstNode::Stmt(Stmt::For { name, .. }) => {
-                    uses.entry(symbol(name)).or_default().bindings += 1;
+        let mut load_time_installers = false;
+        let mut runtime_dispatch = false;
+        let _ = walk_stmts(
+            stmts,
+            policy,
+            |node, fn_depth| -> ControlFlow<(), Descend> {
+                load_time_installers |= fn_depth == 0 && node_installs_bindings(node);
+                if let AstNode::Expr(Expr::Call { func, .. }) = node
+                    && ident_name(func).map(bare_name).is_some_and(|head| {
+                        matches!(
+                            head,
+                            "registerS3method" | ".S3method" | "setHook" | "attach"
+                        )
+                    })
+                {
+                    runtime_dispatch = true;
                 }
-                AstNode::Expr(expression) => {
-                    note_r6_expression(expression, &mut uses);
-                    note_r6_probes(expression, &mut probed, &mut dollar);
+                match node {
+                    AstNode::Stmt(Stmt::Assign { target, .. }) => note_r6_target(target, &mut uses),
+                    AstNode::Stmt(Stmt::For { name, .. }) => {
+                        uses.entry(symbol(name)).or_default().bindings += 1;
+                    }
+                    AstNode::Expr(expression) => {
+                        note_r6_expression(expression, &mut uses);
+                        note_r6_probes(expression, &mut probed, &mut dollar);
+                    }
+                    _ => {}
                 }
-                _ => {}
-            }
-            ControlFlow::Continue(Descend::Into)
-        });
+                ControlFlow::Continue(Descend::Into)
+            },
+        );
         let inventory = &mut Arc::make_mut(&mut self.fn_table).r6;
         probed.extend(
             dollar
@@ -183,6 +268,8 @@ impl Checker {
         inventory.extend(&R6Inventory {
             uses,
             probed,
+            load_time_installers,
+            runtime_dispatch,
             ..R6Inventory::default()
         });
     }
@@ -247,22 +334,45 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
                 uses.entry(symbol(&param.name)).or_default().bindings += 1;
             }
         }
-        Expr::Index {
-            base,
-            kind: IndexKind::Dollar,
-            args,
-            ..
-        } => {
-            if let Expr::Ident { name, .. } = base.as_ref()
-                && args
-                    .first()
-                    .and_then(|argument| argument.name.as_deref())
-                    .is_some_and(|member| matches!(symbol(member).as_str(), "new" | "classname"))
+        Expr::Index { .. } => {
+            if let Some((name, "classname")) = dollar_on_name(expression)
+                .as_ref()
+                .map(|(name, member)| (name.as_str(), member.as_str()))
             {
-                uses.entry(symbol(name)).or_default().inert_reads += 1;
+                uses.entry(name.to_string()).or_default().inert_reads += 1;
             }
         }
         Expr::Call { func, args, .. } => {
+            // `G$new(...)` constructs; `G$new` as a value exposes the
+            // generator through the closure's environment.
+            if let Some((name, member)) = dollar_on_name(func)
+                && member == "new"
+            {
+                uses.entry(name).or_default().inert_reads += 1;
+            }
+            if ident_name(func).map(bare_name).is_some_and(|head| {
+                matches!(
+                    head,
+                    "names"
+                        | "ls"
+                        | "objects"
+                        | "exists"
+                        | "get0"
+                        | "get"
+                        | "mget"
+                        | "hasName"
+                        | ".DollarNames"
+                        | "as.list"
+                        | "env_names"
+                        | "env_has"
+                )
+            }) {
+                for argument in args {
+                    if let Expr::Ident { name, .. } = &argument.value {
+                        uses.entry(symbol(name)).or_default().introspected = true;
+                    }
+                }
+            }
             if is_r6_class_head(func).is_some() {
                 let names: Vec<&str> = R6_CLASS_FORMALS.to_vec();
                 let matches = match_arguments(&names, args);
@@ -290,6 +400,24 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
         }
         _ => {}
     }
+}
+
+/// `name$member` with a plain name on the left.
+fn dollar_on_name(expression: &Expr) -> Option<(String, String)> {
+    let Expr::Index {
+        base,
+        kind: IndexKind::Dollar,
+        args,
+        ..
+    } = expression
+    else {
+        return None;
+    };
+    let Expr::Ident { name, .. } = base.as_ref() else {
+        return None;
+    };
+    let member = args.first()?.name.as_deref()?;
+    Some((symbol(name), symbol(member)))
 }
 
 /// An assignment target: a plain name is a binding; a subscript write

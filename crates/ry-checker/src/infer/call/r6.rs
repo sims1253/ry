@@ -222,7 +222,17 @@ impl Checker {
         }) else {
             return;
         };
-        if !schema.complete || schema.get(member).is_some() {
+        // An escape sequence spells the member differently from its name.
+        if !schema.complete || schema.get(member).is_some() || member.contains('\\') {
+            return;
+        }
+        // A `$` method bound in this frame after construction dispatches
+        // the call instead of R6's lookup.
+        if scope
+            .bindings
+            .keys()
+            .any(|name| semantic_argument_name(name).starts_with('$'))
+        {
             return;
         }
         let inventory = &self.fn_table.r6;
@@ -233,7 +243,7 @@ impl Checker {
             || inventory
                 .uses
                 .get(object)
-                .is_some_and(|uses| uses.dynamic_writes || uses.replaced)
+                .is_some_and(|uses| uses.dynamic_writes || uses.replaced || uses.introspected)
         {
             return;
         }
@@ -252,10 +262,22 @@ impl Checker {
         // generator, `list`, `R6Class`, or a `$` method. A package
         // namespace is locked once loaded, so in package code only load-time
         // top-level code could, and that is enumerated like any other.
-        if self.fn_table.may_install_bindings && self.namespace.is_none() {
+        let inventory = &self.fn_table.r6;
+        if (self.fn_table.may_install_bindings
+            && (self.namespace.is_none() || inventory.load_time_installers))
+            || inventory.runtime_dispatch
+        {
             return None;
         }
-        let inventory = &self.fn_table.r6;
+        // A project binding of an operator R6 relies on replaces it.
+        if ["$", "$<-", "[[<-", "[<-"].iter().any(|operator| {
+            inventory
+                .uses
+                .get(*operator)
+                .is_some_and(|uses| uses.bindings > 0 || uses.dynamic_writes)
+        }) {
+            return None;
+        }
         // A project `R6Class` function would replace the constructor.
         let masked = inventory
             .uses
@@ -323,10 +345,12 @@ impl Checker {
         let class_names: Vec<&str> = classes.iter().map(String::as_str).collect();
         let instance = ClassVector::from_slice(&class_names);
         let generator = ClassVector::from_slice(&["R6ClassGenerator"]);
-        if ["$", "$<-", "[[<-", "[<-"]
-            .iter()
-            .any(|generic| self.class_may_have_method(generic, &instance, scope))
-            || self.class_may_have_method("$", &generator, scope)
+        // R tries `<generic>.default` after the class vector.
+        let default = ClassVector::from_slice(&["default"]);
+        if ["$", "$<-", "[[<-", "[<-"].iter().any(|generic| {
+            self.class_may_have_method(generic, &instance, scope)
+                || self.class_may_have_method(generic, &default, scope)
+        }) || self.class_may_have_method("$", &generator, scope)
         {
             return None;
         }

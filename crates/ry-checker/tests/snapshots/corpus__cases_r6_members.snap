@@ -108,3 +108,19 @@ expression: rows
   diagnostics: []
 - case: "a project [[<- method for the class keeps instances unchecked"
   diagnostics: []
+- case: a load hook may register a $ method for R6
+  diagnostics: []
+- case: an escaped member spelling stays unchecked
+  diagnostics: []
+- case: a $.default method may answer any member
+  diagnostics: []
+- case: a $ method bound after construction dispatches the call
+  diagnostics: []
+- case: a project binding of $ replaces R6 lookup
+  diagnostics: []
+- case: attach() may mask list in the member lists
+  diagnostics: []
+- case: reading G$new as a value exposes the generator
+  diagnostics: []
+- case: a names() probe may guard the call by any spelling
+  diagnostics: []

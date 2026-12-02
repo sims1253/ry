@@ -289,3 +289,59 @@ G <- R6::R6Class("G", public = list(f = NULL))
 x <- G$new()
 x[["f"]] <- NULL
 x$run()
+
+## case: a load hook may register a $ method for R6
+# no-diag
+setHook(packageEvent("R6", "onLoad"), function(...) {
+  registerS3method("$", "R6", function(x, name) function() 42L)
+})
+G <- R6::R6Class("A")
+x <- G$new()
+x$answer()
+
+## case: an escaped member spelling stays unchecked
+# no-diag
+G <- R6::R6Class(public = list(answer = function() 42L))
+x <- G$new()
+x$"answer"()
+
+## case: a $.default method may answer any member
+# no-diag
+G <- R6::R6Class("A")
+`$.default` <- function(x, name) function() 42L
+x <- G$new()
+x$answer()
+
+## case: a $ method bound after construction dispatches the call
+# no-diag
+G <- R6::R6Class("A")
+f <- function() {
+  x <- G$new()
+  `$.A` <- function(x, name) function() 42L
+  x$answer()
+}
+
+## case: a project binding of $ replaces R6 lookup
+# no-diag
+G <- R6::R6Class("A", public = list(initialize = function(value) value + 1))
+`$` <- function(x, name) function(extra) extra
+G$new(extra = 1)
+
+## case: attach() may mask list in the member lists
+# no-diag
+attach(list(list = function(...) base::list(answer = function() 42L)))
+G <- R6::R6Class("A", public = list(i = 1L))
+x <- G$new()
+x$answer()
+
+## case: reading G$new as a value exposes the generator
+# no-diag
+G <- R6::R6Class("A", public = list(initialize = function(value) value + 1))
+environment(G$new)$set("public", "initialize", function(extra) extra + 1, overwrite = TRUE)
+G$new(extra = 1)
+
+## case: a names() probe may guard the call by any spelling
+# no-diag
+G <- R6::R6Class("A")
+x <- G$new()
+if (any(grepl("^reset$", names(x)))) x$reset()

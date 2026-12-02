@@ -108,6 +108,9 @@ n <- d$displl
 f <- function(scale, x) scale * x
 f(scale = 1, scal = 2)
 f(\"scale\" = 2L, sclae = 3L, x = 1)
+f(\"\\x73cale\" = 2L, sclae = 3L, x = 1)
+g <- function(`scale`, x) scale * x
+g(\"scale\" = 1, x = 1)
 ",
     );
     let output = ry(&files, &["a.R", "--output-format", "json", "--exit-zero"]);

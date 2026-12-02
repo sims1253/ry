@@ -830,16 +830,29 @@ impl Checker {
                 |source, path| {
                     // The one formal in range, unbound and not named by
                     // another argument, so the rename cannot match twice.
+                    // Names compare decoded; an escaped tag could spell any
+                    // formal, so it withholds the fix.
+                    if args.iter().any(|other| {
+                        other
+                            .name
+                            .as_deref()
+                            .is_some_and(|name| name.contains('\\'))
+                    }) {
+                        return None;
+                    }
                     let old = semantic_argument_name(argument_name);
                     let name = crate::fixes::sole_candidate(
                         old,
-                        names.iter().copied().filter(|name| *name != "..."),
+                        names
+                            .iter()
+                            .filter(|name| **name != "...")
+                            .map(|name| semantic_argument_name(name)),
                     )
-                    .filter(|name| Some(*name) == suggestion)
+                    .filter(|name| suggestion.map(semantic_argument_name) == Some(*name))
                     .filter(|name| {
                         names
                             .iter()
-                            .position(|formal| formal == name)
+                            .position(|formal| semantic_argument_name(formal) == *name)
                             .is_some_and(|index| !bindings.bound_params[index])
                             && !args.iter().any(|other| {
                                 other.name.as_deref().map(semantic_argument_name) == Some(*name)

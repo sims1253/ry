@@ -150,10 +150,18 @@ impl Checker {
         else {
             return None;
         };
-        let Expr::Ident { name: base_name, .. } = base.as_ref() else {
+        let Expr::Ident {
+            name: base_name, ..
+        } = base.as_ref()
+        else {
             return None;
         };
-        let member = index_args.first()?.name.as_deref()?;
+        // A data mask may bind either name to something else.
+        if scope.data_mask.is_some() {
+            return None;
+        }
+        let base_name = semantic_argument_name(base_name);
+        let member = semantic_argument_name(index_args.first()?.name.as_deref()?);
         if member == "new" {
             return self.infer_r6_new(base_name, args, scope, span);
         }
@@ -217,13 +225,15 @@ impl Checker {
         if !schema.complete || schema.get(member).is_some() {
             return;
         }
-        // Code elsewhere may rebind the name without this walk seeing it.
-        if self
-            .fn_table
-            .r6
-            .uses
-            .get(object)
-            .is_some_and(|uses| uses.dynamic_writes)
+        let inventory = &self.fn_table.r6;
+        // Code elsewhere may rebind the name without this walk seeing it, a
+        // replacement function may change its class, and a probe such as
+        // `"m" %in% names(x)` or `!is.null(x$m)` may guard the call.
+        if inventory.probed.contains(member)
+            || inventory
+                .uses
+                .get(object)
+                .is_some_and(|uses| uses.dynamic_writes || uses.replaced)
         {
             return;
         }
@@ -238,7 +248,11 @@ impl Checker {
     /// The instance a closed generator chain constructs, or `None` when any
     /// link may differ at run time.
     fn r6_instance(&self, generator: &str, scope: &Scope) -> Option<R6Instance> {
-        if self.fn_table.may_install_bindings {
+        // Code that installs bindings by computed name could rebind the
+        // generator, `list`, `R6Class`, or a `$` method. A package
+        // namespace is locked once loaded, so in package code only load-time
+        // top-level code could, and that is enumerated like any other.
+        if self.fn_table.may_install_bindings && self.namespace.is_none() {
             return None;
         }
         let inventory = &self.fn_table.r6;
@@ -247,11 +261,19 @@ impl Checker {
             .uses
             .get("R6Class")
             .is_some_and(|uses| uses.bindings > 0);
+        // A project `list` would build the member lists read as literals.
+        if inventory
+            .uses
+            .get("list")
+            .is_some_and(|uses| uses.bindings > 0 || uses.dynamic_writes)
+        {
+            return None;
+        }
         let mut classes = Vec::new();
         let mut members = vec![".__enclos_env__".to_string()];
         let mut initialize = None;
         let mut initialize_found = false;
-        let mut cloneable = true;
+        let mut cloneable = false;
         let mut current = Some(generator.to_string());
         let mut seen: Vec<String> = Vec::new();
         while let Some(name) = current {
@@ -259,7 +281,9 @@ impl Checker {
                 return None;
             }
             let definition = inventory.closed(&name)?;
-            if definition.bare_head && masked {
+            // A project or attached-package `R6Class` would replace the
+            // constructor a bare head names.
+            if definition.bare_head && (masked || scope.has_open_search_path()) {
                 return None;
             }
             if let Some(classname) = &definition.classname {
@@ -270,13 +294,15 @@ impl Checker {
                     members.push(member.clone());
                 }
             }
-            // R6 adds `clone` only when every class in the chain is
-            // cloneable; one opt-out disables it for all subclasses.
-            cloneable &= definition.cloneable;
+            // Whether `clone` survives a mixed chain depends on R6's copy
+            // order, so any cloneable class keeps it a member.
+            cloneable |= definition.cloneable;
+            // R6 installs inherited fields after methods, so a non-function
+            // `initialize` anywhere in the chain may be the one `new()` runs.
+            if definition.opaque_initialize {
+                return None;
+            }
             if !initialize_found {
-                if definition.opaque_initialize {
-                    return None;
-                }
                 if let Some(formals) = &definition.initialize {
                     initialize = Some(formals.clone());
                     initialize_found = true;
@@ -289,13 +315,19 @@ impl Checker {
             members.push("clone".to_string());
         }
         classes.push("R6".to_string());
-        // A project `$` method for one of the classes replaces R6's lookup.
+        // A method for one of the instance classes, or for the generator,
+        // would replace R6's own lookup and assignment. R6 registers none of
+        // these generics, and the other classes are the project's own
+        // classnames, so only a method the project can see may apply; an
+        // unrelated package with an incomplete stub cannot know them.
         let class_names: Vec<&str> = classes.iter().map(String::as_str).collect();
-        let receiver = RType {
-            class: ClassVector::from_slice(&class_names),
-            ..RType::unknown()
-        };
-        if self.s3_method_may_apply("$", &receiver, scope) {
+        let instance = ClassVector::from_slice(&class_names);
+        let generator = ClassVector::from_slice(&["R6ClassGenerator"]);
+        if ["$", "$<-", "[[<-", "[<-"]
+            .iter()
+            .any(|generic| self.class_may_have_method(generic, &instance, scope))
+            || self.class_may_have_method("$", &generator, scope)
+        {
             return None;
         }
         Some(R6Instance {

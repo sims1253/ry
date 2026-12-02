@@ -325,6 +325,28 @@ fn metadata_args_match_r_oracle() {
     );
 }
 
+/// R6_CLASS_FORMALS is `names(formals(R6::R6Class))`, in order.
+#[test]
+fn r6_class_formals_match_r_oracle() {
+    if !rscript_available() {
+        eprintln!("Rscript not on PATH; skipping oracle check");
+        return;
+    }
+    let output = r_eval(
+        "if (requireNamespace(\"R6\", quietly = TRUE)) cat(names(formals(R6::R6Class)), sep=\"\\n\")",
+    );
+    if output.trim().is_empty() {
+        eprintln!("R6 not installed; skipping oracle check");
+        return;
+    }
+    let r_formals: Vec<&str> = output.trim().lines().collect();
+    assert_eq!(
+        semantic_lists::R6_CLASS_FORMALS,
+        r_formals.as_slice(),
+        "R6_CLASS_FORMALS does not match formals(R6::R6Class)"
+    );
+}
+
 /// NAME_CARRYING_CONTAINERS: each function exists in R and preserves names.
 #[test]
 fn name_carrying_containers_match_r_oracle() {

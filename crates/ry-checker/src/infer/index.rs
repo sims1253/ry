@@ -179,7 +179,12 @@ impl Checker {
             .any(|ty| self.class_may_have_method(generic, &ty.class, scope))
     }
 
-    fn class_may_have_method(&self, generic: &str, cv: &ClassVector, scope: &Scope) -> bool {
+    pub(super) fn class_may_have_method(
+        &self,
+        generic: &str,
+        cv: &ClassVector,
+        scope: &Scope,
+    ) -> bool {
         // Four slots hold a longer class vector truncated (`from_slice`), so
         // a full vector may hide the class whose method R selects.
         if cv.is_unknown() || cv.guarded || cv.len as usize >= cv.names.len() {

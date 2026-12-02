@@ -76,13 +76,6 @@ Thing <- R6::R6Class("Thing", public = list(a = 1), cloneable = FALSE)
 t1 <- Thing$new()
 t1$clone()
 
-## case: a parent that opts out of cloning removes clone from subclasses
-# expect: RY070
-Base <- R6::R6Class("Base", public = list(a = 1), cloneable = FALSE)
-Child <- R6::R6Class("Child", inherit = Base)
-c1 <- Child$new()
-c1$clone()
-
 ## case: writing an existing field keeps the instance checked
 # expect: RY070
 Thing <- R6::R6Class("Thing", public = list(a = 1, run = function() self$a))
@@ -199,11 +192,100 @@ Thing <- R6Class("Thing", public = list(a = 1))
 t1 <- Thing$new(1)
 t1$extra()
 
-## case: library(R6) keeps instances unchecked while R6's stub is partial
+## case: a bare R6Class stays unchecked while an attached stub is partial
 # no-diag
-# A partial stub may hide an exported `$` method, so the search path stays
-# open. Completing the vendored R6 stub would enable this case.
+# The partial R6 stub leaves the search path open, so another attached
+# package could export the `R6Class` a bare head names.
 library(R6)
 Thing <- R6Class("Thing", public = list(run = function() 1))
 t1 <- Thing$new()
 t1$walk()
+
+## case: a qualified head is checked with partial stubs attached
+# expect: RY070
+library(R6)
+Thing <- R6::R6Class("Thing", public = list(run = function() 1))
+t1 <- Thing$new()
+t1$walk()
+
+## case: a guarded member call is trusted to its guard
+# no-diag
+Thing <- R6::R6Class("Thing", public = list(a = 1))
+t1 <- Thing$new()
+if ("run" %in% names(t1)) t1$run()
+if (!is.null(t1$walk)) t1$walk()
+
+## case: a quoted member spelling names the same member
+# expect: RY070
+Thing <- R6::R6Class("Thing", public = list(run = function() 1))
+t1 <- Thing$new()
+t1$"run"()
+t1$`run`()
+t1$`walk`()
+
+## case: a mixed cloneable chain keeps clone a member
+# no-diag
+A <- R6::R6Class()
+B <- R6::R6Class(inherit = A, cloneable = FALSE)
+C <- R6::R6Class(inherit = B, cloneable = FALSE)
+x <- C$new()
+x$clone()
+
+## case: an inherited non-function initialize field skips arity
+# no-diag
+A <- R6::R6Class(public = list(initialize = 0))
+B <- R6::R6Class(inherit = A, public = list(initialize = function(value) value + 1))
+B$new()
+
+## case: a project list() masks the member lists
+# no-diag
+list <- function(...) base::list(run = function() 1)
+G <- R6::R6Class(public = list(stub = 1))
+x <- G$new()
+x$run()
+
+## case: parent_env keeps the inheritance chain unchecked
+# no-diag
+A <- R6::R6Class(public = list(a = function() 1))
+e <- new.env()
+B <- R6::R6Class(inherit = A, parent_env = e)
+x <- B$new()
+x$b()
+
+## case: a project $ method for generators skips arity
+# no-diag
+G <- R6::R6Class(public = list(initialize = function(x) x + 1))
+`$.R6ClassGenerator` <- function(x, name) function(extra) extra
+G$new(extra = 1)
+
+## case: a data mask may bind the generator name
+# no-diag
+G <- R6::R6Class(public = list(initialize = function(x) x + 1))
+with(list(G = list(new = function(extra) extra)), G$new(extra = 1))
+
+## case: a backtick-quoted formal shadows the generator
+# no-diag
+G <- R6::R6Class(public = list(initialize = function(x) x + 1))
+make <- function(`G`) G$new(extra = 1)
+
+## case: a named assign() replaces the generator
+# no-diag
+G <- R6::R6Class(public = list(initialize = function(x) x + 1))
+assign(value = list(new = function(extra) extra), x = "G")
+G$new(extra = 1)
+
+## case: a class replacement keeps the instance unchecked
+# no-diag
+G <- R6::R6Class()
+`$.custom` <- function(x, name) function() 1
+x <- G$new()
+class(x) <- "custom"
+x$run()
+
+## case: a project [[<- method for the class keeps instances unchecked
+# no-diag
+G <- R6::R6Class("G", public = list(f = NULL))
+`[[<-.G` <- function(x, i, value) list(run = function() 1)
+x <- G$new()
+x[["f"]] <- NULL
+x$run()

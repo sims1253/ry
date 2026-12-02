@@ -1,0 +1,110 @@
+---
+source: crates/ry-checker/tests/corpus.rs
+expression: rows
+---
+- case: calling a method the class does not define
+  diagnostics:
+    - code: RY070
+      line: 17
+      message: "`p` has no member `great`; `p$great` is NULL and cannot be called"
+      severity: error
+- case: a missing forced initialize argument
+  diagnostics:
+    - code: RY091
+      line: 27
+      message: "missing required argument `name` in call to `Person$new`"
+      severity: warning
+- case: an unknown named initialize argument
+  diagnostics:
+    - code: RY090
+      line: 37
+      message: "unknown argument `nme` to `Person$new`; did you mean `name`?"
+      severity: warning
+- case: "inherited members, active bindings, and R6 built-ins are members"
+  diagnostics: []
+- case: the inherited initialize sets the arity
+  diagnostics:
+    - code: RY090
+      line: 65
+      message: "unknown argument `y` to `Child$new`; did you mean `x`?"
+      severity: warning
+- case: "a plain field read of a missing member is NULL, not an error"
+  diagnostics: []
+- case: a non-cloneable class has no clone member
+  diagnostics:
+    - code: RY070
+      line: 77
+      message: "`t1` has no member `clone`; `t1$clone` is NULL and cannot be called"
+      severity: error
+- case: writing an existing field keeps the instance checked
+  diagnostics:
+    - code: RY070
+      line: 85
+      message: "`t1` has no member `walk`; `t1$walk` is NULL and cannot be called"
+      severity: error
+- case: lock_objects = FALSE lets instances gain members
+  diagnostics: []
+- case: portable = FALSE stays unchecked
+  diagnostics: []
+- case: a generator extended with $set stays unchecked
+  diagnostics: []
+- case: a generator bound twice stays unchecked
+  diagnostics: []
+- case: an unresolved parent stays unchecked
+  diagnostics: []
+- case: a member list built by a call stays unchecked
+  diagnostics: []
+- case: a generator passed to a function stays unchecked
+  diagnostics: []
+- case: an object rebound by an unknown call is not an instance
+  diagnostics: []
+- case: an object from one of two generators is not checked
+  diagnostics: []
+- case: a closure reading an outer instance stays unchecked
+  diagnostics: []
+- case: an instance super-assigned elsewhere stays unchecked
+  diagnostics: []
+- case: a project $ method for the class stays unchecked
+  diagnostics: []
+- case: an initialize that is not a function literal skips arity
+  diagnostics: []
+- case: an initialize with dots accepts any named argument
+  diagnostics: []
+- case: a masked R6Class stays unchecked
+  diagnostics: []
+- case: a bare R6Class stays unchecked while an attached stub is partial
+  diagnostics: []
+- case: a qualified head is checked with partial stubs attached
+  diagnostics:
+    - code: RY070
+      line: 209
+      message: "`t1` has no member `walk`; `t1$walk` is NULL and cannot be called"
+      severity: error
+- case: a guarded member call is trusted to its guard
+  diagnostics: []
+- case: a quoted member spelling names the same member
+  diagnostics:
+    - code: RY070
+      line: 224
+      message: "`t1` has no member `walk`; `t1$walk` is NULL and cannot be called"
+      severity: error
+- case: a mixed cloneable chain keeps clone a member
+  diagnostics: []
+- case: an inherited non-function initialize field skips arity
+  diagnostics: []
+- case: a project list() masks the member lists
+  diagnostics: []
+- case: parent_env keeps the inheritance chain unchecked
+  diagnostics: []
+- case: a project $ method for generators skips arity
+  diagnostics: []
+- case: a data mask may bind the generator name
+  diagnostics: []
+- case: a backtick-quoted formal shadows the generator
+  diagnostics: []
+- case: a named assign() replaces the generator
+  diagnostics: []
+- case: a class replacement keeps the instance unchecked
+  diagnostics: []
+- case: "a project [[<- method for the class keeps instances unchecked"
+  diagnostics: []

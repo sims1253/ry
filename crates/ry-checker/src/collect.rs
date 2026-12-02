@@ -591,7 +591,6 @@ impl Checker {
         }
         slot
     }
-
 }
 
 /// Whether a call that omits `param` errors: it has no default, no forced

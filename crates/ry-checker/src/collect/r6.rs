@@ -4,20 +4,7 @@
 
 use super::*;
 
-/// `R6Class()`'s formals, in order.
-const R6_CLASS_FORMALS: [&str; 11] = [
-    "classname",
-    "public",
-    "private",
-    "active",
-    "inherit",
-    "lock_objects",
-    "class",
-    "portable",
-    "lock_class",
-    "cloneable",
-    "parent_env",
-];
+use crate::semantic_lists::R6_CLASS_FORMALS;
 
 /// What one `Gen <- R6Class(...)` binding proves about its instances.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +44,10 @@ pub(crate) struct R6NameUses {
     /// `name <<- v` or a string-named `assign()` binds the name from code
     /// that need not run where the binding is read.
     pub(crate) dynamic_writes: bool,
+    /// A replacement-function write (`class(x) <- v`, `attr(x, "k") <- v`)
+    /// may change the class R dispatches `$` on, or rebind the name to any
+    /// value the replacement function returns.
+    pub(crate) replaced: bool,
 }
 
 /// The project's R6 generators and the uses of every name.
@@ -67,6 +58,11 @@ pub(crate) struct R6Inventory {
     /// Top-level `R6Class()` bindings whose member set is not literal.
     pub(crate) open_generators: FxSet<String>,
     pub(crate) uses: FxMap<String, R6NameUses>,
+    /// Names code may probe for before calling them: every string literal,
+    /// and every `$name` that is read without being called. A member call
+    /// guarded by `"m" %in% names(x)` or `!is.null(x$m)` is then trusted
+    /// to the guard.
+    pub(crate) probed: FxSet<String>,
 }
 
 impl R6Inventory {
@@ -74,7 +70,11 @@ impl R6Inventory {
         for (name, generator) in &other.generators {
             // Two files binding one generator name: neither definition is
             // proven to be the live one.
-            if self.generators.insert(name.clone(), generator.clone()).is_some() {
+            if self
+                .generators
+                .insert(name.clone(), generator.clone())
+                .is_some()
+            {
                 self.open_generators.insert(name.clone());
             }
         }
@@ -87,7 +87,9 @@ impl R6Inventory {
             entry.inert_reads += uses.inert_reads;
             entry.modified |= uses.modified;
             entry.dynamic_writes |= uses.dynamic_writes;
+            entry.replaced |= uses.replaced;
         }
+        self.probed.extend(other.probed.iter().cloned());
     }
 
     /// A generator whose instances are exactly what its literal says: bound
@@ -101,6 +103,11 @@ impl R6Inventory {
             && uses.reads == uses.inert_reads)
             .then_some(generator)
     }
+}
+
+/// A symbol as R binds it: backticks and quotes are spelling only.
+fn symbol(name: &str) -> String {
+    semantic_argument_name(name).to_string()
 }
 
 /// Whether `func` names R6's class constructor.
@@ -122,19 +129,20 @@ impl Checker {
             return;
         };
         let generator = r6_generator(args, bare_head);
+        let name = symbol(name);
         let inventory = &mut Arc::make_mut(&mut self.fn_table).r6;
         match generator {
             Some(generator) => {
                 if inventory
                     .generators
-                    .insert(name.to_string(), generator)
+                    .insert(name.clone(), generator)
                     .is_some()
                 {
-                    inventory.open_generators.insert(name.to_string());
+                    inventory.open_generators.insert(name);
                 }
             }
             None => {
-                inventory.open_generators.insert(name.to_string());
+                inventory.open_generators.insert(name);
             }
         }
     }
@@ -142,6 +150,9 @@ impl Checker {
     /// Count every binding and read of every name in a file.
     pub(super) fn collect_r6_name_uses(&mut self, stmts: &[Stmt]) {
         let mut uses: FxMap<String, R6NameUses> = FxMap::default();
+        let mut probed: FxSet<String> = FxSet::default();
+        // Per `$name`: every access, and those that head a call.
+        let mut dollar: FxMap<String, (u32, u32)> = FxMap::default();
         let policy = Walk {
             assign_targets: false,
             // `$name` is stored as a synthetic identifier argument.
@@ -152,24 +163,70 @@ impl Checker {
             match node {
                 AstNode::Stmt(Stmt::Assign { target, .. }) => note_r6_target(target, &mut uses),
                 AstNode::Stmt(Stmt::For { name, .. }) => {
-                    uses.entry(name.clone()).or_default().bindings += 1;
+                    uses.entry(symbol(name)).or_default().bindings += 1;
                 }
-                AstNode::Expr(expression) => note_r6_expression(expression, &mut uses),
+                AstNode::Expr(expression) => {
+                    note_r6_expression(expression, &mut uses);
+                    note_r6_probes(expression, &mut probed, &mut dollar);
+                }
                 _ => {}
             }
             ControlFlow::Continue(Descend::Into)
         });
         let inventory = &mut Arc::make_mut(&mut self.fn_table).r6;
+        probed.extend(
+            dollar
+                .into_iter()
+                .filter(|(_, (accesses, calls))| accesses > calls)
+                .map(|(name, _)| name),
+        );
         inventory.extend(&R6Inventory {
             uses,
+            probed,
             ..R6Inventory::default()
         });
     }
 }
 
+/// String literals, and per member name how often `$name` is accessed and
+/// how often that access heads a call.
+fn note_r6_probes(
+    expression: &Expr,
+    probed: &mut FxSet<String>,
+    dollar: &mut FxMap<String, (u32, u32)>,
+) {
+    let member = |index: &Expr| match index {
+        Expr::Index {
+            kind: IndexKind::Dollar,
+            args,
+            ..
+        } => args
+            .first()
+            .and_then(|argument| argument.name.as_deref())
+            .map(symbol),
+        _ => None,
+    };
+    match expression {
+        Expr::String(value, _) => {
+            probed.insert(value.clone());
+        }
+        Expr::Call { func, .. } => {
+            if let Some(name) = member(func) {
+                dollar.entry(name).or_default().1 += 1;
+            }
+        }
+        Expr::Index { .. } => {
+            if let Some(name) = member(expression) {
+                dollar.entry(name).or_default().0 += 1;
+            }
+        }
+        _ => {}
+    }
+}
+
 fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
     match expression {
-        Expr::Ident { name, .. } => uses.entry(name.clone()).or_default().reads += 1,
+        Expr::Ident { name, .. } => uses.entry(symbol(name)).or_default().reads += 1,
         Expr::BinOp {
             op: BinOpKind::Assign,
             lhs,
@@ -181,13 +238,13 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
             ..
         } => {
             if let Expr::Ident { name, .. } = lhs.as_ref() {
-                uses.entry(name.clone()).or_default().dynamic_writes = true;
+                uses.entry(symbol(name)).or_default().dynamic_writes = true;
             }
             note_r6_target(lhs, uses);
         }
         Expr::Function { params, .. } => {
             for param in params {
-                uses.entry(param.name.clone()).or_default().bindings += 1;
+                uses.entry(symbol(&param.name)).or_default().bindings += 1;
             }
         }
         Expr::Index {
@@ -200,9 +257,9 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
                 && args
                     .first()
                     .and_then(|argument| argument.name.as_deref())
-                    .is_some_and(|member| matches!(member, "new" | "classname"))
+                    .is_some_and(|member| matches!(symbol(member).as_str(), "new" | "classname"))
             {
-                uses.entry(name.clone()).or_default().inert_reads += 1;
+                uses.entry(symbol(name)).or_default().inert_reads += 1;
             }
         }
         Expr::Call { func, args, .. } => {
@@ -213,50 +270,51 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
                     if matches.param_for_arg[index] == Some(4)
                         && let Expr::Ident { name, .. } = &argument.value
                     {
-                        uses.entry(name.clone()).or_default().inert_reads += 1;
+                        uses.entry(symbol(name)).or_default().inert_reads += 1;
                     }
                 }
             }
-            // `assign("G", v)` and friends bind a name spelled as a string.
+            // `assign("G", v)` and friends bind a name spelled as a string,
+            // positionally or by name; any string argument may be it.
             if ident_name(func).map(bare_name).is_some_and(|head| {
                 matches!(head, "assign" | "delayedAssign" | "makeActiveBinding")
-            }) && let Some(Expr::String(name, _)) = args.first().map(|argument| &argument.value)
-            {
-                let entry = uses.entry(name.clone()).or_default();
-                entry.modified = true;
-                entry.dynamic_writes = true;
+            }) {
+                for argument in args {
+                    if let Expr::String(name, _) = &argument.value {
+                        let entry = uses.entry(name.clone()).or_default();
+                        entry.modified = true;
+                        entry.dynamic_writes = true;
+                    }
+                }
             }
         }
         _ => {}
     }
 }
 
-/// An assignment target: a plain name is a binding; a replacement write
-/// (`G$x <- v`, `G[[i]] <- v`, `class(G) <- v`) modifies its root name.
+/// An assignment target: a plain name is a binding; a subscript write
+/// (`G$x <- v`, `G[[i]] <- v`) modifies its root name; a replacement
+/// function (`class(G) <- v`) also may replace it with any value.
 fn note_r6_target(target: &Expr, uses: &mut FxMap<String, R6NameUses>) {
     match target {
         Expr::Ident { name, .. } | Expr::String(name, _) => {
-            uses.entry(name.clone()).or_default().bindings += 1;
+            uses.entry(symbol(name)).or_default().bindings += 1;
         }
-        Expr::Index { base, .. } => note_r6_modified(base, uses),
-        Expr::Call { args, .. } => {
-            if let Some(first) = args.first() {
-                note_r6_modified(&first.value, uses);
-            }
-        }
-        _ => {}
+        _ => note_r6_modified(target, uses, false),
     }
 }
 
-fn note_r6_modified(target: &Expr, uses: &mut FxMap<String, R6NameUses>) {
+fn note_r6_modified(target: &Expr, uses: &mut FxMap<String, R6NameUses>, replaced: bool) {
     match target {
         Expr::Ident { name, .. } | Expr::String(name, _) => {
-            uses.entry(name.clone()).or_default().modified = true;
+            let entry = uses.entry(symbol(name)).or_default();
+            entry.modified = true;
+            entry.replaced |= replaced;
         }
-        Expr::Index { base, .. } => note_r6_modified(base, uses),
+        Expr::Index { base, .. } => note_r6_modified(base, uses, replaced),
         Expr::Call { args, .. } => {
             if let Some(first) = args.first() {
-                note_r6_modified(&first.value, uses);
+                note_r6_modified(&first.value, uses, true);
             }
         }
         _ => {}
@@ -268,9 +326,7 @@ fn note_r6_modified(target: &Expr, uses: &mut FxMap<String, R6NameUses>) {
 fn r6_generator(args: &[Arg], bare_head: bool) -> Option<R6Generator> {
     let names: Vec<&str> = R6_CLASS_FORMALS.to_vec();
     let matches = match_arguments(&names, args);
-    if !matches.unmatched_named.is_empty()
-        || matches.param_for_arg.iter().any(Option::is_none)
-    {
+    if !matches.unmatched_named.is_empty() || matches.param_for_arg.iter().any(Option::is_none) {
         return None;
     }
     let argument = |formal: &str| {
@@ -290,9 +346,14 @@ fn r6_generator(args: &[Arg], bare_head: bool) -> Option<R6Generator> {
     {
         return None;
     }
+    // `inherit` is looked up in `parent_env`, which may not be the frame
+    // the generator is bound in.
+    if argument("parent_env").is_some() {
+        return None;
+    }
     let inherit = match argument("inherit") {
         None | Some(Expr::Null(_)) => None,
-        Some(Expr::Ident { name, .. }) => Some(name.clone()),
+        Some(Expr::Ident { name, .. }) => Some(symbol(name)),
         Some(_) => return None,
     };
     let classname = match argument("classname") {
@@ -316,7 +377,7 @@ fn r6_generator(args: &[Arg], bare_head: bool) -> Option<R6Generator> {
             return None;
         }
         for member in args {
-            let name = member.name.as_deref()?;
+            let name = symbol(member.name.as_deref()?);
             if methods && name == "initialize" {
                 match &member.value {
                     Expr::Function { params, body, .. } => {
@@ -334,7 +395,7 @@ fn r6_generator(args: &[Arg], bare_head: bool) -> Option<R6Generator> {
                     _ => opaque_initialize = true,
                 }
             }
-            members.push(name.to_string());
+            members.push(name);
         }
     }
     Some(R6Generator {

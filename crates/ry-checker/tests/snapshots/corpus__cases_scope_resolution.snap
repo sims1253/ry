@@ -400,3 +400,7 @@ expression: rows
       line: 884
       message: "column `b d` not found in data frame schema; available columns: a, b c"
       severity: error
+- case: "a quoted `$` element keeps its class for the RY122 self-comparison check"
+  diagnostics: []
+- case: "`.env$` reads a lexical binding under any quoting"
+  diagnostics: []

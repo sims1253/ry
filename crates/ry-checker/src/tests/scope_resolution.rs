@@ -703,3 +703,21 @@ fn testthat_block_environment_oracle() {
     let codes: Vec<&str> = diagnostics.iter().map(|d| d.code).collect();
     assert_eq!(codes, vec!["RY070", "RY040"], "{diagnostics:?}");
 }
+
+/// A quoted `$` miss gets the rename fix in its own quoting (#966): the
+/// token range covers the source spelling, not the unquoted name.
+#[test]
+fn quoted_dollar_column_miss_gets_a_quoted_rename_fix() {
+    let src = "d <- data.frame(`b c` = 1, check.names = FALSE)\nd$`b d`\n";
+    let diagnostics = check(src);
+    let [diagnostic] = &diagnostics[..] else {
+        panic!("{diagnostics:?}");
+    };
+    assert_eq!(diagnostic.code, "RY060");
+    let fix = diagnostic.fix.as_ref().expect("rename fix");
+    let [edit] = &fix.edits[..] else {
+        panic!("{fix:?}");
+    };
+    assert_eq!(&src[edit.range.clone()], "`b d`");
+    assert_eq!(edit.replacement, "`b c`");
+}

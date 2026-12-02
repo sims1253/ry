@@ -463,7 +463,14 @@ impl Scope {
     /// when the mask was entered.
     pub(crate) fn data_mask_env_binding(&self, name: &str) -> Option<RType> {
         let frame = self.data_mask.as_ref()?;
-        let ty = frame.env.get(name)?;
+        // Bindings keep their source spelling (`` `b c` <- 1 ``,
+        // `"b c" <- 1`), so look the semantic name up under each of them.
+        let name = infer::semantic_argument_name(name);
+        let ty = frame.env.get(name).or_else(|| {
+            ['`', '"', '\'']
+                .into_iter()
+                .find_map(|quote| frame.env.get(&format!("{quote}{name}{quote}")))
+        })?;
         Some(if frame.env_unknown {
             RType::unknown()
         } else {

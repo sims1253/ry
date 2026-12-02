@@ -882,3 +882,28 @@ f4 <- function() { d <- data.frame(`b c` = 1, check.names = FALSE); d$"b c" }
 d <- data.frame(a = 1)
 d$`b c` <- 2
 d$`b d`
+
+## case: a quoted `$` element keeps its class for the RY122 self-comparison check
+# no-diag
+# `sqrt()` on a `Date` element dispatches `Math.Date`, which may run code,
+# like the bare spelling `l$bc` (#966).
+f <- function() {
+  l <- list()
+  l$`b c` <- Sys.Date()
+  testthat::expect_equal(sqrt(l$`b c`), sqrt(l$`b c`))
+}
+
+## case: `.env$` reads a lexical binding under any quoting
+# no-diag
+f <- function(df) {
+  "b c" <- 1
+  dplyr::mutate(df, y = .env$`b c`)
+}
+g <- function(df) {
+  `b c` <- 1
+  dplyr::mutate(df, y = .env$"b c")
+}
+h <- function(df) {
+  `my var` <- 1
+  dplyr::mutate(df, y = .env$`my var`)
+}

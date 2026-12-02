@@ -1509,7 +1509,7 @@ impl Checker {
                 let receiver_name = ident_name(base);
                 if receiver_name == Some(".env") && scope.data_mask.is_some() {
                     let name = match kind {
-                        IndexKind::Dollar => args.first().and_then(|arg| arg.name.as_deref()),
+                        IndexKind::Dollar => dollar_argument_name(args),
                         IndexKind::Double => args.first().and_then(|arg| match &arg.value {
                             Expr::String(name, _) => Some(name.as_str()),
                             _ => None,

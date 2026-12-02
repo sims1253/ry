@@ -287,11 +287,7 @@ impl Checker {
                 // real expression to be inferred: doing so would emit a
                 // spurious RY010 on the column name. So we deliberately
                 // do not call `infer` on it.
-                // `d$`b c`` names the column `b c`, like `d[["b c"]]`.
-                let col = args
-                    .first()
-                    .and_then(|a| a.name.as_deref())
-                    .map(semantic_argument_name);
+                let col = dollar_argument_name(args);
                 if let Some(name) = col {
                     if let Some(schema) = &bt.columns {
                         if let Some(t) = schema.get(name) {
@@ -311,10 +307,12 @@ impl Checker {
                             {
                                 return t;
                             }
-                            // The name token ends the `$` expression.
-                            let token = span
-                                .end
-                                .checked_sub(name.len())
+                            // The name token, in its source spelling (which
+                            // may be quoted), ends the `$` expression.
+                            let token = args[0]
+                                .name
+                                .as_deref()
+                                .and_then(|raw| span.end.checked_sub(raw.len()))
                                 .map(|start| start..span.end);
                             self.emit_undefined_column(name, schema, span, token);
                             // Fall through to the conservative default so

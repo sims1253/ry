@@ -2,13 +2,18 @@
 
 use super::*;
 
+/// The element a `$` access names: `d$`b c`` names `b c`, like `d[["b c"]]`.
+/// The parser keeps the source spelling, so every `$` consumer goes through
+/// here.
+pub(crate) fn dollar_argument_name(args: &[Arg]) -> Option<&str> {
+    args.first()
+        .and_then(|arg| arg.name.as_deref())
+        .map(crate::infer::semantic_argument_name)
+}
+
 pub(crate) fn assigned_column_name(kind: IndexKind, args: &[Arg]) -> Option<&str> {
     match kind {
-        // `d$`b c`` names the column `b c`, like `d[["b c"]]`.
-        IndexKind::Dollar => args
-            .first()
-            .and_then(|arg| arg.name.as_deref())
-            .map(crate::infer::semantic_argument_name),
+        IndexKind::Dollar => dollar_argument_name(args),
         IndexKind::Double => match args.first().map(|arg| &arg.value) {
             Some(Expr::String(name, _)) => Some(name.as_str()),
             _ => None,
@@ -113,10 +118,7 @@ pub(crate) fn type_after_classless_subassignment(
         _ => None,
     };
     let name: Option<String> = match kind {
-        IndexKind::Dollar => args
-            .first()
-            .and_then(|arg| arg.name.as_deref())
-            .map(|name| crate::infer::semantic_argument_name(name).to_owned()),
+        IndexKind::Dollar => dollar_argument_name(args).map(str::to_owned),
         IndexKind::Single | IndexKind::Double => {
             // `x[c("a")] <- v` names one element, like `x["a"] <- v`.
             // A multi-element character subscript may add several names,

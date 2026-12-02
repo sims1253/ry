@@ -1191,6 +1191,16 @@ row_count <- function(data, count = NULL) {
 }
 row_count(iris)
 
+## case: a guard arm assigning an unseen error helper's result may exit
+# no-diag
+row_count <- function(data, count = NULL) {
+  if (is.null(count)) {
+    msg <- insight::format_error("`count` must not be NULL.")
+  }
+  if (is.na(count)) 1 else 2
+}
+row_count(iris)
+
 ## case: a guard arm ending in a modeled call still continues
 # expect: RY001
 row_count <- function(data, count = NULL) {

@@ -69,10 +69,13 @@ impl Checker {
                 })
                 .collect()
         };
-        // Judged against the pre-`if` scope, as the journal walk does.
-        let then_ends_unseen = self.arm_ends_in_unseen_call(IfArm::Statements(then), scope);
-        let else_ends_unseen =
-            else_.is_some_and(|arm| self.arm_ends_in_unseen_call(IfArm::Statements(arm), scope));
+        // Judged against the pre-`if` scope, as the journal walk does,
+        // with the same `narrowed` prefilter.
+        let unseen_candidate = !narrowed.is_empty();
+        let then_ends_unseen =
+            unseen_candidate && self.arm_ends_in_unseen_call(IfArm::Statements(then), scope);
+        let else_ends_unseen = unseen_candidate
+            && else_.is_some_and(|arm| self.arm_ends_in_unseen_call(IfArm::Statements(arm), scope));
         // Merge branch bindings back into the parent scope. In R,
         // assignments inside an `if` branch leak to the enclosing
         // scope, so a name bound conditionally must still be visible

@@ -22,10 +22,10 @@ use std::process::ExitCode;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-/// How long `exit` waits for in-flight responses and queued output. The
-/// bound covers a handler still awaiting a reply from a client that has
-/// already exited.
+/// How long `exit` waits for in-flight handlers, then for the queued
+/// output to reach a client that may have stopped reading.
 const EXIT_DRAIN_LIMIT: Duration = Duration::from_secs(2);
+const EXIT_FLUSH_LIMIT: Duration = Duration::from_millis(500);
 
 /// Spawn a named server thread. Under `test-util` it shares the calling
 /// thread's test seams.
@@ -76,14 +76,13 @@ pub(crate) fn serve(
     let code = server.run(&incoming);
 
     // No client reply can arrive now, so handlers awaiting one fail at
-    // once. Then let the rest finish and flush the output, within one
-    // shared bound; what is still running is answered as cancelled.
+    // once. The rest may finish within a bound; what is still running is
+    // answered as cancelled. Then the output gets its own bound to flush.
     client.stop_replies();
-    let deadline = Instant::now() + EXIT_DRAIN_LIMIT;
-    server.requests.wait_idle(deadline);
+    server.requests.wait_idle(Instant::now() + EXIT_DRAIN_LIMIT);
     server.requests.cancel_all(&client);
     client.close();
-    let _ = written.recv_deadline(deadline);
+    let _ = written.recv_timeout(EXIT_FLUSH_LIMIT);
     code
 }
 

@@ -1038,7 +1038,7 @@ fn unknown_bare_parameter_short_circuit_operands_remain_silent() {
     assert!(
         diagnostics
             .iter()
-            .all(|diagnostic| diagnostic.code != "RY032"),
+            .all(|diagnostic| diagnostic.code != "RY032" && diagnostic.code != "RY130"),
         "unknown bare parameters are not proof of vector misuse: {diagnostics:?}"
     );
 }
@@ -1058,10 +1058,10 @@ fn vectorized_predicates_over_parameters_warn_in_short_circuit_ops() {
     assert_eq!(
         diagnostics
             .iter()
-            .filter(|diagnostic| diagnostic.code == "RY032")
+            .filter(|diagnostic| diagnostic.code == "RY130")
             .count(),
         2,
-        "parameter predicates may be vectors at runtime: {diagnostics:?}"
+        "parameter predicates may be vectors at runtime (opt-in RY130): {diagnostics:?}"
     );
 }
 

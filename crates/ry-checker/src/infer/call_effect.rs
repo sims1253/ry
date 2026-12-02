@@ -13,7 +13,7 @@ use std::ops::ControlFlow;
 /// What one call may do to bindings its caller observes, from weakest to
 /// strongest: `None < RunsCallerCode < Writes < RebindsAny < Unknown`.
 ///
-/// Polarity: a kept scalar fact only suppresses RY032, so trusting a call
+/// Polarity: a kept scalar fact only suppresses RY032/RY130, so trusting a call
 /// too much there costs a false negative. A kept declaration identity
 /// enables RY114, so declarations never keep an identity across a call
 /// that the declaration checks dropped it for before this classifier.

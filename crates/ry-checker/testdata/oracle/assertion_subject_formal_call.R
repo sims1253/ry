@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # Calling a formal may run an installer; the fact is dropped.
 f <- function(p = base::assign, x = 1L) {
   stopifnot(x > 0 && TRUE)

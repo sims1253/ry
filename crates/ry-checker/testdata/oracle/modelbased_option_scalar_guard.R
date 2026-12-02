@@ -1,4 +1,5 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
+# oracle-claim: RY130
 # The default, explicit NULL, and scalar NA paths are valid. An option can
 # replace the scalar default with a vector before the later `||` condition.
 guard <- function(integer_as_continuous = 5L) {

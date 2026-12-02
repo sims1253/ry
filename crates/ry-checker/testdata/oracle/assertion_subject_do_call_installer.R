@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # do.call may run any callable, here an installer; the fact is dropped.
 f <- function(x = 1L) {
   stopifnot(x > 0 && TRUE)

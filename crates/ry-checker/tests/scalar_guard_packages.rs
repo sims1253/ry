@@ -1,5 +1,6 @@
-//! Issue #372: the `length(x) == 1` guard exclusion for RY032 required the
-//! bare `length` symbol to *strictly* resolve to base, which never holds
+//! Issue #372: the `length(x) == 1` guard exclusion for the parameter warning
+//! (RY032 then, RY130 since #973) required the bare `length` symbol to
+//! *strictly* resolve to base, which never holds
 //! inside a package (the package search path shadows base). The exclusion
 //! was dead code in package mode and 46 corpus guards warned. These
 //! fixtures pin the four resolution toggles from the issue plus the
@@ -59,7 +60,7 @@ fn check_package_diagnostics(namespace: &str, source: &str) -> Vec<ry_checker::D
 #[test]
 fn bare_length_guard_exclusion_holds_in_package_mode() {
     let codes = check_package("", GUARD_SOURCE);
-    assert!(!codes.contains(&"RY032".to_string()), "{codes:?}");
+    assert!(!codes.contains(&"RY130".to_string()), "{codes:?}");
 }
 
 /// Toggles 3 and 4: an explicit `base::` qualification and an
@@ -70,9 +71,9 @@ fn qualified_and_imported_length_guards_hold_in_package_mode() {
         "",
         "probe <- function(x) base::length(x) == 1L && x == \"\"\n",
     );
-    assert!(!qualified.contains(&"RY032".to_string()), "{qualified:?}");
+    assert!(!qualified.contains(&"RY130".to_string()), "{qualified:?}");
     let imported = check_package("importFrom(base, length)\n", GUARD_SOURCE);
-    assert!(!imported.contains(&"RY032".to_string()), "{imported:?}");
+    assert!(!imported.contains(&"RY130".to_string()), "{imported:?}");
 }
 
 /// The sibling guard forms are unaffected: `length(x) > 0` reaches its
@@ -80,7 +81,7 @@ fn qualified_and_imported_length_guards_hold_in_package_mode() {
 #[test]
 fn non_equality_length_guards_still_warn_in_package_mode() {
     let codes = check_package("", "probe <- function(x) length(x) > 0 && x == \"\"\n");
-    assert!(codes.contains(&"RY032".to_string()), "{codes:?}");
+    assert!(codes.contains(&"RY130".to_string()), "{codes:?}");
 }
 
 /// The exclusion still yields to soundness: a package-local `length`
@@ -92,25 +93,25 @@ fn shadowed_length_and_dispatch_risk_still_warn_in_package_mode() {
         "",
         "length <- function(x) 1L\nprobe <- function(x) length(x) == 1L && x == \"\"\n",
     );
-    assert!(shadowed.contains(&"RY032".to_string()), "{shadowed:?}");
+    assert!(shadowed.contains(&"RY130".to_string()), "{shadowed:?}");
     // A backtick-quoted definition binds the same `length`.
     let quoted = check_package(
         "",
         "`length` <- function(x) 1L\nprobe <- function(x) length(x) == 1L && x == \"\"\n",
     );
-    assert!(quoted.contains(&"RY032".to_string()), "{quoted:?}");
+    assert!(quoted.contains(&"RY130".to_string()), "{quoted:?}");
     let dispatched = check_package(
         "S3method(length, disguised)\n",
         "length.disguised <- function(x) 1L\nprobe <- function(x) length(x) == 1L && x == \"\"\n",
     );
-    assert!(dispatched.contains(&"RY032".to_string()), "{dispatched:?}");
+    assert!(dispatched.contains(&"RY130".to_string()), "{dispatched:?}");
     // The method need not be registered in NAMESPACE to be a risk.
     let unregistered = check_package(
         "",
         "length.disguised <- function(x) 1L\nprobe <- function(x) length(x) == 1L && x == \"\"\n",
     );
     assert!(
-        unregistered.contains(&"RY032".to_string()),
+        unregistered.contains(&"RY130".to_string()),
         "{unregistered:?}"
     );
 }
@@ -123,7 +124,7 @@ fn data_named_length_keeps_the_guard() {
         "",
         "length <- 0L\nprobe <- function(x) length(x) == 1L && x == \"\"\n",
     );
-    assert!(!codes.contains(&"RY032".to_string()), "{codes:?}");
+    assert!(!codes.contains(&"RY130".to_string()), "{codes:?}");
 }
 
 /// Reassignment inside the guarded operand invalidates the scalar proof.
@@ -133,6 +134,7 @@ fn reassigned_guarded_operand_still_warns_in_package_mode() {
         "",
         "probe <- function(x) length(x) == 1L && { x <- c(1, 2); x == 1L }\n",
     );
+    // The reassigned operand is a proven vector, so this is RY032.
     assert!(codes.contains(&"RY032".to_string()), "{codes:?}");
 }
 
@@ -148,7 +150,7 @@ fn storage_length_method_keeps_the_guard() {
             "S3method(length, cell)\n",
             &format!("{method}{}", GUARD_SOURCE),
         );
-        assert!(!codes.contains(&"RY032".to_string()), "{method}: {codes:?}");
+        assert!(!codes.contains(&"RY130".to_string()), "{method}: {codes:?}");
     }
 }
 
@@ -164,7 +166,7 @@ fn distrusted_guard_names_the_length_method() {
     let [warning] = &diagnostics[..] else {
         panic!("{diagnostics:?}");
     };
-    assert_eq!(warning.code, "RY032");
+    assert_eq!(warning.code, "RY130");
     assert!(
         warning.message.contains(
             "the `length(x) == 1` guard is not trusted because `length.doc` may report 1 for a longer object"
@@ -194,7 +196,7 @@ fn distrusted_guard_names_the_length_method() {
         assert!(
             masked
                 .iter()
-                .any(|d| d.code == "RY032" && d.message.contains("`length.cell` may report 1")),
+                .any(|d| d.code == "RY130" && d.message.contains("`length.cell` may report 1")),
             "{mask}: {masked:?}"
         );
     }
@@ -210,7 +212,7 @@ fn distrusted_guard_names_the_length_method() {
             panic!("{namespace}: {unseen:?}");
         };
         assert!(
-            warning.code == "RY032" && warning.message.contains("`length.remote` may report 1"),
+            warning.code == "RY130" && warning.message.contains("`length.remote` may report 1"),
             "{namespace}: {}",
             warning.message
         );
@@ -231,9 +233,9 @@ fn three_arg_s3_method_custom_function_is_recognized_for_guards_and_dispatch() {
         ),
     );
     let [warning] = &diags[..] else {
-        panic!("expected RY032 naming widget_len, got {diags:?}");
+        panic!("expected RY130 naming widget_len, got {diags:?}");
     };
-    assert_eq!(warning.code, "RY032");
+    assert_eq!(warning.code, "RY130");
     assert!(
         warning.message.contains("`widget_len` may report 1"),
         "{}",

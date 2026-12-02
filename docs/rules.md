@@ -18,7 +18,7 @@ explanation for one rule, with an example that triggers it and the fixed code.
 | RY021 | unary-not-type           | error    | Unary `!` applied to a non-coercible-to-logical type.                                                                                                                                                     |
 | RY030 | invalid-comparison       | error    | Comparison between types with no defined ordering.                                                                                                                                                        |
 | RY031 | invalid-logical-op       | error    | `&` / `&#124;` / `&&` / `&#124;&#124;` applied to non-coercible types.                                                                                                                                    |
-| RY032 | scalar-logical-length    | warning  | `&&` and `&#124;&#124;` require length-1 operands. Use `&`/`&#124;` for vectorized operations.                          |
+| RY032 | scalar-logical-length    | warning  | `&&` and `&#124;&#124;` require length-1 operands. Use `&`/`&#124;` for vectorized operations. Proven vector operands only; the parameter guess is RY130.                          |
 | RY033 | comparison-mode-mismatch | warning  | Ordering a character value against a non-character value with `<`, `>`, `<=`, or `>=` is valid R but almost always unintended. R coerces the other value to character and compares lexicographically. `==` and `!=` are not reported. |
 | RY034 | compare-na               | warning  | Comparing with `NA` using `==` or `!=` always produces `NA`. Use `is.na()` instead.                                                                                                                       |
 | RY040 | invalid-arithmetic       | error    | Arithmetic operator between incompatible types.                                                                                                                                                           |
@@ -68,6 +68,7 @@ explanation for one rule, with an example that triggers it and the fixed code.
 | RY127 | nested-rep-in-concat | warning | `list(rep(v, n))` inside a proven base `c()`/`append()` contributes one element holding the whole repeated vector, not `n` flat elements, when every sibling element is proven to be the same classless atomic type as `v`. Write `rep(list(v), n)`. Silent for standalone `list(rep(...))`, the `rep(list(v), n)` form, `n` proven at most 1, list, classed, or unknown element types, and masked `c`/`append`/`list`/`rep` callees. |
 | RY128 | invalid-diag-dimension | error | A proven base `diag()` whose matrix dimension is proven invalid: a negative or `NA` `nrow`/`ncol`, or, with neither supplied, a length-one numeric `x` proven negative or `NA`, which `diag` reads as the dimension rather than a diagonal entry, so R errors ("invalid 'nrow' value"). Silent for vector `x` (diagonal entries), non-negative scalars, entries mode (a scalar `x` with any second argument supplied), classed `x` that may dispatch to a `diag` method, and computed values ry cannot prove. |
 | RY129 | nesting-limit | warning | Source nested deeper than ry analyzes: more than 128 syntax levels, or more than 1024 nested `else if` arms. R's parser allows that depth, so this is not a syntax error, but the file is not checked. Argument and parameter lists, flat `else if` arms, and left-associative operator chains do not count toward the depth. Nesting past R's own limit of 49 brackets is RY000. |
+| RY130 | scalar-logical-length-parameter | warning | Opt-in: an `&&`/`&#124;&#124;` operand depends on a parameter whose length is not known to be 1, as in `is.null(x) &#124;&#124; x == "text"`. Off by default; enable with `--warn RY130`. |
 
 ### Rule status
 
@@ -79,7 +80,7 @@ Each rule has one of three statuses, shown by `ry explain rule`:
   carry a `[preview]` message prefix, or `"preview": true` in JSON output.
   No rule is in preview yet.
 - **opt-in**: off by default because its observed noise exceeds its default
-  value. RY003 and RY113 are opt-in.
+  value. RY003, RY113 and RY130 are opt-in.
 
 Preview mode adds preview rules to the default rule set; it never enables
 opt-in rules. A severity override or `extend-select` that names a preview or
@@ -95,7 +96,9 @@ through an attached package or a `NAMESPACE` import. Without `library(rlang)`,
 `import(rlang)`, or `importFrom(rlang, enquo)`, a bare `enquo(x)` does not count, and a project function of
 the same name never counts. `{{ x }}` always counts.
 
-RY032 also has a parameter-pattern heuristic. See
+RY032 reports only operands ry knows are vectors. Its former
+parameter-pattern heuristic is the opt-in rule RY130 (#973): about 1 in 75 of
+its warnings was a real bug in the reference corpora. See
 [scalar guards](scalar-guards.md) for its package, assertion, and alias/loop
 flow behavior, and for the distinction
 between a possible vector input and a failure on a valid scalar input.

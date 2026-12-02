@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # A callback reached through a formal, a string, a computed value, or a
 # condition handler installs the vector; any such call drops the fact.
 # Rebind `x` in the nearest calling frame that defines `target_frame`.

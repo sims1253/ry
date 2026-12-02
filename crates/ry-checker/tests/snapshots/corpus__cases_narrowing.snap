@@ -22,7 +22,7 @@ expression: rows
       severity: error
 - case: a compound is.null or is.na stop guard narrows the continuation
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 64
       message: "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
@@ -382,25 +382,25 @@ expression: rows
   diagnostics: []
 - case: an if() guard proves its parameter for the same guard repeated later
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 937
       message: "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: an if() test of any(x) proves nothing about the length of x
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 946
       message: "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: an if() test in one branch proves nothing after the branches join
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 956
       message: "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: an if() tail that a FALSE head skips proves nothing about its subject
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 964
       message: "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
@@ -464,25 +464,25 @@ expression: rows
   diagnostics: []
 - case: a c() call with a non-literal argument still ends the scalar fact
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1083
       message: "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: a membership test against a table that runs a call proves nothing
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1091
       message: "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: a project mtfrm method can make membership shorter than its subject
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1100
       message: "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: a project S4 method for %in% may return TRUE for a vector subject
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1110
       message: "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning

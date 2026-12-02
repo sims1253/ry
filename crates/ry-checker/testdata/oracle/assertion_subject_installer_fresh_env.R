@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # Conservative boundary: R succeeds because the installer targets a fresh
 # environment, but every installer call drops the scalar fact, as on main.
 f <- function(x = 1L) {

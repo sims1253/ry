@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # An installer selected on a later iteration replaces the asserted binding.
 f <- function(x = 1L) {
   p <- function(...) NULL

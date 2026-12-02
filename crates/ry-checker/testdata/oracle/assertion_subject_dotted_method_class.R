@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # A method for a class with a dot in its name (`foo.bar`) still dispatches
 # from `length` or `+` and can rebind the caller's subject.
 length.foo.bar <- function(object) {

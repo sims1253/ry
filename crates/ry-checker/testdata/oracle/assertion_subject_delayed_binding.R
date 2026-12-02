@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # Forcing this replacement promise returns a scalar while assigning a vector.
 f <- function(x = NULL) {
   delayedAssign("x", { x <- c(1L, 2L); 1L }, assign.env = environment())

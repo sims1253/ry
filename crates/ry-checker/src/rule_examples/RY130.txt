@@ -1,0 +1,7 @@
+fix: Compare with `identical()`, or check `length(x) == 1L` before the vectorized test.
+--- ry.toml
+warn = ["RY130"]
+--- flagged.R
+is_text <- function(format) is.null(format) || format == "text"
+--- fixed.R
+is_text <- function(format) is.null(format) || identical(format, "text")

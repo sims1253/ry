@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # A function literal passed to a base higher-order function may run and
 # install a caller binding; the scalar fact is dropped.
 f <- function(x = 1L) {

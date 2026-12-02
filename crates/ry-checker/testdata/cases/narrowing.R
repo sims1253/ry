@@ -59,7 +59,7 @@ f <- function(x = NULL) {
 f()
 
 ## case: a compound is.null or is.na stop guard narrows the continuation
-# expect: RY032
+# expect: RY130
 f <- function(x = NULL) {
   if (is.null(x) || is.na(x)) stop("x required")
   x$field
@@ -932,7 +932,7 @@ check_tz <- function(timezone) {
 }
 
 ## case: an if() guard proves its parameter for the same guard repeated later
-# expect: RY032
+# expect: RY130
 twice <- function(interval = NULL) {
   a <- if (is.null(interval) || interval == "none") 1 else 2
   if (is.null(interval) || interval == "none") a <- a + 1
@@ -940,7 +940,7 @@ twice <- function(interval = NULL) {
 }
 
 ## case: an if() test of any(x) proves nothing about the length of x
-# expect: RY032
+# expect: RY130
 check_any <- function(kind = "warning") {
   if (any(kind == "stop")) stop("bad kind")
   if (is.null(kind) || kind == "ignore") return(NULL)
@@ -948,7 +948,7 @@ check_any <- function(kind = "warning") {
 }
 
 ## case: an if() test in one branch proves nothing after the branches join
-# expect: RY032
+# expect: RY130
 check_branch <- function(p, kind = "warning") {
   if (p) {
     if (kind == "stop") stop("bad kind")
@@ -958,7 +958,7 @@ check_branch <- function(p, kind = "warning") {
 }
 
 ## case: an if() tail that a FALSE head skips proves nothing about its subject
-# expect: RY032
+# expect: RY130
 check_skipped <- function(strict, kind = "warning") {
   if (strict && kind == "stop") stop("bad kind")
   if (is.null(kind) || kind == "ignore") return(NULL)
@@ -1076,7 +1076,7 @@ check_kind_kept <- function(kind = "warning") {
 }
 
 ## case: a c() call with a non-literal argument still ends the scalar fact
-# expect: RY032
+# expect: RY130
 check_kind_spread <- function(kind = "warning", extra = "stop") {
   stopifnot(is.null(kind) || length(kind) == 1L)
   kinds <- c("ignore", extra)
@@ -1085,7 +1085,7 @@ check_kind_spread <- function(kind = "warning", extra = "stop") {
 }
 
 ## case: a membership test against a table that runs a call proves nothing
-# expect: RY032
+# expect: RY130
 check_kind_table <- function(kind = "warning") {
   if (!kind %in% kind_table()) stop("bad kind")
   if (is.null(kind) || kind == "ignore") return(NULL)
@@ -1093,7 +1093,7 @@ check_kind_table <- function(kind = "warning") {
 }
 
 ## case: a project mtfrm method can make membership shorter than its subject
-# expect: RY032
+# expect: RY130
 mtfrm.kind_label <- function(x) "warning"
 check_kind_label <- function(kind = "warning") {
   if (!kind %in% c("ignore", "warning", "stop")) stop("bad kind")
@@ -1102,7 +1102,7 @@ check_kind_label <- function(kind = "warning") {
 }
 
 ## case: a project S4 method for %in% may return TRUE for a vector subject
-# expect: RY032
+# expect: RY130
 setGeneric("%in%")
 setMethod("%in%", "character", function(x, table) TRUE)
 check_kind_s4 <- function(kind = "warning") {

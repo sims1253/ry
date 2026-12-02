@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # `local` controls stopifnot's evaluation environment; FALSE does not fail
 # the assertion. It therefore cannot validate x for the later `||`.
 f <- function(x) {

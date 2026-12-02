@@ -688,13 +688,13 @@ expression: rows
       severity: error
 - case: is.null(x) || is.na(x) on a parameter warns
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1057
       message: "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: length(x) && x == 1L on a parameter warns
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1061
       message: "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
@@ -712,61 +712,61 @@ expression: rows
   diagnostics: []
 - case: "x %in% 'value' after is.null() warns"
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1089
       message: "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: length(x) > 0 does not prove x scalar
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1093
       message: "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: length(x) == 2L does not prove x scalar
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1097
       message: "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: a local length() does not prove x scalar
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1101
       message: "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: a length parameter does not prove x scalar
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1105
       message: "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: "other::length() does not prove x scalar"
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1109
       message: "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
 - case: a project length method breaks the length(x) == 1L guard
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1116
       message: "`&&` operand depends on a parameter whose length is not known to be 1; the `length(x) == 1` guard is not trusted because `length.disguised` may report 1 for a longer object"
       severity: warning
 - case: a project length method breaks the guard for is.na()
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1121
       message: "`&&` operand depends on a parameter whose length is not known to be 1; the `length(x) == 1` guard is not trusted because `length.disguised` may report 1 for a longer object"
       severity: warning
 - case: a classed parameter default breaks the length guard
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1127
       message: "`&&` operand depends on a parameter whose length is not known to be 1; the `length(x) == 1` guard is not trusted because `length.disguised` may report 1 for a longer object"
       severity: warning
 - case: an unclassed parameter default does not save the length guard
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 1133
       message: "`&&` operand depends on a parameter whose length is not known to be 1; the `length(x) == 1` guard is not trusted because `length.disguised` may report 1 for a longer object"
       severity: warning

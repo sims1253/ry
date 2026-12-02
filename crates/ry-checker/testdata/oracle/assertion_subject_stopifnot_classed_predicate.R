@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # stopifnot() runs anyNA() on each predicate value, which dispatches for a
 # classed predicate. Only a plain logical predicate is known not to.
 anyNA.probe <- function(x, recursive = FALSE) {

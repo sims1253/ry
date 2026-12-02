@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # The default returns 1L to the comparison but replaces its own formal with
 # a vector. The assertion succeeds; the later || reads the vector and errors.
 f <- function(x = { x <- c(1L, 2L); 1L }) {

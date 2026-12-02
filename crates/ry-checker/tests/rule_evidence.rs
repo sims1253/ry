@@ -174,7 +174,7 @@ const R7_NA_RULES: &[&str] = &[
     "RY000", "RY010", "RY041", "RY042", "RY050", "RY051", "RY060", "RY070", "RY080", "RY090",
     "RY091", "RY092", "RY094", "RY096", "RY097", "RY098", "RY101", "RY102", "RY108", "RY109",
     "RY111", "RY112", "RY113", "RY114", "RY115", "RY116", "RY117", "RY118", "RY120", "RY121",
-    "RY122", "RY123", "RY124", "RY125", "RY126", "RY127", "RY128", "RY129",
+    "RY122", "RY123", "RY124", "RY125", "RY126", "RY127", "RY128", "RY129", "RY130",
 ];
 
 /// Run R7 over all applicable rule families and report the classification.
@@ -594,6 +594,10 @@ const VERDICTS: &[Verdict] = &[
         code: "RY129",
         verdict: "keep",
     },
+    Verdict {
+        code: "RY130",
+        verdict: "default-off",
+    },
 ];
 
 #[test]
@@ -649,7 +653,7 @@ fn reverting_default_off_rules_fails() {
         "RY003 must be disabled by default (default-off verdict)"
     );
     for rule in RULES {
-        if matches!(rule.code, "RY003" | "RY113") {
+        if matches!(rule.code, "RY003" | "RY113" | "RY130") {
             continue;
         }
         assert!(

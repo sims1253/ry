@@ -1053,11 +1053,11 @@ a <- function(req, raw) {
 b <- function(x) a(x, FALSE)$k
 
 ## case: is.null(x) || is.na(x) on a parameter warns
-# expect: RY032
+# expect: RY130
 f <- function(x) is.null(x) || is.na(x)
 
 ## case: length(x) && x == 1L on a parameter warns
-# expect: RY032
+# expect: RY130
 f <- function(x) length(x) && x == 1L
 
 ## case: is.na() on a reassigned scalar parameter is fine
@@ -1085,49 +1085,49 @@ f <- function(x) 1 == length(x) && x == ''
 f <- function(x) base::length(x) == 1 && x == ''
 
 ## case: x %in% 'value' after is.null() warns
-# expect: RY032
+# expect: RY130
 f <- function(x) is.null(x) || x %in% 'value'
 
 ## case: length(x) > 0 does not prove x scalar
-# expect: RY032
+# expect: RY130
 f <- function(x) length(x) > 0 && x == ''
 
 ## case: length(x) == 2L does not prove x scalar
-# expect: RY032
+# expect: RY130
 f <- function(x) length(x) == 2L && is.na(x)
 
 ## case: a local length() does not prove x scalar
-# expect: RY032
+# expect: RY130
 length <- function(x) 1L; f <- function(x) length(x) == 1L && is.na(x)
 
 ## case: a length parameter does not prove x scalar
-# expect: RY032
+# expect: RY130
 f <- function(x, length) length(x) == 1L && is.na(x)
 
 ## case: other::length() does not prove x scalar
-# expect: RY032
+# expect: RY130
 f <- function(x) other::length(x) == 1L && is.na(x)
 
 ## case: a project length method breaks the length(x) == 1L guard
-# expect: RY032
+# expect: RY130
 # A `length.<class>` method can report 1 for a longer value, so the
 # guard does not prove the operand scalar (docs/scalar-guards.md).
 length.disguised <- function(x) 1L
 f <- function(x) length(x) == 1L && x == 1L
 
 ## case: a project length method breaks the guard for is.na()
-# expect: RY032
+# expect: RY130
 length.disguised <- function(x) 1L
 f <- function(x) length(x) == 1L && is.na(x)
 
 ## case: a classed parameter default breaks the length guard
-# expect: RY032
+# expect: RY130
 # The default names a class a length method could attach to.
 length.disguised <- function(x) 1L
 f <- function(x = structure(c(1L, 2L), class = "disguised")) length(x) == 1L && x == 1L
 
 ## case: an unclassed parameter default does not save the length guard
-# expect: RY032
+# expect: RY130
 # Callers can still pass a classed value.
 length.disguised <- function(x) 1L
 f <- function(x = 1L) length(x) == 1L && x == 1L

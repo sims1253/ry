@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # Conservative boundary: R succeeds, but a possible installer anywhere in a
 # repeated body keeps assertions in that body from proving a scalar.
 f <- function(x = 1L) {

@@ -37,6 +37,13 @@ All notable changes to ry are documented in this file.
 
 ### Changed
 
+- RY032 now reports only `&&`/`||` operands that ry knows are vectors. Its
+  parameter-length guess (`is.null(x) || x == "text"` on a parameter whose
+  length is unknown) moves to the new opt-in rule RY130
+  `scalar-logical-length-parameter`: about 1 in 75 of those warnings was a
+  real bug in the reference corpora. To keep the old warnings, enable it with
+  `--warn RY130` or `extend-select = ["RY130"]`, and rename `RY032` to `RY130`
+  in inline ignores and baselines that target the parameter warning (#973).
 - Internal: the checker's `infer/mod.rs` and `infer/call.rs` are split into
   smaller modules by concern. Diagnostics are unchanged.
 - Internal: the checker's `lib.rs` and `collect.rs` are split into smaller

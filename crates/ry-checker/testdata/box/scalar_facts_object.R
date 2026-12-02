@@ -1,4 +1,4 @@
-# expect: RY032
+# expect: RY130
 box::use(./modules/tools)
 f <- function(x = 1L) {
   stopifnot(x > 0 && TRUE)

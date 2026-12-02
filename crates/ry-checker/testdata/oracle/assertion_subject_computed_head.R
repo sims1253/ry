@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # A computed call head may be an installer; the scalar fact is dropped.
 f <- function(x = 1L) {
   stopifnot(x > 0 && TRUE)

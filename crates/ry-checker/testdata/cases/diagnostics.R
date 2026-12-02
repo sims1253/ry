@@ -411,3 +411,35 @@ tb[, "nvalid", TRUE]$nv
 df <- data.frame(nvalid = 1:3, k = 1:3)
 df[, "nvalid", drop = FALSE]$nv
 df[, 1, drop = FALSE]$nv
+
+## case: a project stopifnot is an ordinary call and narrows nothing (#933)
+# no-diag
+stopifnot <- function(...) invisible(NULL)
+f <- function(x) { stopifnot(is.character(x)); x + 1 }
+
+## case: a project assert_that is an ordinary call and narrows nothing (#933)
+# no-diag
+assert_that <- function(...) TRUE
+f <- function(x) { assert_that(is.character(x)); x + 1 }
+
+## case: a base stopifnot still narrows its subject (#933)
+# expect: RY040
+f <- function(x) { stopifnot(is.character(x)); x + 1 }
+
+## case: an assign formal binds nothing in the caller (#933)
+# expect: RY010
+f <- function(assign) { assign("zz", 1); zz + "a" }
+
+## case: comparison lints skip a project length or sqrt (#933)
+# no-diag
+length <- function(x) 1
+sqrt <- function(x) x
+f <- function(x) c(length(x == 1), sqrt(x > 1))
+
+## case: a formal named nchar is not base nchar (#933)
+# no-diag
+f <- function(x, nchar) nchar(x == 1)
+
+## case: comparison lints still fire on base length and sqrt (#933)
+# expect: RY093, RY100
+f <- function(x) c(length(x == 1), sqrt(x > 1))

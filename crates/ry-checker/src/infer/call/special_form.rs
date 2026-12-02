@@ -271,22 +271,9 @@ impl Checker {
         scope: &mut Scope,
         span: Span,
     ) -> Option<RType> {
-        // A lexical or project function of the bare name is the callee, not
-        // a package's: cli's own `new_class(class_name, ...)` must not be
-        // checked against S7's signature. Like ordinary call resolution, a
-        // binding that may hold a function shadows; known data does not,
-        // since R's call-position lookup skips it.
+        // The caller only reaches here for an unmasked head: cli's own
+        // `new_class(class_name, ...)` must not be checked against S7's.
         let bare = !name.contains("::");
-        if bare {
-            let shadows = |spelling: &str| {
-                scope.is_lexical_function(spelling)
-                    || scope.binding_may_be_callee(spelling)
-                    || self.fn_table.functions.binds(spelling)
-            };
-            if shadows(lookup_name) || shadows(&format!("`{lookup_name}`")) {
-                return None;
-            }
-        }
         let resolved = self.resolve_typeshed_sig(name);
         // A signature found only by scanning unattached packages is a guess
         // at the callee: it may inject names, but it does not prove the
@@ -508,6 +495,7 @@ impl Checker {
         &mut self,
         semantic_name: &str,
         lookup_name: &str,
+        head_masked: bool,
         args: &[Arg],
         scope: &mut Scope,
         span: Span,
@@ -570,7 +558,7 @@ impl Checker {
         // statements. Package/control arguments are not introduced. A local
         // `data` (Shiny's `data <- reactive(...)`) or `load` is an ordinary
         // call instead (#717).
-        if semantic_name == "data" && !self.call_head_bound_locally(semantic_name, scope) {
+        if semantic_name == "data" && !head_masked {
             scope.mark_search_path_unknown();
             for argument in args {
                 if argument.name.is_some() {
@@ -590,7 +578,7 @@ impl Checker {
             return Some(RType::new(Mode::Character, Length::Unknown));
         }
 
-        if semantic_name == "load" && !self.call_head_bound_locally(semantic_name, scope) {
+        if semantic_name == "load" && !head_masked {
             scope.mark_search_path_unknown();
             self.infer_args_for_diagnostics(args, scope);
             if let Some(bindings) = self.load_bindings.get(&span.start).cloned() {

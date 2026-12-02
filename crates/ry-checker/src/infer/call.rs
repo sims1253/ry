@@ -357,6 +357,11 @@ impl Checker {
             crate::semantic_lists::bare_name(&semantic_name).to_string()
         };
 
+        // R selects the call head before any builtin semantics apply (#933):
+        // a head a local or project binding masks is an ordinary call, so the
+        // name-keyed stages below that would otherwise claim it skip it.
+        let head_masked = self.call_head_masked(&semantic_name, &lookup_name, scope);
+
         if lookup_name == "local"
             && let Some(result) =
                 self.infer_local_environment_call(&name, func, &semantic_name, args, scope)
@@ -385,8 +390,9 @@ impl Checker {
             return t;
         }
 
-        if let Some(result) =
-            self.infer_injected_call(&semantic_name, &lookup_name, args, scope, span)
+        if !head_masked
+            && let Some(result) =
+                self.infer_injected_call(&semantic_name, &lookup_name, args, scope, span)
         {
             return result;
         }
@@ -412,8 +418,10 @@ impl Checker {
                 ),
                 crate::resolve::SpecialCallProvenance::Proven
             );
-        self.check_comparison_inside_aggregate(&lookup_name, args, scope, span, base_aggregate);
-        self.check_comparison_inside_math_fn(&lookup_name, args);
+        if !head_masked {
+            self.check_comparison_inside_aggregate(&lookup_name, args, scope, span, base_aggregate);
+            self.check_comparison_inside_math_fn(&lookup_name, args);
+        }
         self.check_identical_list_subset(&lookup_name, args, scope);
         self.check_testthat_self_comparison(&name, func, &semantic_name, &lookup_name, args, scope);
         self.check_dimensional_on_function(func, args, scope);
@@ -475,9 +483,14 @@ impl Checker {
             self.check_printf_format_arity(&lookup_name, args);
         }
 
-        if let Some(t) =
-            self.infer_nse_quoting_call(&semantic_name, &lookup_name, args, scope, span)
-        {
+        if let Some(t) = self.infer_nse_quoting_call(
+            &semantic_name,
+            &lookup_name,
+            head_masked,
+            args,
+            scope,
+            span,
+        ) {
             return t;
         }
 
@@ -525,9 +538,10 @@ impl Checker {
         }
 
         // `assign`/`delayedAssign` into the current frame bind the target name.
-        if let Some(t) = self
-            .infer_local_assign_call(&semantic_name, args, scope)
-            .or_else(|| self.infer_local_delayed_assign_call(&semantic_name, args, scope))
+        if !head_masked
+            && let Some(t) = self
+                .infer_local_assign_call(&semantic_name, args, scope)
+                .or_else(|| self.infer_local_delayed_assign_call(&semantic_name, args, scope))
         {
             return t;
         }
@@ -574,7 +588,9 @@ impl Checker {
         if let Some(t) = self.infer_stub_assertion_call(&name, &lookup_name, &call, args, scope) {
             return t;
         }
-        self.apply_assertion_predicates(&name, args, scope);
+        if !head_masked {
+            self.apply_assertion_predicates(&name, args, scope);
+        }
 
         // A project `UseMethod` generic returns whatever its selected method
         // returns, so dispatch before the lexical stage reads the generic's

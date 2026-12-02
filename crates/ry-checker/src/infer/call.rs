@@ -361,6 +361,11 @@ impl Checker {
             crate::semantic_lists::bare_name(&semantic_name).to_string()
         };
 
+        // R selects the call head before any builtin semantics apply (#933):
+        // a head a local or project binding masks is an ordinary call, so the
+        // name-keyed stages below that would otherwise claim it skip it.
+        let head_masked = self.call_head_masked(&semantic_name, &lookup_name, scope);
+
         if lookup_name == "local"
             && let Some(result) =
                 self.infer_local_environment_call(&name, func, &semantic_name, args, scope)
@@ -389,8 +394,9 @@ impl Checker {
             return t;
         }
 
-        if let Some(result) =
-            self.infer_injected_call(&semantic_name, &lookup_name, args, scope, span)
+        if !head_masked
+            && let Some(result) =
+                self.infer_injected_call(&semantic_name, &lookup_name, args, scope, span)
         {
             return result;
         }
@@ -399,7 +405,9 @@ impl Checker {
         // exported name. Must run before the default two-argument `assign`
         // stage below: a call carrying an `envir` control would otherwise be
         // treated as a local rebind.
-        if let Some(t) = self.infer_namespace_registration_assign(&lookup_name, args, scope) {
+        if !head_masked
+            && let Some(t) = self.infer_namespace_registration_assign(&lookup_name, args, scope)
+        {
             return t;
         }
 
@@ -416,14 +424,23 @@ impl Checker {
                 ),
                 crate::resolve::SpecialCallProvenance::Proven
             );
-        self.check_comparison_inside_aggregate(&lookup_name, args, scope, span, base_aggregate);
-        self.check_comparison_inside_math_fn(&lookup_name, args);
-        self.check_identical_list_subset(&lookup_name, args, scope);
-        self.check_testthat_self_comparison(&name, func, &semantic_name, &lookup_name, args, scope);
-        self.check_dimensional_on_function(func, args, scope);
-        self.check_diag_dimension(&name, func, &semantic_name, &lookup_name, args, scope);
-        self.check_cli_template(&name, func, &semantic_name, &lookup_name, args, scope);
-        self.check_nested_list_rep(&name, &lookup_name, args, scope);
+        if !head_masked {
+            self.check_comparison_inside_aggregate(&lookup_name, args, scope, span, base_aggregate);
+            self.check_comparison_inside_math_fn(&lookup_name, args);
+            self.check_identical_list_subset(&lookup_name, args, scope);
+            self.check_testthat_self_comparison(
+                &name,
+                func,
+                &semantic_name,
+                &lookup_name,
+                args,
+                scope,
+            );
+            self.check_dimensional_on_function(func, args, scope);
+            self.check_diag_dimension(&name, func, &semantic_name, &lookup_name, args, scope);
+            self.check_cli_template(&name, func, &semantic_name, &lookup_name, args, scope);
+            self.check_nested_list_rep(&name, &lookup_name, args, scope);
+        }
 
         if matches!(lookup_name.as_str(), "hasArg" | "on.exit") {
             let package = if lookup_name == "hasArg" {
@@ -479,9 +496,14 @@ impl Checker {
             self.check_printf_format_arity(&lookup_name, args);
         }
 
-        if let Some(t) =
-            self.infer_nse_quoting_call(&semantic_name, &lookup_name, args, scope, span)
-        {
+        if let Some(t) = self.infer_nse_quoting_call(
+            &semantic_name,
+            &lookup_name,
+            head_masked,
+            args,
+            scope,
+            span,
+        ) {
             return t;
         }
 
@@ -529,9 +551,10 @@ impl Checker {
         }
 
         // `assign`/`delayedAssign` into the current frame bind the target name.
-        if let Some(t) = self
-            .infer_local_assign_call(&semantic_name, args, scope)
-            .or_else(|| self.infer_local_delayed_assign_call(&semantic_name, args, scope))
+        if !head_masked
+            && let Some(t) = self
+                .infer_local_assign_call(&semantic_name, args, scope)
+                .or_else(|| self.infer_local_delayed_assign_call(&semantic_name, args, scope))
         {
             return t;
         }
@@ -540,7 +563,9 @@ impl Checker {
         // their expression arguments in a data-mask scope. Must run
         // before the argument-inference stage below, whose eager infer
         // loop would emit spurious RY010 for every column reference.
-        if let Some(t) = self.infer_schema_call(&semantic_name, args, scope) {
+        // A masked head keeps the stub's evaluation metadata in the
+        // argument stage, so its data-mask arguments stay quiet.
+        if !head_masked && let Some(t) = self.infer_schema_call(&semantic_name, args, scope) {
             return t;
         }
 
@@ -572,13 +597,17 @@ impl Checker {
         // `assert_that`/`stopifnot` calls also resolve as ordinary typeshed
         // or FnTable functions, and the tail would return their result type
         // without narrowing the subject binding.
-        if let Some(t) = self.infer_assert_scalar_call(&lookup_name, args, scope) {
+        // A masking binding's body does not guarantee the narrowing.
+        if !head_masked && let Some(t) = self.infer_assert_scalar_call(&lookup_name, args, scope) {
             return t;
         }
         if let Some(t) = self.infer_stub_assertion_call(&name, &lookup_name, &call, args, scope) {
             return t;
         }
-        self.apply_assertion_predicates(&name, args, scope);
+        // An alias (`sn <- stopifnot`) asserts; a masked head does not.
+        if !head_masked {
+            self.apply_assertion_predicates(&semantic_name, args, scope);
+        }
 
         // A project `UseMethod` generic returns whatever its selected method
         // returns, so dispatch before the lexical stage reads the generic's
@@ -928,12 +957,19 @@ impl Checker {
         if let Some(function) = user_function {
             self.record_signature_read(function.return_slot);
         }
+        // A project or lexical callee only inherits the stub's evaluation
+        // metadata; nothing proves it evaluates its masks over the supplied
+        // data's columns, so it gets an unknown mask (#933).
+        let inherited_metadata = !matches!(head.callee(), ResolvedCallee::Stub(_));
         let supplied_data_mask_source = resolved_sig.and_then(|signature| {
             data_mask_source_arg(signature, args).map(|argument_index| {
-                (
-                    argument_index,
-                    self.infer(&args[argument_index].value, scope),
-                )
+                let data = self.infer(&args[argument_index].value, scope);
+                let mask = if inherited_metadata {
+                    RType::unknown()
+                } else {
+                    data.clone()
+                };
+                (argument_index, data, mask)
             })
         });
         let user_argument_matches = user_function.map(|function| {
@@ -959,7 +995,7 @@ impl Checker {
                 || user_function.is_some()
                 || supplied_data_mask_source
                     .as_ref()
-                    .map(|(_, data)| data)
+                    .map(|(_, data, _)| data)
                     .or_else(|| arg_types.first())
                     .is_some_and(|first| self.resolves_user_s3_dispatch(lookup_name, first));
             // The user formal this actual bound to (directly or through
@@ -1008,9 +1044,9 @@ impl Checker {
                 arg_types.push(captured);
                 continue;
             }
-            if let Some((_, data)) = supplied_data_mask_source
+            if let Some((_, data, _)) = supplied_data_mask_source
                 .as_ref()
-                .filter(|(source_index, _)| *source_index == index)
+                .filter(|(source_index, _, _)| *source_index == index)
             {
                 arg_types.push(data.clone());
                 continue;
@@ -1029,9 +1065,9 @@ impl Checker {
                     EvalMode::DataMask => {
                         // Formula extras evaluate in the caller when their
                         // declared data argument is absent.
-                        let Some(data) = supplied_data_mask_source
+                        let Some(mask) = supplied_data_mask_source
                             .as_ref()
-                            .map(|(_, data)| data.clone())
+                            .map(|(_, _, mask)| mask.clone())
                             .or_else(|| {
                                 resolved_sig
                                     .as_ref()
@@ -1042,7 +1078,7 @@ impl Checker {
                             arg_types.push(self.infer_with_injection(&a.value, scope, injection));
                             continue;
                         };
-                        let mut local = self.dplyr_data_mask_scope(scope, &data);
+                        let mut local = self.dplyr_data_mask_scope(scope, &mask);
                         local.insert(".", RType::unknown());
                         if user_dispatch {
                             local = local.with_unknown_data_mask();
@@ -1050,11 +1086,11 @@ impl Checker {
                         self.infer_with_injection(&a.value, &mut local, injection)
                     }
                     EvalMode::TidySelect => {
-                        let data = supplied_data_mask_source
+                        let mask = supplied_data_mask_source
                             .as_ref()
-                            .map(|(_, data)| data.clone())
+                            .map(|(_, _, mask)| mask.clone())
                             .unwrap_or_else(RType::unknown);
-                        let mut local = self.dplyr_data_mask_scope(scope, &data);
+                        let mut local = self.dplyr_data_mask_scope(scope, &mask);
                         if user_dispatch {
                             local = local.with_unknown_data_mask();
                         }

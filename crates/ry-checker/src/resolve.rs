@@ -575,6 +575,21 @@ impl Checker {
             || self.fn_table.functions.binds(name)
     }
 
+    /// Whether a call head selects a local or project binding instead of a
+    /// package function: [`Self::call_head_bound_locally`] for a bare head
+    /// under its plain or backquoted spelling. R selects the head before any
+    /// builtin semantics apply, so a masked head is an ordinary call (#933).
+    pub(crate) fn call_head_masked(
+        &self,
+        semantic_name: &str,
+        lookup_name: &str,
+        scope: &Scope,
+    ) -> bool {
+        !semantic_name.contains("::")
+            && (self.call_head_bound_locally(lookup_name, scope)
+                || self.call_head_bound_locally(&format!("`{lookup_name}`"), scope))
+    }
+
     /// Whether any local or project binding under a qualified spelling
     /// (`` `pkg::f` ``) may be what an access selects instead of the
     /// namespace member, in value or call position alike (RY123): the

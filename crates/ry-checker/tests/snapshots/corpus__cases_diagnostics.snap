@@ -386,3 +386,95 @@ expression: rows
       severity: error
 - case: "`$` prefix on a base data frame column subset partially matches"
   diagnostics: []
+- case: "a project stopifnot is an ordinary call and narrows nothing (#933)"
+  diagnostics: []
+- case: "a project assert_that is an ordinary call and narrows nothing (#933)"
+  diagnostics: []
+- case: "a base stopifnot still narrows its subject (#933)"
+  diagnostics:
+    - code: RY040
+      line: 427
+      message: "cannot apply arithmetic op to `character` and `double`"
+      severity: error
+- case: "an assign formal binds nothing in the caller (#933)"
+  diagnostics:
+    - code: RY010
+      line: 431
+      message: "variable `zz` is not bound in this scope"
+      severity: warning
+- case: "comparison lints skip a project length or sqrt (#933)"
+  diagnostics: []
+- case: "a formal named nchar is not base nchar (#933)"
+  diagnostics: []
+- case: "comparison lints still fire on base length and sqrt (#933)"
+  diagnostics:
+    - code: RY093
+      line: 445
+      message: "comparison is inside `length()`; compare `length(x)` instead"
+      severity: warning
+    - code: RY100
+      line: 445
+      message: comparison directly inside a numeric math function is usually a parenthesization mistake; compare the math result instead
+      severity: warning
+- case: "a stopifnot rebound to another function narrows nothing (#933)"
+  diagnostics: []
+- case: "an alias of base stopifnot still narrows (#933)"
+  diagnostics:
+    - code: RY040
+      line: 455
+      message: "cannot apply arithmetic op to `character` and `double`"
+      severity: error
+- case: "a project identical is not base identical (#933)"
+  diagnostics: []
+- case: "a project with does not evaluate its expression in the data (#933)"
+  diagnostics: []
+- case: "a project library is an ordinary call (#933)"
+  diagnostics:
+    - code: RY040
+      line: 470
+      message: "cannot apply arithmetic op to `character` and `integer`"
+      severity: error
+- case: "a project assign is checked against its own formals (#933)"
+  diagnostics:
+    - code: RY090
+      line: 475
+      message: "unknown argument `envir` to `assign`"
+      severity: warning
+- case: "an alias of base::stopifnot still narrows (#933)"
+  diagnostics:
+    - code: RY040
+      line: 480
+      message: "cannot apply arithmetic op to `character` and `double`"
+      severity: error
+- case: "a qualified base::stopifnot narrows like the bare call (#933)"
+  diagnostics:
+    - code: RY040
+      line: 484
+      message: "cannot apply arithmetic op to `character` and `double`"
+      severity: error
+- case: "a project mutate wrapper does not read the data's column types (#933)"
+  diagnostics: []
+- case: "a wrapper's unknown mask hides an enclosing mask's columns (#933)"
+  diagnostics: []
+- case: "data of unknown shape hides an enclosing mask's columns (#933)"
+  diagnostics: []
+- case: "a known inner column still overrides the enclosing mask (#933)"
+  diagnostics:
+    - code: RY040
+      line: 508
+      message: "cannot apply arithmetic op to `character` and `integer`"
+      severity: error
+- case: "an alias of base:::stopifnot still narrows (#933)"
+  diagnostics:
+    - code: RY040
+      line: 513
+      message: "cannot apply arithmetic op to `character` and `double`"
+      severity: error
+- case: "a triple-colon base:::stopifnot narrows like the bare call (#933)"
+  diagnostics:
+    - code: RY040
+      line: 517
+      message: "cannot apply arithmetic op to `character` and `double`"
+      severity: error
+- case: "a project assert_character_scalar narrows nothing (#933)"
+  diagnostics: []

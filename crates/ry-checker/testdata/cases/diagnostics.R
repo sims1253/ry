@@ -411,3 +411,112 @@ tb[, "nvalid", TRUE]$nv
 df <- data.frame(nvalid = 1:3, k = 1:3)
 df[, "nvalid", drop = FALSE]$nv
 df[, 1, drop = FALSE]$nv
+
+## case: a project stopifnot is an ordinary call and narrows nothing (#933)
+# no-diag
+stopifnot <- function(...) invisible(NULL)
+f <- function(x) { stopifnot(is.character(x)); x + 1 }
+
+## case: a project assert_that is an ordinary call and narrows nothing (#933)
+# no-diag
+assert_that <- function(...) TRUE
+f <- function(x) { assert_that(is.character(x)); x + 1 }
+
+## case: a base stopifnot still narrows its subject (#933)
+# expect: RY040
+f <- function(x) { stopifnot(is.character(x)); x + 1 }
+
+## case: an assign formal binds nothing in the caller (#933)
+# expect: RY010
+f <- function(assign) { assign("zz", 1); zz + "a" }
+
+## case: comparison lints skip a project length or sqrt (#933)
+# no-diag
+length <- function(x) 1
+sqrt <- function(x) x
+f <- function(x) c(length(x == 1), sqrt(x > 1))
+
+## case: a formal named nchar is not base nchar (#933)
+# no-diag
+f <- function(x, nchar) nchar(x == 1)
+
+## case: comparison lints still fire on base length and sqrt (#933)
+# expect: RY093, RY100
+f <- function(x) c(length(x == 1), sqrt(x > 1))
+
+## case: a stopifnot rebound to another function narrows nothing (#933)
+# no-diag
+stopifnot <- identity
+f <- function(x) { stopifnot(is.character(x)); x + 1 }
+
+## case: an alias of base stopifnot still narrows (#933)
+# expect: RY040
+check <- stopifnot
+f <- function(x) { check(is.character(x)); x + 1 }
+
+## case: a project identical is not base identical (#933)
+# no-diag
+identical <- function(x, y) TRUE
+f <- function() { xs <- list(a = 1L); identical(xs["a"], 1L) }
+
+## case: a project with does not evaluate its expression in the data (#933)
+# no-diag
+with <- function(data, expr) 1L
+x <- with(list(a = "text"), a + 1L)
+
+## case: a project library is an ordinary call (#933)
+# expect: RY040
+library <- function(...) "text"
+x <- library("stats") + 1L
+
+## case: a project assign is checked against its own formals (#933)
+# expect: RY090
+assign <- function(x) x
+assign("zz", 1L, envir = asNamespace("base"))
+
+## case: an alias of base::stopifnot still narrows (#933)
+# expect: RY040
+stopifnot <- base::stopifnot
+f <- function(x) { stopifnot(is.character(x)); x + 1 }
+
+## case: a qualified base::stopifnot narrows like the bare call (#933)
+# expect: RY040
+f <- function(x) { base::stopifnot(is.character(x)); x + 1 }
+
+## case: a project mutate wrapper does not read the data's column types (#933)
+# no-diag
+library(dplyr)
+mutate <- function(.data, ...) dplyr::mutate(.data, ...)
+x <- mutate(data.frame(b = "text"), b = 1L, c = b + 1L)
+
+## case: a wrapper's unknown mask hides an enclosing mask's columns (#933)
+# no-diag
+library(dplyr)
+mutate <- function(.data, ...) dplyr::mutate(.data, ...)
+df <- data.frame(b = 1L)
+x <- with(list(b = "text"), mutate(df, c = b + 1L))
+
+## case: data of unknown shape hides an enclosing mask's columns (#933)
+# no-diag
+library(dplyr)
+x <- with(list(b = "text"), dplyr::mutate(get("df"), c = b + 1L))
+
+## case: a known inner column still overrides the enclosing mask (#933)
+# expect: RY040
+library(dplyr)
+df <- data.frame(b = "text")
+x <- with(list(b = 1L), dplyr::mutate(df, c = b + 1L))
+
+## case: an alias of base:::stopifnot still narrows (#933)
+# expect: RY040
+stopifnot <- base:::stopifnot
+f <- function(x) { stopifnot(is.character(x)); x + 1 }
+
+## case: a triple-colon base:::stopifnot narrows like the bare call (#933)
+# expect: RY040
+f <- function(x) { base:::stopifnot(is.character(x)); x + 1 }
+
+## case: a project assert_character_scalar narrows nothing (#933)
+# no-diag
+assert_character_scalar <- function(x) invisible(x)
+f <- function(x) { assert_character_scalar(x); x + 1 }

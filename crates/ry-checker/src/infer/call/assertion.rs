@@ -120,8 +120,14 @@ impl Checker {
         args: &[Arg],
         scope: &mut Scope,
     ) {
-        let assertion_predicates =
-            name == "stopifnot" || name == "assert_that" || name == "assertthat::assert_that";
+        // A qualified call, or an alias such as `stopifnot <- base:::stopifnot`,
+        // arrives with its qualified target name; `::` and `:::` agree.
+        let name = match crate::resolve::split_qualified(name) {
+            Some(("base", "stopifnot")) => "stopifnot",
+            Some(("assertthat", "assert_that")) => "assert_that",
+            _ => name,
+        };
+        let assertion_predicates = name == "stopifnot" || name == "assert_that";
         if assertion_predicates {
             for (index, argument) in args.iter().enumerate() {
                 // `msg` and stopifnot's `local`/`exprs`/`exprObject` are

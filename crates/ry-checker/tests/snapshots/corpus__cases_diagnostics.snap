@@ -480,3 +480,53 @@ expression: rows
   diagnostics: []
 - case: "a backquoted head over a plain local binding is masked (#933)"
   diagnostics: []
+- case: "calling a local bound to an arithmetic result (#972)"
+  diagnostics:
+    - code: RY070
+      line: 531
+      message: "could not find function `v` (bound here to an arithmetic result)"
+      severity: error
+- case: "an arithmetic local does not hide a function of the same name (#972)"
+  diagnostics: []
+- case: "a local that may hold a function after a branch stays silent (#972)"
+  diagnostics: []
+- case: "a project Ops method may make arithmetic return a closure (#972)"
+  diagnostics: []
+- case: "a project S4 Arith method may make arithmetic return a closure (#972)"
+  diagnostics: []
+- case: "an arithmetic local leaves an enclosing closure of that name callable (#972)"
+  diagnostics: []
+- case: "an is.function guard keeps an arithmetic local's call silent (#972)"
+  diagnostics: []
+- case: "an arithmetic local does not let builtin stopifnot narrow (#972)"
+  diagnostics: []
+- case: "an indexed replacement may turn an arithmetic local into a closure (#972)"
+  diagnostics: []
+- case: "a class replacement leaves an arithmetic local non-callable (#972)"
+  diagnostics:
+    - code: RY070
+      line: 581
+      message: "could not find function `v` (bound here to an arithmetic result)"
+      severity: error
+- case: "a masked S4 registration helper alone adds no Arith method (#972)"
+  diagnostics:
+    - code: RY070
+      line: 586
+      message: "could not find function `v` (bound here to an arithmetic result)"
+      severity: error
+- case: "a forced default may rebind an arithmetic local (#972)"
+  diagnostics: []
+- case: "a frame-reflective call may rebind an arithmetic local (#972)"
+  diagnostics: []
+- case: "an R6 method's forced default or reflective call may rebind an arithmetic local (#972)"
+  diagnostics: []
+- case: "a dynamically registered S3 method may make arithmetic return a closure (#972)"
+  diagnostics: []
+- case: "a top-level installer may rebind an arithmetic global (#972)"
+  diagnostics: []
+- case: "an on.exit call sees a later rebinding of an arithmetic local (#972)"
+  diagnostics: []
+- case: "a local helper may rebind an arithmetic local in its caller's frame (#972)"
+  diagnostics: []
+- case: "a rebound arithmetic operator may return a closure (#972)"
+  diagnostics: []

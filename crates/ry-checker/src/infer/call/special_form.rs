@@ -471,9 +471,15 @@ impl Checker {
                     // is not walked yet, so it neither keeps nor proves a
                     // scalar fact.
                     exit_scope.invalidate_scalar_assertions();
+                    // A name the body assigns may hold a function by exit
+                    // time, so it loses an arithmetic result's
+                    // non-function fact here too (#972).
                     if let Some(assigned) = self.deferred_captures.last() {
                         for name in assigned {
-                            if exit_scope.get(name).is_none() {
+                            if exit_scope
+                                .get(name)
+                                .is_none_or(|binding| binding.value_facts.non_function)
+                            {
                                 exit_scope.insert(name.clone(), RType::unknown());
                             }
                         }
@@ -786,7 +792,7 @@ impl Checker {
                 // Paired pop: `push_enclosing_formals` mutates only
                 // `enclosing_formals` (see its definition), unlike
                 // `enter_function_body`'s wider frame state.
-                self.push_enclosing_formals(params, *span);
+                self.push_enclosing_formals(params, body, *span);
                 self.walk_block(body, &mut inner, None);
                 self.enclosing_formals.pop();
                 RType::scalar(Mode::Function)

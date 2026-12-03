@@ -19,6 +19,32 @@ impl Checker {
         operand_proof: OperandEvidence,
         scope: &mut Scope,
     ) -> RType {
+        let mut result = self.infer_binop_value(op, lt, rt, span, operand_proof, scope);
+        // An arithmetic result is never a function, even when its mode is
+        // unknown (#972). Only an arithmetic method could return a closure.
+        // The installed packages' methods (`Ops.ts`, `Ops.Date`, ...) never
+        // do, so only one the project defines keeps the result opaque. A
+        // rebound operator (`` `*` <- function(a, b) identity ``) may return
+        // anything.
+        if op.is_arithmetic()
+            && result.mode.is_unknown()
+            && !self.method_screens().arithmetic
+            && !ops_chooser::operator_rebound(self, op_symbol(op), scope)
+        {
+            result.value_facts.non_function = true;
+        }
+        result
+    }
+
+    fn infer_binop_value(
+        &mut self,
+        op: BinOpKind,
+        lt: RType,
+        rt: RType,
+        span: Span,
+        operand_proof: OperandEvidence,
+        scope: &mut Scope,
+    ) -> RType {
         scope.invalidate_literal_values_for_dispatch(&lt);
         scope.invalidate_literal_values_for_dispatch(&rt);
         let OperandEvidence {
@@ -1133,6 +1159,7 @@ impl Checker {
                 .copied()
                 .filter(|wanted| self.project_defines_method(|generic| generic == *wanted))
                 .collect(),
+            arithmetic: self.scan_arithmetic_methods(),
         })
     }
 
@@ -1178,6 +1205,50 @@ impl Checker {
     pub(super) fn project_defines_method(&self, generic: impl Fn(&str) -> bool) -> bool {
         self.fn_table.functions.s4().defines_method(&generic)
             || self.project_defines_s3_method(generic)
+    }
+
+    /// Whether the analyzed sources define an S3 or S4 method for an
+    /// arithmetic operator or its group generics, which could return any
+    /// value, a closure included.
+    fn scan_arithmetic_methods(&self) -> bool {
+        let arithmetic = |generic: &str| {
+            matches!(
+                generic,
+                "Ops" | "Arith" | "+" | "-" | "*" | "/" | "^" | "%%" | "%/%"
+            )
+        };
+        let named = |name: &str| {
+            name.match_indices('.')
+                .any(|(dot, _)| dot + 1 < name.len() && arithmetic(&name[..dot]))
+        };
+        // A dynamic `registerS3method()`/`.S3method()` call, in a load hook
+        // or anywhere else, may register an arithmetic method under a
+        // generic ry does not record.
+        // The package's own NAMESPACE `S3method()` entries, including the
+        // three-argument alias form, arrive as external methods.
+        !self.fn_table.registered_s3_methods.is_empty()
+            || self
+                .external_s3_methods
+                .iter()
+                .any(|(name, _)| arithmetic(name))
+            || ["registerS3method", ".S3method"]
+                .iter()
+                .any(|helper| self.fn_table.call_sites.contains_key(*helper))
+            || self.fn_table.functions.s4().may_register_method(arithmetic)
+            || self
+                .fn_table
+                .s3_methods
+                .keys()
+                .any(|(name, _)| arithmetic(name))
+            || self
+                .fn_table
+                .functions
+                .names()
+                .any(|name| named(semantic_argument_name(name)))
+            // `importFrom(pkg, "Ops.tag")` or a whole-package import may
+            // bind a method from another package.
+            || self.imported_from.keys().any(|name| named(name))
+            || self.external_bindings.iter().any(|name| named(name))
     }
 
     fn project_defines_s3_method(&self, generic: impl Fn(&str) -> bool) -> bool {
@@ -1389,6 +1460,7 @@ pub(crate) struct MethodScreens {
     scalar_proof: bool,
     length_s3: Option<LengthMethod>,
     frame_effect: FxSet<&'static str>,
+    arithmetic: bool,
 }
 
 /// Model the base `Ops.data.frame` method without losing the table's schema.

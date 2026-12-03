@@ -1275,6 +1275,19 @@ impl Checker {
         if let Some(result) = self.callable_function_union(t, args, arg_types) {
             return Some(result);
         }
+        // An arithmetic result of unknown mode is not a function either
+        // (#972). R's lookup skips it, so with no function of this name
+        // anywhere the call fails. Otherwise the binding stays an opaque
+        // possible callee, as before. A forced default, installer or
+        // frame-reflective call may rebind it out of flow, so any of those
+        // keeps it silent too.
+        if t.mode.is_unknown()
+            && t.value_facts.non_function
+            && matches!(head.function_evidence, CallHeadFunctionEvidence::Diagnose)
+            && !self.may_rebind_out_of_flow(name)
+        {
+            return Some(self.emit_arithmetic_not_callable(name, span));
+        }
         if head.opaque_callable && head.user_function().is_none() {
             // A binding that may be a function stops R's call lookup, so
             // no same-named stub applies (#722).
@@ -1378,6 +1391,41 @@ impl Checker {
             "RY070",
             format!("`{}` is `{}`, not a function; cannot call it", name, mode),
         );
+        RType::unknown()
+    }
+
+    /// Whether something outside the statement flow may rebind `name`
+    /// before a call through it (#972). In a function: a forced default, an
+    /// installer, or a frame-reflective call in an enclosing frame. At top
+    /// level: any installer or frame-reflective call in the project.
+    fn may_rebind_out_of_flow(&self, name: &str) -> bool {
+        if self.enclosing_formals.is_empty() {
+            return self.fn_table.may_install_bindings
+                || crate::semantic_lists::FRAME_REFLECTION
+                    .iter()
+                    .any(|reflect| self.fn_table.call_sites.contains_key(*reflect));
+        }
+        self.enclosing_formals.iter().any(|frame| {
+            frame
+                .untracked_writes
+                .may_write(semantic_argument_name(name))
+        })
+    }
+
+    /// RY070 for a bare head bound only to an arithmetic result of unknown
+    /// mode. An `Ops` method could in principle return a closure, so the
+    /// finding is medium confidence (#972).
+    fn emit_arithmetic_not_callable(&mut self, name: &str, span: Span) -> RType {
+        let before = self.diagnostics.len();
+        self.emit(
+            Severity::Error,
+            span,
+            "RY070",
+            format!("could not find function `{name}` (bound here to an arithmetic result)"),
+        );
+        if let Some(diagnostic) = self.diagnostics.get_mut(before) {
+            diagnostic.confidence = diagnostic.confidence.min(Confidence::Medium);
+        }
         RType::unknown()
     }
 

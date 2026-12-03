@@ -536,6 +536,35 @@ pub(crate) fn frame_writes(params: &[Param], body: &[Stmt]) -> WriteSet {
     writes
 }
 
+/// Names the frame of `function(params) body` may bind out of the body's
+/// statement flow: any binding a forced default makes, an installer
+/// anywhere, and anything a frame-reflective call (`helper(environment())`)
+/// may bind. Plain body assignments are left out; the walk tracks those in
+/// order. Installer and reflective calls count inside nested function
+/// bodies too, since a local helper such as
+/// `function() assign("v", f, envir = parent.frame())` writes this frame.
+pub(crate) fn untracked_frame_writes(params: &[Param], body: &[Stmt]) -> WriteSet {
+    let mut writes = default_local_writes(params);
+    let mut visit = |node: AstNode<'_>, _| -> ControlFlow<(), Descend> {
+        if let AstNode::Expr(Expr::Call { func, args, .. }) = node {
+            collect_callable_binding_write(func, args, &mut writes);
+            if let Expr::Ident { name, .. } = func.as_ref() {
+                writes.opaque |= reflects_frame(name);
+            }
+        }
+        ControlFlow::Continue(Descend::Into)
+    };
+    for default in params.iter().filter_map(|param| param.default.as_ref()) {
+        let _ = walk_expr(default, FRAME_WALK, &mut visit);
+    }
+    let nested = Walk {
+        fn_bodies: true,
+        ..FRAME_WALK
+    };
+    let _ = walk_stmts(body, nested, &mut visit);
+    writes
+}
+
 /// Names that evaluating `expr` in the current frame visibly binds: plain
 /// assignments and recognized installers outside nested function bodies.
 /// An installer with a computed target only sets `opaque`.

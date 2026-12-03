@@ -525,3 +525,112 @@ f <- function(x) { assert_character_scalar(x); x + 1 }
 # no-diag
 length <- function(x) "a"
 f <- function(x) `length`(x == 1)
+
+## case: calling a local bound to an arithmetic result (#972)
+# expect: RY070
+f <- function(mu, sig) { v <- mu * (1 + sig); v(mu) }
+
+## case: an arithmetic local does not hide a function of the same name (#972)
+# no-diag
+f <- function(mu) { length <- mu * 2; length(mu) }
+
+## case: a local that may hold a function after a branch stays silent (#972)
+# no-diag
+f <- function(mu, g) { v <- mu * 2; if (mu > 0) v <- g; v(mu) }
+
+## case: a project Ops method may make arithmetic return a closure (#972)
+# no-diag
+Ops.tag <- function(e1, e2) function(x) 42
+f <- function(mu) { v <- mu * 2; v(mu) }
+
+## case: a project S4 Arith method may make arithmetic return a closure (#972)
+# no-diag
+setClass("ReviewNum", slots = c(n = "numeric"))
+setMethod("Arith", c("ReviewNum", "numeric"), function(e1, e2) function(x) 42)
+f <- function(mu) { v <- mu * 2; v(mu) }
+
+## case: an arithmetic local leaves an enclosing closure of that name callable (#972)
+# no-diag
+f <- function(mu, length) {
+  g <- function() { length <- mu * 2; length() }
+  g()
+}
+
+## case: an is.function guard keeps an arithmetic local's call silent (#972)
+# no-diag
+f <- function(mu) { v <- mu * 2; if (is.function(v)) v(mu) }
+
+## case: an arithmetic local does not let builtin stopifnot narrow (#972)
+# no-diag
+f <- function(mu, stopifnot) {
+  g <- function(x) {
+    stopifnot <- mu * 2
+    stopifnot(is.character(x))
+    x + 1
+  }
+  g(2)
+}
+
+## case: an indexed replacement may turn an arithmetic local into a closure (#972)
+# no-diag
+`[<-` <- function(x, i, value) function(x) 42
+f <- function(mu) { v <- mu * 2; v[1] <- 5; v(mu) }
+
+## case: a class replacement leaves an arithmetic local non-callable (#972)
+# expect: RY070
+f <- function(mu) { v <- mu * 2; class(v) <- "tag"; v(mu) }
+
+## case: a masked S4 registration helper alone adds no Arith method (#972)
+# expect: RY070
+signature <- function(...) list(...)
+f <- function(mu) { v <- mu * 2; v(mu) }
+
+## case: a forced default may rebind an arithmetic local (#972)
+# no-diag
+f <- function(mu, install = { v <- identity; NULL }) { v <- mu * 2; install; v(mu) }
+
+## case: a frame-reflective call may rebind an arithmetic local (#972)
+# no-diag
+f <- function(mu, helper) { v <- mu * 2; helper(environment()); v(mu) }
+
+## case: an R6 method's forced default or reflective call may rebind an arithmetic local (#972)
+# no-diag
+Counter <- R6::R6Class("Counter", public = list(
+  run = function(mu, install = { v <- identity; NULL }) { v <- mu * 2; install; v(mu) },
+  run2 = function(mu, helper) { v <- mu * 2; helper(environment()); v(mu) }
+))
+
+## case: a dynamically registered S3 method may make arithmetic return a closure (#972)
+# no-diag
+helper <- function(e1, e2) function(x) x
+.onLoad <- function(lib, pkg) registerS3method("Ops", "widget", helper)
+f <- function(mu) { v <- mu + 1; v(mu) }
+
+## case: a top-level installer may rebind an arithmetic global (#972)
+# no-diag
+v <- readRDS("x") * 2
+list2env(list(v = identity), environment())
+v(1)
+
+## case: an on.exit call sees a later rebinding of an arithmetic local (#972)
+# no-diag
+f <- function(mu) {
+  v <- mu * 2
+  on.exit(v(mu))
+  v <- identity
+  NULL
+}
+
+## case: a local helper may rebind an arithmetic local in its caller's frame (#972)
+# no-diag
+f <- function(mu, cond = TRUE) {
+  v <- mu * 3
+  g <- function() assign("v", function(x) x, envir = parent.frame())
+  if (cond) g()
+  v(mu)
+}
+
+## case: a rebound arithmetic operator may return a closure (#972)
+# no-diag
+`*` <- function(e1, e2) identity
+f <- function(mu) { v <- mu * 2; v(mu) }

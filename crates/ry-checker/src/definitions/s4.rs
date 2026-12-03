@@ -217,6 +217,17 @@ impl S4Inventory {
         Some(shape)
     }
 
+    /// Whether the project may register a method for a generic `generic`
+    /// accepts: a recorded registration or one with a computed generic
+    /// name. A masked registration helper alone adds no generic, so unlike
+    /// [`Self::defines_method`] it does not count.
+    pub(crate) fn may_register_method(&self, generic: impl Fn(&str) -> bool) -> bool {
+        self.computed_name
+            || self.generics.iter().any(|(name, entry)| {
+                (entry.incomplete || !entry.methods.is_empty()) && generic(name)
+            })
+    }
+
     /// Merge a later file's registrations after this table's.
     pub(crate) fn append(&mut self, later: &S4Inventory) {
         self.all_incomplete |= later.all_incomplete;

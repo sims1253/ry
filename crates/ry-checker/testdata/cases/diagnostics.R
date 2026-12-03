@@ -599,3 +599,15 @@ Counter <- R6::R6Class("Counter", public = list(
   run = function(mu, install = { v <- identity; NULL }) { v <- mu * 2; install; v(mu) },
   run2 = function(mu, helper) { v <- mu * 2; helper(environment()); v(mu) }
 ))
+
+## case: a dynamically registered S3 method may make arithmetic return a closure (#972)
+# no-diag
+helper <- function(e1, e2) function(x) x
+.onLoad <- function(lib, pkg) registerS3method("Ops", "widget", helper)
+f <- function(mu) { v <- mu + 1; v(mu) }
+
+## case: a top-level installer may rebind an arithmetic global (#972)
+# no-diag
+v <- readRDS("x") * 2
+list2env(list(v = identity), environment())
+v(1)

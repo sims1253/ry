@@ -1215,7 +1215,14 @@ impl Checker {
             name.match_indices('.')
                 .any(|(dot, _)| dot + 1 < name.len() && arithmetic(&name[..dot]))
         };
-        self.fn_table.functions.s4().may_register_method(arithmetic)
+        // A dynamic `registerS3method()`/`.S3method()` call, in a load hook
+        // or anywhere else, may register an arithmetic method under a
+        // generic ry does not record.
+        !self.fn_table.registered_s3_methods.is_empty()
+            || ["registerS3method", ".S3method"]
+                .iter()
+                .any(|helper| self.fn_table.call_sites.contains_key(*helper))
+            || self.fn_table.functions.s4().may_register_method(arithmetic)
             || self
                 .fn_table
                 .s3_methods

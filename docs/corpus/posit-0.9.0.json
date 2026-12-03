@@ -3,8 +3,8 @@
   "corpus": "posit",
   "ry_version": "0.9.0-dev",
   "source": "ecosystem/reports/posit.*.root.txt",
-  "source_sha256": "4d80e8c5fc308755a184440efbd62940213eb6b7974269b605ebf8b79880e4af",
-  "ry_commit": "493e9d6d275c4c18f5742024c3802b01741ef4d4",
+  "source_sha256": "787361aa8159eefead8eceec5dd4263c2643d883c8892dd68b9a5b264008bd5e",
+  "ry_commit": "12ff75fa66f4df6979310f39376979cad338820e",
   "reconciliation": "hermetic",
   "packages": [
     {
@@ -33,7 +33,7 @@
       "repo": "rstudio/gt",
       "stars": 2161,
       "commit": "caa074012b9825ddd71996f40e309c00f7b9e180",
-      "diagnostics": 11
+      "diagnostics": 15
     },
     {
       "name": "blogdown",
@@ -960,10 +960,46 @@
       "package": "gt",
       "code": "RY111",
       "path": "tests/testthat/helper.R",
+      "line": 49,
+      "column": 12,
+      "label": "true_positive",
+      "audit_group": "ry111-constant-shadowing"
+    },
+    {
+      "package": "gt",
+      "code": "RY111",
+      "path": "tests/testthat/helper.R",
+      "line": 50,
+      "column": 13,
+      "label": "true_positive",
+      "audit_group": "ry111-constant-shadowing"
+    },
+    {
+      "package": "gt",
+      "code": "RY111",
+      "path": "tests/testthat/helper.R",
       "line": 129,
       "column": 11,
       "label": "false_positive",
       "audit_group": "test-fixture"
+    },
+    {
+      "package": "gt",
+      "code": "RY111",
+      "path": "tests/testthat/helper.R",
+      "line": 130,
+      "column": 12,
+      "label": "true_positive",
+      "audit_group": "ry111-constant-shadowing"
+    },
+    {
+      "package": "gt",
+      "code": "RY111",
+      "path": "tests/testthat/helper.R",
+      "line": 131,
+      "column": 13,
+      "label": "true_positive",
+      "audit_group": "ry111-constant-shadowing"
     },
     {
       "package": "gt",
@@ -2110,7 +2146,7 @@
     }
   ],
   "classification": {
-    "true_positive": 87,
+    "true_positive": 91,
     "false_positive": 98
   },
   "audit_group_counts": {
@@ -2123,7 +2159,7 @@
     "reassign-scope": 2,
     "ry001-null-union": 3,
     "ry109-self-defaults": 25,
-    "ry111-constant-shadowing": 17,
+    "ry111-constant-shadowing": 21,
     "s3-method-dispatch": 1,
     "test-fixture": 76,
     "type-narrowing": 13,
@@ -2182,6 +2218,7 @@
     "Vendoring the tagged r-typeshed v0.7.1 (#928) drops 88 reviewed false positives, all RY010 for S7 names the now complete S7 inventory lists, or for names unlisted in stubs that are now partial, such as vctrs (#926): ellmer 63, ggplot2 8, tidyr 8, bslib 5, shiny-r 2, flexdashboard 1, learnr 1. No true positive changes. It adds one false positive, purrr RY032 R/deprec-prepend.R:34:7: purrr's `import(vctrs)` now attaches a partial stub, so the unknown search path keeps the scalar-assertion proof boundary (#702) from accepting `stopifnot(is.null(before) || (before > 0 && before <= n))`; group `partial-stub-search-path`.",
     "Vendoring r-typeshed v0.7.2 (complete vctrs 0.7.3 export inventory + Sys.getenv() unknown length) and preserving stopifnot() scalar proofs under partial stubs (#945) removes the purrr RY032 false positive at R/deprec-prepend.R:34:7 (partial-stub-search-path). Because vctrs is no longer partial, ggplot2's import(vctrs) no longer opens the whole package search path, so the 5 previously reviewed false_positive RY010 identities in ggplot2 R/plot-render.R (lines 64, 65, 82, 83 for unstubbed import(gtable) exports and line 297 for conditional vjust; group manual-audit) return while all 11 former vctrs RY010 false positives across tidyr (8) and ggplot2 (3) stay gone. No true positive changes.",
     "Deciding call-head masking once before the builtin stages (#933 item 2) drops 5 reviewed false_positive RY040 identities in dplyr tests/testthat/test-conditions.R (lines 4, 5, 6, 7 and 9; group P2). They are deliberate errors inside expect_snapshot(error = TRUE). In dplyr's own sources mutate(), transmute(), summarise() and arrange() are project functions, so the calls are ordinary calls instead of schema-verb special forms and their data-mask arguments are no longer evaluated eagerly. No true positive changes.",
-    "Moving the parameter-length guess out of RY032 into opt-in RY130 (#973) drops 37 reviewed RY032 identities from the default set: 36 false_positive (group manual-audit) and the keras3 R/install.R:315 true_positive (group upstream-package), where set_envvar() guards `is.null(value) || is.na(value)` on a parameter that a caller could pass as a vector. All 37 still fire under --warn RY130. RY032 keeps the operands ry proves to be vectors, such as loop vectors; none of those changes, and no finding appears."
+    "Moving the parameter-length guess out of RY032 into opt-in RY130 (#973) drops 37 reviewed RY032 identities from the default set: 36 false_positive (group manual-audit) and the keras3 R/install.R:315 true_positive (group upstream-package), where set_envvar() guards `is.null(value) || is.na(value)` on a parameter that a caller could pass as a vector. All 37 still fire under --warn RY130. RY032 keeps the operands ry proves to be vectors, such as loop vectors; none of those changes, and no finding appears.",
+    "RY111 now reports NULL and string constants when one call pins two or more dead formals (#974). This adds 4 true_positive identities in gt tests/testthat/helper.R (lines 49, 50, 130 and 131; group ry111-constant-shadowing). expect_match_raw_html() and expect_match_latex() pin `info = NULL, label = NULL` next to the already reviewed `all = TRUE`, so a caller's failure label and info are silently dropped. The sibling helpers expect_match_html() and expect_no_match_html() forward `info = info, label = label`, which shows the pins are a copy-paste slip. No gt test passes those arguments today, so the bug is latent. No finding disappears."
   ]
 }

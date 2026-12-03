@@ -2594,10 +2594,10 @@ fn user_stub_captures_reach_collected_wrappers() {
             format!("variable `{name}` is not bound in this scope"),
         )
     };
-    let embedded = vec![
-        finding("qualified.R", "zz_wrapper"),
-        finding("qualified.R", "zz_direct"),
-    ];
+    // Without a capturepkg stub, `capturepkg::label_of()` is a callee ry
+    // cannot see, so its direct argument may be quoted (#969). The project
+    // wrapper `label()` still forces `zz_wrapper` at its own call.
+    let embedded = vec![finding("qualified.R", "zz_wrapper")];
     let none = Arc::new(BTreeMap::new());
     assert_eq!(unbound(&none), embedded);
     assert_eq!(

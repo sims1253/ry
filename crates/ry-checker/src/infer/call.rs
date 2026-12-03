@@ -1394,9 +1394,6 @@ impl Checker {
         RType::unknown()
     }
 
-    /// RY070 for a bare head bound only to an arithmetic result of unknown
-    /// mode. An `Ops` method could in principle return a closure, so the
-    /// finding is medium confidence (#972).
     /// Whether something outside the statement flow may rebind `name`
     /// before a call through it (#972). In a function: a forced default, an
     /// installer, or a frame-reflective call in an enclosing frame. At top
@@ -1415,6 +1412,9 @@ impl Checker {
         })
     }
 
+    /// RY070 for a bare head bound only to an arithmetic result of unknown
+    /// mode. An `Ops` method could in principle return a closure, so the
+    /// finding is medium confidence (#972).
     fn emit_arithmetic_not_callable(&mut self, name: &str, span: Span) -> RType {
         let before = self.diagnostics.len();
         self.emit(

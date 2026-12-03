@@ -558,15 +558,23 @@ fn backquoted_call_heads_see_plain_project_bindings() {
 }
 
 #[test]
-fn installed_ops_methods_keep_arithmetic_locals_non_callable() {
-    // Registered methods such as stats' `Ops.ts` never return a closure,
-    // so they do not hide the call through an arithmetic result (#972).
+fn arithmetic_locals_report_at_medium_and_namespace_ops_methods_silence_them() {
     let source = "f <- function(mu, sig) { v <- mu * (1 + sig); v(mu) }\n";
     let mut checker = Checker::new("test.R");
-    checker.set_external_s3_methods(HashSet::from([("Ops".to_string(), "ts".to_string())]));
     let diagnostics = checker.check(&parse_file("test.R", source)).to_vec();
     let ry070: Vec<_> = diagnostics.iter().filter(|d| d.code == "RY070").collect();
     assert_eq!(ry070.len(), 1, "{diagnostics:?}");
     // Arithmetic evidence is capped at medium confidence.
     assert_eq!(ry070[0].confidence, ry_core::diagnostic::Confidence::Medium);
+
+    // The package's NAMESPACE may register an `Ops` method under another
+    // function name (`S3method(Ops, tag, ops_impl)`); it reaches the
+    // checker as an external method and may return a closure (#972).
+    let mut checker = Checker::new("test.R");
+    checker.set_external_s3_methods(HashSet::from([("Ops".to_string(), "tag".to_string())]));
+    let diagnostics = checker.check(&parse_file("test.R", source)).to_vec();
+    assert!(
+        diagnostics.iter().all(|d| d.code != "RY070"),
+        "{diagnostics:?}"
+    );
 }

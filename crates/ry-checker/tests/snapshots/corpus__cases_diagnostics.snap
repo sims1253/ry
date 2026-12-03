@@ -526,3 +526,5 @@ expression: rows
   diagnostics: []
 - case: "an on.exit call sees a later rebinding of an arithmetic local (#972)"
   diagnostics: []
+- case: "a local helper may rebind an arithmetic local in its caller's frame (#972)"
+  diagnostics: []

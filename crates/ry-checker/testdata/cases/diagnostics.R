@@ -620,3 +620,12 @@ f <- function(mu) {
   v <- identity
   NULL
 }
+
+## case: a local helper may rebind an arithmetic local in its caller's frame (#972)
+# no-diag
+f <- function(mu, cond = TRUE) {
+  v <- mu * 3
+  g <- function() assign("v", function(x) x, envir = parent.frame())
+  if (cond) g()
+  v(mu)
+}

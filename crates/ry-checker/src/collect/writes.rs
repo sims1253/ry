@@ -540,7 +540,9 @@ pub(crate) fn frame_writes(params: &[Param], body: &[Stmt]) -> WriteSet {
 /// statement flow: any binding a forced default makes, an installer
 /// anywhere, and anything a frame-reflective call (`helper(environment())`)
 /// may bind. Plain body assignments are left out; the walk tracks those in
-/// order.
+/// order. Installer and reflective calls count inside nested function
+/// bodies too, since a local helper such as
+/// `function() assign("v", f, envir = parent.frame())` writes this frame.
 pub(crate) fn untracked_frame_writes(params: &[Param], body: &[Stmt]) -> WriteSet {
     let mut writes = default_local_writes(params);
     let mut visit = |node: AstNode<'_>, _| -> ControlFlow<(), Descend> {
@@ -555,7 +557,11 @@ pub(crate) fn untracked_frame_writes(params: &[Param], body: &[Stmt]) -> WriteSe
     for default in params.iter().filter_map(|param| param.default.as_ref()) {
         let _ = walk_expr(default, FRAME_WALK, &mut visit);
     }
-    let _ = walk_stmts(body, FRAME_WALK, &mut visit);
+    let nested = Walk {
+        fn_bodies: true,
+        ..FRAME_WALK
+    };
+    let _ = walk_stmts(body, nested, &mut visit);
     writes
 }
 

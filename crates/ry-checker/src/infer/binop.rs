@@ -1218,7 +1218,13 @@ impl Checker {
         // A dynamic `registerS3method()`/`.S3method()` call, in a load hook
         // or anywhere else, may register an arithmetic method under a
         // generic ry does not record.
+        // The package's own NAMESPACE `S3method()` entries, including the
+        // three-argument alias form, arrive as external methods.
         !self.fn_table.registered_s3_methods.is_empty()
+            || self
+                .external_s3_methods
+                .iter()
+                .any(|(name, _)| arithmetic(name))
             || ["registerS3method", ".S3method"]
                 .iter()
                 .any(|helper| self.fn_table.call_sites.contains_key(*helper))

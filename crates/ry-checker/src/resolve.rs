@@ -739,12 +739,7 @@ impl Checker {
         &self,
         generic: &str,
         first: &RType,
-    ) -> Option<(RType, Option<crate::S3Method>)> {
-        let method = |name: &str, function: Option<&crate::fn_table::UserFn>| crate::S3Method {
-            name: name.to_owned(),
-            definition: function
-                .map(|function| (function.source_path.clone(), function.definition_span)),
-        };
+    ) -> Option<(RType, Option<SelectedMethod<'_>>)> {
         for class in first
             .class
             .names
@@ -763,13 +758,19 @@ impl Checker {
                 let result = function.map_or_else(RType::unknown, |function| {
                     self.read_return_slot(function.return_slot)
                 });
-                let selected = function.map(|function| method(custom_fun, Some(function)));
+                let selected = function.map(|function| SelectedMethod {
+                    name: std::borrow::Cow::Borrowed(custom_fun),
+                    site: MethodSite::Literal(function),
+                });
                 return Some((dispatch_result(first.class.guarded, result), selected));
             }
             let name = format!("{generic}.{class}");
             if let Some(function) = self.fn_table.functions.live_named(&name) {
                 let result = self.read_return_slot(function.return_slot);
-                let selected = method(&name, Some(function));
+                let selected = SelectedMethod {
+                    name: std::borrow::Cow::Owned(name),
+                    site: MethodSite::Literal(function),
+                };
                 return Some((dispatch_result(first.class.guarded, result), Some(selected)));
             }
             if let Some(slot) = self
@@ -778,7 +779,10 @@ impl Checker {
                 .get(&(generic.to_string(), class.to_string()))
             {
                 let result = self.read_return_slot(*slot);
-                let selected = method(&name, self.function_with_return_slot(*slot));
+                let selected = SelectedMethod {
+                    name: std::borrow::Cow::Owned(name),
+                    site: MethodSite::Slot(*slot),
+                };
                 return Some((dispatch_result(first.class.guarded, result), Some(selected)));
             }
         }
@@ -792,7 +796,9 @@ impl Checker {
     }
 
     /// The one project literal whose return is `slot`; `None` when no
-    /// literal or several share it.
+    /// literal or several share it. One literal bound under several names
+    /// (`f <- g <- function() ...`) counts once. Scans the function table,
+    /// so only the use capture calls it.
     pub(crate) fn function_with_return_slot(
         &self,
         slot: usize,
@@ -804,7 +810,12 @@ impl Checker {
             .filter_map(|name| self.fn_table.functions.live_named(name))
             .filter(|function| function.return_slot == slot);
         let function = functions.next()?;
-        functions.next().is_none().then_some(function)
+        functions
+            .all(|other| {
+                other.source_path == function.source_path
+                    && other.definition_span == function.definition_span
+            })
+            .then_some(function)
     }
 
     pub(crate) fn emit(
@@ -1041,4 +1052,19 @@ fn inside_special_operator(file: &SourceFile, span: Span) -> bool {
     file.special_operators
         .get(index.wrapping_sub(1))
         .is_some_and(|operator| span.start >= operator.start && span.end <= operator.end)
+}
+
+/// The project method a dispatch selected. Borrowed, so the batch path
+/// that only needs the result pays nothing for it.
+pub(crate) struct SelectedMethod<'a> {
+    pub name: std::borrow::Cow<'a, str>,
+    pub site: MethodSite<'a>,
+}
+
+/// Where a selected method's definition is found.
+pub(crate) enum MethodSite<'a> {
+    /// The literal bound under the method's name.
+    Literal(&'a crate::fn_table::UserFn),
+    /// A method-table entry, known by its return slot.
+    Slot(usize),
 }

@@ -170,19 +170,19 @@ fn call_markdown(call: &CallFact, locate: impl Fn(&str, Span) -> String) -> Stri
 
 /// What S3 dispatch selects among the project's methods.
 fn dispatch_markdown(dispatch: &S3Dispatch, locate: &impl Fn(&str, Span) -> String) -> String {
-    let method = |method: &S3Method| match &method.definition {
+    let render = |method: &S3Method| match &method.definition {
         Some((path, span)) => format!("`{}` at `{}`", method.name, locate(path, *span)),
         None => format!("`{}`", method.name),
     };
     match dispatch {
-        S3Dispatch::Method(selected) => format!("Dispatches to {}.", method(selected)),
+        S3Dispatch::Method(selected) => format!("Dispatches to {}.", render(selected)),
         S3Dispatch::Candidates(candidates) => {
             let mut text =
-                "ry does not know the receiver's class. The project's methods for this generic:"
+                "ry does not know the receiver's class. The project's methods for this generic or its group generic:"
                     .to_owned();
             for candidate in candidates.iter().take(SHOWN_CANDIDATES) {
                 text.push_str("\n- ");
-                text.push_str(&method(candidate));
+                text.push_str(&render(candidate));
             }
             if candidates.len() > SHOWN_CANDIDATES {
                 text.push_str(&format!(
@@ -248,5 +248,22 @@ mod tests {
                 "{markdown}"
             );
         }
+    }
+
+    #[test]
+    fn a_long_candidate_list_is_cut_with_a_count() {
+        let candidates = (0..SHOWN_CANDIDATES + 3)
+            .map(|index| S3Method {
+                name: format!("print.c{index}"),
+                definition: None,
+            })
+            .collect();
+        let text = dispatch_markdown(&S3Dispatch::Candidates(candidates), &|_, _| String::new());
+        assert_eq!(
+            text.matches("\n- `print.c").count(),
+            SHOWN_CANDIDATES,
+            "{text}"
+        );
+        assert!(text.ends_with("\n- and 3 more"), "{text}");
     }
 }

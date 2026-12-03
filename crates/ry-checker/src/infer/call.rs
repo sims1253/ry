@@ -720,6 +720,9 @@ impl Checker {
         if let Some(first) = call.arg_types.first()
             && let Some((rt, method)) = self.user_s3_dispatch(&lookup_name, first)
         {
+            let method = method
+                .filter(|_| self.capturing_uses())
+                .map(|method| self.s3_method(method));
             if let Some(method) = method {
                 self.record_s3_method(span, method, &first.class);
             }

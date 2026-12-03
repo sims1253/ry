@@ -188,7 +188,7 @@ fn hover_names_the_s3_method_a_call_dispatches_to() {
     );
     let candidates = hover(&mut session, &uri, 3, 17).expect("a hover on an unknown receiver");
     assert!(
-        candidates.contains("The project's methods for this generic:\n- `print.foo` at `main.R:1`"),
+        candidates.contains("for this generic or its group generic:\n- `print.foo` at `main.R:1`"),
         "{candidates}"
     );
     join_session(session, server);

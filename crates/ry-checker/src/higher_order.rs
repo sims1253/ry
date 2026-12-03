@@ -740,18 +740,21 @@ impl Checker {
     ) -> Option<RType> {
         let first = arg_types.first().cloned()?;
         let cv = first.class;
-        let generics = std::iter::once(generic)
-            .chain(s3_group_generic(generic))
-            .collect::<Vec<_>>();
+        let generics = || {
+            std::iter::once(generic)
+                .chain(s3_group_generic(generic))
+                .collect::<Vec<_>>()
+        };
         if !cv.has_known_class() {
             // No known class (either empty or unknown): nothing for S3
             // dispatch to do. The caller will try user-fn/typeshed
             // resolution against the bare name.
-            if cv.is_unknown() {
-                self.record_s3_candidates(span, &generics);
+            if cv.is_unknown() && self.capturing_uses() {
+                self.record_s3_candidates(span, &generics());
             }
             return None;
         }
+        let generics = generics();
         // R tries each class in order. For every class, the specific generic
         // wins over its group generic (e.g. `abs.foo` before `Math.foo`).
         for class in cv.names.iter().take(cv.len as usize).flatten() {

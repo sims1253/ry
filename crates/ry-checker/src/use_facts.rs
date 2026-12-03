@@ -2,7 +2,7 @@
 //! read, and what a call head resolves to. Captured only on request, during
 //! the diagnostic walk, so batch checks pay nothing.
 
-use crate::resolve::{BASE_DATABASE_PACKAGES, split_qualified};
+use crate::resolve::{BASE_DATABASE_PACKAGES, MethodSite, SelectedMethod, split_qualified};
 use crate::{Checker, OpacityReason, Scope};
 use ry_core::Span;
 use ry_core::types::{ClassVector, RType};
@@ -138,6 +138,7 @@ impl UseCapture {
     pub(crate) fn take(&mut self) -> UseFacts {
         let mut reads: Vec<_> = self.reads.drain().collect();
         reads.sort_by_key(|(span, _)| (span.start, span.end));
+        self.dispatch.clear();
         let mut calls: Vec<_> = self
             .calls
             .drain()
@@ -297,15 +298,16 @@ impl Checker {
         slot: usize,
         classes: &ClassVector,
     ) {
-        if self.use_capture.is_none()
+        if !self.capturing_uses()
+            || classes.guarded
             || (class == "default" && usize::from(classes.len) >= classes.names.len())
         {
             return;
         }
-        let method = S3Method {
-            name: format!("{generic}.{class}"),
-            definition: self.definition_of(self.function_with_return_slot(slot)),
-        };
+        let method = self.s3_method(SelectedMethod {
+            name: format!("{generic}.{class}").into(),
+            site: MethodSite::Slot(slot),
+        });
         self.record_s3_method(span, method, classes);
     }
 
@@ -315,7 +317,7 @@ impl Checker {
     /// literals of a `UseMethod` generic. This is an inventory, not a
     /// dispatch claim: a registration may outrank a listed method.
     pub(crate) fn record_s3_candidates(&mut self, span: Span, generics: &[&str]) {
-        if self.use_capture.is_none() || self.discarding {
+        if !self.capturing_uses() {
             return;
         }
         let mut methods: Vec<S3Method> = self
@@ -323,9 +325,11 @@ impl Checker {
             .s3_methods
             .iter()
             .filter(|((generic, _), _)| generics.contains(&generic.as_str()))
-            .map(|((generic, class), slot)| S3Method {
-                name: format!("{generic}.{class}"),
-                definition: self.definition_of(self.function_with_return_slot(*slot)),
+            .map(|((generic, class), slot)| {
+                self.s3_method(SelectedMethod {
+                    name: format!("{generic}.{class}").into(),
+                    site: MethodSite::Slot(*slot),
+                })
             })
             .collect();
         for generic in generics
@@ -335,9 +339,10 @@ impl Checker {
             let prefix = format!("{generic}.");
             for name in self.fn_table.functions.names() {
                 if name.len() > prefix.len() && name.starts_with(&prefix) {
+                    let function = self.fn_table.functions.live_named(name);
                     methods.push(S3Method {
                         name: name.clone(),
-                        definition: self.definition_of(self.fn_table.functions.live_named(name)),
+                        definition: function.map(definition_of),
                     });
                 }
             }
@@ -354,8 +359,21 @@ impl Checker {
         }
     }
 
-    fn definition_of(&self, function: Option<&crate::fn_table::UserFn>) -> Option<(String, Span)> {
-        function.map(|function| (function.source_path.clone(), function.definition_span))
+    /// Whether this walk records use facts.
+    pub(crate) fn capturing_uses(&self) -> bool {
+        self.use_capture.is_some() && !self.discarding
+    }
+
+    /// The hover view of a selected method, with its definition site.
+    pub(crate) fn s3_method(&self, selected: SelectedMethod<'_>) -> S3Method {
+        let function = match selected.site {
+            MethodSite::Literal(function) => Some(function),
+            MethodSite::Slot(slot) => self.function_with_return_slot(slot),
+        };
+        S3Method {
+            name: selected.name.into_owned(),
+            definition: function.map(definition_of),
+        }
     }
 
     /// Describe the callee the way `resolve_call_head` selects it: a
@@ -466,4 +484,8 @@ impl Checker {
             .map(UseCapture::take)
             .unwrap_or_default()
     }
+}
+
+fn definition_of(function: &crate::fn_table::UserFn) -> (String, Span) {
+    (function.source_path.clone(), function.definition_span)
 }

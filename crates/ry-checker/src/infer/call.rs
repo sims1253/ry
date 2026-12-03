@@ -966,6 +966,31 @@ impl Checker {
     /// The argument-inference stage: resolves the call's signatures
     /// (typeshed, inherited S3, project FnTable) and infers each argument's
     /// type, honoring the stub-declared per-parameter evaluation modes.
+    /// Whether `name` (bare or `base::`-qualified) is one of base's
+    /// stubless ambient functions, which evaluate their arguments as usual.
+    fn is_ambient_base_callee(&self, name: &str) -> bool {
+        let bare = if name.contains("::") {
+            match crate::semantic_lists::strip_package(name, "base") {
+                Some(bare) => bare,
+                None => return false,
+            }
+        } else if self
+            .imported_from
+            .get(name)
+            .is_some_and(|package| package != "base")
+        {
+            // `importFrom(otherpkg, trace)` binds another package's function.
+            return false;
+        } else {
+            name
+        };
+        self.typeshed
+            .globals
+            .ambient_functions
+            .iter()
+            .any(|function| function == bare)
+    }
+
     fn infer_argument_types(
         &mut self,
         name: &str,
@@ -1123,6 +1148,19 @@ impl Checker {
                     }
                 };
                 arg_types.push(inferred);
+            } else if resolved_sig.is_none()
+                && user_function.is_none()
+                && head.lexical_binding.is_none()
+                && !self.is_ambient_base_callee(name)
+                && name != ":="
+            {
+                // No signature, project body, or local binding says how this
+                // callee evaluates the actual, and it may quote it (#969). A
+                // base function without a stub (`trace`) still forces it, and
+                // so does `:=`, which R cannot find outside data.table.
+                let previous = std::mem::replace(&mut scope.unseen_callee_argument, true);
+                arg_types.push(self.infer_with_injection(&a.value, scope, injection));
+                scope.unseen_callee_argument = previous;
             } else {
                 arg_types.push(self.infer_with_injection(&a.value, scope, injection));
             }

@@ -1579,3 +1579,64 @@ l <- function() {
 # expect: RY060
 d <- data.frame(a = 1)
 data.frame(d)$b
+
+## case: an unseen callee may mask a column named like a base function
+# no-diag
+# Without a signature, ry cannot tell whether the callee evaluates `max`
+# in a data mask (`datawizard::data_filter(d, max >= 2)`, #969).
+f <- function(d) somepkg::filt(d, max >= 2)
+g <- function(d) filt(d, max >= 2)
+
+## case: an unseen callee may read a negated string as a selection
+# no-diag
+# `datawizard::reshape_longer(out, select = -".grp")` drops `.grp` (#969).
+f <- function(out) somepkg::rl(out, select = -".grp")
+
+## case: unary plus on a string stays an error in an unseen callee
+# expect: RY020
+f <- function(out) somepkg::rl(out, select = +".grp")
+
+## case: a modeled callee still forces a function-valued comparison
+# expect: RY030
+f <- function(d) sum(max >= 2)
+
+## case: a modeled callee still rejects a negated string
+# expect: RY020
+f <- function() print(-".grp")
+
+## case: a local closure forces its argument like a modeled callee
+# expect: RY020
+f <- function() {
+  id <- function(x) x
+  id(-".grp")
+}
+
+## case: an unseen callee's argument keeps its literal type errors
+# expect: RY040
+f <- function() somepkg::foo(1L + "a")
+
+## case: an unseen callee may supply an unbound name from its data mask
+# no-diag
+# `datawizard::data_filter(d, ozone > 5)` reads `ozone` as a column (#969).
+f <- function(d) somepkg::filt(d, ozone > 5)
+
+## case: a modeled callee still reports an unbound name
+# expect: RY010
+f <- function() print(ozone > 5)
+
+## case: an unseen callee may read a negated string with ! as a selection
+# no-diag
+# tidyselect drops columns with `!"col"` and `!c("a", "b")` (#969).
+f <- function(df) somepkg::sel(df, !"col")
+g <- function(df) somepkg::sel(df, !c("a", "b"))
+
+## case: a modeled callee still rejects ! on a string
+# expect: RY021
+f <- function() print(!"col")
+
+## case: an unseen callee may mask a column named like a local function
+# no-diag
+f <- function(d) {
+  max <- function(...) 0
+  somepkg::filt(d, max >= 2)
+}

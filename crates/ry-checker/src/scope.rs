@@ -252,6 +252,11 @@ pub struct Scope {
     /// The `[` subscript argument currently being inferred, if any.
     /// See [`SelectSubscript`].
     pub(crate) select_subscript: Option<SelectSubscript>,
+    /// Inferring an argument of a callee ry has no signature for (#969).
+    /// Such a callee may quote the argument (a data mask, tidyselect), so
+    /// a bare name may be a column shadowing a search-path function and
+    /// `-"col"` may be a selection.
+    pub(crate) unseen_callee_argument: bool,
     pub search_path_unknown: bool,
     /// Attached or imported package uses a partial typeshed stub without an
     /// installed export inventory: unlisted names stay open (#926) without
@@ -307,6 +312,7 @@ impl Scope {
         // bodies nor for deferred bodies reached through the foreach or
         // dplyr-mask walks.
         scope.select_subscript = None;
+        scope.unseen_callee_argument = false;
         scope
     }
 

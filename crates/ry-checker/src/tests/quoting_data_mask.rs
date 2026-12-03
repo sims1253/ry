@@ -268,17 +268,17 @@ fn rlang_defusing_helpers_suppress_ry010_through_stub_metadata() {
 }
 
 #[test]
-fn unloaded_rlang_helpers_evaluate_their_arguments() {
+fn unloaded_rlang_helpers_may_quote_their_arguments() {
     // Without library(rlang) and without a package qualifier, no stub
-    // resolves a defusing helper. Its argument is an ordinary read, so
-    // an unbound name reports RY010. Package metadata requires the
-    // package; the former hardcoded entries hid that boundary.
+    // resolves a defusing helper. Package metadata requires the package,
+    // so ry does not borrow rlang's; but a callee ry cannot see may quote
+    // its argument, so an unbound name there is not reported (#969).
     let diagnostics = check("enquo(unbound_name)\n");
     assert!(
-        diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "RY010" && diagnostic.message.contains("`unbound_name`")
+        diagnostics.iter().all(|diagnostic| {
+            diagnostic.code != "RY010" || !diagnostic.message.contains("`unbound_name`")
         }),
-        "an unresolved defusing call must evaluate its argument: {diagnostics:?}"
+        "an unseen callee's argument may be quoted: {diagnostics:?}"
     );
 }
 
@@ -312,17 +312,17 @@ fn all_vars_goes_through_dplyr_data_mask_metadata() {
 }
 
 #[test]
-fn unloaded_all_vars_evaluates_its_argument() {
+fn unloaded_all_vars_may_quote_its_argument() {
     // Without library(dplyr) and without a package qualifier, no stub
-    // resolves all_vars. Its argument is an ordinary read, so an
-    // unbound name reports RY010. dplyr metadata requires dplyr; the
-    // removed fallback entry hid that boundary.
+    // resolves all_vars, and dplyr metadata requires dplyr. A callee ry
+    // cannot see may still quote its argument, so an unbound name there
+    // is not reported (#969).
     let diagnostics = check("all_vars(unbound_name)\n");
     assert!(
-        diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "RY010" && diagnostic.message.contains("`unbound_name`")
+        diagnostics.iter().all(|diagnostic| {
+            diagnostic.code != "RY010" || !diagnostic.message.contains("`unbound_name`")
         }),
-        "an unresolved all_vars call must evaluate its argument: {diagnostics:?}"
+        "an unseen callee's argument may be quoted: {diagnostics:?}"
     );
 }
 
@@ -347,16 +347,17 @@ fn alist_stub_metadata_quotes_dots_and_keeps_the_list_type() {
 }
 
 #[test]
-fn a_literal_tidyselect_call_evaluates_its_arguments() {
-    // tidyselect is a package name, not a function. A call spelled
-    // tidyselect(...) is not a real call target. The bogus fallback
-    // entry suppressed RY010 on it; the arguments are ordinary reads.
+fn a_literal_tidyselect_call_is_an_unseen_callee() {
+    // tidyselect is a package name, not a function, so no stub metadata
+    // applies to a call spelled tidyselect(...). It is a callee ry cannot
+    // see, which may quote its argument, so an unbound name there is not
+    // reported (#969).
     let diagnostics = check("tidyselect(unbound_name)\n");
     assert!(
-        diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "RY010" && diagnostic.message.contains("`unbound_name`")
+        diagnostics.iter().all(|diagnostic| {
+            diagnostic.code != "RY010" || !diagnostic.message.contains("`unbound_name`")
         }),
-        "a package-name call must not gain NSE suppression: {diagnostics:?}"
+        "an unseen callee's argument may be quoted: {diagnostics:?}"
     );
 }
 

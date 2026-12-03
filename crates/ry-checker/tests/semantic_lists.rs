@@ -357,6 +357,52 @@ fn r6_class_formals_match_r_oracle() {
     );
 }
 
+/// SET_CLASS_FORMALS is `names(formals(methods::setClass))`, in order, and
+/// INERT_SET_CLASS_FORMALS is a subset of it. The signature is the same
+/// in R 3.6.0, 4.2.0 and current R, so the test runs on any R.
+#[test]
+fn set_class_formals_match_r_oracle() {
+    if !rscript_available() {
+        eprintln!("Rscript not on PATH; skipping oracle check");
+        return;
+    }
+    let output = r_eval("cat(names(formals(methods::setClass)), sep=\"\\n\")");
+    let r_formals: Vec<&str> = output.trim().lines().collect();
+    assert_eq!(
+        semantic_lists::SET_CLASS_FORMALS,
+        r_formals.as_slice(),
+        "SET_CLASS_FORMALS does not match formals(methods::setClass)"
+    );
+    for formal in semantic_lists::INERT_SET_CLASS_FORMALS {
+        assert!(
+            r_formals.contains(formal),
+            "INERT_SET_CLASS_FORMALS member `{formal}` is not a setClass formal"
+        );
+    }
+}
+
+/// Every S4_CLASS_DEFINERS function is a `methods` export whose first
+/// formal is the one `s4_class_definer_formal` names.
+#[test]
+fn s4_class_definers_match_r_oracle() {
+    if !rscript_available() {
+        eprintln!("Rscript not on PATH; skipping oracle check");
+        return;
+    }
+    for definer in semantic_lists::S4_CLASS_DEFINERS {
+        let formal = semantic_lists::s4_class_definer_formal(definer)
+            .unwrap_or_else(|| panic!("no class formal recorded for `{definer}`"));
+        let output = r_eval(&format!(
+            "cat(names(formals(methods::{definer}))[1], \"\\n\")"
+        ));
+        assert_eq!(
+            output.trim(),
+            formal,
+            "first formal of methods::{definer} is not `{formal}`"
+        );
+    }
+}
+
 /// NAME_CARRYING_CONTAINERS: each function exists in R and preserves names.
 #[test]
 fn name_carrying_containers_match_r_oracle() {

@@ -37,6 +37,7 @@ pub(crate) mod network;
 pub(crate) mod pipe;
 pub(crate) mod quoting;
 pub(crate) mod recall;
+mod s4_slots;
 pub(crate) mod supply;
 mod switch;
 mod types;
@@ -1567,6 +1568,9 @@ impl Checker {
                 );
                 scope.invalidate_ops_environment();
                 let bt = self.infer(base, scope);
+                if *kind == IndexKind::Slot {
+                    self.check_s4_slot_read(base, &bt, args, scope, *span);
+                }
                 scope.invalidate_literal_values_for_dispatch(&bt);
                 let result = self.infer_index(bt, *kind, args, *span, default_null_receiver, scope);
                 self.invalidate_declaration_identities(scope);

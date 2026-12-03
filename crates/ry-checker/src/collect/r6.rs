@@ -102,12 +102,14 @@ impl R6Inventory {
         self.probed.extend(other.probed.iter().cloned());
     }
 
-    /// What other files' R6 diagnostics depend on, for incremental
-    /// re-emission: nothing while the project has no generator, else the
-    /// closed generators, the probes, and the names written or listed in
-    /// ways that silence member checks. Raw read counts are left out.
-    pub(crate) fn fingerprint(&self) -> R6Fingerprint {
-        if self.generators.is_empty() {
+    /// What other files' R6 and S4 slot diagnostics depend on, for
+    /// incremental re-emission: nothing while the project has neither a
+    /// generator nor an S4 class (`s4_classes`), else the closed generators,
+    /// the probes, the names written or listed in ways that silence member
+    /// and slot checks, and the bindings of the helpers both rely on. Raw
+    /// read counts are left out.
+    pub(crate) fn fingerprint(&self, s4_classes: bool) -> R6Fingerprint {
+        if self.generators.is_empty() && !s4_classes {
             return R6Fingerprint::default();
         }
         let mut closed: Vec<(String, R6Generator)> = self
@@ -121,18 +123,21 @@ impl R6Inventory {
         let mut silenced: Vec<String> = self
             .uses
             .iter()
-            .filter(|(_, uses)| uses.dynamic_writes || uses.replaced || uses.introspected)
+            .filter(|(_, uses)| {
+                uses.modified || uses.dynamic_writes || uses.replaced || uses.introspected
+            })
             .map(|(name, _)| name.clone())
             .collect();
         silenced.sort();
-        let mut operators: Vec<String> = ["$", "$<-", "[[<-", "[<-", "list", "R6Class"]
+        let mut operators: Vec<String> = self
+            .uses
             .iter()
-            .filter(|name| {
-                self.uses
-                    .get(**name)
-                    .is_some_and(|uses| uses.bindings > 0 || uses.dynamic_writes)
+            .filter(|(name, uses)| {
+                (uses.bindings > 0 || uses.dynamic_writes)
+                    && (matches!(name.as_str(), "$" | "$<-" | "[[<-" | "[<-" | "R6Class")
+                        || crate::semantic_lists::is_s4_slot_helper(name))
             })
-            .map(|name| name.to_string())
+            .map(|(name, _)| name.clone())
             .collect();
         operators.sort();
         R6Fingerprint {

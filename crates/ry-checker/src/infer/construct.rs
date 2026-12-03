@@ -122,7 +122,22 @@ impl Checker {
             {
                 // S3 dispatch and `inherits()` also see an S4 instance's
                 // superclasses, which its class attribute does not list.
-                RType::unknown().with_class(ClassVector::guard(class))
+                let Some(shape) = self.s4_class_shape(class) else {
+                    return RType::unknown().with_class(ClassVector::guard(class));
+                };
+                self.check_s4_new_slots(class, &shape.slots, args, class_index, scope);
+                // An unnamed argument passes an instance whose attributes
+                // the result keeps, and `.Object` may replace the object.
+                let seeded = args.iter().enumerate().any(|(index, argument)| {
+                    index != class_index
+                        && (argument.name.is_none() || super::s4_slots::replaces_object(argument))
+                });
+                let class_vector = if seeded {
+                    ClassVector::guard(class)
+                } else {
+                    ClassVector::s4_instance(class)
+                };
+                RType::unknown().with_class(class_vector)
             }
             _ => RType::unknown(),
         }
@@ -170,6 +185,8 @@ impl Checker {
         // R forces .Data before constructing list(...), even when its named
         // actual occurs after attributes in source order.
         let mut base_type = self.infer(&args[payload].value, scope);
+        // New attributes may add what `@` reads on an S4 instance.
+        base_type.class.s4_instance = None;
         if base_type.mode == Mode::Null {
             return RType::unknown();
         }

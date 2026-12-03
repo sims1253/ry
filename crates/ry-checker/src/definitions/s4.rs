@@ -18,7 +18,7 @@
 use super::{Callee, Definitions};
 use crate::infer::match_arguments;
 use crate::semantic_lists::LITERAL_CLASSES;
-use crate::{FxMap, UserFn};
+use crate::{FxMap, FxSet, UserFn};
 use ry_core::ast::{Arg, Expr};
 use ry_core::types::{ClassVector, RType};
 use ry_typeshed::ParamSpec;
@@ -33,6 +33,36 @@ pub(crate) struct S4Inventory {
     /// A registration with a computed generic name may belong to any
     /// generic, including one with no recorded entry.
     computed_name: bool,
+    /// Top-level `setClass()` calls whose slots and superclasses are literal.
+    classes: FxMap<String, S4Class>,
+    /// Per class name, every call anywhere that defines or changes it
+    /// (`setClass`, `setValidity`, `removeClass`, ...).
+    class_definitions: FxMap<String, u32>,
+    /// A class-defining call names its class by a computed value, or code
+    /// mentions a class-defining function without calling it
+    /// (`do.call("setClass", ...)`).
+    computed_class: bool,
+}
+
+/// What a top-level `setClass()` call with literal arguments declares.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct S4Class {
+    /// Own slot names.
+    pub(crate) slots: Vec<String>,
+    /// Prototype entries: instances carry them as attributes, which `@`
+    /// reads, but `new()` accepts only slots.
+    pub(crate) attributes: Vec<String>,
+    /// Direct superclasses, `VIRTUAL` excluded.
+    pub(crate) contains: Vec<String>,
+}
+
+/// What a proven class chain declares for its instances.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct S4Shape {
+    /// Slots `new()` accepts by name.
+    pub(crate) slots: FxSet<String>,
+    /// Prototype attributes `@` can also read.
+    pub(crate) attributes: FxSet<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -114,7 +144,7 @@ impl S4Inventory {
 
     /// Whether `new("A")` returns an instance of exactly `A`: a project
     /// `initialize` method may return any object.
-    fn instances_exact(&self) -> bool {
+    pub(crate) fn instances_exact(&self) -> bool {
         !self.defines_method(|generic| generic == "initialize")
     }
 
@@ -144,10 +174,60 @@ impl S4Inventory {
             })
     }
 
+    /// Record a top-level `setClass()` whose slots and superclasses are
+    /// literal. [`Self::note_class_definition`] still counts the call.
+    pub(crate) fn declare_class(&mut self, name: &str, class: S4Class) {
+        self.classes.insert(name.to_string(), class);
+    }
+
+    /// Whether some literal top-level `setClass()` declares a class.
+    pub(crate) fn declares_classes(&self) -> bool {
+        !self.classes.is_empty()
+    }
+
+    /// Count a call that defines or changes class `name`; `None` when the
+    /// name is computed.
+    pub(crate) fn note_class_definition(&mut self, name: Option<&str>) {
+        match name {
+            Some(name) => *self.class_definitions.entry(name.to_string()).or_default() += 1,
+            None => self.computed_class = true,
+        }
+    }
+
+    /// The complete slot set of class `name`: its one defining call is a
+    /// literal top-level `setClass()`, and so is every superclass's. `None`
+    /// when any class in the chain may be defined differently at run time
+    /// or extends a class from outside the project.
+    pub(crate) fn class_shape(&self, name: &str) -> Option<S4Shape> {
+        let mut shape = S4Shape::default();
+        let mut pending = vec![name];
+        let mut seen = FxSet::default();
+        while let Some(class_name) = pending.pop() {
+            if !seen.insert(class_name) {
+                continue;
+            }
+            if self.computed_class || self.class_definitions.get(class_name) != Some(&1) {
+                return None;
+            }
+            let class = self.classes.get(class_name)?;
+            shape.slots.extend(class.slots.iter().cloned());
+            shape.attributes.extend(class.attributes.iter().cloned());
+            pending.extend(class.contains.iter().map(String::as_str));
+        }
+        Some(shape)
+    }
+
     /// Merge a later file's registrations after this table's.
     pub(crate) fn append(&mut self, later: &S4Inventory) {
         self.all_incomplete |= later.all_incomplete;
         self.computed_name |= later.computed_name;
+        self.computed_class |= later.computed_class;
+        for (name, class) in &later.classes {
+            self.classes.insert(name.clone(), class.clone());
+        }
+        for (name, count) in &later.class_definitions {
+            *self.class_definitions.entry(name.clone()).or_default() += count;
+        }
         for (name, entry) in &later.generics {
             let generic = self.generics.entry(name.clone()).or_default();
             generic.decl = merge_decl(&generic.decl, &entry.decl);

@@ -12,6 +12,16 @@ All notable changes to ry are documented in this file.
   assertion, and callback-result checks. ry reports only findings the audited
   stubs also produce, so a stale stub can only make ry check less. `typeshed-drift = "minor" | "off"`
   changes the threshold, and `ry explain typeshed` lists the drift (#811).
+- S4 classes a project defines with one literal top-level `setClass()` are
+  now checked: `new("A", name = v)` with a name that is no slot of `A` or
+  its superclasses reports RY090, and `x@name` on a value built by
+  `new("A")` reports RY060 when the class chain defines no slot `name`.
+  The checks stay silent when a class may differ at run time (defined
+  twice, inside a function, by a computed name, or through `do.call()`),
+  extends a class from outside the project, has a validity method, or when
+  the project defines an `initialize` method, binds `@`, `new`, or
+  `setClass`, writes attributes on the instance, or probes the slot name
+  (#648).
 - `ecosystem/run.sh` records per-package wall time, CPU time, and peak RSS in an
   uncommitted side artifact (`--timings DIR`), and `ecosystem/timing.py compare`
   reports the largest slowdowns, speedups, and diagnostic-set changes between

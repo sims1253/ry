@@ -2102,6 +2102,7 @@ mod method_lookup_tests {
             known: true,
             guarded: false,
             storage_proxy: false,
+            s4_instance: None,
         };
         assert!(checker.class_may_have_method("$", &partial, &scope));
         assert!(!checker.class_may_have_method("$", &ClassVector::single("Date"), &scope));

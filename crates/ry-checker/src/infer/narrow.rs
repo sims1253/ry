@@ -1814,6 +1814,7 @@ mod selected_branch_tests {
             known: true,
             guarded: false,
             storage_proxy: false,
+            s4_instance: None,
         };
         assert!(!proven_class_guard(&scope, "x", &date, &target(partial)));
     }

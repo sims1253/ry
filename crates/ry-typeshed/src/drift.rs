@@ -6,11 +6,13 @@
 //! installed release is far from that one may have a package whose return
 //! types changed, so ry degrades the stub: [`Typeshed::degraded`] marks
 //! every signature so the checker evaluates calls exactly as before but
-//! takes no result type and no parameter type from them, and so can only
-//! make ry check less.
+//! takes no result type and no parameter type from them. The checker's
+//! project keeps only the findings the audited stubs also produce, so drift
+//! can only make ry check less.
 
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use crate::Typeshed;
 
@@ -40,7 +42,10 @@ impl DriftLevel {
 pub fn audited_version(package: &str) -> Option<&'static str> {
     static VERSIONS: OnceLock<BTreeMap<String, String>> = OnceLock::new();
     VERSIONS
-        .get_or_init(|| serde_json::from_str(UPSTREAM_VERSIONS).unwrap_or_default())
+        .get_or_init(|| {
+            serde_json::from_str(UPSTREAM_VERSIONS)
+                .unwrap_or_else(|error| panic!("embedded upstream-versions.json: {error}"))
+        })
         .get(package)
         .map(String::as_str)
 }
@@ -71,6 +76,30 @@ fn release(version: &str) -> Option<(u64, u64)> {
     Some((number()?, number()?))
 }
 
+/// The degraded mark on a [`FunctionSig`](crate::FunctionSig): absent on
+/// an audited signature, and on a degraded one a flag shared by the whole
+/// degraded stub set, which every read of the mark sets. Marks never take
+/// part in equality.
+#[derive(Clone, Debug, Default)]
+pub struct DegradedMark(Option<Arc<AtomicBool>>);
+
+impl DegradedMark {
+    pub(crate) fn consult(&self) -> bool {
+        self.0.as_ref().is_some_and(|used| {
+            used.store(true, Ordering::Relaxed);
+            true
+        })
+    }
+}
+
+impl PartialEq for DegradedMark {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for DegradedMark {}
+
 impl Typeshed {
     /// This stub with every function and S3 method signature marked
     /// `degraded`: a call still binds, matches formals, evaluates and
@@ -79,8 +108,9 @@ impl Typeshed {
     /// type is unknown (a data frame keeps only its class) and its
     /// parameter types, assertion targets and callback result modes are
     /// not reported. Dataset types stay as audited. The stub itself is
-    /// marked too, so it never counts as a user stub.
-    pub fn degraded(&self) -> Typeshed {
+    /// marked too, so it never counts as a user stub. Each read of a mark
+    /// sets `used`.
+    pub fn degraded(&self, used: &Arc<AtomicBool>) -> Typeshed {
         let mut stub = self.clone();
         stub.degraded = true;
         for sig in stub
@@ -88,7 +118,7 @@ impl Typeshed {
             .values_mut()
             .chain(stub.s3_methods.values_mut())
         {
-            sig.degraded = true;
+            sig.degraded = DegradedMark(Some(Arc::clone(used)));
         }
         stub
     }
@@ -134,12 +164,17 @@ mod tests {
                      "eval":{"y":"data_mask"},"schema_effect":"preserve"}}}"#,
         )
         .unwrap();
-        assert!(!stub.degraded && !stub.functions["f"].degraded);
-        let degraded = stub.degraded();
-        assert!(degraded.degraded && degraded.functions["f"].degraded);
+        let used = Arc::new(AtomicBool::new(false));
+        assert!(!stub.degraded && !stub.functions["f"].is_degraded());
+        let degraded = stub.degraded(&used);
+        assert!(!used.load(Ordering::Relaxed));
+        assert!(degraded.degraded && degraded.functions["f"].is_degraded());
+        // Reading the mark records the use.
+        assert!(used.load(Ordering::Relaxed));
         let mut unmarked = degraded.clone();
         unmarked.degraded = false;
-        unmarked.functions.get_mut("f").unwrap().degraded = false;
+        unmarked.functions.get_mut("f").unwrap().degraded = DegradedMark::default();
+        assert!(!unmarked.functions["f"].is_degraded());
         assert_eq!(
             serde_json::to_value(&unmarked).unwrap(),
             serde_json::to_value(&stub).unwrap()

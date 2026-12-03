@@ -26,7 +26,8 @@ stubs_sha256=$(
 )
 
 # Validate a staged copy before replacing the snapshot. vendor/ is tracked,
-# so `git checkout crates/ry-typeshed/vendor` recovers an interrupted sync.
+# so `git checkout crates/ry-typeshed/vendor crates/ry-typeshed/upstream-versions.json`
+# recovers an interrupted sync.
 staged=$(mktemp -d "${vendor}.XXXXXX")
 trap 'rm -rf "$staged"' EXIT
 cp -R "$checkout/stubs/." "$staged/"

@@ -525,7 +525,8 @@ impl Checker {
 
         // A stub degraded for version drift checks no parameter type (#811).
         for (argument_index, parameter_index) in bindings.param_for_arg.iter().enumerate() {
-            let Some(parameter_index) = (*parameter_index).filter(|_| !signature.degraded) else {
+            let Some(parameter_index) = (*parameter_index).filter(|_| !signature.is_degraded())
+            else {
                 continue;
             };
             let parameter = &signature.params[parameter_index];

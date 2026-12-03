@@ -1072,7 +1072,7 @@ impl Checker {
         args: &[Arg],
     ) -> RType {
         let result = self.apply_sig_typed(sig, arg_types, args);
-        if sig.degraded {
+        if sig.is_degraded() {
             crate::nse::degraded_result(&result)
         } else {
             result

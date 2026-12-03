@@ -16,6 +16,7 @@ use ry_typeshed::Typeshed;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct FileEmission {
     index: usize,
@@ -81,6 +82,10 @@ pub struct Project {
     /// Embedded packages whose installed release drifted from the audited
     /// one, so only their names and formals are trusted.
     degraded_stubs: BTreeSet<String>,
+    /// Set by any read of a degraded signature's mark since the effective
+    /// stubs were last rebuilt. While unset, every finding matches the
+    /// audited stubs exactly, so no cross-check is needed.
+    degraded_use: Arc<AtomicBool>,
     /// Paths open in an editor. A box module at such a path that this
     /// project does not check is opaque: its disk copy may be stale.
     open_buffer_paths: HashSet<String>,
@@ -467,6 +472,7 @@ impl Project {
 
     /// Rebuild the effective stubs and clear every cache.
     fn refresh_stubs(&mut self) {
+        self.degraded_use = Arc::new(AtomicBool::new(false));
         self.user_stubs = if self.degraded_stubs.is_empty() {
             Arc::clone(&self.configured_stubs)
         } else {
@@ -475,7 +481,7 @@ impl Project {
                 if !stubs.contains_key(package)
                     && let Some(embedded) = ry_typeshed::load_package(package)
                 {
-                    stubs.insert(package.clone(), embedded.degraded());
+                    stubs.insert(package.clone(), embedded.degraded(&self.degraded_use));
                 }
             }
             Arc::new(stubs)
@@ -541,7 +547,8 @@ impl Project {
                 .iter()
                 .all(|(path, _)| self.collected_files.contains_key(path));
         if !current {
-            let _ = self.check_incremental();
+            // Only the tables matter here, so skip the drift cross-check.
+            let _ = self.check_incremental_effective();
         }
         let Some(index) = self.files.iter().position(|(p, _)| p == target_path) else {
             return EditorFacts::default();
@@ -628,6 +635,11 @@ impl Project {
     /// [`update_file`](Self::update_file) and
     /// [`check_incremental`](Self::check_incremental) instead.
     pub fn check(&mut self) -> Vec<(String, Vec<Diagnostic>)> {
+        let diagnostics = self.check_effective();
+        self.keep_audited_findings(diagnostics)
+    }
+
+    fn check_effective(&mut self) -> Vec<(String, Vec<Diagnostic>)> {
         // Discard every collection and refinement cache, so the shared path
         // below collects all files, refines everything, and emits every file.
         self.collected_files.clear();
@@ -652,10 +664,108 @@ impl Project {
     /// Check after one or more `update_file` calls, reusing pass-1
     /// collection for every unchanged file.
     pub fn check_incremental(&mut self) -> Vec<(String, Vec<Diagnostic>)> {
+        let diagnostics = self.check_incremental_effective();
+        self.keep_audited_findings(diagnostics)
+    }
+
+    fn check_incremental_effective(&mut self) -> Vec<(String, Vec<Diagnostic>)> {
         let collected = self.collect_uncached();
         self.collected_files.extend(collected);
         let merged = self.merge_collected(self.cached_in_order());
         self.install_and_emit(merged)
+    }
+
+    /// Drift (#811) only ever removes findings. A degraded stub knows less,
+    /// and knowing less can still surface a finding: a precise audited type
+    /// can prove code dead (after an assertion it fails, in a branch it
+    /// rules out), and an unknown type cannot. So once a degraded mark was
+    /// read, check the same inputs with the audited stubs and keep only
+    /// the findings both checks report, at the lower confidence.
+    fn keep_audited_findings(
+        &mut self,
+        diagnostics: Vec<(String, Vec<Diagnostic>)>,
+    ) -> Vec<(String, Vec<Diagnostic>)> {
+        if !self.degraded_use.load(Ordering::Relaxed) {
+            return diagnostics;
+        }
+        let mut audit = self.audit_twin();
+        let mut audited: HashMap<(String, &'static str, usize, usize), crate::Confidence> =
+            HashMap::new();
+        for diagnostic in audit.check_effective().into_iter().flat_map(|(_, all)| all) {
+            let key = (
+                diagnostic.path,
+                diagnostic.code,
+                diagnostic.span.start,
+                diagnostic.span.end,
+            );
+            let confidence = audited.entry(key).or_insert(diagnostic.confidence);
+            *confidence = (*confidence).max(diagnostic.confidence);
+        }
+        let audited_declarations: HashSet<_> = audit
+            .declaration_findings
+            .iter()
+            .flat_map(|(_, findings)| findings)
+            .map(|finding| {
+                (
+                    finding.path.clone(),
+                    finding.kind,
+                    finding.span.start,
+                    finding.span.end,
+                )
+            })
+            .collect();
+        for (_, findings) in &mut self.declaration_findings {
+            findings.retain(|finding| {
+                audited_declarations.contains(&(
+                    finding.path.clone(),
+                    finding.kind,
+                    finding.span.start,
+                    finding.span.end,
+                ))
+            });
+        }
+        diagnostics
+            .into_iter()
+            .map(|(path, all)| {
+                let kept = all
+                    .into_iter()
+                    .filter_map(|mut diagnostic| {
+                        let key = (
+                            diagnostic.path.clone(),
+                            diagnostic.code,
+                            diagnostic.span.start,
+                            diagnostic.span.end,
+                        );
+                        let audited = audited.get(&key)?;
+                        diagnostic.confidence = diagnostic.confidence.min(*audited);
+                        Some(diagnostic)
+                    })
+                    .collect();
+                (path, kept)
+            })
+            .collect()
+    }
+
+    /// A fresh project over this one's inputs with the configured stubs
+    /// alone, as if nothing had drifted.
+    fn audit_twin(&self) -> Project {
+        Project {
+            files: self.files.clone(),
+            declarations: Arc::clone(&self.declarations),
+            loaded: self.declared_loaded.clone(),
+            declared_loaded: self.declared_loaded.clone(),
+            bare_loaded: self.bare_loaded.clone(),
+            external_bindings: self.external_bindings.clone(),
+            package_facts: self.package_facts.clone(),
+            imported_from: self.imported_from.clone(),
+            external_s3_methods: self.external_s3_methods.clone(),
+            external_s3_method_functions: self.external_s3_method_functions.clone(),
+            load_bindings: self.load_bindings.clone(),
+            user_stubs: Arc::clone(&self.configured_stubs),
+            configured_stubs: Arc::clone(&self.configured_stubs),
+            open_buffer_paths: self.open_buffer_paths.clone(),
+            ..Project::default()
+        }
     }
 
     /// Pass 1: one collection walk per uncached file harvests its functions

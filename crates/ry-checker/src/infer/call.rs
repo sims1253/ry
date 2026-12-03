@@ -784,7 +784,7 @@ impl Checker {
         {
             // A stub degraded for version drift walks its callback, but
             // claims no result beyond a frame's class (#811).
-            return if signature.degraded {
+            return if signature.is_degraded() {
                 crate::nse::degraded_result(&result)
             } else {
                 result

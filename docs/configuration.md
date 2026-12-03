@@ -199,7 +199,11 @@ sees `col` as a column. Claims that steer evaluation rather than report
 findings stay as audited, because dropping them could add findings:
 evaluation modes, data masks and schema effects, predicate narrowing, code
 after a rejecting assertion or a non-returning call being unreachable, and
-dataset types. A drifted stub can only make ry check less.
+dataset types. Knowing less can still expose code the audited stub proved
+dead, such as the code after an assertion its return type fails. So when a
+check reads a drifted stub, ry also checks the same files with the audited
+stubs and reports only the findings both checks produce, at the lower
+confidence. A drifted stub can only make ry check less.
 `typeshed-drift = "minor"` also degrades on a minor version difference; `"off"` always trusts the stub. Nothing changes when the
 package is not installed, its version cannot be read, it has a custom stub, or
 it ships with R (`Priority: base`).

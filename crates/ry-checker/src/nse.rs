@@ -15,7 +15,7 @@ impl Checker {
     ) -> Option<RType> {
         let degraded = self
             .resolve_schema_sig(name)
-            .is_some_and(|(sig, _)| sig.degraded);
+            .is_some_and(|(sig, _)| sig.is_degraded());
         let result = self.infer_schema_call_typed(name, args, scope)?;
         Some(if degraded {
             degraded_result(&result)

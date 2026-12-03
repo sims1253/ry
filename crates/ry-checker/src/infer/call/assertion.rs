@@ -96,7 +96,7 @@ impl Checker {
             {
                 // A stub degraded for version drift (#811) keeps the
                 // assertion's control flow but does not report its target.
-                if !signature.degraded {
+                if !signature.is_degraded() {
                     self.emit(
                         Severity::Error,
                         args[subject_index].span,

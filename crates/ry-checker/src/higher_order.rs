@@ -171,7 +171,7 @@ impl Checker {
             span,
             simplify,
             walked_return,
-            signature.degraded,
+            signature.is_degraded(),
         ))
     }
 

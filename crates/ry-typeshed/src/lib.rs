@@ -384,7 +384,7 @@ pub struct HigherOrderSpec {
 pub const SOURCE: &str = include_str!("../vendor/SOURCE");
 
 mod drift;
-pub use drift::{DriftLevel, audited_version, drift_level};
+pub use drift::{DegradedMark, DriftLevel, audited_version, drift_level};
 // Stubs stay uncompressed in vendor/ and inflate lazily at runtime.
 const BASE_JSON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/base.json.deflate"));
 
@@ -657,9 +657,10 @@ pub struct FunctionSig {
     pub source_relative_path_arg: Option<usize>,
     /// Set on the signatures of a stub degraded for version drift (#811):
     /// the checker takes no result type and checks no parameter type from
-    /// it. Everything else about the call is modelled as before.
+    /// it. Everything else about the call is modelled as before. Read it
+    /// through [`FunctionSig::is_degraded`], which records the read.
     #[serde(skip)]
-    pub degraded: bool,
+    pub degraded: DegradedMark,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -686,6 +687,14 @@ pub struct Globals {
 }
 
 impl FunctionSig {
+    /// Whether this signature belongs to a stub degraded for version drift
+    /// (#811). A `true` answer also sets the stub's shared use flag, so a
+    /// check that never consulted a degraded signature is known to match
+    /// the audited stubs exactly.
+    pub fn is_degraded(&self) -> bool {
+        self.degraded.consult()
+    }
+
     pub fn param_names(&self) -> impl Iterator<Item = &str> {
         self.params.iter().map(|param| param.name.as_str())
     }

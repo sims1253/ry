@@ -1,6 +1,7 @@
 //! Version drift (#811): an embedded stub whose package is installed at a
 //! release far from the audited one keeps its names and formals but loses
-//! its types, so ry can only check less.
+//! its types, and ry reports only findings the audited stub also reports,
+//! so ry can only check less.
 
 use std::fs;
 use std::path::Path;
@@ -156,8 +157,9 @@ fn findings(
 }
 
 /// A degraded stub models every call as before and only forgets result
-/// and parameter types, so it never adds a finding or raises a confidence.
-/// Each case pins what the audited stub reports and what drift keeps.
+/// and parameter types, and only findings the audited stub also reports
+/// survive, so drift never adds a finding or raises a confidence. Each
+/// case pins what the audited stub reports and what drift keeps.
 #[test]
 fn a_degraded_stub_only_ever_checks_less() {
     let low =
@@ -207,6 +209,17 @@ fn a_degraded_stub_only_ever_checks_less() {
             "9.0.0",
             "library(purrr)\nmap_chr(1:3, function(i) 1L)\n",
             vec![low(2, "RY080", "medium")],
+            vec![],
+        ),
+        // An audited return type proves code dead: the branch `is.character`
+        // rules out, and the code after the assertion it fails. Without that
+        // proof both are checked, but their findings are not audited ones.
+        (
+            "vctrs",
+            "vec_size",
+            "1.0.0",
+            "library(vctrs)\nn <- vec_size(1:3)\nif (is.character(n)) n + 1\nrlang::check_string(n)\n1 + \"a\"\n",
+            vec![low(4, "RY092", "high")],
             vec![],
         ),
         // The return type goes; the formals stay.

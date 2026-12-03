@@ -95,7 +95,7 @@ impl Checker {
         // A stub degraded for version drift (#811) claims nothing, so it
         // gets the benefit of the doubt.
         self.resolve_typeshed_sig(name).is_some_and(|signature| {
-            signature.degraded
+            signature.is_degraded()
                 || matches!(
                     &signature.return_,
                     ReturnSpec::Concrete(rt)

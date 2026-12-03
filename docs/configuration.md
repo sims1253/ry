@@ -192,10 +192,15 @@ Each embedded stub was audited against one release of its package, recorded in
 r-typeshed's `upstream-versions.json`. When the installed package (from the
 `DESCRIPTION` in the resolved R library) is a different major version, ry keeps
 the stub's names and formals, so unbound-name and argument-name checks still
-work, but treats its return and parameter types as unknown. A data frame result
-stays a data frame with unknown columns, so `d[col > 1]` still sees `col` as a
-column. A drifted stub can only make ry check less. `typeshed-drift = "minor"` also degrades on a minor
-version difference; `"off"` always trusts the stub. Nothing changes when the
+work. Its return types become unknown, and ry no longer checks its parameter
+types, assertion targets (RY092), or callback result modes (RY080). A data
+frame result stays a data frame with unknown columns, so `d[col > 1]` still
+sees `col` as a column. Claims that steer evaluation rather than report
+findings stay as audited, because dropping them could add findings:
+evaluation modes, data masks and schema effects, predicate narrowing, code
+after a rejecting assertion or a non-returning call being unreachable, and
+dataset types. A drifted stub can only make ry check less.
+`typeshed-drift = "minor"` also degrades on a minor version difference; `"off"` always trusts the stub. Nothing changes when the
 package is not installed, its version cannot be read, it has a custom stub, or
 it ships with R (`Priority: base`).
 

@@ -171,6 +171,7 @@ impl Checker {
             span,
             simplify,
             walked_return,
+            signature.degraded,
         ))
     }
 
@@ -192,6 +193,7 @@ impl Checker {
         span: Span,
         simplify: Option<bool>,
         walked_return: Option<Option<RType>>,
+        degraded: bool,
     ) -> RType {
         let inputs = self.higher_order_input_types(spec, arg_types, argument_match);
         let callback_runs = !inputs.is_empty()
@@ -208,9 +210,12 @@ impl Checker {
                     Some(walked) => walked,
                     None => self.callback_return_type(callback, &callback_types, scope),
                 });
+        // A stub degraded for version drift (#811) does not enforce its
+        // callback contract.
         if let Some(target) = spec
             .callback_return_mode
             .as_deref()
+            .filter(|_| !degraded)
             .and_then(concrete_json_mode)
             && let Some(actual) = &callback_return
             && (!modes_compatible(&actual.mode, &target)

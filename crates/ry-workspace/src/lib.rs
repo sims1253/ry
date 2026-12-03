@@ -789,10 +789,14 @@ fn resolve_workspace_context_with_libraries(
         load_bindings,
         degraded_scopes: degraded.into_iter().collect(),
         resolved_packages,
-        stub_drift: stub_drift(&library_roots, preferred_version.as_deref(), user_stubs)
-            .into_iter()
-            .filter(|(_, drift)| drift.degrades(config.typeshed_drift))
-            .collect(),
+        stub_drift: if config.typeshed_drift == ry_config::TypeshedDrift::Off {
+            BTreeMap::new()
+        } else {
+            stub_drift(&library_roots, preferred_version.as_deref(), user_stubs)
+                .into_iter()
+                .filter(|(_, drift)| drift.degrades(config.typeshed_drift))
+                .collect()
+        },
     })
 }
 
@@ -1575,11 +1579,18 @@ fn directory_matches_r_version(directory: &str, minor_version: &str) -> bool {
 
 fn read_description_version(package_dir: &Path) -> Option<String> {
     let description = std::fs::read_to_string(package_dir.join("DESCRIPTION")).ok()?;
-    description
-        .lines()
-        .find_map(|line| line.strip_prefix("Version:"))
-        .map(|v| v.trim().to_string())
+    description_field(&description, "Version")
         .filter(|v| !v.is_empty())
+        .map(str::to_string)
+}
+
+/// The trimmed value of a one-line `name:` field in a DESCRIPTION file.
+fn description_field<'a>(description: &'a str, name: &str) -> Option<&'a str> {
+    description.lines().find_map(|line| {
+        line.strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix(':'))
+            .map(str::trim)
+    })
 }
 
 fn installed_package_info(
@@ -1650,13 +1661,7 @@ fn stub_drift(
         let Ok(description) = std::fs::read_to_string(package_dir.join("DESCRIPTION")) else {
             continue;
         };
-        let field = |name: &str| {
-            description.lines().find_map(|line| {
-                line.strip_prefix(name)
-                    .and_then(|rest| rest.strip_prefix(':'))
-                    .map(str::trim)
-            })
-        };
+        let field = |name| description_field(&description, name);
         if field("Priority") == Some("base") {
             continue;
         }
@@ -2294,8 +2299,14 @@ mod stub_drift_tests {
         let tmp = tempfile::tempdir().unwrap();
         let library = tmp.path();
         let audited = |package| ry_typeshed::audited_version(package).unwrap();
-        assert_eq!(audited("vctrs"), "0.7.3");
-        install(library, "vctrs", "Package: vctrs\nVersion: 1.0.0\n");
+        // A release one major version past the audited one.
+        let major: u64 = audited("vctrs").split('.').next().unwrap().parse().unwrap();
+        let drifted = format!("{}.0.0", major + 1);
+        install(
+            library,
+            "vctrs",
+            &format!("Package: vctrs\nVersion: {drifted}\n"),
+        );
         install(
             library,
             "glue",
@@ -2321,7 +2332,11 @@ mod stub_drift_tests {
         let vctrs = &drift["vctrs"];
         assert_eq!(
             (vctrs.installed.as_str(), vctrs.audited, vctrs.level),
-            ("1.0.0", "0.7.3", ry_typeshed::DriftLevel::Major)
+            (
+                drifted.as_str(),
+                audited("vctrs"),
+                ry_typeshed::DriftLevel::Major
+            )
         );
         assert_eq!(vctrs.library, library);
         use ry_config::TypeshedDrift::{Major, Minor, Off};

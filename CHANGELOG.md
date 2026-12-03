@@ -8,8 +8,9 @@ All notable changes to ry are documented in this file.
 
 - Embedded stubs whose package is installed a major version away from the
   release r-typeshed audited (vendored as `upstream-versions.json`) keep their
-  names and formals but lose their return and parameter types, so a stale
-  stub can only make ry check less. `typeshed-drift = "minor" | "off"`
+  names and formals but lose their return types and their parameter,
+  assertion, and callback-result checks, so a stale stub can only make ry
+  check less. `typeshed-drift = "minor" | "off"`
   changes the threshold, and `ry explain typeshed` lists the drift (#811).
 - `ecosystem/run.sh` records per-package wall time, CPU time, and peak RSS in an
   uncommitted side artifact (`--timings DIR`), and `ecosystem/timing.py compare`

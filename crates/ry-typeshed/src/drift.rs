@@ -75,8 +75,10 @@ impl Typeshed {
     /// This stub with every function and S3 method signature marked
     /// `degraded`: a call still binds, matches formals, evaluates and
     /// forces arguments, applies data masks and schema effects, walks
-    /// callbacks, and narrows as the stub says, but its result type is
-    /// unknown and its parameter types are not checked. The stub itself is
+    /// callbacks, narrows, and diverges as the stub says, but its result
+    /// type is unknown (a data frame keeps only its class) and its
+    /// parameter types, assertion targets and callback result modes are
+    /// not reported. Dataset types stay as audited. The stub itself is
     /// marked too, so it never counts as a user stub.
     pub fn degraded(&self) -> Typeshed {
         let mut stub = self.clone();

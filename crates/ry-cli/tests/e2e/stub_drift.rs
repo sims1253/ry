@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use ry_testkit::{CliOutput, ry};
+use ry_testkit::ry;
 
 use crate::support::{check, install_namespace};
 
@@ -41,21 +41,13 @@ fn run(version: Option<&str>, config: Option<&str>) -> Vec<String> {
         .env_remove("RY_NO_INSTALLED_LIBRARIES")
         .env("R_LIBS", &library)
         .run();
-    codes(&output)
-}
-
-fn codes(output: &CliOutput) -> Vec<String> {
-    output
-        .json()
-        .as_array()
-        .unwrap_or_else(|| panic!("{output:?}"))
-        .iter()
-        .map(|diagnostic| diagnostic["code"].as_str().unwrap().to_string())
-        .collect()
+    output.codes()
 }
 
 #[test]
 fn major_drift_drops_return_types_but_keeps_formals() {
+    // The fixtures below sit around this release; move them with it.
+    assert_eq!(ry_typeshed_audited("vctrs"), "0.7.3");
     let trusted = ["RY070", "RY090"];
     // Audited release, a patch or minor away, and unreadable versions keep
     // the stub's types.
@@ -93,25 +85,31 @@ fn explain_typeshed_shows_the_drift() {
         let output = ry!()
             .args(["explain", "typeshed"])
             .cwd(tmp.path())
+            .env_remove("RY_NO_INSTALLED_LIBRARIES")
             .env("R_LIBS", &library)
             .run();
         assert!(output.success(), "{output:?}");
         output.stdout()
     };
     // The machine's own libraries may list other drift; check vctrs's line.
+    let audited = ry_typeshed_audited("vctrs");
     let text = explain(None);
-    assert!(text.contains("  vctrs 0.7.3\n"), "{text}");
+    assert!(text.contains(&format!("  vctrs {audited}\n")), "{text}");
     assert!(
         text.contains("installed version drift (typeshed-drift = major):\n"),
         "{text}"
     );
     assert!(
-        text.contains("\n  vctrs 1.0.0 installed, audited 0.7.3: major drift, return and parameter types unknown ("),
+        text.contains(&format!(
+            "\n  vctrs 1.0.0 installed, audited {audited}: major drift, return and parameter types unknown ("
+        )),
         "{text}"
     );
     let text = explain(Some("typeshed-drift = \"off\"\n"));
     assert!(
-        text.contains("\n  vctrs 1.0.0 installed, audited 0.7.3: major drift, stub trusted ("),
+        text.contains(&format!(
+            "\n  vctrs 1.0.0 installed, audited {audited}: major drift, stub trusted ("
+        )),
         "{text}"
     );
 }
@@ -190,6 +188,25 @@ fn a_degraded_stub_only_ever_checks_less() {
             "2.0.0",
             "d <- data.table::data.table(month = 1:12)\nd[month > 6L]\n",
             vec![],
+            vec![],
+        ),
+        // A stale assertion target is not reported, but the code after
+        // a rejecting assertion stays unreachable.
+        (
+            "rlang",
+            "check_string",
+            "9.0.0",
+            "library(rlang)\nx <- 1\ncheck_string(x)\nx + \"a\"\n",
+            vec![low(3, "RY092", "high")],
+            vec![],
+        ),
+        // A stale callback contract is not enforced.
+        (
+            "purrr",
+            "map_chr",
+            "9.0.0",
+            "library(purrr)\nmap_chr(1:3, function(i) 1L)\n",
+            vec![low(2, "RY080", "medium")],
             vec![],
         ),
         // The return type goes; the formals stay.

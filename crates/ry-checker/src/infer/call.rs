@@ -974,6 +974,13 @@ impl Checker {
                 Some(bare) => bare,
                 None => return false,
             }
+        } else if self
+            .imported_from
+            .get(name)
+            .is_some_and(|package| package != "base")
+        {
+            // `importFrom(otherpkg, trace)` binds another package's function.
+            return false;
         } else {
             name
         };

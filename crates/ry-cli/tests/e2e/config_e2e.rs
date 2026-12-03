@@ -1423,8 +1423,10 @@ fn registered_native_symbols_resolve_in_value_position() {
             ("DESCRIPTION", b"Package: ffi\n"),
             (
                 "R/defuse.R",
+                // The value-position witness is a plain read: as an argument
+                // to an unseen callee it could be quoted (#969).
                 b"enquo <- function(arg) .Call(ffi_enquo, substitute(arg))\n\
-         enquos <- function(...) endots(capture_arg = ffi_enquo)\n\
+         enquos <- function(...) { capture <- ffi_enquo; capture }\n\
          bad <- function() genuinely_missing_xyz\n",
             ),
         ],

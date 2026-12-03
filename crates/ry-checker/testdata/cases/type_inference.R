@@ -1633,3 +1633,10 @@ g <- function(df) somepkg::sel(df, !c("a", "b"))
 ## case: a modeled callee still rejects ! on a string
 # expect: RY021
 f <- function() print(!"col")
+
+## case: an unseen callee may mask a column named like a local function
+# no-diag
+f <- function(d) {
+  max <- function(...) 0
+  somepkg::filt(d, max >= 2)
+}

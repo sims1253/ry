@@ -117,6 +117,34 @@ fn import_from_metadata_and_unseen_callees_leave_columns_unreported() {
     );
 }
 
+/// A base function without a stub forces its arguments, but a bare name
+/// imported from another package is that package's function, which ry
+/// cannot see and which may quote them (#969).
+#[test]
+fn imported_base_named_callee_is_unseen_but_base_one_is_forced() {
+    let source = "f <- function() trace(ozone > 5)\n";
+    let imported = check_with(source, |c| {
+        c.set_external_bindings(HashSet::from(["trace".to_string()]));
+        c.set_imported_from(HashMap::from([(
+            "trace".to_string(),
+            "otherpkg".to_string(),
+        )]));
+    });
+    assert!(
+        imported.iter().all(|diagnostic| {
+            diagnostic.code != "RY010" || !diagnostic.message.contains("`ozone`")
+        }),
+        "an imported trace() may quote its argument: {imported:?}"
+    );
+    let base = check(source);
+    assert!(
+        base.iter().any(|diagnostic| {
+            diagnostic.code == "RY010" && diagnostic.message.contains("`ozone`")
+        }),
+        "base trace() forces its argument: {base:?}"
+    );
+}
+
 #[test]
 fn typed_package_constants_are_values_not_functions() {
     let file = parse_file(

@@ -578,13 +578,19 @@ fn data_table_stub_quotes_column_name_arguments() {
 /// When another project file attaches data.table, this file's stub lookup
 /// misses the data.table stub. The functions that stub quotes still skip
 /// their column names, and a project function named `setkey` is checked
-/// as written. Without any data.table
-/// attachment, or qualified or imported from another package, `setkey()`
-/// is a callee ry cannot see, which may quote its arguments (#969).
+/// as written. Without any data.table attachment, or qualified or
+/// imported from another package, `setkey()` is a callee ry cannot see,
+/// which may quote its arguments (#969).
 #[test]
 fn data_table_quoting_attached_elsewhere_follows_the_stub_and_other_setkeys_are_unseen() {
     let attached_elsewhere = |c: &mut Checker| {
         c.set_shared_loaded(Arc::new(HashSet::from(["data.table".to_string()])));
+    };
+    // No RY010 about `name`: an unseen callee's argument may be quoted.
+    let quiet_on = |diagnostics: &[Diagnostic], name: &str| {
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "RY010" || !diagnostic.message.contains(name))
     };
     let quoted = check_with(
         "dat <- list()\n\
@@ -641,9 +647,19 @@ fn data_table_quoting_attached_elsewhere_follows_the_stub_and_other_setkeys_are_
         attached_elsewhere,
     );
     assert!(
-        unseen.iter().all(|diagnostic| diagnostic.code != "RY010"
-            || !diagnostic.message.contains("`undefined_key`")),
+        quiet_on(&unseen, "`undefined_key`"),
         "an unseen callee's argument may be quoted: {unseen:?}"
+    );
+    // The argument is still inferred: a literal type error there fires.
+    let still_checked = check_with(
+        "dat <- list()\notherpkg::setkey(dat, 1L + \"a\")\n",
+        attached_elsewhere,
+    );
+    assert!(
+        still_checked
+            .iter()
+            .any(|diagnostic| diagnostic.code == "RY040"),
+        "an unseen callee's argument is still inferred: {still_checked:?}"
     );
 
     let imported = check_with("dat <- list()\nsetkey(dat, undefined_key)\n", |c| {
@@ -653,8 +669,7 @@ fn data_table_quoting_attached_elsewhere_follows_the_stub_and_other_setkeys_are_
     // Imported from another package without a stub, setkey() is not
     // data.table's, and ry cannot see it, so it may quote its arguments.
     assert!(
-        imported.iter().all(|diagnostic| diagnostic.code != "RY010"
-            || !diagnostic.message.contains("`undefined_key`")),
+        quiet_on(&imported, "`undefined_key`"),
         "an unseen callee's argument may be quoted: {imported:?}"
     );
 
@@ -666,10 +681,7 @@ fn data_table_quoting_attached_elsewhere_follows_the_stub_and_other_setkeys_are_
         attached_elsewhere,
     );
     assert!(
-        unseen_setkeyv
-            .iter()
-            .all(|diagnostic| diagnostic.code != "RY010"
-                || !diagnostic.message.contains("`undefined_cols`")),
+        quiet_on(&unseen_setkeyv, "`undefined_cols`"),
         "an unseen callee's argument may be quoted: {unseen_setkeyv:?}"
     );
 
@@ -685,10 +697,7 @@ fn data_table_quoting_attached_elsewhere_follows_the_stub_and_other_setkeys_are_
 
     let unattached = check("dat <- list()\nsetkey(dat, undefined_key)\n");
     assert!(
-        unattached
-            .iter()
-            .all(|diagnostic| diagnostic.code != "RY010"
-                || !diagnostic.message.contains("`undefined_key`")),
+        quiet_on(&unattached, "`undefined_key`"),
         "without data.table, setkey() is an unseen call that may quote: {unattached:?}"
     );
 }

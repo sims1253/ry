@@ -1016,3 +1016,5 @@ expression: rows
       line: 1635
       message: "cannot apply `!` to `character`"
       severity: error
+- case: an unseen callee may mask a column named like a local function
+  diagnostics: []

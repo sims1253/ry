@@ -939,7 +939,10 @@ impl Checker {
                 // keep their typing; a name overlaid as a known column
                 // keeps the overlaid column type.
                 let columns_first = scope.data_mask_columns_first();
-                let function_shadowed_by_table_mask = t.mode == Mode::Function && columns_first;
+                // An unseen callee may evaluate its argument in a mask whose
+                // column shadows a lexical function value (#969).
+                let function_shadowed_by_table_mask =
+                    t.mode == Mode::Function && (columns_first || scope.unseen_callee_argument);
                 let value_shadowed_by_table_mask =
                     t.mode != Mode::Function && columns_first && shadows_entry_binding;
                 if is_lexical_binding_under_unknown_mask

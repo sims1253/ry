@@ -368,7 +368,13 @@ impl Checker {
             .iter()
             .take(class_index)
             .flatten()
-            .all(|class| self.s3_lookup_method(generic, class).is_none())
+            .all(|class| {
+                // Each earlier class tries every rung: `Math.a` answers
+                // `abs` on `c("a", "b")` before `abs.b`.
+                crate::higher_order::s3_dispatch_generics(generic)
+                    .iter()
+                    .all(|rung| self.s3_lookup_method(rung, class).is_none())
+            })
     }
 
     /// Whether this walk records use facts.

@@ -913,6 +913,13 @@ pub(crate) enum S3MethodSource {
     Stub(Box<FunctionSig>),
 }
 
+/// The generics dispatch tries for `generic`: itself, then its group.
+pub(crate) fn s3_dispatch_generics(generic: &str) -> Vec<&str> {
+    std::iter::once(generic)
+        .chain(s3_group_generic(generic))
+        .collect()
+}
+
 /// S3 group generics used by ordinary function calls. Operator expressions
 /// are handled in `infer/binop.rs`; these names cover calls such as
 /// `abs(x)` and `sum(x)` dispatching to `Math.foo` / `Summary.foo`.
@@ -921,13 +928,6 @@ pub(crate) enum S3MethodSource {
 /// ([`crate::semantic_lists::S3_MATH_GENERICS`] and
 /// [`crate::semantic_lists::S3_SUMMARY_GENERICS`]), where the coherence
 /// tests pin each member to the embedded base typeshed.
-/// The generics dispatch tries for `generic`: itself, then its group.
-pub(crate) fn s3_dispatch_generics(generic: &str) -> Vec<&str> {
-    std::iter::once(generic)
-        .chain(s3_group_generic(generic))
-        .collect()
-}
-
 pub(crate) fn s3_group_generic(generic: &str) -> Option<&'static str> {
     if crate::semantic_lists::S3_MATH_GENERICS.contains(&generic) {
         Some("Math")

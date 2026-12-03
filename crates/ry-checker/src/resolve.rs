@@ -746,7 +746,7 @@ impl Checker {
             .iter()
             .take(first.class.len as usize)
             .enumerate()
-            .filter_map(|(index, class)| Some((index, class.as_deref()?)))
+            .filter_map(|(index, class)| class.as_deref().map(|class| (index, class)))
         {
             if let Some(custom_fun) = self
                 .external_s3_method_functions

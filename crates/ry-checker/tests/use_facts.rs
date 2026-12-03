@@ -292,6 +292,17 @@ fn dispatch_claims_only_what_the_receiver_proves() {
         Some(S3Dispatch::Method(method)) => assert_eq!(method.name, "area.default"),
         other => panic!("{other:?}"),
     }
+    // A full four-slot class vector may be truncated: a class past the
+    // stored ones could select another method, so `default` gets no claim.
+    let full = "area <- function(s) UseMethod(\"area\")\n\
+                area.default <- function(s) 0\n\
+                f <- area(structure(list(), class = c(\"a\", \"b\", \"c\", \"d\")))\n";
+    let facts = call_facts(full, |_| {});
+    let full = call_at(&facts, full, "area(structure");
+    assert!(
+        !matches!(full.dispatch, Some(S3Dispatch::Method(_))),
+        "{full:?}"
+    );
 }
 
 #[test]
@@ -314,6 +325,17 @@ fn dispatch_claims_nothing_r_would_not_run() {
     assert!(
         !matches!(print.dispatch, Some(S3Dispatch::Method(_))),
         "{print:?}"
+    );
+    // R tries the group rung at each class before the next class:
+    // `Math.a` answers `abs` on `c("a", "b")` before `abs.b`.
+    let group = "Math.a <- function(x, ...) 1\n\
+                 abs.b <- function(x) 2\n\
+                 m <- abs(structure(1, class = c(\"a\", \"b\")))\n";
+    let facts = call_facts(group, |_| {});
+    let abs = call_at(&facts, group, "abs(structure");
+    assert!(
+        !matches!(&abs.dispatch, Some(S3Dispatch::Method(method)) if method.name == "abs.b"),
+        "{abs:?}"
     );
 }
 

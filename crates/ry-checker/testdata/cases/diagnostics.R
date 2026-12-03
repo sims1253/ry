@@ -629,3 +629,8 @@ f <- function(mu, cond = TRUE) {
   if (cond) g()
   v(mu)
 }
+
+## case: a rebound arithmetic operator may return a closure (#972)
+# no-diag
+`*` <- function(e1, e2) identity
+f <- function(mu) { v <- mu * 2; v(mu) }

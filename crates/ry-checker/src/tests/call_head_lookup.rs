@@ -577,4 +577,13 @@ fn arithmetic_locals_report_at_medium_and_namespace_ops_methods_silence_them() {
         diagnostics.iter().all(|d| d.code != "RY070"),
         "{diagnostics:?}"
     );
+
+    // So may an `Ops` method imported from another package.
+    let mut checker = Checker::new("test.R");
+    checker.set_imported_from([("Ops.tag".to_owned(), "pkg".to_owned())].into());
+    let diagnostics = checker.check(&parse_file("test.R", source)).to_vec();
+    assert!(
+        diagnostics.iter().all(|d| d.code != "RY070"),
+        "{diagnostics:?}"
+    );
 }

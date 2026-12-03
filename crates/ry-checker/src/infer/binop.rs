@@ -23,8 +23,14 @@ impl Checker {
         // An arithmetic result is never a function, even when its mode is
         // unknown (#972). Only an arithmetic method could return a closure.
         // The installed packages' methods (`Ops.ts`, `Ops.Date`, ...) never
-        // do, so only one the project defines keeps the result opaque.
-        if op.is_arithmetic() && result.mode.is_unknown() && !self.method_screens().arithmetic {
+        // do, so only one the project defines keeps the result opaque. A
+        // rebound operator (`` `*` <- function(a, b) identity ``) may return
+        // anything.
+        if op.is_arithmetic()
+            && result.mode.is_unknown()
+            && !self.method_screens().arithmetic
+            && !ops_chooser::operator_rebound(self, op_symbol(op), scope)
+        {
             result.value_facts.non_function = true;
         }
         result
@@ -1239,6 +1245,10 @@ impl Checker {
                 .functions
                 .names()
                 .any(|name| named(semantic_argument_name(name)))
+            // `importFrom(pkg, "Ops.tag")` or a whole-package import may
+            // bind a method from another package.
+            || self.imported_from.keys().any(|name| named(name))
+            || self.external_bindings.iter().any(|name| named(name))
     }
 
     fn project_defines_s3_method(&self, generic: impl Fn(&str) -> bool) -> bool {

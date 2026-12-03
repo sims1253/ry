@@ -424,3 +424,27 @@ expression: rows
       line: 941
       message: "variable `x` is not bound in this scope"
       severity: warning
+- case: "a project `invisible` masks the statement-position call (#996)"
+  diagnostics: []
+- case: "a local `invisible` masks the statement-position call (#996)"
+  diagnostics: []
+- case: "a local alias masks `invisible` whatever it aliases (#996)"
+  diagnostics: []
+- case: "a masked `invisible` ending an `if` arm supplies no claimed value (#996)"
+  diagnostics: []
+- case: "a masked `return` may not exit, so `g()` claims no value (#996)"
+  diagnostics: []
+- case: "a later project `return` leaves the code after an earlier call dead (#996)"
+  diagnostics: []
+- case: "a local `return` binding ending an `if` arm claims no value (#996)"
+  diagnostics: []
+- case: "`base::return` still exits when `return` is masked (#996)"
+  diagnostics: []
+- case: "an unmasked statement-position `invisible` supplies the value (#996)"
+  diagnostics:
+    - code: RY040
+      line: 1028
+      message: "cannot apply arithmetic op to `character` and `integer`"
+      severity: error
+- case: "an unmasked statement-position `return` exits (#996)"
+  diagnostics: []

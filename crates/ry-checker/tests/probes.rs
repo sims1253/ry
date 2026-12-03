@@ -387,6 +387,12 @@ static PROBES: &[Probe] = &[
         positive: "bad <- diag(-1L)\nbad2 <- diag(NA_integer_)\nbad3 <- diag(nrow = -1L)\nd <- -1L\nbad4 <- diag(d)\nbad5 <- diag(x = -1L)\nbad6 <- diag(mk(), nrow = -1L)\n",
         negative: "ok <- diag(2L)\nentry <- diag(-1, nrow = 1L)\nentry2 <- diag(NA, ncol = 1L)\nentry3 <- diag(-1, names = FALSE)\nvec <- diag(c(-1, -2))\nzero <- diag(0)\nfrac <- diag(-0.5)\nsignonly <- function(d) diag(sign(d))\nmissingnrow <- diag(ncol = -1L)\n",
     },
+    Probe {
+        code: "RY130",
+        note: "opt-in: `&&`/`||` on a vectorized test of a parameter whose length is unknown",
+        positive: "is_text <- function(format) is.null(format) || format == \"text\"\n",
+        negative: "is_text <- function(format) is.null(format) || identical(format, \"text\")\n",
+    },
 ];
 
 #[test]

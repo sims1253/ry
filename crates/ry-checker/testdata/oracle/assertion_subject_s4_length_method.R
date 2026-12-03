@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # An S4 length method reports one for a longer vector, so the assertion
 # proves nothing; a project defining it gets no scalar facts.
 setClass("foo", contains = "numeric")

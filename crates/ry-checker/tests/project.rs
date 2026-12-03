@@ -1888,14 +1888,14 @@ fn cross_file_helper_application_stays_silent() {
 }
 
 /// A project method for a generic the scalar proof relies on blocks the
-/// proof. Defining or removing it in another file must update RY032
+/// proof. Defining or removing it in another file must update RY130
 /// identically in warm and cold checks.
 #[test]
 fn scalar_fact_follows_project_method_edits_warm_and_cold() {
     let consumer = "f <- function(x) { stopifnot(is.null(x) || length(x) == 1L); if (is.null(x) || x == 1L) TRUE else FALSE }\n";
     let consumer_warns = |diagnostics: &[(String, Vec<ry_checker::Diagnostic>)]| {
         diagnostics.iter().any(|(path, diagnostics)| {
-            path == "consumer.R" && diagnostics.iter().any(|d| d.code == "RY032")
+            path == "consumer.R" && diagnostics.iter().any(|d| d.code == "RY130")
         })
     };
     let unrelated = "unrelated <- function(x) 1L\n";

@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # The loop has a separate proven vector path, activating ScalarThen narrowing
 # for the x guard. x's default replaces its binding on first force, so the
 # later || still receives a vector despite the scalar comparison result.

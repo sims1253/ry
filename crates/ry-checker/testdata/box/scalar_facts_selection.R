@@ -1,4 +1,4 @@
-# expect: RY032
+# expect: RY130
 # Box calls may change the caller environment, dropping scalar facts.
 box::use(./modules/tools[touch])
 f <- function(x = 1L) {

@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # The installer at the end of the first iteration runs before the second
 # iteration's assertion, which reads 1L while the later `||` reads a vector.
 f <- function(x = 1L) {

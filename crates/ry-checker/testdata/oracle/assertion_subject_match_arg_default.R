@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # Without choices, match.arg() evaluates its caller's formal default even
 # after the formal was reassigned, so a literal actual does not make it inert.
 # (Such a default is non-literal, which already keeps the assertion from

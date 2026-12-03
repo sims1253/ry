@@ -1,2 +1,0 @@
-R/pandoc.R:210:38 RY032
-R/pandoc.R:653:33 RY032

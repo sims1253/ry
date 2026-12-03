@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # Even a literal message() reaches conditionMessage() through its default
 # handler, so a project method for it may rebind the caller's `x`.
 conditionMessage.simpleMessage <- function(c) {

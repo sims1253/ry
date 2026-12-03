@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # message() formats a non-literal payload with as.character(), which runs a
 # project method. Formals after `...` match exactly, so `payload = obj` is
 # forwarded payload too, not a control.

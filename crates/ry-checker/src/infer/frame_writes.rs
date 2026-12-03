@@ -73,7 +73,7 @@ impl Checker {
     /// installer ry does not model (`makeActiveBinding()`, a helper given
     /// `environment()`) can rebind the name before a later read, which must
     /// not then report RY010. The value widens to unknown instead. A formal
-    /// is already exported as unknown, and its parameter-guard RY032 stays.
+    /// is already exported as unknown, and its parameter-guard RY130 stays.
     fn widen_removed_bindings(&self, args: &[Arg], scope: &mut Scope) {
         let mut names = Vec::new();
         for argument in args {

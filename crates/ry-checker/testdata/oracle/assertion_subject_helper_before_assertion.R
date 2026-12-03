@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # This package-local helper installs an active binding in its caller frame.
 install <- function() {
   env <- parent.frame()

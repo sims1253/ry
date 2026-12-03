@@ -223,7 +223,7 @@ pub const RULES: &[Rule] = &[
         name: "scalar-logical-length",
         default_severity: Severity::Warning,
         status: RuleStatus::Stable,
-        summary: "`&&` and `||` require single values and error on operands of length greater than 1. Use `&`/`|` for vectorized operations.",
+        summary: "`&&` and `||` require single values and error on operands of length greater than 1. Use `&`/`|` for vectorized operations. Reports operands ry proves to be vectors; the parameter-length guess is opt-in RY130.",
         example_source: include_str!("rule_examples/RY032.txt"),
     },
     Rule {
@@ -619,6 +619,14 @@ pub const RULES: &[Rule] = &[
         status: RuleStatus::Stable,
         summary: "Source nested deeper than ry analyzes: more than 128 syntax levels, or more than 1024 nested `else if` arms. R's parser allows that depth, so this is not a syntax error, but the file is not checked. Argument and parameter lists, flat `else if` arms, and left-associative operator chains do not count toward the depth. Nesting past R's own limit of 49 brackets is RY000.",
         example_source: include_str!("rule_examples/RY129.txt"),
+    },
+    Rule {
+        code: "RY130",
+        name: "scalar-logical-length-parameter",
+        default_severity: Severity::Warning,
+        status: RuleStatus::OptIn,
+        summary: "Opt-in audit: after an `is.null(x)` or `length(x)` guard on a function parameter, the other `&&` or `||` operand applies a vectorized predicate to that parameter, whose length is not known to be 1, as in `is.null(x) || x == \"text\"`. R errors if a caller passes a vector, but parameters documented as single values are the common case, so this is off by default. Enable it with `--warn RY130` to harden argument checks against vector input. Proven vector operands stay in RY032.",
+        example_source: include_str!("rule_examples/RY130.txt"),
     },
     #[cfg(test)]
     TEST_PREVIEW,

@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # Code evaluated in a child environment can rebind the caller's subject,
 # before or after the assertion.
 local_assign <- function(x = 1L) {

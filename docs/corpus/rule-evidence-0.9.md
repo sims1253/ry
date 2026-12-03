@@ -126,10 +126,12 @@ literal-lift experiment because that experiment installs no authored records.
 
 Code-level verdicts are enforced by `crates/ry-checker/tests/rule_evidence.rs`:
 
-- **RY003 and RY113 (default-off)**: `enabled_by_default` returns `false`
-  for both. RY113 postdates the table above, so its verdict lives only in
-  the executable matrix. The tests `reverting_default_off_rules_fails` and
-  `default_off_verdicts_match_the_registry` gate this: enabling either rule
+- **RY003, RY113 and RY130 (default-off)**: `enabled_by_default` returns
+  `false` for all three. RY113 and RY130 postdate the table above, so their
+  verdicts live only in the executable matrix. RY130 is the parameter-length
+  guess split out of RY032 (#973): the 1 TP / 47 FP in the RY032 row above
+  came from it. The tests `reverting_default_off_rules_fails` and
+  `default_off_verdicts_match_the_registry` gate this: enabling any of them
   in the registry fails one of them.
 - **Preview rules**: a `preview` verdict requires `RuleStatus::Preview` in the
   registry, and `default_off_verdicts_match_the_registry` gates it. No rule
@@ -174,4 +176,5 @@ positives is narrowed, made `default-off`, or retired.
 - Mutation pilot: 4 rule families piloted (RY032, RY040, RY093, RY103).
 - Corpus values count finding records in the archived hermetic ledger.
 - Historical 0.9 verdicts: 35 keep, 1 default-off (RY003), 0 retire
-  (RY095 retired during the audit response); RY114–117 add four `keep` verdicts and RY113 a `default-off` one.
+  (RY095 retired during the audit response); RY114–117 add four `keep` verdicts, and RY113 and RY130 one `default-off`
+  verdict each.

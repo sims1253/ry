@@ -10,15 +10,6 @@
     "column"
   ],
   "findings": {
-    "blogdown::RY032::R/utils.R:618:7": {
-      "package": "blogdown",
-      "code": "RY032",
-      "path": "R/utils.R",
-      "line": 618,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
     "broom::RY030::tests/testthat/test-metafor.R:129:15": {
       "package": "broom",
       "code": "RY030",
@@ -28,33 +19,6 @@
       "severity": "error",
       "message": "cannot compare `function` with `character`"
     },
-    "broom::RY032::R/utilities.R:459:9": {
-      "package": "broom",
-      "code": "RY032",
-      "path": "R/utilities.R",
-      "line": 459,
-      "column": 9,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "broom::RY032::R/utilities.R:485:9": {
-      "package": "broom",
-      "code": "RY032",
-      "path": "R/utilities.R",
-      "line": 485,
-      "column": 9,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "broom::RY032::R/utilities.R:501:9": {
-      "package": "broom",
-      "code": "RY032",
-      "path": "R/utilities.R",
-      "line": 501,
-      "column": 9,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
     "bslib::RY001::R/navs-legacy.R:241:27": {
       "package": "bslib",
       "code": "RY001",
@@ -63,69 +27,6 @@
       "column": 27,
       "severity": "warning",
       "message": "`if` condition is `union[logical<len=?>, logical<len=0>]`, expected length-1 logical (or a value R coerces to logical)"
-    },
-    "cli::RY032::R/ansi-hyperlink.R:165:7": {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/ansi-hyperlink.R",
-      "line": 165,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "cli::RY032::R/containers.R:45:7": {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/containers.R",
-      "line": 45,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "cli::RY032::R/status-bar.R:256:7": {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/status-bar.R",
-      "line": 256,
-      "column": 7,
-      "severity": "warning",
-      "message": "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "cli::RY032::R/status-bar.R:259:7": {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/status-bar.R",
-      "line": 259,
-      "column": 7,
-      "severity": "warning",
-      "message": "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "cli::RY032::R/status-bar.R:262:7": {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/status-bar.R",
-      "line": 262,
-      "column": 7,
-      "severity": "warning",
-      "message": "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "cli::RY032::R/status-bar.R:364:7": {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/status-bar.R",
-      "line": 364,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "cli::RY032::R/status-bar.R:451:7": {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/status-bar.R",
-      "line": 451,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
     },
     "cli::RY040::tests/testthat/test-defer.R:4:11": {
       "package": "cli",
@@ -414,15 +315,6 @@
       "severity": "warning",
       "message": "parameter `j` has a self-referential default that can never evaluate; forcing the promise errors ('promise already under evaluation')"
     },
-    "ellmer::RY032::R/provider-openai-compatible.R:79:7": {
-      "package": "ellmer",
-      "code": "RY032",
-      "path": "R/provider-openai-compatible.R",
-      "line": 79,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
     "ellmer::RY109::R/provider-claude-files.R:149:36": {
       "package": "ellmer",
       "code": "RY109",
@@ -558,15 +450,6 @@
       "severity": "warning",
       "message": "variable `grand_summary_col` is not bound in this scope"
     },
-    "gt::RY032::R/render_as_i_html.R:922:7": {
-      "package": "gt",
-      "code": "RY032",
-      "path": "R/render_as_i_html.R",
-      "line": 922,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
     "gt::RY090::tests/testthat/test-fmt.R:549:41": {
       "package": "gt",
       "code": "RY090",
@@ -657,15 +540,6 @@
       "severity": "warning",
       "message": "argument `all = TRUE` to `expect_match_html` is a constant shadowing the identically-named formal of an enclosing function, so the caller's `all` value is silently ignored; forward it as `all = all` instead"
     },
-    "httr::RY032::R/content-parse.r:57:7": {
-      "package": "httr",
-      "code": "RY032",
-      "path": "R/content-parse.r",
-      "line": 57,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
     "httr::RY109::R/config.r:189:34": {
       "package": "httr",
       "code": "RY109",
@@ -701,15 +575,6 @@
       "column": 42,
       "severity": "warning",
       "message": "parameter `call` has a self-referential default that can never evaluate; forcing the promise errors ('promise already under evaluation')"
-    },
-    "keras3::RY032::R/install.R:315:7": {
-      "package": "keras3",
-      "code": "RY032",
-      "path": "R/install.R",
-      "line": 315,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
     },
     "keras3::RY091::R/applications.R:4055:34": {
       "package": "keras3",
@@ -764,24 +629,6 @@
       "column": 18,
       "severity": "warning",
       "message": "variable `x` is not bound in this scope"
-    },
-    "lintr::RY032::R/get_source_expressions.R:583:7": {
-      "package": "lintr",
-      "code": "RY032",
-      "path": "R/get_source_expressions.R",
-      "line": 583,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "lintr::RY032::R/utils.R:183:7": {
-      "package": "lintr",
-      "code": "RY032",
-      "path": "R/utils.R",
-      "line": 183,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
     },
     "lintr::RY034::tests/testthat/dummy_packages/package/R/default_linter_testcode.R:25:73": {
       "package": "lintr",
@@ -1007,15 +854,6 @@
       "column": 41,
       "severity": "warning",
       "message": "parameter `pkg` has a self-referential default that can never evaluate; forcing the promise errors ('promise already under evaluation')"
-    },
-    "plumber::RY032::R/plumber.R:1360:7": {
-      "package": "plumber",
-      "code": "RY032",
-      "path": "R/plumber.R",
-      "line": 1360,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
     },
     "purrr::RY109::R/progress-bars.R:56:16": {
       "package": "purrr",
@@ -1422,60 +1260,6 @@
       "severity": "error",
       "message": "logical op applied to `opaque` and `character`"
     },
-    "renv::RY032::R/available-packages.R:685:7": {
-      "package": "renv",
-      "code": "RY032",
-      "path": "R/available-packages.R",
-      "line": 685,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "renv::RY032::R/bootstrap.R:981:7": {
-      "package": "renv",
-      "code": "RY032",
-      "path": "R/bootstrap.R",
-      "line": 981,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "renv::RY032::R/json-write.R:60:12": {
-      "package": "renv",
-      "code": "RY032",
-      "path": "R/json-write.R",
-      "line": 60,
-      "column": 12,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "renv::RY032::R/type.R:5:7": {
-      "package": "renv",
-      "code": "RY032",
-      "path": "R/type.R",
-      "line": 5,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "renv::RY032::R/utils.R:24:7": {
-      "package": "renv",
-      "code": "RY032",
-      "path": "R/utils.R",
-      "line": 24,
-      "column": 7,
-      "severity": "warning",
-      "message": "`&&` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "renv::RY032::inst/resources/activate.R:1141:9": {
-      "package": "renv",
-      "code": "RY032",
-      "path": "inst/resources/activate.R",
-      "line": 1141,
-      "column": 9,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
     "reticulate::RY010::R/wrapper.R:89:9": {
       "package": "reticulate",
       "code": "RY010",
@@ -1493,33 +1277,6 @@
       "column": 3,
       "severity": "warning",
       "message": "variable `wrapper` is not bound in this scope"
-    },
-    "reticulate::RY032::R/package.R:36:5": {
-      "package": "reticulate",
-      "code": "RY032",
-      "path": "R/package.R",
-      "line": 36,
-      "column": 5,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "reticulate::RY032::R/py_require.R:591:9": {
-      "package": "reticulate",
-      "code": "RY032",
-      "path": "R/py_require.R",
-      "line": 591,
-      "column": 9,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "reticulate::RY032::tests/testthat/test-python-pandas.R:382:27": {
-      "package": "reticulate",
-      "code": "RY032",
-      "path": "tests/testthat/test-python-pandas.R",
-      "line": 382,
-      "column": 27,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
     },
     "reticulate::RY111::R/conversion.R:618:36": {
       "package": "reticulate",
@@ -1620,24 +1377,6 @@
       "severity": "warning",
       "message": "parameter `x` has a self-referential default that can never evaluate; forcing the promise errors ('promise already under evaluation')"
     },
-    "rmarkdown::RY032::R/pandoc.R:210:38": {
-      "package": "rmarkdown",
-      "code": "RY032",
-      "path": "R/pandoc.R",
-      "line": 210,
-      "column": 38,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "rmarkdown::RY032::R/pandoc.R:653:33": {
-      "package": "rmarkdown",
-      "code": "RY032",
-      "path": "R/pandoc.R",
-      "line": 653,
-      "column": 33,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
     "shiny-r::RY000::inst/app_template/app.R:15:3": {
       "package": "shiny-r",
       "code": "RY000",
@@ -1673,24 +1412,6 @@
       "column": 3,
       "severity": "error",
       "message": "syntax error: unexpected '{'"
-    },
-    "shiny-r::RY032::R/conditions.R:154:7": {
-      "package": "shiny-r",
-      "code": "RY032",
-      "path": "R/conditions.R",
-      "line": 154,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "shiny-r::RY032::R/runapp.R:375:7": {
-      "package": "shiny-r",
-      "code": "RY032",
-      "path": "R/runapp.R",
-      "line": 375,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
     },
     "shiny-r::RY093::R/bookmark-state.R:138:18": {
       "package": "shiny-r",
@@ -1736,24 +1457,6 @@
       "column": 13,
       "severity": "warning",
       "message": "`if` condition is `opaque<len=0>`, expected length-1 logical (or a value R coerces to logical)"
-    },
-    "sparklyr::RY032::R/connection.R:273:7": {
-      "package": "sparklyr",
-      "code": "RY032",
-      "path": "R/connection.R",
-      "line": 273,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "sparklyr::RY032::R/spark_submit.R:34:7": {
-      "package": "sparklyr",
-      "code": "RY032",
-      "path": "R/spark_submit.R",
-      "line": 34,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
     },
     "sparklyr::RY103::R/worker_apply.R:522:40": {
       "package": "sparklyr",
@@ -1845,15 +1548,6 @@
       "severity": "warning",
       "message": "variable `x` is not bound in this scope"
     },
-    "tensorflow::RY032::R/install.R:428:6": {
-      "package": "tensorflow",
-      "code": "RY032",
-      "path": "R/install.R",
-      "line": 428,
-      "column": 6,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
     "testthat::RY000::tests/testthat/test-parallel/syntax-error/tests/testthat/test-error-1.R:6:1": {
       "package": "testthat",
       "code": "RY000",
@@ -1862,24 +1556,6 @@
       "column": 1,
       "severity": "error",
       "message": "syntax error: unparseable region (recovered tree may be unreliable)"
-    },
-    "tinytex::RY032::R/install.R:195:7": {
-      "package": "tinytex",
-      "code": "RY032",
-      "path": "R/install.R",
-      "line": 195,
-      "column": 7,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
-    },
-    "tinytex::RY032::R/install.R:324:9": {
-      "package": "tinytex",
-      "code": "RY032",
-      "path": "R/install.R",
-      "line": 324,
-      "column": 9,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
     },
     "torch::RY001::tools/torchgen/R/cpp.R:747:9": {
       "package": "torch",
@@ -1988,15 +1664,6 @@
       "column": 44,
       "severity": "warning",
       "message": "variable `path_package` is not bound in this scope"
-    },
-    "usethis::RY032::R/use_standalone.R:171:22": {
-      "package": "usethis",
-      "code": "RY032",
-      "path": "R/use_standalone.R",
-      "line": 171,
-      "column": 22,
-      "severity": "warning",
-      "message": "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
     }
   }
 }

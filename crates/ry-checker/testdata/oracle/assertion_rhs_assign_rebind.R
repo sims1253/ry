@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # The assertion's first comparison sees a scalar. Its later RHS replaces x
 # before the next condition; the successful assertion cannot validate x.
 f <- function(x) {

@@ -68,11 +68,11 @@ expression: rows
       severity: warning
 - case: "an is.null() operand of a return guard's || excludes the NULL default"
   diagnostics:
-    - code: RY032
+    - code: RY130
       line: 153
       message: "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning
-    - code: RY032
+    - code: RY130
       line: 160
       message: "`||` operand depends on a parameter whose length is not known to be 1; R errors at runtime for vector operands"
       severity: warning

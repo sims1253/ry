@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # The first active-binding read returns one value; the next returns a vector.
 # The literal formal default no longer describes the binding.
 f <- function(x = NULL) {

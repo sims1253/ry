@@ -562,34 +562,6 @@ impl Checker {
             },
             scope,
         );
-        if let Some(unchecked) = rhs_parameter_vector
-            && !self.diagnostics[before..]
-                .iter()
-                .any(|diagnostic| diagnostic.code == "RY032")
-        {
-            let lead = format!(
-                "`{}` operand depends on a parameter whose length is not known to be 1",
-                op_symbol(op)
-            );
-            match unchecked.distrusted_guard {
-                Some((parameter, method)) => self.emit_related(
-                    Severity::Warning,
-                    span,
-                    "RY032",
-                    format!(
-                        "{lead}; the `length({parameter}) == 1` guard is not trusted because `{}` may report 1 for a longer object",
-                        method.name
-                    ),
-                    method.definition.into_iter().collect(),
-                ),
-                None => self.emit(
-                    Severity::Warning,
-                    span,
-                    "RY032",
-                    format!("{lead}; R errors at runtime for vector operands"),
-                ),
-            }
-        }
         if (lhs_loop_vector || rhs_loop_vector)
             && !ops_chooser::operator_rebound(self, op_symbol(op), scope)
             && !self.diagnostics[before..]
@@ -605,6 +577,36 @@ impl Checker {
                     op_symbol(op)
                 ),
             );
+        }
+        // The parameter guess is opt-in RY130 (#973). It yields to any
+        // RY032 on this operator, including the loop-vector one above.
+        if let Some(unchecked) = rhs_parameter_vector
+            && !self.diagnostics[before..]
+                .iter()
+                .any(|diagnostic| diagnostic.code == "RY032")
+        {
+            let lead = format!(
+                "`{}` operand depends on a parameter whose length is not known to be 1",
+                op_symbol(op)
+            );
+            match unchecked.distrusted_guard {
+                Some((parameter, method)) => self.emit_related(
+                    Severity::Warning,
+                    span,
+                    "RY130",
+                    format!(
+                        "{lead}; the `length({parameter}) == 1` guard is not trusted because `{}` may report 1 for a longer object",
+                        method.name
+                    ),
+                    method.definition.into_iter().collect(),
+                ),
+                None => self.emit(
+                    Severity::Warning,
+                    span,
+                    "RY130",
+                    format!("{lead}; R errors at runtime for vector operands"),
+                ),
+            }
         }
         result
     }
@@ -655,16 +657,20 @@ impl Checker {
     }
 
     fn emit_scalar_logical_length(&mut self, op: BinOpKind, length: Length, span: Span) {
-        if let Length::Known(n) = length
-            && n > 1
-        {
-            let message = format!(
-                "`{}` applied to a length-{} operand; R requires a single logical value and raises an error",
-                op_symbol(op),
-                n
-            );
-            self.emit(Severity::Warning, span, "RY032", message);
+        // A lower bound counts as proof too: `length(x) > 1L && x %in% s`
+        // narrows the right operand to at least two elements (#973).
+        if !length.proven_above_one() {
+            return;
         }
+        let operand = match length {
+            Length::AtLeast(n) => format!("an operand of length at least {n}"),
+            length => format!("a length-{length} operand"),
+        };
+        let message = format!(
+            "`{}` applied to {operand}; R requires a single logical value and raises an error",
+            op_symbol(op),
+        );
+        self.emit(Severity::Warning, span, "RY032", message);
     }
 }
 

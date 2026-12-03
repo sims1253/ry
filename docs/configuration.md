@@ -213,6 +213,14 @@ bare ignores, `noqa`, and file ignores are not audited. An ignore comment
 cannot hide its own RY112 or RY113 finding; disable those rules by
 configuration instead.
 
+Enable the parameter-length audit with `--warn RY130` or
+`extend-select = ["RY130"]`. It reports an `is.null(x)` or `length(x)` guard on a
+parameter followed by a vectorized predicate on that parameter, whose length is
+not known to be 1, such as `is.null(x) || x == "text"`. Other operands of
+unknown length, such as a bare `x && y`, stay silent. Until 0.14.0 these warnings were part of RY032,
+which now reports only operands ry knows are vectors. To keep the old
+behavior, enable RY130.
+
 For dynamic workspaces, use a rule-specific inline suppression or a `globals`
 entry. ry still reports findings inside `expect_error()`, because the code
 there can hold a real defect before the expected error. Findings inside an

@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # Calling a local closure may install a caller binding; the fact is dropped.
 f<-function(x=1L){
 put<-function(env)base::assign("x",c(1L,2L),envir=env)

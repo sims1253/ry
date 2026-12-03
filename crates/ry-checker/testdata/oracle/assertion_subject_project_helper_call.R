@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # Calling a project helper may install a caller binding; the fact is dropped.
 replace <- function() assign("x", c(1L, 2L), envir = parent.frame())
 f <- function(x = 1L) {

@@ -1,4 +1,1 @@
-R/utilities.R:459:9 RY032
-R/utilities.R:485:9 RY032
-R/utilities.R:501:9 RY032
 tests/testthat/test-metafor.R:129:15 RY030

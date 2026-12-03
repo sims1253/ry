@@ -142,7 +142,7 @@
     {
       "name": "cli",
       "commit": "f8cd002012342fcf9e34940e80b32a4a17ada726",
-      "diagnostics": 6
+      "diagnostics": 1
     },
     {
       "name": "scales",
@@ -157,7 +157,7 @@
     {
       "name": "testthat",
       "commit": "50a99ec76fed8140a9211ed862289e877e86614d",
-      "diagnostics": 1
+      "diagnostics": 0
     },
     {
       "name": "curl",
@@ -179,51 +179,6 @@
       "column": 10,
       "label": "true_positive",
       "audit_group": "ifelse-mode"
-    },
-    {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/ansi-hyperlink.R",
-      "line": 144,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/containers.R",
-      "line": 41,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/status-bar.R",
-      "line": 239,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/status-bar.R",
-      "line": 242,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
-    },
-    {
-      "package": "cli",
-      "code": "RY032",
-      "path": "R/status-bar.R",
-      "line": 245,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
     },
     {
       "package": "cli",
@@ -872,27 +827,18 @@
       "column": 28,
       "label": "false_positive",
       "audit_group": "test-fixture"
-    },
-    {
-      "package": "testthat",
-      "code": "RY032",
-      "path": "R/snapshot.R",
-      "line": 313,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
     }
   ],
   "classification": {
     "true_positive": 37,
-    "false_positive": 42,
+    "false_positive": 36,
     "unowned": 0
   },
   "audit_group_counts": {
     "P2": 21,
     "P7b": 3,
     "ifelse-mode": 2,
-    "manual-audit": 11,
+    "manual-audit": 5,
     "pr195-nse-stubs": 6,
     "ry001-null-union": 1,
     "ry109-self-defaults": 12,
@@ -939,8 +885,9 @@
     "Vendoring the tagged r-typeshed v0.7.1 (#928) drops all 16 `plan-32-33` unowned RY010 identities (ggplot2 R/facet-.R, R/plot-render.R, R/utilities.R; tidyr R/chop.R, R/hoist.R, R/unnest-helper.R, R/unnest-longer.R, R/unnest-wider.R): their names are vctrs exports such as `vec_is_list` that the now partial vctrs stub does not list, which stay open (#926), or S7 names that the now complete S7 inventory lists. It adds one false positive, purrr RY032 R/deprec-prepend.R:34:7 (`is.null(before) || before == 1` after `stopifnot(is.null(before) || (before > 0 && before <= n))`): purrr's `import(vctrs)` now attaches a partial stub, so the search path is unknown and the scalar-assertion proof boundary (#702) no longer accepts the `stopifnot` fact. The guard is correct R; group `partial-stub-search-path`.",
     "Every manifest package now has a ledger entry, and reconciliation fails on a manifest package the ledger does not list (#932); before, `intersect()` dropped such packages from the gate. The nine entries added are rlang, withr, fs, cli, scales, jsonlite, testthat, curl and covr (#927, covr 4.0.0 at 7dbd4dea, 0 findings). Their 13 report identities are all false positives; 12 match the verdicts the Posit ledger gives the same sites at its own pins. test-fixture (5): rlang tests/testthat/test-cnd-entrace.R:284:28, test-trace.R:592:28 and cli tests/testthat/test-defer.R:4:11 RY040 are deliberate `1 + \"\"` errors caught by catch_cnd()/expect_snapshot(error = TRUE); rlang test-cnd-message.R:480:8 RY040 (`\"...\" + \"...\"`) is quoted by enexpr() and never evaluated; rlang test-trace.R:323:5 RY091 is a deliberate argument-less `eval()` under catch_cnd(), the error the test traces (the Posit ledger files it as type-narrowing). ry109-self-defaults (2): rlang test-nse-defuse.R:329:22 and :334:22 `function(x = x)` defaults are only captured by enexpr()/enquo(), never forced. manual-audit (6 RY032): cli R/ansi-hyperlink.R:144:7 (`value` is one hyperlink field), R/containers.R:41:7 (`id` is one container id), R/status-bar.R:239:7, :242:7 and :245:7 (`msg_class`/`done_class`/`failed_class` take single class names), and testthat R/snapshot.R:313:7 (`variant` comes from check_variant(), which returns \"_default\" or a string and aborts otherwise). No identity is removed and every true positive remains.",
     "Vendoring r-typeshed v0.7.2 (complete vctrs 0.7.3 export inventory + Sys.getenv() unknown length) and preserving stopifnot() scalar proofs under partial stubs (#945) removes the purrr RY032 false positive at R/deprec-prepend.R:34:7 (partial-stub-search-path). Because vctrs is no longer partial, ggplot2's import(vctrs) no longer opens the whole package search path, so the 5 previously reviewed false_positive RY010 identities in ggplot2 R/plot-render.R (lines 64, 65, 82, 83 for unstubbed import(gtable) exports and line 297 for conditional vjust; group manual-audit) return while all 11 former vctrs RY010 false positives across tidyr (8) and ggplot2 (3) stay gone. No true positive changes.",
-    "Deciding call-head masking once before the builtin stages (#933 item 2) drops 5 reviewed false_positive RY040 identities in dplyr tests/testthat/test-conditions.R (lines 4, 5, 6, 7 and 9; group P2). They are deliberate errors inside expect_snapshot(error = TRUE). In dplyr's own sources mutate(), transmute(), summarise() and arrange() are project functions, so the calls are ordinary calls instead of schema-verb special forms and their data-mask arguments are no longer evaluated eagerly. No true positive changes."
+    "Deciding call-head masking once before the builtin stages (#933 item 2) drops 5 reviewed false_positive RY040 identities in dplyr tests/testthat/test-conditions.R (lines 4, 5, 6, 7 and 9; group P2). They are deliberate errors inside expect_snapshot(error = TRUE). In dplyr's own sources mutate(), transmute(), summarise() and arrange() are project functions, so the calls are ordinary calls instead of schema-verb special forms and their data-mask arguments are no longer evaluated eagerly. No true positive changes.",
+    "Moving the parameter-length guess out of RY032 into opt-in RY130 (#973) drops 6 reviewed false_positive RY032 identities from the default set (cli: 5, testthat: 1; group manual-audit). All 6 still fire under --warn RY130. RY032 keeps the operands ry proves to be vectors; none of those changes, and no finding appears."
   ],
-  "ry_commit": "d4f65a406d1a1487502baba7bde0bf68e6db7959",
-  "source_sha256": "0846ca9ccaa84a2241744713e001be5faf560109a13ccd7d5c34eab82a7a530a"
+  "ry_commit": "493e9d6d275c4c18f5742024c3802b01741ef4d4",
+  "source_sha256": "b40770a4b16167096fbbe2755ab86b38dd1391deea8ed1e2f1759926a26a09e7"
 }

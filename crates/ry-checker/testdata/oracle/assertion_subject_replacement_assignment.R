@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # A replacement or subassignment changes the subject's length after the
 # assertion; it drops the scalar fact on every path.
 indexed <- function(x = 1L) {

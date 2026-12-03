@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # Reading another formal forces its default, which rebinds the subject after
 # the assertion. No scalar fact is made while any default is not a literal.
 plain <- function(x = 1L, n = { x <- c(1L, 2L); 3L }) {

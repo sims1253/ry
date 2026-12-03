@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # A generic dispatches to a project method that rebinds the caller's subject.
 # Rebind `x` in the nearest calling frame that defines `target_frame`.
 replace_x <- function() {

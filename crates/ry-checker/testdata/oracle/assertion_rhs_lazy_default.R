@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # Forcing a second formal's default on the assertion RHS can replace x after
 # the comparison that established its earlier length. Both accepted
 # assertions leave a vector for the later `||` condition.

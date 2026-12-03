@@ -1,4 +1,4 @@
-# oracle: must-warn RY032
+# oracle: must-warn RY130
 # Exit code runs after the rest of the body, which replaced the subject
 # asserted scalar earlier, so the assertion proves nothing there.
 f <- function(x) {

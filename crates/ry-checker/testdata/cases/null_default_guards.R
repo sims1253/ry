@@ -145,7 +145,7 @@ f <- function(x = NULL, y = NULL, cb = function() NULL) {
 f()
 
 ## case: an is.null() operand of a return guard's || excludes the NULL default
-# expect: RY032, RY032
+# expect: RY130, RY130
 # The code after the guard runs only when every operand is FALSE, whatever
 # the other operand tests (gt `ooxml_vMerge`, #692). RY032 is the `||`
 # length warning on `val == 1`.

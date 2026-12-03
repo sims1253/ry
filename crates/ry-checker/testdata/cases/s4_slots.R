@@ -79,6 +79,14 @@ new("Pt", yy = 2)
 if (TRUE) setClass("Pt", representation(x = "numeric"))
 new("Pt", yy = 2)
 
+## case: a class defined through a namespace handle is not proven
+# no-diag
+setClass("A", slots = c(x = "numeric"))
+m <- asNamespace("methods")
+m$setClass("A", slots = c(x = "numeric", y = "numeric"))
+a <- new("A", y = 2)
+a@y
+
 ## case: a class defined by name through do.call is not proven
 # no-diag
 setClass("Pt", representation(x = "numeric"))

@@ -40,6 +40,8 @@ expression: rows
   diagnostics: []
 - case: a class defined only inside a top-level if is not proven
   diagnostics: []
+- case: a class defined through a namespace handle is not proven
+  diagnostics: []
 - case: a class defined by name through do.call is not proven
   diagnostics: []
 - case: an attribute assignment adds what @ reads
@@ -55,7 +57,7 @@ expression: rows
 - case: a prototype does not add slots
   diagnostics:
     - code: RY090
-      line: 124
+      line: 132
       message: "unknown argument `yy` to `new(\"Pt\")`: class `Pt` has no slot `yy`"
       severity: warning
 - case: "@class reads the class"
@@ -65,7 +67,7 @@ expression: rows
 - case: new() still rejects a prototype attribute that is not a slot
   diagnostics:
     - code: RY090
-      line: 143
+      line: 151
       message: "unknown argument `addon` to `new(\"Pt\")`: class `Pt` has no slot `addon`"
       severity: warning
 - case: structure() can add what @ reads

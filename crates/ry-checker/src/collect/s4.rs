@@ -16,11 +16,9 @@ impl Checker {
     pub(super) fn collect_s4_classes(&mut self, stmts: &[Stmt]) {
         let mut defined: Vec<Option<String>> = Vec::new();
         let (mut heads, mut mentions) = (0usize, 0usize);
-        let policy = Walk {
-            dollar_args: false,
-            ..Walk::ALL
-        };
-        let _ = walk_stmts(stmts, policy, |node, _| -> ControlFlow<(), Descend> {
+        // `$` and `@` member names count as mentions too: `m$setClass(...)`
+        // through a namespace handle may define any class.
+        let _ = walk_stmts(stmts, Walk::ALL, |node, _| -> ControlFlow<(), Descend> {
             match node {
                 AstNode::Expr(Expr::Call { func, args, .. }) => {
                     if let Expr::Ident { name, .. } = func.as_ref()

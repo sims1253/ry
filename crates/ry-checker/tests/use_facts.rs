@@ -165,17 +165,15 @@ fn an_import_from_a_base_package_names_that_package() {
 }
 
 #[test]
-fn a_masked_statement_exit_head_records_no_callee() {
-    // The walk gives a statement `invisible(...)` base semantics by name, so
-    // its recorded result would be the argument's type. A user function
-    // masks base here, so hover shows no callee rather than a wrong result.
+fn a_masked_statement_exit_head_records_the_masking_callee() {
+    // A user function masks base's `invisible` here, so the statement is an
+    // ordinary call (#996) and hover names the project function, not base.
     let source = "invisible <- function(x) \"s\"\nh <- function() {\n  invisible(1L)\n}\n";
     let facts = call_facts(source, |_| {});
-    let at = source.find("invisible(1L)").unwrap();
+    let call = call_at(&facts, source, "invisible(1L)");
     assert!(
-        !matches!(facts.at(at), Some(UseFact::Call(..))),
-        "{:?}",
-        facts.at(at)
+        matches!(&call.callee, CalleeOrigin::Project { definition, .. } if definition.start == 13),
+        "{call:?}"
     );
 }
 

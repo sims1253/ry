@@ -2,10 +2,11 @@
 //! read, and what a call head resolves to. Captured only on request, during
 //! the diagnostic walk, so batch checks pay nothing.
 
-use crate::resolve::{BASE_DATABASE_PACKAGES, MethodSite, SelectedMethod, split_qualified};
+use crate::resolve::{BASE_DATABASE_PACKAGES, MethodSite, split_qualified};
 use crate::{Checker, OpacityReason, Scope};
 use ry_core::Span;
 use ry_core::types::{ClassVector, RType};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// What the checker knew at each use site of one file, sorted by span.
@@ -304,10 +305,7 @@ impl Checker {
         {
             return;
         }
-        let method = self.s3_method(SelectedMethod {
-            name: format!("{generic}.{class}").into(),
-            site: MethodSite::Slot(slot),
-        });
+        let method = self.s3_method(format!("{generic}.{class}").into(), MethodSite::Slot(slot));
         self.record_s3_method(span, method, classes);
     }
 
@@ -326,10 +324,7 @@ impl Checker {
             .iter()
             .filter(|((generic, _), _)| generics.contains(&generic.as_str()))
             .map(|((generic, class), slot)| {
-                self.s3_method(SelectedMethod {
-                    name: format!("{generic}.{class}").into(),
-                    site: MethodSite::Slot(*slot),
-                })
+                self.s3_method(format!("{generic}.{class}").into(), MethodSite::Slot(*slot))
             })
             .collect();
         for generic in generics
@@ -359,19 +354,36 @@ impl Checker {
         }
     }
 
+    /// Whether no receiver class before `class_index` has an S3 method for
+    /// `generic` on any rung of the dispatch ladder.
+    pub(crate) fn earlier_classes_miss(
+        &self,
+        generic: &str,
+        receiver: &RType,
+        class_index: usize,
+    ) -> bool {
+        receiver
+            .class
+            .names
+            .iter()
+            .take(class_index)
+            .flatten()
+            .all(|class| self.s3_lookup_method(generic, class).is_none())
+    }
+
     /// Whether this walk records use facts.
     pub(crate) fn capturing_uses(&self) -> bool {
         self.use_capture.is_some() && !self.discarding
     }
 
     /// The hover view of a selected method, with its definition site.
-    pub(crate) fn s3_method(&self, selected: SelectedMethod<'_>) -> S3Method {
-        let function = match selected.site {
+    pub(crate) fn s3_method(&self, name: Cow<'_, str>, site: MethodSite<'_>) -> S3Method {
+        let function = match site {
             MethodSite::Literal(function) => Some(function),
             MethodSite::Slot(slot) => self.function_with_return_slot(slot),
         };
         S3Method {
-            name: selected.name.into_owned(),
+            name: name.into_owned(),
             definition: function.map(definition_of),
         }
     }

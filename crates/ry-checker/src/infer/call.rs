@@ -720,11 +720,22 @@ impl Checker {
         if let Some(first) = call.arg_types.first()
             && let Some((rt, method)) = self.user_s3_dispatch(&lookup_name, first)
         {
-            let method = method
-                .filter(|_| self.capturing_uses())
-                .map(|method| self.s3_method(method));
-            if let Some(method) = method {
-                self.record_s3_method(span, method, &first.class);
+            if self.capturing_uses() {
+                // This resolver reads project methods only, so an earlier
+                // class with a stub or registered method would win in R.
+                let selected = method
+                    .filter(|method| {
+                        self.earlier_classes_miss(&lookup_name, first, method.class_index)
+                    })
+                    .map(|method| self.s3_method(method.name, method.site));
+                if let Some(selected) = selected {
+                    self.record_s3_method(span, selected, &first.class);
+                } else if first.class.is_unknown() {
+                    // A registration for the generic answers before
+                    // `try_s3_dispatch` could note the candidates.
+                    let generics = crate::higher_order::s3_dispatch_generics(&lookup_name);
+                    self.record_s3_candidates(span, &generics);
+                }
             }
             return rt;
         }

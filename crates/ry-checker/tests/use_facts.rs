@@ -293,3 +293,45 @@ fn dispatch_claims_only_what_the_receiver_proves() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn dispatch_claims_nothing_r_would_not_run() {
+    use ry_checker::S3Dispatch;
+    let source = "sum.default <- function(x, ...) 0\n\
+                  s <- sum(structure(list(a = 1), class = \"weird\"))\n\
+                  print.tbl <- function(x, ...) \"t\"\n\
+                  p <- print(structure(data.frame(a = 1), class = c(\"data.frame\", \"tbl\")))\n";
+    let facts = call_facts(source, |_| {});
+    // A Math/Summary member has no `default` fallback: a miss runs the
+    // internal primitive.
+    let sum = call_at(&facts, source, "sum(");
+    assert!(
+        !matches!(sum.dispatch, Some(S3Dispatch::Method(_))),
+        "{sum:?}"
+    );
+    // Base's `print.data.frame` answers the earlier class.
+    let print = call_at(&facts, source, "print(structure");
+    assert!(
+        !matches!(print.dispatch, Some(S3Dispatch::Method(_))),
+        "{print:?}"
+    );
+}
+
+#[test]
+fn a_registered_generic_still_lists_candidates() {
+    use ry_checker::S3Dispatch;
+    // A package registers its methods in NAMESPACE. For a base generic
+    // that registration answers dispatch before the unknown-class path.
+    let source = "print.foo <- function(x, ...) \"printed\"\n\
+                  g <- function(z) print(z)\n";
+    let facts = call_facts(source, |checker| {
+        checker.set_external_s3_methods([("print".to_owned(), "foo".to_owned())].into());
+    });
+    match call_at(&facts, source, "print(z)").dispatch {
+        Some(S3Dispatch::Candidates(candidates)) => {
+            let names: Vec<_> = candidates.iter().map(|c| c.name.as_str()).collect();
+            assert_eq!(names, ["print.foo"]);
+        }
+        other => panic!("{other:?}"),
+    }
+}

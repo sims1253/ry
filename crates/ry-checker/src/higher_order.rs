@@ -740,21 +740,16 @@ impl Checker {
     ) -> Option<RType> {
         let first = arg_types.first().cloned()?;
         let cv = first.class;
-        let generics = || {
-            std::iter::once(generic)
-                .chain(s3_group_generic(generic))
-                .collect::<Vec<_>>()
-        };
         if !cv.has_known_class() {
             // No known class (either empty or unknown): nothing for S3
             // dispatch to do. The caller will try user-fn/typeshed
             // resolution against the bare name.
             if cv.is_unknown() && self.capturing_uses() {
-                self.record_s3_candidates(span, &generics());
+                self.record_s3_candidates(span, &s3_dispatch_generics(generic));
             }
             return None;
         }
-        let generics = generics();
+        let generics = s3_dispatch_generics(generic);
         // R tries each class in order. For every class, the specific generic
         // wins over its group generic (e.g. `abs.foo` before `Math.foo`).
         for class in cv.names.iter().take(cv.len as usize).flatten() {
@@ -851,7 +846,11 @@ impl Checker {
                 .map(|source| (*candidate, source))
         });
         if let Some((candidate, source)) = default {
-            if let S3MethodSource::Project(slot) = source {
+            // R's group dispatch for a Math/Summary member has no `default`
+            // fallback: a miss runs the internal primitive.
+            if let S3MethodSource::Project(slot) = source
+                && s3_group_generic(generic).is_none()
+            {
                 self.record_s3_slot(span, candidate, "default", slot, cv);
             }
             return Some(RType::unknown());
@@ -922,6 +921,13 @@ pub(crate) enum S3MethodSource {
 /// ([`crate::semantic_lists::S3_MATH_GENERICS`] and
 /// [`crate::semantic_lists::S3_SUMMARY_GENERICS`]), where the coherence
 /// tests pin each member to the embedded base typeshed.
+/// The generics dispatch tries for `generic`: itself, then its group.
+pub(crate) fn s3_dispatch_generics(generic: &str) -> Vec<&str> {
+    std::iter::once(generic)
+        .chain(s3_group_generic(generic))
+        .collect()
+}
+
 pub(crate) fn s3_group_generic(generic: &str) -> Option<&'static str> {
     if crate::semantic_lists::S3_MATH_GENERICS.contains(&generic) {
         Some("Math")

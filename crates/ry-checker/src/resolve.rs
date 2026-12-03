@@ -740,12 +740,13 @@ impl Checker {
         generic: &str,
         first: &RType,
     ) -> Option<(RType, Option<SelectedMethod<'_>>)> {
-        for class in first
+        for (class_index, class) in first
             .class
             .names
             .iter()
             .take(first.class.len as usize)
-            .flatten()
+            .enumerate()
+            .filter_map(|(index, class)| Some((index, class.as_deref()?)))
         {
             if let Some(custom_fun) = self
                 .external_s3_method_functions
@@ -761,6 +762,7 @@ impl Checker {
                 let selected = function.map(|function| SelectedMethod {
                     name: std::borrow::Cow::Borrowed(custom_fun),
                     site: MethodSite::Literal(function),
+                    class_index,
                 });
                 return Some((dispatch_result(first.class.guarded, result), selected));
             }
@@ -770,6 +772,7 @@ impl Checker {
                 let selected = SelectedMethod {
                     name: std::borrow::Cow::Owned(name),
                     site: MethodSite::Literal(function),
+                    class_index,
                 };
                 return Some((dispatch_result(first.class.guarded, result), Some(selected)));
             }
@@ -782,6 +785,7 @@ impl Checker {
                 let selected = SelectedMethod {
                     name: std::borrow::Cow::Owned(name),
                     site: MethodSite::Slot(*slot),
+                    class_index,
                 };
                 return Some((dispatch_result(first.class.guarded, result), Some(selected)));
             }
@@ -1059,6 +1063,8 @@ fn inside_special_operator(file: &SourceFile, span: Span) -> bool {
 pub(crate) struct SelectedMethod<'a> {
     pub name: std::borrow::Cow<'a, str>,
     pub site: MethodSite<'a>,
+    /// The receiver class that selected it.
+    pub class_index: usize,
 }
 
 /// Where a selected method's definition is found.

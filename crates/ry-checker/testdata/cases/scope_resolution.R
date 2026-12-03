@@ -940,3 +940,121 @@ f <- function(df) {
   "'x'" <- 1
   dplyr::mutate(df, y = .env$x)
 }
+
+## case: a project `invisible` masks the statement-position call (#996)
+# no-diag
+# R calls the project function, so `f()` returns 1L, not "s".
+invisible <- function(x) 1L
+f <- function() {
+  invisible("s")
+}
+y <- f() + 1L
+
+## case: a local `invisible` masks the statement-position call (#996)
+# no-diag
+f <- function() {
+  invisible <- function(x) 1L
+  invisible("s")
+}
+y <- f() + 1L
+
+## case: a local alias masks `invisible` whatever it aliases (#996)
+# no-diag
+# R calls `length("s")`, so `f()` returns 1L.
+f <- function() {
+  invisible <- base::length
+  invisible("s")
+}
+y <- f() + 1L
+
+## case: a masked `invisible` ending an `if` arm supplies no claimed value (#996)
+# no-diag
+f <- function() {
+  invisible <- function(x) 1L
+  if (TRUE) invisible("s") else 2L
+}
+y <- f() + 1L
+
+## case: a masked `return` may not exit, so `g()` claims no value (#996)
+# no-diag
+# R runs the project `return`, so `g()` goes on and returns "after". The
+# binding may also be installed only after `g()` runs, when `return(1L)`
+# exits, so ry claims neither value (a false negative here, never a false
+# positive elsewhere).
+return <- function(x) x
+g <- function() {
+  return(1L)
+  "after"
+}
+z <- g() + 1L
+
+## case: a masked `return` does not supply its argument as the value (#996)
+# no-diag
+# R calls the project `return`, so `g()` goes on and returns 1L, not "s".
+return <- function(x) 1L
+g <- function() {
+  return("s")
+}
+z <- g() + 1L
+
+## case: a later project `return` leaves the code after an earlier call dead (#996)
+# no-diag
+# `f()` runs before `return` is rebound, so `return(1L)` exits.
+f <- function() {
+  return(1L)
+  "unreachable" + 1L
+}
+f()
+return <- function(x) x
+
+## case: a local `return` binding ending an `if` arm claims no value (#996)
+# no-diag
+# R calls the local `return`, so the `if` yields 1L and `f()` is 1L.
+f <- function() {
+  return <- function(x) 1L
+  if (TRUE) {
+    return(1L)
+  } else {
+    "unreachable"
+  }
+}
+y <- f() + 1L
+
+## case: a later project `return` is not checked against an earlier call (#996)
+# no-diag
+# `f()` and `g()` run before the bindings exist, so base's `return()` and
+# `invisible()` return NULL; the masking formals are never matched.
+f <- function() {
+  return()
+}
+g <- function() {
+  invisible()
+}
+f()
+g()
+return <- function(value) value
+invisible <- function(x) x
+
+## case: `base::return` still exits when `return` is masked (#996)
+# no-diag
+return <- function(x) x
+g <- function() {
+  base::return(1L)
+  "after"
+}
+z <- g() + 1L
+
+## case: an unmasked statement-position `invisible` supplies the value (#996)
+# expect: RY040
+f <- function() {
+  invisible("s")
+}
+y <- f() + 1L
+
+## case: an unmasked statement-position `return` exits (#996)
+# no-diag
+g <- function() {
+  return(1L)
+  "after"
+}
+z <- g() + 1L

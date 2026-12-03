@@ -166,9 +166,8 @@ fn an_import_from_a_base_package_names_that_package() {
 
 #[test]
 fn a_masked_statement_exit_head_records_no_callee() {
-    // The walk gives a statement `invisible(...)` base semantics by name, so
-    // its recorded result would be the argument's type. A user function
-    // masks base here, so hover shows no callee rather than a wrong result.
+    // A user function may mask base's `invisible` here, or may be installed
+    // only after the call runs, so ry claims neither callee (#996).
     let source = "invisible <- function(x) \"s\"\nh <- function() {\n  invisible(1L)\n}\n";
     let facts = call_facts(source, |_| {});
     let at = source.find("invisible(1L)").unwrap();
@@ -177,6 +176,23 @@ fn a_masked_statement_exit_head_records_no_callee() {
         "{:?}",
         facts.at(at)
     );
+}
+
+#[test]
+fn a_masked_statement_exit_head_claims_no_value() {
+    // R may call base's `invisible` or the user function here (#996), so the
+    // statement adds an unknown value to the function's result, also when it
+    // ends an `if` arm whose sibling is typed.
+    let source = "invisible <- function(x) \"s\"\n\
+                  h <- function() {\n  invisible(1L)\n}\n\
+                  k <- function() {\n  if (TRUE) invisible(1L) else 2L\n}\n\
+                  x <- h()\ny <- k()\n";
+    let file = RParser::new().unwrap().parse("test.R", source).unwrap();
+    let (_, scope) = Checker::new("test.R").check_with_scope(&file);
+    for name in ["x", "y"] {
+        let value = scope.get(name).unwrap();
+        assert!(value.mode.is_unknown(), "{name}: {value:?}");
+    }
 }
 
 #[test]

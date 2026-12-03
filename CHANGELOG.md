@@ -98,6 +98,12 @@ All notable changes to ry are documented in this file.
 
 ### Fixed
 
+- A statement-position `return(...)` or `invisible(...)` whose name a local or
+  project binding masks no longer supplies its argument as the function's
+  value, so `invisible <- function(x) 1L; f <- function() invisible("s");
+  f() + 1L` no longer reports RY040 (#996). R may call either function there,
+  so ry claims no value for it and keeps the code after a masked `return`
+  unreachable.
 - `$` with a backticked or quoted name, such as ``d$`b c` ``, now reads and
   writes the column `b c`, so it no longer reports RY060 against `d[["b c"]]`
   (#966). A real quoted miss now gets the RY060 rename fix in its own

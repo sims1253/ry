@@ -447,7 +447,33 @@ impl Checker {
                     } = func.as_ref()
                     {
                         let bare = crate::semantic_lists::bare_name(name);
-                        if bare == "return" || bare == "invisible" {
+                        let exit_head = bare == "return" || bare == "invisible";
+                        // R selects the head first (#933). A local or
+                        // project binding of the name as written (whatever
+                        // it aliases) may be what R calls, but a project
+                        // binding may also be installed only after the call
+                        // runs, so the head may or may not be base's
+                        // (#996). Infer the arguments, which base's head
+                        // evaluates too, but check nothing against the
+                        // masking signature, claim nothing about the value
+                        // supplied, and keep the code after a `return`
+                        // unreachable as base's would.
+                        if exit_head && self.call_head_binding(name, bare, scope).is_local() {
+                            for argument in args {
+                                self.infer(&argument.value, scope);
+                            }
+                            if let Some(r) = returns
+                                && !scope.unreachable
+                            {
+                                r.push(RType::unknown());
+                            }
+                            if bare == "return" {
+                                self.record_return_path(scope);
+                                scope.unreachable = true;
+                            }
+                            return None;
+                        }
+                        if exit_head {
                             self.record_statement_exit_head(name, *head_span, scope);
                             let t = args
                                 .first()

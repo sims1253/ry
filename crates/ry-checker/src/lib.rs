@@ -45,7 +45,7 @@ pub use scoped_policy::ScopedRulePolicy;
 pub mod semantic_lists;
 mod subassign;
 mod use_facts;
-pub use use_facts::{CallFact, CalleeOrigin, UseFact, UseFacts};
+pub use use_facts::{CallFact, CalleeOrigin, S3Dispatch, S3Method, UseFact, UseFacts};
 pub mod typehint;
 
 pub use declaration_check::append_diagnostics as append_declaration_diagnostics;

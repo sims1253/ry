@@ -68,7 +68,7 @@ impl Checker {
         self.apply_visible_frame_writes(func, args, scope);
         let result = kind.unwrap_or(result);
         let opacity = self.observe_call_opacity(span, &result);
-        self.record_call_result(span_of(func), &result, opacity);
+        self.record_call_result(span_of(func), span, &result, opacity);
         scope.uncertainty.unseen_rebinds |= !keeps_bindings;
         self.apply_call_effect(&effect, scope);
         if !pure {
@@ -717,11 +717,12 @@ impl Checker {
             return t;
         }
 
-        if let Some(rt) = call
-            .arg_types
-            .first()
-            .and_then(|first| self.user_s3_dispatch_return(&lookup_name, first))
+        if let Some(first) = call.arg_types.first()
+            && let Some((rt, method)) = self.user_s3_dispatch(&lookup_name, first)
         {
+            if let Some(method) = method {
+                self.record_s3_method(span, method, &first.class);
+            }
             return rt;
         }
 

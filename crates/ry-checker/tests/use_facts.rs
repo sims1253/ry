@@ -208,3 +208,88 @@ fn a_reason_from_one_visit_does_not_outlive_a_disagreeing_visit() {
     assert!(call.result.mode.is_unknown(), "{call:?}");
     assert_eq!(call.opacity, None, "{call:?}");
 }
+
+#[test]
+fn a_dispatching_call_names_the_project_method_it_selects() {
+    use ry_checker::S3Dispatch;
+    let source = "print.foo <- function(x, ...) \"printed\"\n\
+                  obj <- structure(list(), class = \"foo\")\n\
+                  a <- print(obj)\n\
+                  area <- function(s) UseMethod(\"area\")\n\
+                  area.square <- function(s) 1\n\
+                  area.circle <- function(s) 2\n\
+                  sq <- structure(list(), class = \"square\")\n\
+                  v <- area(sq)\n";
+    let facts = call_facts(source, |_| {});
+    for (needle, method, definition) in [
+        ("print(obj)", "print.foo", 13),
+        (
+            "area(sq)",
+            "area.square",
+            source.find("function(s) 1").unwrap(),
+        ),
+    ] {
+        let call = call_at(&facts, source, needle);
+        match &call.dispatch {
+            Some(S3Dispatch::Method(selected)) => {
+                assert_eq!(selected.name, method, "{call:?}");
+                let (path, span) = selected.definition.as_ref().expect("a literal method");
+                assert_eq!((path.as_str(), span.start), ("test.R", definition));
+            }
+            other => panic!("{needle}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn an_unknown_receiver_class_lists_the_candidate_methods() {
+    use ry_checker::S3Dispatch;
+    let source = "print.foo <- function(x, ...) \"printed\"\n\
+                  f <- function(y) print(y)\n\
+                  area <- function(s) UseMethod(\"area\")\n\
+                  area.square <- function(s) 1\n\
+                  area.circle <- function(s) 2\n\
+                  g <- function(z) area(z)\n\
+                  n <- nchar(\"s\")\n";
+    let facts = call_facts(source, |_| {});
+    let names = |needle: &str| match call_at(&facts, source, needle).dispatch {
+        Some(S3Dispatch::Candidates(candidates)) => candidates
+            .into_iter()
+            .map(|candidate| candidate.name)
+            .collect::<Vec<_>>(),
+        other => panic!("{needle}: {other:?}"),
+    };
+    assert_eq!(names("print(y)"), ["print.foo"]);
+    assert_eq!(names("area(z)"), ["area.circle", "area.square"]);
+    assert_eq!(call_at(&facts, source, "nchar(").dispatch, None);
+}
+
+#[test]
+fn dispatch_claims_only_what_the_receiver_proves() {
+    use ry_checker::S3Dispatch;
+    let source = "area <- function(s) UseMethod(\"area\")\n\
+                  area.foo <- function(s) 1\n\
+                  area.bar <- function(s) 2\n\
+                  area.default <- function(s) 0\n\
+                  k <- function(x) if (inherits(x, \"foo\")) area(x)\n\
+                  h <- area(1L)\n\
+                  d <- area(structure(list(), class = \"zzz\"))\n";
+    let facts = call_facts(source, |_| {});
+    // `inherits()` proves `foo` is among the classes, not that it comes
+    // first: an earlier `bar` would select `area.bar`.
+    let guarded = call_at(&facts, source, "area(x)");
+    assert!(
+        !matches!(guarded.dispatch, Some(S3Dispatch::Method(_))),
+        "{guarded:?}"
+    );
+    // A classless receiver has a known (empty) class.
+    let classless = call_at(&facts, source, "area(1L)");
+    assert!(
+        !matches!(classless.dispatch, Some(S3Dispatch::Candidates(_))),
+        "{classless:?}"
+    );
+    match call_at(&facts, source, "area(structure").dispatch {
+        Some(S3Dispatch::Method(method)) => assert_eq!(method.name, "area.default"),
+        other => panic!("{other:?}"),
+    }
+}

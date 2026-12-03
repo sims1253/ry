@@ -740,15 +740,18 @@ impl Checker {
     ) -> Option<RType> {
         let first = arg_types.first().cloned()?;
         let cv = first.class;
+        let generics = std::iter::once(generic)
+            .chain(s3_group_generic(generic))
+            .collect::<Vec<_>>();
         if !cv.has_known_class() {
             // No known class (either empty or unknown): nothing for S3
             // dispatch to do. The caller will try user-fn/typeshed
             // resolution against the bare name.
+            if cv.is_unknown() {
+                self.record_s3_candidates(span, &generics);
+            }
             return None;
         }
-        let generics = std::iter::once(generic)
-            .chain(s3_group_generic(generic))
-            .collect::<Vec<_>>();
         // R tries each class in order. For every class, the specific generic
         // wins over its group generic (e.g. `abs.foo` before `Math.foo`).
         for class in cv.names.iter().take(cv.len as usize).flatten() {
@@ -759,6 +762,7 @@ impl Checker {
                 match self.s3_lookup_method(candidate, class) {
                     Some(S3MethodSource::Registered) => return Some(RType::unknown()),
                     Some(S3MethodSource::Project(slot)) => {
+                        self.record_s3_slot(span, candidate, class, slot, &cv);
                         let result = self.s3_specific_or_group_return(*candidate == generic, slot);
                         return Some(dispatch_result(cv.guarded, result));
                     }
@@ -839,10 +843,14 @@ impl Checker {
         cv: &ClassVector,
         span: Span,
     ) -> Option<RType> {
-        if generics
-            .iter()
-            .any(|candidate| self.s3_lookup_method(candidate, "default").is_some())
-        {
+        let default = generics.iter().find_map(|candidate| {
+            self.s3_lookup_method(candidate, "default")
+                .map(|source| (*candidate, source))
+        });
+        if let Some((candidate, source)) = default {
+            if let S3MethodSource::Project(slot) = source {
+                self.record_s3_slot(span, candidate, "default", slot, cv);
+            }
             return Some(RType::unknown());
         }
         let has_known_s3_method =

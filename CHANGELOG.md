@@ -45,8 +45,10 @@ All notable changes to ry are documented in this file.
   its definition site, a package stub, or a local binding), its formals, and
   the call's result type. When that result is unknown, hover gives the
   reason ry attributes (#809): no stub, a `NAMESPACE` import without a stub,
-  S3 dispatch on an unknown class, or uncertain S4 selection. Hints and hover
-  share one capturing pass per document (#816).
+  S3 dispatch on an unknown class, or uncertain S4 selection. A call that
+  S3-dispatches to a project method names that method and where it is
+  defined, or lists the project's candidate methods when the receiver's class
+  is unknown. Hints and hover share one capturing pass per document (#816).
 
 ### Changed
 

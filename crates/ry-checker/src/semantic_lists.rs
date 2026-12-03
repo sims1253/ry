@@ -44,8 +44,8 @@ pub struct SemanticList {
 
 /// Base calls that hand a function's own arguments to other code without
 /// naming each formal: `match.call()` and `sys.call()` capture the call,
-/// `environment()` returns the calling frame and `mget()` reads bindings by
-/// string. A narrow subset of [`FRAME_REFLECTION`]: calls that reach the
+/// a zero-argument `environment()` returns the current frame and `mget()`
+/// on that frame reads its bindings by string. A narrow subset of [`FRAME_REFLECTION`]: calls that reach the
 /// caller's frame instead (`parent.frame()`) or evaluate code
 /// (`eval()`, `local()`) are left out. RY111 treats a function that calls
 /// one of these as reading every formal (#974).

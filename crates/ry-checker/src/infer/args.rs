@@ -171,6 +171,45 @@ fn scan_target(expr: &Expr, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Span, F
     }
 }
 
+/// Whether this call reaches the current frame's own arguments. Only the
+/// zero-argument `environment()` returns the current frame
+/// (`environment(f)` is another function's environment), and `mget()`
+/// reads the current frame only when its `envir` (named or second
+/// positional) is absent or is `environment()` itself.
+fn reflects_own_arguments(func: &Expr, args: &[Arg]) -> bool {
+    let Some(name) = ident_name(func).map(crate::semantic_lists::bare_name) else {
+        return false;
+    };
+    if !crate::semantic_lists::ARGUMENT_REFLECTION.contains(&name) {
+        return false;
+    }
+    let current_frame = |expr: &Expr| {
+        matches!(expr, Expr::Call { func, args, .. }
+            if args.is_empty()
+                && ident_name(func).map(crate::semantic_lists::bare_name) == Some("environment"))
+    };
+    match name {
+        "environment" => args.is_empty(),
+        "mget" => {
+            let envir = args
+                .iter()
+                .find(|argument| {
+                    argument
+                        .name
+                        .as_deref()
+                        .is_some_and(|tag| semantic_argument_name(tag) == "envir")
+                })
+                .or_else(|| {
+                    args.iter()
+                        .filter(|argument| argument.name.is_none())
+                        .nth(1)
+                });
+            envir.is_none_or(|argument| current_frame(&argument.value))
+        }
+        _ => true,
+    }
+}
+
 fn scan_expr(expr: &Expr, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Span, FxSet<String>>) {
     ry_core::stack::grow(|| scan_expr_inner(expr, frames, map))
 }
@@ -187,11 +226,9 @@ fn scan_expr_inner(expr: &Expr, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Spa
             // without naming it, as in `do.call(helper,
             // as.list(match.call())[-1L])`: all the function's formals
             // count as read.
-            if ident_name(func).is_some_and(|name| {
-                crate::semantic_lists::ARGUMENT_REFLECTION
-                    .contains(&crate::semantic_lists::bare_name(name))
-            }) && let Some(ReadFrame { formals, reads, .. }) =
-                frames.iter_mut().rev().find(|frame| !frame.loop_binding)
+            if reflects_own_arguments(func, args)
+                && let Some(ReadFrame { formals, reads, .. }) =
+                    frames.iter_mut().rev().find(|frame| !frame.loop_binding)
             {
                 reads.extend(formals.iter().cloned());
             }
@@ -1582,6 +1619,20 @@ mod constant_shadowing_tests {
         assert_eq!(
             count(
                 "outer <- function(x, data = NULL, ci = NULL, verbose = TRUE) { e <- environment(); inner(x, verbose = FALSE) }\n"
+            ),
+            0
+        );
+        // `environment(f)` and `mget(x, envir = e)` reach another frame.
+        assert_eq!(
+            count(
+                "outer <- function(x, data = NULL, ci = NULL) { e <- environment(inner); v <- mget(\"a\", envir = e); inner(x, data = NULL, ci = NULL) }\n"
+            ),
+            2
+        );
+        // `mget(..., envir = environment())` reads the current frame.
+        assert_eq!(
+            count(
+                "outer <- function(x, data = NULL, ci = NULL) { v <- mget(c(\"data\", \"ci\"), envir = environment()); inner(x, data = NULL, ci = NULL) }\n"
             ),
             0
         );

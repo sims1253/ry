@@ -340,6 +340,34 @@ fn dispatch_claims_nothing_r_would_not_run() {
 }
 
 #[test]
+fn a_runtime_registration_withholds_the_dispatch_claim() {
+    use ry_checker::S3Dispatch;
+    // `.onLoad` registers `areaForA` for class "a" at run time. ry does not
+    // track the registered pair, so it cannot rule out that it answers an
+    // earlier class than `area.b`: R runs `areaForA` here.
+    let source = "area <- function(s) UseMethod(\"area\")\n\
+                  area.b <- function(s) 2\n\
+                  areaForA <- function(s) 1\n\
+                  .onLoad <- function(libname, pkgname) registerS3method(\"area\", \"a\", areaForA)\n\
+                  f <- area(structure(list(), class = c(\"a\", \"b\")))\n\
+                  g <- function(z) area(z)\n";
+    let facts = call_facts(source, |_| {});
+    let known = call_at(&facts, source, "area(structure");
+    assert!(
+        !matches!(known.dispatch, Some(S3Dispatch::Method(_))),
+        "{known:?}"
+    );
+    // The unknown-class inventory stays: it claims no dispatch.
+    assert!(
+        matches!(
+            call_at(&facts, source, "area(z)").dispatch,
+            Some(S3Dispatch::Candidates(_))
+        ),
+        "{facts:?}"
+    );
+}
+
+#[test]
 fn a_registered_generic_still_lists_candidates() {
     use ry_checker::S3Dispatch;
     // A package registers its methods in NAMESPACE. For a base generic

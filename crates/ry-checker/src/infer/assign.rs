@@ -418,6 +418,10 @@ impl Checker {
             }
             _ => return None,
         };
+        // A written attribute is one `@` may read, so the value is no
+        // longer a proven S4 instance with only its class's slots.
+        let mut kept = kept;
+        kept.class.s4_instance = None;
         Some((name.clone(), kept))
     }
 

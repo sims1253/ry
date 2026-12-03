@@ -90,3 +90,7 @@ expression: rows
   diagnostics: []
 - case: an unnamed prototype entry is the data part
   diagnostics: []
+- case: an unnamed prototype entry may carry attributes @ reads
+  diagnostics: []
+- case: an attribute write reaches aliases of the instance
+  diagnostics: []

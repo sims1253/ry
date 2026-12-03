@@ -225,3 +225,17 @@ setClass("Num", contains = "numeric", slots = c(unit = "character"), prototype =
 n <- new("Num")
 n@.Data
 n@unit
+
+## case: an unnamed prototype entry may carry attributes @ reads
+# no-diag
+setClass("A", slots = c(x = "numeric"), prototype = prototype(structure(0, extra = 2)))
+new("A")@extra
+
+## case: an attribute write reaches aliases of the instance
+# no-diag
+setClass("A", slots = c(x = "numeric"))
+p <- new("A")
+attr(p, "extra") <- 1
+q <- p
+q@extra
+p@extra

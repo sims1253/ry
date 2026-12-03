@@ -176,7 +176,7 @@ fn literal_set_class(args: &[Arg]) -> Option<(String, S4Class)> {
         }
     }
     // Prototype entries that are not slots stay on instances as attributes,
-    // which `@` reads; an unnamed entry is a data part.
+    // which `@` reads.
     if let Some(prototype) = argument("prototype") {
         let Expr::Call { func, args, .. } = prototype else {
             return None;
@@ -189,12 +189,13 @@ fn literal_set_class(args: &[Arg]) -> Option<(String, S4Class)> {
         }) {
             return None;
         }
+        // An unnamed entry is the data part, whose own attributes `@` may
+        // read (`prototype(structure(0, extra = 2))`), so it keeps the class
+        // open.
         for argument in args {
-            if let Some(attribute) = argument.name.as_deref() {
-                class
-                    .attributes
-                    .push(semantic_argument_name(attribute).to_string());
-            }
+            class
+                .attributes
+                .push(semantic_argument_name(argument.name.as_deref()?).to_string());
         }
     }
     if let Some(contains) = argument("contains") {

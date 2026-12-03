@@ -8,28 +8,188 @@ use super::*;
 /// statement walk: force detection stops at the first forcing,
 /// non-falling, or rebinding statement (later reads see the new value, not
 /// the argument), while fall-through continues across the whole block.
-pub(super) fn block_force_flow(statements: &[Stmt], name: &str) -> (bool, bool, bool) {
+/// `relax` lets an `if` whose condition never mentions `name` count as
+/// rebinding when either branch may bind it; see [`tests_missing`]. It
+/// holds only until a statement that may read `name`: such a read forces
+/// the argument in R even where the force model cannot tell
+/// (`n <- length(x)`), and a local may carry its value into a later
+/// condition (`isnull <- is.null(x); if (isnull) x <- 1`).
+pub(super) fn block_force_flow(statements: &[Stmt], name: &str, relax: bool) -> (bool, bool, bool) {
     let mut forces = false;
     let mut rebinds = false;
     let mut can_still_force = true;
     let mut falls_through = true;
+    let relaxed = relax;
+    let mut relax = relax;
 
     for statement in statements {
         let (statement_forces, statement_falls_through, statement_rebinds) =
-            statement_force_flow(statement, name);
+            statement_force_flow(statement, name, relax);
         if can_still_force {
             if statement_forces {
                 forces = true;
                 can_still_force = false;
             } else if !statement_falls_through || statement_rebinds {
-                rebinds = statement_rebinds;
+                // Under `relax`, a bind after a read no longer counts: the
+                // read already needed the argument.
+                rebinds = statement_rebinds && (relax || !relaxed);
                 can_still_force = false;
             }
         }
+        relax &= !statement_may_read(statement, name);
         falls_through &= statement_falls_through;
     }
 
     (forces, falls_through, rebinds)
+}
+
+/// Whether `body` tests `missing(name)` anywhere outside nested functions,
+/// whose `missing()` asks about their own formals. A local can then carry
+/// the answer into a condition that never mentions `name`
+/// (`supplied <- !missing(x); if (supplied) x <- 1`), so a branch that binds
+/// `name` under such a condition need not be able to run with it missing.
+/// The scan is syntactic: `missing` called through an alias
+/// (`m <- missing; m(x)`) is not seen.
+pub(super) fn tests_missing(body: &[Stmt], name: &str) -> bool {
+    let policy = Walk {
+        fn_bodies: false,
+        ..Walk::ALL
+    };
+    body.iter().any(|statement| {
+        walk_stmt(statement, policy, |node, _| match node {
+            AstNode::Expr(expression) if missing_test(expression, name) == Some(true) => {
+                ControlFlow::Break(())
+            }
+            _ => ControlFlow::Continue(Descend::Into),
+        })
+        .is_break()
+    })
+}
+
+/// Whether evaluating an `if` condition or `for` iterable may read `name`:
+/// an identifier or a string spelling it (`exists("x")`), outside member
+/// names R never evaluates as variables: `$`/`@` fields (`opts$x`) and
+/// string subscripts (`opts[["x"]]`). Strings elsewhere stay conservative,
+/// so `if (mode == "x")` counts as a read.
+fn may_read_formal(expression: &Expr, name: &str) -> bool {
+    let name = semantic_argument_name(name);
+    let policy = Walk {
+        dollar_args: false,
+        ..Walk::ALL
+    };
+    walk_expr(expression, policy, |node, _| match node {
+        AstNode::Expr(
+            Expr::Ident {
+                name: mentioned, ..
+            }
+            | Expr::String(mentioned, _),
+        ) if semantic_argument_name(mentioned) == name => ControlFlow::Break(()),
+        AstNode::Expr(Expr::Index {
+            base,
+            kind: IndexKind::Single | IndexKind::Double,
+            args,
+            ..
+        }) => {
+            let reads = may_read_formal(base, name)
+                || args.iter().any(|argument| {
+                    !matches!(argument.value, Expr::String(..))
+                        && may_read_formal(&argument.value, name)
+                });
+            if reads {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(Descend::Skip)
+            }
+        }
+        _ => ControlFlow::Continue(Descend::Into),
+    })
+    .is_break()
+}
+
+/// Whether a loop body may bind `name` before reading it. Statements are
+/// judged strictly in order: a read first (`y <- x + 1; x <- 1`) or a bind
+/// guarded by a branch that may skip it on the first pass
+/// (`if (i > 1) x <- 1`) leaves the name unbound. A statement that need not
+/// fall through (`if (i == 1) next`, `while (cond) ...`) may end this pass
+/// and let a later pass reach a bind after it. From there on, the first
+/// statement that may read or may bind the name decides, so a read before
+/// the bind (`y <- x + 1; x <- 1`) still leaves it unbound.
+fn loop_body_may_bind(body: &[Stmt], name: &str) -> bool {
+    for (index, statement) in body.iter().enumerate() {
+        let (forces, falls_through, rebinds) = statement_force_flow(statement, name, false);
+        if forces {
+            return false;
+        }
+        if rebinds {
+            return true;
+        }
+        if statement_may_read(statement, name) {
+            return false;
+        }
+        if !falls_through {
+            for statement in &body[index..] {
+                let (forces, _, rebinds) = statement_force_flow(statement, name, false);
+                if forces {
+                    return false;
+                }
+                if rebinds {
+                    return true;
+                }
+                if statement_may_read(statement, name) {
+                    return false;
+                }
+                if statement_binds(statement, name) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether running `statement` may read `name`: any expression in it other
+/// than a plain assignment target (`x <- 1` writes `x`; `x[1] <- 1` reads
+/// it) or a function it only defines.
+fn statement_may_read(statement: &Stmt, name: &str) -> bool {
+    let block = |statements: &[Stmt]| {
+        statements
+            .iter()
+            .any(|statement| statement_may_read(statement, name))
+    };
+    match statement {
+        // Defining a function reads nothing until it is called.
+        Stmt::Assign {
+            value: Expr::Function { .. },
+            ..
+        } => false,
+        Stmt::Assign { target, value, .. } => {
+            may_read_formal(value, name)
+                || (!matches!(target, Expr::Ident { .. } | Expr::String(..))
+                    && may_read_formal(target, name))
+        }
+        Stmt::Expr(value) => may_read_formal(value, name),
+        Stmt::If {
+            cond, then, else_, ..
+        } => may_read_formal(cond, name) || block(then) || else_.as_deref().is_some_and(block),
+        Stmt::For { iter, body, .. } => may_read_formal(iter, name) || block(body),
+        Stmt::While { cond, body, .. } => may_read_formal(cond, name) || block(body),
+        Stmt::Return { value, .. } => value
+            .as_ref()
+            .is_some_and(|value| may_read_formal(value, name)),
+        Stmt::FunctionDef { .. } => false,
+    }
+}
+
+/// The branch a literal `if` condition always takes: `TRUE`/`FALSE`, or a
+/// number, which R reads as `TRUE` unless it is zero.
+fn literal_truth(condition: &Expr) -> Option<bool> {
+    match condition {
+        Expr::Logical(value, _) => Some(*value),
+        Expr::Integer(value, _) => Some(*value != 0),
+        Expr::Double(value, _) if !value.is_nan() => Some(*value != 0.0),
+        _ => None,
+    }
 }
 
 /// Whether `statement` may bind `name` in the function's own frame. An
@@ -124,40 +284,48 @@ fn missing_test(condition: &Expr, name: &str) -> Option<bool> {
     }
 }
 
-fn statement_force_flow(statement: &Stmt, name: &str) -> (bool, bool, bool) {
-    ry_core::stack::grow(|| statement_force_flow_inner(statement, name))
+fn statement_force_flow(statement: &Stmt, name: &str, relax: bool) -> (bool, bool, bool) {
+    ry_core::stack::grow(|| statement_force_flow_inner(statement, name, relax))
 }
 
-fn statement_force_flow_inner(statement: &Stmt, name: &str) -> (bool, bool, bool) {
+fn statement_force_flow_inner(statement: &Stmt, name: &str, relax: bool) -> (bool, bool, bool) {
     match statement {
         Stmt::Assign { value, .. } | Stmt::Expr(value) => {
             if let Some(returned) = return_call_value(value) {
                 (
-                    returned.is_some_and(|value| expression_must_force(value, name)),
+                    returned.is_some_and(|value| expression_must_force(value, name, relax)),
                     false,
                     false,
                 )
             } else if is_dispatch_call(value) {
                 (false, false, false)
             } else {
-                let forces = expression_must_force(value, name);
+                let forces = expression_must_force(value, name, relax);
                 (forces, true, !forces && statement_binds(statement, name))
             }
         }
         Stmt::If {
             cond, then, else_, ..
         } => {
-            let (then_forces, then_falls, then_rebinds) = block_force_flow(then, name);
+            let (then_forces, then_falls, then_rebinds) = block_force_flow(then, name, relax);
             let (else_forces, else_falls, else_rebinds) = else_
                 .as_ref()
-                .map(|statements| block_force_flow(statements, name))
+                .map(|statements| block_force_flow(statements, name, relax))
                 .unwrap_or((false, true, false));
-            let forces = expression_must_force(cond, name) || (then_forces && else_forces);
+            let forces = expression_must_force(cond, name, relax) || (then_forces && else_forces);
             // A missing argument takes the `missing(name)` branch; any
-            // other branch only runs with a supplied argument.
-            let rebinds = match missing_test(cond, name) {
+            // other branch only runs with a supplied argument. Under
+            // `relax`, a condition that never mentions the name lets either
+            // branch run, and one that binds it may give a later read a value
+            // (`if (init) x <- 1; x + 1` with `x` missing and `init` TRUE), so
+            // that read no longer proves the argument is required. A
+            // condition that does mention it (`if (is.null(x)) x <- 0`) reads
+            // the missing argument first.
+            // A literal condition runs only its own branch.
+            let rebinds = match missing_test(cond, name).or_else(|| literal_truth(cond)) {
                 Some(true) => then_rebinds,
                 Some(false) => else_rebinds,
+                None if relax && !may_read_formal(cond, name) => then_rebinds || else_rebinds,
                 None => then_rebinds && else_rebinds,
             };
             (forces, then_falls && else_falls, !forces && rebinds)
@@ -170,17 +338,29 @@ fn statement_force_flow_inner(statement: &Stmt, name: &str) -> (bool, bool, bool
         // fall-through as the loop's own could wrongly mark a parameter
         // required.
         Stmt::For {
-            name: binder, iter, ..
+            name: binder,
+            iter,
+            body,
+            ..
         } => {
-            let forces = expression_must_force(iter, name);
-            let rebinds = semantic_argument_name(binder) == semantic_argument_name(name);
+            let forces = expression_must_force(iter, name, relax);
+            // Under `relax`, a body that may bind the name before a later
+            // read is like an `if` branch that may run, unless the iterable
+            // mentions the name (`seq_along(x)` reads it first).
+            let rebinds = semantic_argument_name(binder) == semantic_argument_name(name)
+                || (relax && !may_read_formal(iter, name) && loop_body_may_bind(body, name));
             (forces, true, !forces && rebinds)
         }
-        Stmt::While { cond, .. } => (expression_must_force(cond, name), false, false),
+        // `while (FALSE)` never runs its body and always falls through.
+        Stmt::While { cond, .. } => (
+            expression_must_force(cond, name, relax),
+            literal_truth(cond) == Some(false),
+            false,
+        ),
         Stmt::Return { value, .. } => (
             value
                 .as_ref()
-                .is_some_and(|value| expression_must_force(value, name)),
+                .is_some_and(|value| expression_must_force(value, name, relax)),
             false,
             false,
         ),
@@ -198,11 +378,11 @@ fn return_call_value(expression: &Expr) -> Option<Option<&Expr>> {
     Some(args.first().map(|argument| &argument.value))
 }
 
-fn expression_must_force(expression: &Expr, name: &str) -> bool {
-    ry_core::stack::grow(|| expression_must_force_inner(expression, name))
+fn expression_must_force(expression: &Expr, name: &str, relax: bool) -> bool {
+    ry_core::stack::grow(|| expression_must_force_inner(expression, name, relax))
 }
 
-fn expression_must_force_inner(expression: &Expr, name: &str) -> bool {
+fn expression_must_force_inner(expression: &Expr, name: &str, relax: bool) -> bool {
     match expression {
         Expr::Ident {
             name: identifier, ..
@@ -215,41 +395,41 @@ fn expression_must_force_inner(expression: &Expr, name: &str) -> bool {
             lhs,
             rhs,
             ..
-        } if binding_name(lhs).is_some() => expression_must_force(rhs, name),
+        } if binding_name(lhs).is_some() => expression_must_force(rhs, name, relax),
         Expr::BinOp { op, lhs, rhs, .. } => {
-            expression_must_force(lhs, name)
+            expression_must_force(lhs, name, relax)
                 || (!matches!(op, BinOpKind::AndAnd | BinOpKind::OrOr)
-                    && expression_must_force(rhs, name))
+                    && expression_must_force(rhs, name, relax))
         }
-        Expr::UnaryOp { expr, .. } => expression_must_force(expr, name),
+        Expr::UnaryOp { expr, .. } => expression_must_force(expr, name, relax),
         // `x$tt` and `x@tt` name a member; `tt` is never evaluated.
         Expr::Index {
             base,
             kind: IndexKind::Dollar | IndexKind::Slot,
             ..
-        } => expression_must_force(base, name),
+        } => expression_must_force(base, name, relax),
         // A missing formal passed bare to `[` is the empty subscript
         // (`x[i, j]` with `i` missing selects every row); `[[` has no
         // empty subscript and errors instead.
         Expr::Index {
             base, args, kind, ..
         } => {
-            expression_must_force(base, name)
+            expression_must_force(base, name, relax)
                 || args.iter().any(|argument| {
                     !(*kind == IndexKind::Single && matches!(argument.value, Expr::Ident { .. }))
-                        && expression_must_force(&argument.value, name)
+                        && expression_must_force(&argument.value, name, relax)
                 })
         }
-        Expr::Call { func, .. } => expression_must_force(func, name),
-        Expr::Block { body, .. } => block_force_flow(body, name).0,
+        Expr::Call { func, .. } => expression_must_force(func, name, relax),
+        Expr::Block { body, .. } => block_force_flow(body, name, relax).0,
         Expr::If {
             cond, then, else_, ..
         } => {
-            expression_must_force(cond, name)
-                || (expression_must_force(then, name)
+            expression_must_force(cond, name, relax)
+                || (expression_must_force(then, name, relax)
                     && else_
                         .as_ref()
-                        .is_some_and(|else_| expression_must_force(else_, name)))
+                        .is_some_and(|else_| expression_must_force(else_, name, relax)))
         }
         Expr::Function { .. }
         | Expr::Logical(_, _)

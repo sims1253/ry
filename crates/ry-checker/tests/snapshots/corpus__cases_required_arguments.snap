@@ -1,0 +1,134 @@
+---
+source: crates/ry-checker/tests/corpus.rs
+expression: rows
+---
+- case: a conditional assignment before the read may supply the value
+  diagnostics: []
+- case: an assignment in either branch may supply the value
+  diagnostics: []
+- case: a loop body may supply the value
+  diagnostics: []
+- case: a loop body that reads the argument before binding it still requires it
+  diagnostics:
+    - code: RY091
+      line: 42
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: a loop over the argument reads it before the body binds it
+  diagnostics:
+    - code: RY091
+      line: 50
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: missingness carried by a local still requires the argument
+  diagnostics:
+    - code: RY091
+      line: 59
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: a literal FALSE condition never runs its binding branch
+  diagnostics:
+    - code: RY091
+      line: 67
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: a literal TRUE condition always runs its binding branch
+  diagnostics: []
+- case: a field of the same name in the condition does not read the argument
+  diagnostics: []
+- case: a loop body whose binding branch reads the argument first still requires it
+  diagnostics:
+    - code: RY091
+      line: 93
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: a missing() test inside a nested function asks about its own formal
+  diagnostics: []
+- case: a zero literal condition never runs its binding branch
+  diagnostics:
+    - code: RY003
+      line: 107
+      message: "`if` condition is `double`; R coerces nonzero to TRUE"
+      severity: info
+    - code: RY091
+      line: 110
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: a loop whose first pass may skip the bind still requires the argument
+  diagnostics:
+    - code: RY091
+      line: 121
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: "a string subscript in the condition names a member, not the argument"
+  diagnostics: []
+- case: "a read before the loop's bind still requires the argument"
+  diagnostics:
+    - code: RY091
+      line: 141
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+    - code: RY091
+      line: 150
+      message: "missing required argument `x` in call to `h`"
+      severity: warning
+- case: a loop statement that need not fall through leaves a later bind possible
+  diagnostics: []
+- case: a read before any assignment still requires the argument
+  diagnostics:
+    - code: RY091
+      line: 178
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: a read in both branches still requires the argument
+  diagnostics:
+    - code: RY091
+      line: 185
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: a condition that reads the argument requires it before the branch binds it
+  diagnostics:
+    - code: RY091
+      line: 193
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: a missing() branch that assigns supplies the value
+  diagnostics: []
+- case: a non-missing branch that assigns does not supply a missing value
+  diagnostics:
+    - code: RY091
+      line: 209
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+- case: quoted and backticked tags match their formal
+  diagnostics: []
+- case: a quoted tag that matches no formal is still unknown
+  diagnostics:
+    - code: RY090
+      line: 221
+      message: "unknown argument `\"valeu\"` to `f`"
+      severity: warning
+    - code: RY091
+      line: 221
+      message: "missing required argument `value` in call to `f`"
+      severity: warning
+- case: a condition on a local carried from the argument still reads it
+  diagnostics:
+    - code: RY091
+      line: 230
+      message: "missing required argument `x` in call to `f`"
+      severity: warning
+    - code: RY091
+      line: 236
+      message: "missing required argument `x` in call to `g`"
+      severity: warning
+    - code: RY091
+      line: 243
+      message: "missing required argument `x` in call to `h`"
+      severity: warning
+    - code: RY091
+      line: 251
+      message: "missing required argument `x` in call to `k`"
+      severity: warning
+- case: a local computed from the argument after the bind keeps it optional
+  diagnostics: []

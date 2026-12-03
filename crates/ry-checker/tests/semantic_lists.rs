@@ -332,14 +332,24 @@ fn r6_class_formals_match_r_oracle() {
         eprintln!("Rscript not on PATH; skipping oracle check");
         return;
     }
-    let output = r_eval(
-        "if (requireNamespace(\"R6\", quietly = TRUE)) cat(names(formals(R6::R6Class)), sep=\"\\n\")",
+    // Probe installation, not loading: an installed R6 that fails to load
+    // must fail this test rather than skip it.
+    let installed = r_eval("cat(nzchar(system.file(package = \"R6\")), \"\\n\")");
+    let installed = installed.trim();
+    assert!(
+        matches!(installed, "TRUE" | "FALSE"),
+        "unexpected R6 installation probe output: {installed:?}"
     );
-    if output.trim().is_empty() {
+    if installed == "FALSE" {
         eprintln!("R6 not installed; skipping oracle check");
         return;
     }
+    let output = r_eval("cat(names(formals(R6::R6Class)), sep=\"\\n\")");
     let r_formals: Vec<&str> = output.trim().lines().collect();
+    assert!(
+        !r_formals.is_empty(),
+        "formals(R6::R6Class) printed nothing; R6 probe said {installed:?}"
+    );
     assert_eq!(
         semantic_lists::R6_CLASS_FORMALS,
         r_formals.as_slice(),

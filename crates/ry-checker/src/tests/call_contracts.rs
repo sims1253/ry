@@ -142,3 +142,23 @@ fn a_bare_formal_body_returns_its_actual() {
         assert_ne!(scope.get("r").unwrap().mode, Mode::Character, "{source}");
     }
 }
+
+/// A definition that sees a masked operator through its enclosing frame
+/// has no contract: R runs these calls without error (#646).
+#[test]
+fn a_definition_beside_a_masked_operator_has_no_contract() {
+    for source in [
+        "outer <- function() { `+` <- function(a, b) 'ok'; f <- function(x) x + 1L; f('a') }",
+        "outer <- function() { f <- function(x) x + 1L; `+` <- function(a, b) 'ok'; f('a') }",
+        "outer <- function() { `$` <- function(x, name) 'ok'; f <- function(df) df$value; f(1:3) }",
+        "outer <- function() { f <- function(df) df$value; `$` <- function(x, name) 'ok'; f(1:3) }",
+        "outer <- function() { `+` <- function(a, b) 'ok'; inner <- function() { f <- function(x) x + 1L; f('a') }; inner() }",
+        "local({ `+` <- function(a, b) 'ok'; f <- function(x) x + 1L; f('a') })",
+        "f <- local({ `+` <- function(a, b) 'ok'; function(x) x + 1L }); f('a')",
+        "make <- function() { `+` <- function(a, b) 'ok'; function(x) x + 1L }; f <- make(); f('a')",
+        "e <- new.env(); local({ `+` <- function(a, b) 'ok' }, envir = e); f <- function(x) x + 1L; environment(f) <- e; f('a')",
+        "with(list(`+` = function(a, b) 'ok'), { f <- function(x) x + 1L; f('a') })",
+    ] {
+        assert_eq!(contract_errors(source), Vec::<String>::new(), "{source}");
+    }
+}

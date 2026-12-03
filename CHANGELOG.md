@@ -97,6 +97,8 @@ All notable changes to ry are documented in this file.
   `if (is.null(x)) insight::format_error(...)` (also as the right-hand side
   of a trailing assignment), may never return, so the
   guarded `NULL` no longer flows past it into RY001 (#971).
+- RY091 no longer reports a formal that the body may assign before reading
+  it, such as `if (init) x <- 1; x + 1` or a loop body that binds it (#979).
 - Actuals that a project function collects in `...` but never reads are no
   longer checked as if R evaluated them, as with a local
   `switch <- function(...) 1L` (#323).
@@ -116,7 +118,8 @@ All notable changes to ry are documented in this file.
 - `iris$b <- v` on a dataset name with no local binding now gives the local
   copy the new column, so a later `iris[["b"]]` no longer reports RY060 (#967).
 - A call whose name a local or project binding masks is now an ordinary
-  call everywhere: a project `stopifnot()` or `assert_that()` no longer
+  call everywhere: a project `stopifnot()`, `assert_that()`, or
+  `assert_*_scalar()` helper (such as `assert_numeric_scalar()`) no longer
   narrows its arguments, an `assign` formal no longer binds a name, and
   RY093/RY100 no longer fire on a project `length()` or `sqrt()`. A project
   wrapper around a data-masking verb no longer reads the data's column

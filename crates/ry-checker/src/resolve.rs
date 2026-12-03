@@ -729,12 +729,24 @@ impl Checker {
     }
 
     pub(crate) fn user_s3_dispatch_return(&self, generic: &str, first: &RType) -> Option<RType> {
-        for class in first
+        self.user_s3_dispatch(generic, first)
+            .map(|(result, _)| result)
+    }
+
+    /// [`Self::user_s3_dispatch_return`] with the project method the
+    /// receiver's class selects, when a project literal is selected.
+    pub(crate) fn user_s3_dispatch(
+        &self,
+        generic: &str,
+        first: &RType,
+    ) -> Option<(RType, Option<SelectedMethod<'_>>)> {
+        for (class_index, class) in first
             .class
             .names
             .iter()
             .take(first.class.len as usize)
-            .flatten()
+            .enumerate()
+            .filter_map(|(index, class)| class.as_deref().map(|class| (index, class)))
         {
             if let Some(custom_fun) = self
                 .external_s3_method_functions
@@ -743,28 +755,39 @@ impl Checker {
                 // When 3-arg `S3method(generic, class, fun)` names an explicit
                 // function, R dispatches to `fun` rather than `generic.class`.
                 // Never fall back to `generic.class` if `fun` is unavailable.
-                let result = self
-                    .fn_table
-                    .functions
-                    .live_named(custom_fun)
-                    .map_or_else(RType::unknown, |function| {
-                        self.read_return_slot(function.return_slot)
-                    });
-                return Some(dispatch_result(first.class.guarded, result));
+                let function = self.fn_table.functions.live_named(custom_fun);
+                let result = function.map_or_else(RType::unknown, |function| {
+                    self.read_return_slot(function.return_slot)
+                });
+                let selected = function.map(|function| SelectedMethod {
+                    name: std::borrow::Cow::Borrowed(custom_fun),
+                    site: MethodSite::Literal(function),
+                    class_index,
+                });
+                return Some((dispatch_result(first.class.guarded, result), selected));
             }
-            if let Some(result) = self
+            let name = format!("{generic}.{class}");
+            if let Some(function) = self.fn_table.functions.live_named(&name) {
+                let result = self.read_return_slot(function.return_slot);
+                let selected = SelectedMethod {
+                    name: std::borrow::Cow::Owned(name),
+                    site: MethodSite::Literal(function),
+                    class_index,
+                };
+                return Some((dispatch_result(first.class.guarded, result), Some(selected)));
+            }
+            if let Some(slot) = self
                 .fn_table
-                .functions
-                .live_named(&format!("{generic}.{class}"))
-                .map(|function| self.read_return_slot(function.return_slot))
-                .or_else(|| {
-                    self.fn_table
-                        .s3_methods
-                        .get(&(generic.to_string(), class.to_string()))
-                        .map(|slot| self.read_return_slot(*slot))
-                })
+                .s3_methods
+                .get(&(generic.to_string(), class.to_string()))
             {
-                return Some(dispatch_result(first.class.guarded, result));
+                let result = self.read_return_slot(*slot);
+                let selected = SelectedMethod {
+                    name: std::borrow::Cow::Owned(name),
+                    site: MethodSite::Slot(*slot),
+                    class_index,
+                };
+                return Some((dispatch_result(first.class.guarded, result), Some(selected)));
             }
         }
         // A registration proves that a method exists, not that this receiver
@@ -773,7 +796,30 @@ impl Checker {
         self.external_s3_methods
             .iter()
             .any(|(registered_generic, _)| registered_generic == generic)
-            .then(RType::unknown)
+            .then(|| (RType::unknown(), None))
+    }
+
+    /// The one project literal whose return is `slot`; `None` when no
+    /// literal or several share it. One literal bound under several names
+    /// (`f <- g <- function() ...`) counts once. Scans the function table,
+    /// so only the use capture calls it.
+    pub(crate) fn function_with_return_slot(
+        &self,
+        slot: usize,
+    ) -> Option<&crate::fn_table::UserFn> {
+        let mut functions = self
+            .fn_table
+            .functions
+            .names()
+            .filter_map(|name| self.fn_table.functions.live_named(name))
+            .filter(|function| function.return_slot == slot);
+        let function = functions.next()?;
+        functions
+            .all(|other| {
+                other.source_path == function.source_path
+                    && other.definition_span == function.definition_span
+            })
+            .then_some(function)
     }
 
     pub(crate) fn emit(
@@ -1010,4 +1056,21 @@ fn inside_special_operator(file: &SourceFile, span: Span) -> bool {
     file.special_operators
         .get(index.wrapping_sub(1))
         .is_some_and(|operator| span.start >= operator.start && span.end <= operator.end)
+}
+
+/// The project method a dispatch selected. Borrowed, so the batch path
+/// that only needs the result pays nothing for it.
+pub(crate) struct SelectedMethod<'a> {
+    pub name: std::borrow::Cow<'a, str>,
+    pub site: MethodSite<'a>,
+    /// The receiver class that selected it.
+    pub class_index: usize,
+}
+
+/// Where a selected method's definition is found.
+pub(crate) enum MethodSite<'a> {
+    /// The literal bound under the method's name.
+    Literal(&'a crate::fn_table::UserFn),
+    /// A method-table entry, known by its return slot.
+    Slot(usize),
 }

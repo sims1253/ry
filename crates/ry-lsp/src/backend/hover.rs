@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::positions::{byte_offset_to_position, position_to_byte_offset};
-use ry_checker::{CallFact, CalleeOrigin, OpacityReason, UseFact};
+use ry_checker::{CallFact, CalleeOrigin, OpacityReason, S3Dispatch, S3Method, UseFact};
 use ry_core::Span;
 use ry_core::presentation::{compact_hint, expanded_type};
 use ry_core::types::RType;
@@ -26,8 +26,10 @@ impl Backend {
         let (span, markdown) = match analysis.uses.at(offset)? {
             UseFact::Read(span, ty) => (span, read_markdown(text.get(span.start..span.end)?, ty)),
             UseFact::Call(span, call) => {
-                let definition = self.definition_line(&path, text, &call.callee);
-                (span, call_markdown(call, definition.as_deref()))
+                let locate = |source: &str, definition: Span| {
+                    self.definition_line(&path, text, source, definition)
+                };
+                (span, call_markdown(call, locate))
             }
         };
         Some(Hover {
@@ -39,16 +41,10 @@ impl Backend {
         })
     }
 
-    /// `path:line` of a project callee's definition, relative to its
-    /// workspace folder when it has one.
-    fn definition_line(&self, path: &str, text: &str, callee: &CalleeOrigin) -> Option<String> {
-        let CalleeOrigin::Project {
-            path: source,
-            definition,
-        } = callee
-        else {
-            return None;
-        };
+    /// `source:line` of a definition at `definition` in `source`, relative
+    /// to its workspace folder when it has one. `text` is the hovered
+    /// document `path` as analysed.
+    fn definition_line(&self, path: &str, text: &str, source: &str, definition: Span) -> String {
         let state = lock(&self.state);
         let source_text = if source == path {
             Some(text)
@@ -67,14 +63,17 @@ impl Backend {
         let shown = state
             .folder_context_for_path(source)
             .and_then(|ctx| Path::new(source).strip_prefix(&ctx.root).ok())
-            .map_or_else(|| source.clone(), |relative| relative.display().to_string());
-        Some(match source_text {
+            .map_or_else(
+                || source.to_owned(),
+                |relative| relative.display().to_string(),
+            );
+        match source_text {
             Some(source_text) => {
                 let line = byte_offset_to_position(source_text, definition.start).line + 1;
                 format!("{shown}:{line}")
             }
             None => shown,
-        })
+        }
     }
 }
 
@@ -119,16 +118,22 @@ fn read_markdown(name: &str, ty: &RType) -> String {
     markdown
 }
 
-fn call_markdown(call: &CallFact, definition: Option<&str>) -> String {
+/// Candidate methods listed before the rest are summarized.
+const SHOWN_CANDIDATES: usize = 8;
+
+/// `locate` renders a definition site as `path:line`.
+fn call_markdown(call: &CallFact, locate: impl Fn(&str, Span) -> String) -> String {
     let signature = match &call.params {
         Some(params) => format!("{}({})", call.name, params.join(", ")),
         None => format!("{}(...)", call.name),
     };
     let origin = match &call.callee {
-        CalleeOrigin::Project { .. } => match definition {
-            Some(definition) => format!("Project function defined at `{definition}`."),
-            None => "Project function.".to_owned(),
-        },
+        CalleeOrigin::Project { path, definition } => {
+            format!(
+                "Project function defined at `{}`.",
+                locate(path, *definition)
+            )
+        }
         CalleeOrigin::Package { package, version } => {
             let package = package.as_deref().map_or_else(
                 || "the base R stubs".to_owned(),
@@ -153,7 +158,41 @@ fn call_markdown(call: &CallFact, definition: Option<&str>) -> String {
     } else {
         format!("Result here: `{}`.", compact_hint(&call.result).text)
     };
-    format!("{}\n\n{origin}\n\n{result}", r_block(&signature))
+    let mut markdown = format!("{}\n\n{origin}", r_block(&signature));
+    if let Some(dispatch) = &call.dispatch {
+        markdown.push_str("\n\n");
+        markdown.push_str(&dispatch_markdown(dispatch, &locate));
+    }
+    markdown.push_str("\n\n");
+    markdown.push_str(&result);
+    markdown
+}
+
+/// What S3 dispatch selects among the project's methods.
+fn dispatch_markdown(dispatch: &S3Dispatch, locate: &impl Fn(&str, Span) -> String) -> String {
+    let render = |method: &S3Method| match &method.definition {
+        Some((path, span)) => format!("`{}` at `{}`", method.name, locate(path, *span)),
+        None => format!("`{}`", method.name),
+    };
+    match dispatch {
+        S3Dispatch::Method(selected) => format!("Dispatches to {}.", render(selected)),
+        S3Dispatch::Candidates(candidates) => {
+            let mut text =
+                "ry does not know the receiver's class. The project's methods for this generic or its group generic:"
+                    .to_owned();
+            for candidate in candidates.iter().take(SHOWN_CANDIDATES) {
+                text.push_str("\n- ");
+                text.push_str(&render(candidate));
+            }
+            if candidates.len() > SHOWN_CANDIDATES {
+                text.push_str(&format!(
+                    "\n- and {} more",
+                    candidates.len() - SHOWN_CANDIDATES
+                ));
+            }
+            text
+        }
+    }
 }
 
 /// Why an opaque call result is unknown, completing "because ...".
@@ -177,6 +216,7 @@ mod tests {
             params: None,
             result: RType::unknown(),
             opacity: Some(opacity),
+            dispatch: None,
         }
     }
 
@@ -202,11 +242,28 @@ mod tests {
         ];
         assert_eq!(expected.len(), OpacityReason::ALL.len());
         for (reason, text) in expected {
-            let markdown = call_markdown(&opaque_call(reason), None);
+            let markdown = call_markdown(&opaque_call(reason), |_, _| String::new());
             assert!(
                 markdown.ends_with(&format!("Result here: unknown, because {text}.")),
                 "{markdown}"
             );
         }
+    }
+
+    #[test]
+    fn a_long_candidate_list_is_cut_with_a_count() {
+        let candidates = (0..SHOWN_CANDIDATES + 3)
+            .map(|index| S3Method {
+                name: format!("print.c{index}"),
+                definition: None,
+            })
+            .collect();
+        let text = dispatch_markdown(&S3Dispatch::Candidates(candidates), &|_, _| String::new());
+        assert_eq!(
+            text.matches("\n- `print.c").count(),
+            SHOWN_CANDIDATES,
+            "{text}"
+        );
+        assert!(text.ends_with("\n- and 3 more"), "{text}");
     }
 }

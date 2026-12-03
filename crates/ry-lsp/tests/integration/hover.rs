@@ -164,3 +164,32 @@ fn hover_says_why_a_call_result_is_opaque() {
     );
     join_session(session, server);
 }
+
+#[test]
+fn hover_names_the_s3_method_a_call_dispatches_to() {
+    let fixture = FixtureProject::empty().unwrap();
+    fixture.write_file("main.R", "").unwrap();
+    let uri = file_uri(&fixture.path("main.R"));
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    session
+        .open(
+            &uri,
+            1,
+            "print.foo <- function(x, ...) \"printed\"\n\
+             obj <- structure(list(), class = \"foo\")\n\
+             a <- print(obj)\n\
+             f <- function(y) print(y)\n",
+        )
+        .unwrap();
+    let selected = hover(&mut session, &uri, 2, 5).expect("a hover on a dispatching call");
+    assert!(
+        selected.contains("Dispatches to `print.foo` at `main.R:1`."),
+        "{selected}"
+    );
+    let candidates = hover(&mut session, &uri, 3, 17).expect("a hover on an unknown receiver");
+    assert!(
+        candidates.contains("for this generic or its group generic:\n- `print.foo` at `main.R:1`"),
+        "{candidates}"
+    );
+    join_session(session, server);
+}

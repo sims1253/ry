@@ -744,11 +744,12 @@ impl Checker {
             // No known class (either empty or unknown): nothing for S3
             // dispatch to do. The caller will try user-fn/typeshed
             // resolution against the bare name.
+            if cv.is_unknown() && self.capturing_uses() {
+                self.record_s3_candidates(span, &s3_dispatch_generics(generic));
+            }
             return None;
         }
-        let generics = std::iter::once(generic)
-            .chain(s3_group_generic(generic))
-            .collect::<Vec<_>>();
+        let generics = s3_dispatch_generics(generic);
         // R tries each class in order. For every class, the specific generic
         // wins over its group generic (e.g. `abs.foo` before `Math.foo`).
         for class in cv.names.iter().take(cv.len as usize).flatten() {
@@ -759,6 +760,7 @@ impl Checker {
                 match self.s3_lookup_method(candidate, class) {
                     Some(S3MethodSource::Registered) => return Some(RType::unknown()),
                     Some(S3MethodSource::Project(slot)) => {
+                        self.record_s3_slot(span, candidate, class, slot, &cv);
                         let result = self.s3_specific_or_group_return(*candidate == generic, slot);
                         return Some(dispatch_result(cv.guarded, result));
                     }
@@ -839,10 +841,18 @@ impl Checker {
         cv: &ClassVector,
         span: Span,
     ) -> Option<RType> {
-        if generics
-            .iter()
-            .any(|candidate| self.s3_lookup_method(candidate, "default").is_some())
-        {
+        let default = generics.iter().find_map(|candidate| {
+            self.s3_lookup_method(candidate, "default")
+                .map(|source| (*candidate, source))
+        });
+        if let Some((candidate, source)) = default {
+            // R's group dispatch for a Math/Summary member has no `default`
+            // fallback: a miss runs the internal primitive.
+            if let S3MethodSource::Project(slot) = source
+                && s3_group_generic(generic).is_none()
+            {
+                self.record_s3_slot(span, candidate, "default", slot, cv);
+            }
             return Some(RType::unknown());
         }
         let has_known_s3_method =
@@ -901,6 +911,13 @@ pub(crate) enum S3MethodSource {
     /// A stub signature from the base typeshed or a package typeshed.
     /// Boxed: `FunctionSig` is large, and the ladder usually misses.
     Stub(Box<FunctionSig>),
+}
+
+/// The generics dispatch tries for `generic`: itself, then its group.
+pub(crate) fn s3_dispatch_generics(generic: &str) -> Vec<&str> {
+    std::iter::once(generic)
+        .chain(s3_group_generic(generic))
+        .collect()
 }
 
 /// S3 group generics used by ordinary function calls. Operator expressions

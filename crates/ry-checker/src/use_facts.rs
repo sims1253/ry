@@ -2,10 +2,11 @@
 //! read, and what a call head resolves to. Captured only on request, during
 //! the diagnostic walk, so batch checks pay nothing.
 
-use crate::resolve::{BASE_DATABASE_PACKAGES, split_qualified};
+use crate::resolve::{BASE_DATABASE_PACKAGES, MethodSite, split_qualified};
 use crate::{Checker, OpacityReason, Scope};
 use ry_core::Span;
-use ry_core::types::RType;
+use ry_core::types::{ClassVector, RType};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// What the checker knew at each use site of one file, sorted by span.
@@ -66,6 +67,27 @@ pub struct CallFact {
     pub result: RType,
     /// Why `result` is opaque, when ry can attribute it (#809).
     pub opacity: Option<OpacityReason>,
+    /// The project S3 method the call dispatches to, or the candidates
+    /// when the receiver's class is unknown.
+    pub dispatch: Option<S3Dispatch>,
+}
+
+/// What S3 dispatch selected among the project's methods.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum S3Dispatch {
+    /// The method dispatch selects.
+    Method(S3Method),
+    /// The receiver's class is unknown; these are the project's methods
+    /// for the generic.
+    Candidates(Vec<S3Method>),
+}
+
+/// A project S3 method, `generic.class`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct S3Method {
+    pub name: String,
+    /// Where the method is defined, when it is a function literal.
+    pub definition: Option<(String, Span)>,
 }
 
 /// Where a call head's definition comes from.
@@ -94,24 +116,30 @@ pub(crate) struct UseCapture {
     /// Each head with what the visits so far observed: none until a walk
     /// finishes the call.
     calls: HashMap<Span, (CallFact, Option<Observed>)>,
+    /// S3 dispatch noted while a call is inferred, keyed by the call's
+    /// span and consumed when its result is recorded.
+    dispatch: HashMap<Span, S3Dispatch>,
 }
 
 /// The joined result of every finished visit of one call, and the opacity
-/// reason they all agree on.
+/// reason and dispatch they all agree on.
 struct Observed {
     result: RType,
     opacity: Option<OpacityReason>,
+    dispatch: Option<S3Dispatch>,
 }
 
 impl UseCapture {
     pub(crate) fn clear(&mut self) {
         self.reads.clear();
         self.calls.clear();
+        self.dispatch.clear();
     }
 
     pub(crate) fn take(&mut self) -> UseFacts {
         let mut reads: Vec<_> = self.reads.drain().collect();
         reads.sort_by_key(|(span, _)| (span.start, span.end));
+        self.dispatch.clear();
         let mut calls: Vec<_> = self
             .calls
             .drain()
@@ -119,6 +147,7 @@ impl UseCapture {
                 if let Some(observed) = observed {
                     call.result = observed.result;
                     call.opacity = observed.opacity.filter(|_| call.result.mode.is_unknown());
+                    call.dispatch = observed.dispatch;
                 }
                 (span, call)
             })
@@ -202,37 +231,169 @@ impl Checker {
                 params,
                 result: RType::unknown(),
                 opacity: None,
+                dispatch: None,
             };
             capture.calls.insert(span, (call, None));
         }
     }
 
     /// Join `result` into the call fact recorded for the head at `span`,
-    /// with the reason it is opaque when the walk attributed one.
+    /// with the reason it is opaque when the walk attributed one and the
+    /// S3 dispatch noted for the call at `call_span`.
     pub(crate) fn record_call_result(
         &mut self,
         span: Span,
+        call_span: Span,
         result: &RType,
         opacity: Option<OpacityReason>,
     ) {
         if self.discarding {
             return;
         }
-        if let Some(capture) = &mut self.use_capture
-            && let Some((_, observed)) = capture.calls.get_mut(&span)
-        {
-            // A reason stands only if every visit gives it: a visit that
-            // resolved the head differently leaves the join unexplained.
+        let Some(capture) = &mut self.use_capture else {
+            return;
+        };
+        let dispatch = capture.dispatch.remove(&call_span);
+        if let Some((_, observed)) = capture.calls.get_mut(&span) {
+            // A reason or a dispatch stands only if every visit gives it: a
+            // visit that resolved the call differently leaves the join
+            // unexplained.
             *observed = Some(match observed.take() {
                 Some(previous) => Observed {
                     result: previous.result.join(result.clone()),
                     opacity: previous.opacity.filter(|reason| opacity == Some(*reason)),
+                    dispatch: previous
+                        .dispatch
+                        .filter(|seen| dispatch.as_ref() == Some(seen)),
                 },
                 None => Observed {
                     result: result.clone(),
                     opacity,
+                    dispatch,
                 },
             });
+        }
+    }
+
+    /// S3 dispatch of the call at `span` selected the project `method`.
+    /// A guarded receiver (`inherits(x, "foo")` evidence) may carry an
+    /// earlier class that selects another method, so it gets no claim.
+    pub(crate) fn record_s3_method(&mut self, span: Span, method: S3Method, class: &ClassVector) {
+        // A project that registers methods at run time (`registerS3method()`
+        // or `.S3method()` in `.onLoad`) may answer an earlier class than
+        // `method`: ry keeps the registered name, not its `(generic, class)`.
+        if self.discarding || class.guarded || self.fn_table.r6.runtime_dispatch {
+            return;
+        }
+        if let Some(capture) = &mut self.use_capture {
+            capture.dispatch.insert(span, S3Dispatch::Method(method));
+        }
+    }
+
+    /// S3 dispatch of the call at `span` selected the project method for
+    /// `(generic, class)` whose return is `slot`. A `default` method only
+    /// stands when the class vector is complete: a class past the stored
+    /// ones may select another method.
+    pub(crate) fn record_s3_slot(
+        &mut self,
+        span: Span,
+        generic: &str,
+        class: &str,
+        slot: usize,
+        classes: &ClassVector,
+    ) {
+        if !self.capturing_uses()
+            || classes.guarded
+            || (class == "default" && usize::from(classes.len) >= classes.names.len())
+        {
+            return;
+        }
+        let method = self.s3_method(format!("{generic}.{class}").into(), MethodSite::Slot(slot));
+        self.record_s3_method(span, method, classes);
+    }
+
+    /// The receiver of the call at `span` has an unknown class. Note the
+    /// methods the project defines for `generics`, from the rungs
+    /// `s3_lookup_method` reads: the method table, and `generic.class`
+    /// literals of a `UseMethod` generic. This is an inventory, not a
+    /// dispatch claim: a registration may outrank a listed method.
+    pub(crate) fn record_s3_candidates(&mut self, span: Span, generics: &[&str]) {
+        if !self.capturing_uses() {
+            return;
+        }
+        let mut methods: Vec<S3Method> = self
+            .fn_table
+            .s3_methods
+            .iter()
+            .filter(|((generic, _), _)| generics.contains(&generic.as_str()))
+            .map(|((generic, class), slot)| {
+                self.s3_method(format!("{generic}.{class}").into(), MethodSite::Slot(*slot))
+            })
+            .collect();
+        for generic in generics
+            .iter()
+            .filter(|generic| self.is_user_generic(generic))
+        {
+            let prefix = format!("{generic}.");
+            for name in self.fn_table.functions.names() {
+                if name.len() > prefix.len() && name.starts_with(&prefix) {
+                    let function = self.fn_table.functions.live_named(name);
+                    methods.push(S3Method {
+                        name: name.clone(),
+                        definition: function.map(definition_of),
+                    });
+                }
+            }
+        }
+        methods.sort_by(|a, b| a.name.cmp(&b.name));
+        methods.dedup_by(|a, b| a.name == b.name);
+        if methods.is_empty() {
+            return;
+        }
+        if let Some(capture) = &mut self.use_capture {
+            capture
+                .dispatch
+                .insert(span, S3Dispatch::Candidates(methods));
+        }
+    }
+
+    /// Whether no receiver class before `class_index` has an S3 method for
+    /// `generic` on any rung of the dispatch ladder.
+    pub(crate) fn earlier_classes_miss(
+        &self,
+        generic: &str,
+        receiver: &RType,
+        class_index: usize,
+    ) -> bool {
+        receiver
+            .class
+            .names
+            .iter()
+            .take(class_index)
+            .flatten()
+            .all(|class| {
+                // Each earlier class tries every rung: `Math.a` answers
+                // `abs` on `c("a", "b")` before `abs.b`.
+                crate::higher_order::s3_dispatch_generics(generic)
+                    .iter()
+                    .all(|rung| self.s3_lookup_method(rung, class).is_none())
+            })
+    }
+
+    /// Whether this walk records use facts.
+    pub(crate) fn capturing_uses(&self) -> bool {
+        self.use_capture.is_some() && !self.discarding
+    }
+
+    /// The hover view of a selected method, with its definition site.
+    pub(crate) fn s3_method(&self, name: Cow<'_, str>, site: MethodSite<'_>) -> S3Method {
+        let function = match site {
+            MethodSite::Literal(function) => Some(function),
+            MethodSite::Slot(slot) => self.function_with_return_slot(slot),
+        };
+        S3Method {
+            name: name.into_owned(),
+            definition: function.map(definition_of),
         }
     }
 
@@ -344,4 +505,8 @@ impl Checker {
             .map(UseCapture::take)
             .unwrap_or_default()
     }
+}
+
+fn definition_of(function: &crate::fn_table::UserFn) -> (String, Span) {
+    (function.source_path.clone(), function.definition_span)
 }

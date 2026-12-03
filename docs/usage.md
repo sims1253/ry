@@ -400,6 +400,12 @@ determine which S4 method applies. These are the reasons `ry check --statistics`
 counts, but hover is stricter: when the walk visits a call more than once, hover
 shows a reason only if every visit gives it.
 
+A call to an S3 generic that dispatches to a method of your project names that
+method and its definition. When ry does not know the receiver's class, hover
+lists the project methods that may run instead. A project that registers
+methods at run time, with `registerS3method()` or `.S3method()`, gets no
+dispatch line for a known class, because a registration may answer first.
+
 The [editor playground](../editors/example-project/README.md) has a small
 package with expected diagnostics and steps for checking edits, hints,
 and suppression actions in VS Code, Positron, or Zed.

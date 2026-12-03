@@ -611,3 +611,12 @@ f <- function(mu) { v <- mu + 1; v(mu) }
 v <- readRDS("x") * 2
 list2env(list(v = identity), environment())
 v(1)
+
+## case: an on.exit call sees a later rebinding of an arithmetic local (#972)
+# no-diag
+f <- function(mu) {
+  v <- mu * 2
+  on.exit(v(mu))
+  v <- identity
+  NULL
+}

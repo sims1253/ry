@@ -524,3 +524,5 @@ expression: rows
   diagnostics: []
 - case: "a top-level installer may rebind an arithmetic global (#972)"
   diagnostics: []
+- case: "an on.exit call sees a later rebinding of an arithmetic local (#972)"
+  diagnostics: []

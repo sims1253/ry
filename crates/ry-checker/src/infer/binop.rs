@@ -659,13 +659,15 @@ impl Checker {
     fn emit_scalar_logical_length(&mut self, op: BinOpKind, length: Length, span: Span) {
         // A lower bound counts as proof too: `length(x) > 1L && x %in% s`
         // narrows the right operand to at least two elements (#973).
-        let size = match length {
-            Length::Known(n) if n > 1 => format!("length-{n}"),
-            Length::AtLeast(n) if n > 1 => format!("length-{n}-or-more"),
-            _ => return,
+        if !length.proven_above_one() {
+            return;
+        }
+        let operand = match length {
+            Length::AtLeast(n) => format!("an operand of length at least {n}"),
+            length => format!("a length-{length} operand"),
         };
         let message = format!(
-            "`{}` applied to a {size} operand; R requires a single logical value and raises an error",
+            "`{}` applied to {operand}; R requires a single logical value and raises an error",
             op_symbol(op),
         );
         self.emit(Severity::Warning, span, "RY032", message);

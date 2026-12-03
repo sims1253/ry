@@ -375,7 +375,16 @@ fn superassignment_keeps_its_main_binding_behaviour() {
         diagnostics.iter().all(|d| d.code != "RY010"),
         "{diagnostics:?}"
     );
-    assert!(warns_scalar_length("x <<- c(1L, 2L)\nx && TRUE\n"));
+    let codes: Vec<_> = check("x <<- c(1L, 2L)\nx && TRUE\n")
+        .iter()
+        .map(|d| d.code)
+        .filter(|code| is_scalar_length(code))
+        .collect();
+    assert_eq!(
+        codes,
+        ["RY032"],
+        "a proven vector is RY032, not the RY130 guess"
+    );
 }
 
 #[test]

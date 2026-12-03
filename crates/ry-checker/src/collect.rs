@@ -24,7 +24,7 @@ use registration::*;
 use writes::*;
 pub(crate) use writes::{
     WriteSet, default_local_writes, expression_frame_writes, frame_writes, function_outward_writes,
-    on_exit_frame_writes,
+    on_exit_frame_writes, untracked_frame_writes,
 };
 
 impl Checker {

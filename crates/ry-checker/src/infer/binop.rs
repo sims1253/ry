@@ -24,10 +24,7 @@ impl Checker {
         // unknown (#972). Only an arithmetic method could return a closure.
         // The installed packages' methods (`Ops.ts`, `Ops.Date`, ...) never
         // do, so only one the project defines keeps the result opaque.
-        if op.is_arithmetic()
-            && result.mode.is_unknown()
-            && !self.project_defines_arithmetic_method()
-        {
+        if op.is_arithmetic() && result.mode.is_unknown() && !self.method_screens().arithmetic {
             result.value_facts.non_function = true;
         }
         result
@@ -1156,6 +1153,7 @@ impl Checker {
                 .copied()
                 .filter(|wanted| self.project_defines_method(|generic| generic == *wanted))
                 .collect(),
+            arithmetic: self.scan_arithmetic_methods(),
         })
     }
 
@@ -1206,7 +1204,7 @@ impl Checker {
     /// Whether the analyzed sources define an S3 or S4 method for an
     /// arithmetic operator or its group generics, which could return any
     /// value, a closure included.
-    fn project_defines_arithmetic_method(&self) -> bool {
+    fn scan_arithmetic_methods(&self) -> bool {
         let arithmetic = |generic: &str| {
             matches!(
                 generic,
@@ -1439,6 +1437,7 @@ pub(crate) struct MethodScreens {
     scalar_proof: bool,
     length_s3: Option<LengthMethod>,
     frame_effect: FxSet<&'static str>,
+    arithmetic: bool,
 }
 
 /// Model the base `Ops.data.frame` method without losing the table's schema.

@@ -1278,10 +1278,17 @@ impl Checker {
         // An arithmetic result of unknown mode is not a function either
         // (#972). R's lookup skips it, so with no function of this name
         // anywhere the call fails. Otherwise the binding stays an opaque
-        // possible callee, as before.
+        // possible callee, as before. A forced default, installer or
+        // frame-reflective call may rebind it out of flow, so any of those
+        // keeps it silent too.
         if t.mode.is_unknown()
             && t.value_facts.non_function
             && matches!(head.function_evidence, CallHeadFunctionEvidence::Diagnose)
+            && !self.enclosing_formals.iter().any(|frame| {
+                frame
+                    .untracked_writes
+                    .may_write(semantic_argument_name(name))
+            })
         {
             return Some(self.emit_arithmetic_not_callable(name, span));
         }

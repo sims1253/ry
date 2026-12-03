@@ -565,8 +565,8 @@ fn installed_ops_methods_keep_arithmetic_locals_non_callable() {
     let mut checker = Checker::new("test.R");
     checker.set_external_s3_methods(HashSet::from([("Ops".to_string(), "ts".to_string())]));
     let diagnostics = checker.check(&parse_file("test.R", source)).to_vec();
-    assert!(
-        diagnostics.iter().any(|d| d.code == "RY070"),
-        "{diagnostics:?}"
-    );
+    let ry070: Vec<_> = diagnostics.iter().filter(|d| d.code == "RY070").collect();
+    assert_eq!(ry070.len(), 1, "{diagnostics:?}");
+    // Arithmetic evidence is capped at medium confidence.
+    assert_eq!(ry070[0].confidence, ry_core::diagnostic::Confidence::Medium);
 }

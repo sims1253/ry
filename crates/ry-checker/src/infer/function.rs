@@ -191,6 +191,7 @@ impl Checker {
                 .last()
                 .cloned()
                 .expect("frame_writes entry pushed with the function frame");
+            frame.untracked_writes = crate::collect::untracked_frame_writes(params, body);
         }
         // RY124: only a top-level `.onLoad`/`.onAttach` binding is a
         // package load hook; R calls those two names from the finished
@@ -618,6 +619,7 @@ impl Checker {
             function_span,
             authored_defaults: FxMap::default(),
             body_writes: crate::collect::WriteSet::default(),
+            untracked_writes: crate::collect::WriteSet::default(),
         });
     }
 }

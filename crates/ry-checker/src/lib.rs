@@ -314,6 +314,9 @@ pub(crate) struct EnclosingFormals {
     /// The switch default check scopes its write guard to the
     /// frames from the read through the formal's owner.
     pub(crate) body_writes: collect::WriteSet,
+    /// Names this frame may bind outside the body's statement flow: a
+    /// forced default, an installer, or a frame-reflective call (#972).
+    pub(crate) untracked_writes: collect::WriteSet,
 }
 
 /// Which condition an assertion wrapper proves about its probe

@@ -584,3 +584,11 @@ f <- function(mu) { v <- mu * 2; class(v) <- "tag"; v(mu) }
 # expect: RY070
 signature <- function(...) list(...)
 f <- function(mu) { v <- mu * 2; v(mu) }
+
+## case: a forced default may rebind an arithmetic local (#972)
+# no-diag
+f <- function(mu, install = { v <- identity; NULL }) { v <- mu * 2; install; v(mu) }
+
+## case: a frame-reflective call may rebind an arithmetic local (#972)
+# no-diag
+f <- function(mu, helper) { v <- mu * 2; helper(environment()); v(mu) }

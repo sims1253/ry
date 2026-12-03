@@ -514,3 +514,7 @@ expression: rows
       line: 586
       message: "could not find function `v` (bound here to an arithmetic result)"
       severity: error
+- case: "a forced default may rebind an arithmetic local (#972)"
+  diagnostics: []
+- case: "a frame-reflective call may rebind an arithmetic local (#972)"
+  diagnostics: []

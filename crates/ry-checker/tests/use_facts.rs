@@ -165,16 +165,34 @@ fn an_import_from_a_base_package_names_that_package() {
 }
 
 #[test]
-fn a_masked_statement_exit_head_records_the_masking_callee() {
-    // A user function masks base's `invisible` here, so the statement is an
-    // ordinary call (#996) and hover names the project function, not base.
+fn a_masked_statement_exit_head_records_no_callee() {
+    // A user function may mask base's `invisible` here, or may be installed
+    // only after the call runs, so ry claims neither callee (#996).
     let source = "invisible <- function(x) \"s\"\nh <- function() {\n  invisible(1L)\n}\n";
     let facts = call_facts(source, |_| {});
-    let call = call_at(&facts, source, "invisible(1L)");
+    let at = source.find("invisible(1L)").unwrap();
     assert!(
-        matches!(&call.callee, CalleeOrigin::Project { definition, .. } if definition.start == 13),
-        "{call:?}"
+        !matches!(facts.at(at), Some(UseFact::Call(..))),
+        "{:?}",
+        facts.at(at)
     );
+}
+
+#[test]
+fn a_masked_statement_exit_head_claims_no_value() {
+    // R may call base's `invisible` or the user function here (#996), so the
+    // statement adds an unknown value to the function's result, also when it
+    // ends an `if` arm whose sibling is typed.
+    let source = "invisible <- function(x) \"s\"\n\
+                  h <- function() {\n  invisible(1L)\n}\n\
+                  k <- function() {\n  if (TRUE) invisible(1L) else 2L\n}\n\
+                  x <- h()\ny <- k()\n";
+    let file = RParser::new().unwrap().parse("test.R", source).unwrap();
+    let (_, scope) = Checker::new("test.R").check_with_scope(&file);
+    for name in ["x", "y"] {
+        let value = scope.get(name).unwrap();
+        assert!(value.mode.is_unknown(), "{name}: {value:?}");
+    }
 }
 
 #[test]

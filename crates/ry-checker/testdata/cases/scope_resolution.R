@@ -988,6 +988,15 @@ g <- function() {
 }
 z <- g() + 1L
 
+## case: a masked `return` does not supply its argument as the value (#996)
+# no-diag
+# R calls the project `return`, so `g()` goes on and returns 1L, not "s".
+return <- function(x) 1L
+g <- function() {
+  return("s")
+}
+z <- g() + 1L
+
 ## case: a later project `return` leaves the code after an earlier call dead (#996)
 # no-diag
 # `f()` runs before `return` is rebound, so `return(1L)` exits.
@@ -1010,6 +1019,21 @@ f <- function() {
   }
 }
 y <- f() + 1L
+
+## case: a later project `return` is not checked against an earlier call (#996)
+# no-diag
+# `f()` and `g()` run before the bindings exist, so base's `return()` and
+# `invisible()` return NULL; the masking formals are never matched.
+f <- function() {
+  return()
+}
+g <- function() {
+  invisible()
+}
+f()
+g()
+return <- function(value) value
+invisible <- function(x) x
 
 ## case: `base::return` still exits when `return` is masked (#996)
 # no-diag

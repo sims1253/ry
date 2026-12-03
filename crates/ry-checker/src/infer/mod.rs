@@ -452,11 +452,15 @@ impl Checker {
                         // it aliases) may be what R calls, but a project
                         // binding may also be installed only after the call
                         // runs, so the head may or may not be base's
-                        // (#996). Check the call as an ordinary call, claim
-                        // nothing about the value it supplies, and keep the
-                        // code after a `return` unreachable as base's would.
+                        // (#996). Infer the arguments, which base's head
+                        // evaluates too, but check nothing against the
+                        // masking signature, claim nothing about the value
+                        // supplied, and keep the code after a `return`
+                        // unreachable as base's would.
                         if exit_head && self.call_head_binding(name, bare, scope).is_local() {
-                            self.infer(e, scope);
+                            for argument in args {
+                                self.infer(&argument.value, scope);
+                            }
                             if let Some(r) = returns
                                 && !scope.unreachable
                             {

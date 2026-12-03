@@ -163,7 +163,7 @@ impl Checker {
         let Some(name) = ident_name(func) else {
             return false;
         };
-        if self.user_stubs.contains_key("base")
+        if ry_typeshed::has_user_stub(&self.user_stubs, "base")
             || scope.function_alias(name).is_some()
             || !args.iter().all(|arg| {
                 matches!(

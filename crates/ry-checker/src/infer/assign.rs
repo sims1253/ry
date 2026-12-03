@@ -224,7 +224,7 @@ impl Checker {
         if args.len() != 1
             || args[0].name.as_deref().is_some_and(|name| name != "x")
             || scope.data_mask_unknown
-            || self.user_stubs.contains_key("base")
+            || ry_typeshed::has_user_stub(&self.user_stubs, "base")
             || !self.resolves_to_base("class<-", scope)
             || self.literal_bindings_may_be_shadowed(
                 ["class<-", "`class<-`"],
@@ -449,7 +449,7 @@ impl Checker {
     /// binding of the name may replace it.
     fn base_setter_is_unmasked(&self, setter: &str, scope: &Scope) -> bool {
         !scope.data_mask_unknown
-            && !self.user_stubs.contains_key("base")
+            && !ry_typeshed::has_user_stub(&self.user_stubs, "base")
             && self.resolves_to_base(setter, scope)
             && !self.literal_bindings_may_be_shadowed(
                 [setter, format!("`{setter}`").as_str()],

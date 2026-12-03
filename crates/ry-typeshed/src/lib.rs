@@ -382,6 +382,9 @@ pub struct HigherOrderSpec {
 }
 
 pub const SOURCE: &str = include_str!("../vendor/SOURCE");
+
+mod drift;
+pub use drift::{DegradedMark, DriftLevel, audited_version, drift_level};
 // Stubs stay uncompressed in vendor/ and inflate lazily at runtime.
 const BASE_JSON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/base.json.deflate"));
 
@@ -652,6 +655,12 @@ pub struct FunctionSig {
     /// string literal and the target exists.
     #[serde(default)]
     pub source_relative_path_arg: Option<usize>,
+    /// Set on the signatures of a stub degraded for version drift (#811):
+    /// the checker takes no result type and checks no parameter type from
+    /// it. Everything else about the call is modelled as before. Read it
+    /// through [`FunctionSig::is_degraded`], which records the read.
+    #[serde(skip)]
+    pub degraded: DegradedMark,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -678,6 +687,14 @@ pub struct Globals {
 }
 
 impl FunctionSig {
+    /// Whether this signature belongs to a stub degraded for version drift
+    /// (#811). A `true` answer also sets the stub's shared use flag, so a
+    /// check that never consulted a degraded signature is known to match
+    /// the audited stubs exactly.
+    pub fn is_degraded(&self) -> bool {
+        self.degraded.consult()
+    }
+
     pub fn param_names(&self) -> impl Iterator<Item = &str> {
         self.params.iter().map(|param| param.name.as_str())
     }
@@ -717,6 +734,11 @@ pub struct Typeshed {
     /// such as tidyverse attaches its core packages.
     #[serde(default)]
     pub attaches: Vec<String>,
+    /// Set on an embedded stub degraded for version drift (#811). Such a
+    /// stub stands in for the embedded one in the user-stub map, but it is
+    /// not a user stub: see [`has_user_stub`].
+    #[serde(skip)]
+    pub degraded: bool,
 }
 
 /// One `s3_methods` entry: the `(generic, class)` key that becomes the
@@ -846,6 +868,7 @@ fn parse_typeshed(json: &str, path: &Path) -> Result<Typeshed, TypeshedError> {
         datasets: raw.datasets,
         s3_methods,
         attaches: raw.attaches,
+        degraded: false,
     })
 }
 
@@ -891,6 +914,14 @@ pub fn package_stub<'a>(
     package: &str,
 ) -> Option<&'a Typeshed> {
     user_stubs.get(package).or_else(|| load_package(package))
+}
+
+/// Whether the user supplied the stub for `package`, which replaces both
+/// the embedded stub and ry's built-in modelling of the package. A stub
+/// degraded for version drift (#811) is the embedded one with fewer type
+/// claims, so it keeps the built-in modelling.
+pub fn has_user_stub(user_stubs: &BTreeMap<String, Typeshed>, package: &str) -> bool {
+    user_stubs.get(package).is_some_and(|stub| !stub.degraded)
 }
 
 /// Whether a package name is known to ry's embedded typeshed. Used by

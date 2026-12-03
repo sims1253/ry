@@ -4,7 +4,27 @@ use crate::resolve::SchemaProvider;
 
 impl Checker {
     /// Apply schema semantics declared by the resolved package signature.
+    /// A stub degraded for version drift (#811) applies them, binding each
+    /// argument as before, but claims no result beyond a frame's class
+    /// (see [`degraded_result`]).
     pub(crate) fn infer_schema_call(
+        &mut self,
+        name: &str,
+        args: &[Arg],
+        scope: &mut Scope,
+    ) -> Option<RType> {
+        let degraded = self
+            .resolve_schema_sig(name)
+            .is_some_and(|(sig, _)| sig.is_degraded());
+        let result = self.infer_schema_call_typed(name, args, scope)?;
+        Some(if degraded {
+            degraded_result(&result)
+        } else {
+            result
+        })
+    }
+
+    fn infer_schema_call_typed(
         &mut self,
         name: &str,
         args: &[Arg],
@@ -334,6 +354,25 @@ impl Checker {
             scope = scope.with_unknown_data_mask();
         }
         scope
+    }
+}
+
+/// The result a stub degraded for version drift (#811) claims: nothing,
+/// except that a data frame stays a data frame with unknown columns. An
+/// unknown receiver closes the `x[i, j]` table mask
+/// ([`Checker::table_index_mask_scope`]), so forgetting the frame class
+/// would flag column names the audited stub lets through. The class is
+/// the audited claim and its columns go, so the result checks no more
+/// than the audited one.
+pub(crate) fn degraded_result(ty: &RType) -> RType {
+    if ty.mode != Mode::Union && ty.class.contains("data.frame") {
+        RType {
+            mode: ty.mode,
+            class: ty.class.clone(),
+            ..RType::unknown()
+        }
+    } else {
+        RType::unknown()
     }
 }
 

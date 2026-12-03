@@ -1285,7 +1285,7 @@ impl Checker {
     /// the package from being parsed at all. User stubs shadow
     /// embedded data and are always scanned.
     pub(crate) fn package_may_inject(&self, package: &str) -> bool {
-        self.user_stubs.contains_key(package) || package_has_injects(package)
+        ry_typeshed::has_user_stub(&self.user_stubs, package) || package_has_injects(package)
     }
 
     /// Conservative gate for cross-package S3 method scans (see
@@ -1294,11 +1294,11 @@ impl Checker {
     /// keeps the package from being parsed at all. User stubs shadow
     /// embedded data and are always scanned.
     pub(crate) fn package_may_declare_s3(&self, package: &str) -> bool {
-        self.user_stubs.contains_key(package) || package_has_s3_methods(package)
+        ry_typeshed::has_user_stub(&self.user_stubs, package) || package_has_s3_methods(package)
     }
 
     pub(crate) fn package_is_known(&self, package: &str) -> bool {
-        self.user_stubs.contains_key(package) || is_known_package(package)
+        ry_typeshed::has_user_stub(&self.user_stubs, package) || is_known_package(package)
     }
 
     pub(crate) fn package_is_partial(&self, package: &str) -> bool {

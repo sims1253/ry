@@ -20,6 +20,7 @@ mod related_locations;
 mod report_inputs;
 mod rule_examples;
 mod stdin_e2e;
+mod stub_drift;
 mod support;
 mod suppression_e2e;
 mod testkit;

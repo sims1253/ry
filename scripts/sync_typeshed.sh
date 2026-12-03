@@ -4,6 +4,13 @@ set -euo pipefail
 checkout=${1:-../r-typeshed}
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 vendor="$repo_root/crates/ry-typeshed/vendor"
+# The audited release of each stub (#811). It lives beside vendor/, which
+# holds only stubs and their provenance.
+versions="$checkout/upstream-versions.json"
+if [[ ! -f $versions ]]; then
+  echo "sync_typeshed: $versions is missing" >&2
+  exit 1
+fi
 commit=$(git -C "$checkout" rev-parse --verify HEAD 2>/dev/null) || commit=UNAVAILABLE
 tree_state=clean
 if [[ -n $(git -C "$checkout" status --porcelain 2>/dev/null) ]]; then
@@ -19,7 +26,8 @@ stubs_sha256=$(
 )
 
 # Validate a staged copy before replacing the snapshot. vendor/ is tracked,
-# so `git checkout crates/ry-typeshed/vendor` recovers an interrupted sync.
+# so `git checkout crates/ry-typeshed/vendor crates/ry-typeshed/upstream-versions.json`
+# recovers an interrupted sync.
 staged=$(mktemp -d "${vendor}.XXXXXX")
 trap 'rm -rf "$staged"' EXIT
 cp -R "$checkout/stubs/." "$staged/"
@@ -40,3 +48,4 @@ touch "$staged/SOURCE"
 
 rm -rf "$vendor"
 mv "$staged" "$vendor"
+cp "$versions" "$repo_root/crates/ry-typeshed/upstream-versions.json"

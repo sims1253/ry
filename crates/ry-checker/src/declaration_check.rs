@@ -13,7 +13,7 @@ use ry_core::types::{ClassVector, Length, MAX_UNION_MEMBERS, Mode, RType};
 use crate::definitions::FunctionId;
 use crate::infer::semantic_argument_name;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeclarationFindingKind {
     /// A known value contradicts an adopted constraint.
     Mismatch,

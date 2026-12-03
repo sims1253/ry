@@ -94,15 +94,19 @@ impl Checker {
             if !scope.is_default_parameter(var)
                 && standalone_check_provably_rejects(actual, &target)
             {
-                self.emit(
-                    Severity::Error,
-                    args[subject_index].span,
-                    "RY092",
-                    format!(
-                        "argument `{var}` to `{lookup_name}` is `{actual}`, expected {}",
-                        expected_type_label(&target)
-                    ),
-                );
+                // A stub degraded for version drift (#811) keeps the
+                // assertion's control flow but does not report its target.
+                if !signature.is_degraded() {
+                    self.emit(
+                        Severity::Error,
+                        args[subject_index].span,
+                        "RY092",
+                        format!(
+                            "argument `{var}` to `{lookup_name}` is `{actual}`, expected {}",
+                            expected_type_label(&target)
+                        ),
+                    );
+                }
                 scope.unreachable = true;
             } else {
                 scope.insert(var.clone(), target);

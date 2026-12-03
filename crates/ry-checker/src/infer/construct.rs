@@ -262,7 +262,7 @@ impl Checker {
         {
             return SpecialCallProvenance::Unknown;
         }
-        if self.user_stubs.contains_key("base")
+        if ry_typeshed::has_user_stub(&self.user_stubs, "base")
             || !self.resolves_to_base_lenient(semantic_name, scope)
         {
             return SpecialCallProvenance::Ordinary;
@@ -1071,6 +1071,15 @@ impl Checker {
         arg_types: &[RType],
         args: &[Arg],
     ) -> RType {
+        let result = self.apply_sig_typed(sig, arg_types, args);
+        if sig.is_degraded() {
+            crate::nse::degraded_result(&result)
+        } else {
+            result
+        }
+    }
+
+    fn apply_sig_typed(&mut self, sig: &FunctionSig, arg_types: &[RType], args: &[Arg]) -> RType {
         // Match named arguments to parameters so that `arg0` refers to
         // the first *parameter* (by name), not the first positional arg.
         // When `sig.params` is empty or only contains `...`, fall back

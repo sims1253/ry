@@ -502,7 +502,9 @@ encoding of `inputs`, with sorted object keys. Inputs include:
   `import()`s and base-first flags), serialized bindings, and S3 methods;
 - effective built-in environment bindings for every analyzed file, including
   Shiny classification triggered by unselected `app.R`, `server.R`, or `ui.R`;
-- degraded-scope reports from workspace resolution.
+- degraded-scope reports from workspace resolution;
+- embedded stubs degraded for version drift, with their installed and audited
+  releases (`degraded_stubs`).
 
 Use the file path, source hash, and context ID together. A change to another
 file, a custom stub, or static package metadata can change a file's facts

@@ -540,28 +540,35 @@ fn run_explain_typeshed() -> Result<ExitCode> {
     for line in ry_typeshed::SOURCE.trim().lines() {
         let _ = writeln!(buf, "  {line}");
     }
-    let _ = writeln!(buf, "embedded packages:");
-    let _ = writeln!(buf, "  base");
-    for package in ry_typeshed::known_packages() {
-        let _ = writeln!(buf, "  {package}");
+    let _ = writeln!(buf, "embedded packages (audited release):");
+    for package in std::iter::once("base").chain(ry_typeshed::known_packages()) {
+        match ry_typeshed::audited_version(package) {
+            Some(audited) => {
+                let _ = writeln!(buf, "  {package} {audited}");
+            }
+            None => {
+                let _ = writeln!(buf, "  {package}");
+            }
+        }
     }
 
     let cwd = std::env::current_dir().into_diagnostic()?;
-    let dirs = match config::Config::discover(&cwd) {
-        Ok(Some((_path, config))) => config.typeshed,
-        Ok(None) => Vec::new(),
+    let config = match config::Config::discover(&cwd) {
+        Ok(Some((_path, config))) => config,
+        Ok(None) => config::Config::default(),
         Err(error) => {
             crate::eprintln_safe!("ry: {error}");
             return Ok(ExitCode::FAILURE);
         }
     };
+    let mut user_stubs = std::collections::BTreeMap::new();
     let _ = writeln!(buf, "user stub directories:");
-    if dirs.is_empty() {
+    if config.typeshed.is_empty() {
         let _ = writeln!(buf, "  (none)");
     }
-    for dir in dirs {
+    for dir in &config.typeshed {
         let _ = writeln!(buf, "  {}", dir.display());
-        match ry_typeshed::load_stub_dir_with_warnings(&dir) {
+        match ry_typeshed::load_stub_dir_with_warnings(dir) {
             Ok((stubs, warnings)) => {
                 for package in stubs.keys() {
                     let _ = writeln!(buf, "    {package}");
@@ -569,9 +576,42 @@ fn run_explain_typeshed() -> Result<ExitCode> {
                 for warning in warnings {
                     crate::eprintln_safe!("ry: warning: {warning}");
                 }
+                user_stubs.extend(stubs);
             }
             Err(error) => crate::eprintln_safe!("ry: warning: {error}"),
         }
+    }
+    // #811: an installed release far from the audited one makes the
+    // embedded stub's types untrusted.
+    let threshold = config.typeshed_drift;
+    let threshold_name = match threshold {
+        config::TypeshedDrift::Major => "major",
+        config::TypeshedDrift::Minor => "minor",
+        config::TypeshedDrift::Off => "off",
+    };
+    let _ = writeln!(
+        buf,
+        "installed version drift (typeshed-drift = {threshold_name}):"
+    );
+    let drift = ry_workspace::stub_drift_for_paths(std::slice::from_ref(&cwd), &user_stubs);
+    if drift.is_empty() {
+        let _ = writeln!(buf, "  (none)");
+    }
+    for drift in drift {
+        let effect = if drift.degrades(threshold) {
+            "return and parameter types unknown"
+        } else {
+            "stub trusted"
+        };
+        let _ = writeln!(
+            buf,
+            "  {} {} installed, audited {}: {} drift, {effect} ({})",
+            drift.package,
+            drift.installed,
+            drift.audited,
+            drift.level.as_str(),
+            drift.library.display()
+        );
     }
     output::write_stdout(&buf)?;
     Ok(ExitCode::SUCCESS)

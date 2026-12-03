@@ -592,3 +592,10 @@ f <- function(mu, install = { v <- identity; NULL }) { v <- mu * 2; install; v(m
 ## case: a frame-reflective call may rebind an arithmetic local (#972)
 # no-diag
 f <- function(mu, helper) { v <- mu * 2; helper(environment()); v(mu) }
+
+## case: an R6 method's forced default or reflective call may rebind an arithmetic local (#972)
+# no-diag
+Counter <- R6::R6Class("Counter", public = list(
+  run = function(mu, install = { v <- identity; NULL }) { v <- mu * 2; install; v(mu) },
+  run2 = function(mu, helper) { v <- mu * 2; helper(environment()); v(mu) }
+))

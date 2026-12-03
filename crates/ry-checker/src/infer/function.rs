@@ -183,7 +183,7 @@ impl Checker {
         self.superassigned_captures
             .push(index::nested_superassignment_writes(body));
         self.lazy_context_depth -= 1;
-        self.push_enclosing_formals(params, span);
+        self.push_enclosing_formals(params, body, span);
         if let Some(frame) = self.enclosing_formals.last_mut() {
             frame.authored_defaults = authored_defaults;
             frame.body_writes = self
@@ -191,7 +191,6 @@ impl Checker {
                 .last()
                 .cloned()
                 .expect("frame_writes entry pushed with the function frame");
-            frame.untracked_writes = crate::collect::untracked_frame_writes(params, body);
         }
         // RY124: only a top-level `.onLoad`/`.onAttach` binding is a
         // package load hook; R calls those two names from the finished
@@ -599,7 +598,12 @@ impl Checker {
         })
     }
 
-    pub(super) fn push_enclosing_formals(&mut self, params: &[Param], function_span: Span) {
+    pub(super) fn push_enclosing_formals(
+        &mut self,
+        params: &[Param],
+        body: &[Stmt],
+        function_span: Span,
+    ) {
         let possible_default_writes = if self.discarding || !self.declarations.has_contracts() {
             crate::collect::WriteSet::default()
         } else {
@@ -619,7 +623,7 @@ impl Checker {
             function_span,
             authored_defaults: FxMap::default(),
             body_writes: crate::collect::WriteSet::default(),
-            untracked_writes: crate::collect::WriteSet::default(),
+            untracked_writes: crate::collect::untracked_frame_writes(params, body),
         });
     }
 }

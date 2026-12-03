@@ -518,3 +518,5 @@ expression: rows
   diagnostics: []
 - case: "a frame-reflective call may rebind an arithmetic local (#972)"
   diagnostics: []
+- case: "an R6 method's forced default or reflective call may rebind an arithmetic local (#972)"
+  diagnostics: []

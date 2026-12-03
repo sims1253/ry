@@ -786,7 +786,7 @@ impl Checker {
                 // Paired pop: `push_enclosing_formals` mutates only
                 // `enclosing_formals` (see its definition), unlike
                 // `enter_function_body`'s wider frame state.
-                self.push_enclosing_formals(params, *span);
+                self.push_enclosing_formals(params, body, *span);
                 self.walk_block(body, &mut inner, None);
                 self.enclosing_formals.pop();
                 RType::scalar(Mode::Function)

@@ -531,6 +531,24 @@
       "severity": "warning",
       "message": "argument `all = TRUE` to `expect_match_html` is a constant shadowing the identically-named formal of an enclosing function, so the caller's `all` value is silently ignored; forward it as `all = all` instead"
     },
+    "gt::RY111::tests/testthat/helper.R:130:12": {
+      "package": "gt",
+      "code": "RY111",
+      "path": "tests/testthat/helper.R",
+      "line": 130,
+      "column": 12,
+      "severity": "warning",
+      "message": "argument `info = NULL` to `expect_match_html` is a constant shadowing the identically-named formal of an enclosing function, so the caller's `info` value is silently ignored; forward it as `info = info` instead"
+    },
+    "gt::RY111::tests/testthat/helper.R:131:13": {
+      "package": "gt",
+      "code": "RY111",
+      "path": "tests/testthat/helper.R",
+      "line": 131,
+      "column": 13,
+      "severity": "warning",
+      "message": "argument `label = NULL` to `expect_match_html` is a constant shadowing the identically-named formal of an enclosing function, so the caller's `label` value is silently ignored; forward it as `label = label` instead"
+    },
     "gt::RY111::tests/testthat/helper.R:48:11": {
       "package": "gt",
       "code": "RY111",
@@ -539,6 +557,24 @@
       "column": 11,
       "severity": "warning",
       "message": "argument `all = TRUE` to `expect_match_html` is a constant shadowing the identically-named formal of an enclosing function, so the caller's `all` value is silently ignored; forward it as `all = all` instead"
+    },
+    "gt::RY111::tests/testthat/helper.R:49:12": {
+      "package": "gt",
+      "code": "RY111",
+      "path": "tests/testthat/helper.R",
+      "line": 49,
+      "column": 12,
+      "severity": "warning",
+      "message": "argument `info = NULL` to `expect_match_html` is a constant shadowing the identically-named formal of an enclosing function, so the caller's `info` value is silently ignored; forward it as `info = info` instead"
+    },
+    "gt::RY111::tests/testthat/helper.R:50:13": {
+      "package": "gt",
+      "code": "RY111",
+      "path": "tests/testthat/helper.R",
+      "line": 50,
+      "column": 13,
+      "severity": "warning",
+      "message": "argument `label = NULL` to `expect_match_html` is a constant shadowing the identically-named formal of an enclosing function, so the caller's `label` value is silently ignored; forward it as `label = label` instead"
     },
     "httr::RY109::R/config.r:189:34": {
       "package": "httr",

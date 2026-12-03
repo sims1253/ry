@@ -473,7 +473,7 @@ pub const RULES: &[Rule] = &[
         name: "constant-argument-shadowing",
         default_severity: Severity::Warning,
         status: RuleStatus::Stable,
-        summary: "A call passes literal `TRUE` or `FALSE` to a formal that an enclosing function exposes under the same name, as in `na.rm = TRUE` inside `function(x, na.rm = FALSE)`, and that function never reads the formal. The caller's value is ignored. Forward it with `na.rm = na.rm`. Reported only when the name exactly matches a formal of the resolved callee. Silent for partial names, unknown callees, `T`, `F`, `NA`, and numeric or string constants.",
+        summary: "A call passes literal `TRUE` or `FALSE` to a formal that an enclosing function exposes under the same name, as in `na.rm = TRUE` inside `function(x, na.rm = FALSE)`, and that function never reads the formal. The caller's value is ignored. Forward it with `na.rm = na.rm`. Reported only when the name exactly matches a formal of the resolved callee. `NULL` and string constants are reported only when the same call pins two or more dead formals with constants (of any of these kinds), a copied signature that was never forwarded. Silent for partial names, unknown callees, `T`, `F`, `NA`, numeric constants, a lone `NULL` or string pin, and functions that call `match.call()`, `sys.call()`, `environment()` or `mget()`, which may forward every formal.",
         example_source: include_str!("rule_examples/RY111.txt"),
     },
     Rule {

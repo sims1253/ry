@@ -10,15 +10,6 @@
     "column"
   ],
   "findings": {
-    "broom::RY030::tests/testthat/test-metafor.R:129:15": {
-      "package": "broom",
-      "code": "RY030",
-      "path": "tests/testthat/test-metafor.R",
-      "line": 129,
-      "column": 15,
-      "severity": "error",
-      "message": "cannot compare `function` with `character`"
-    },
     "bslib::RY001::R/navs-legacy.R:241:27": {
       "package": "bslib",
       "code": "RY001",
@@ -657,15 +648,6 @@
       "severity": "error",
       "message": "invalid multibyte character: source file is not valid UTF-8 (R's parser rejects it)"
     },
-    "lintr::RY010::tests/testthat/dummy_packages/RConfig/tests/testthat.R:5:18": {
-      "package": "lintr",
-      "code": "RY010",
-      "path": "tests/testthat/dummy_packages/RConfig/tests/testthat.R",
-      "line": 5,
-      "column": 18,
-      "severity": "warning",
-      "message": "variable `x` is not bound in this scope"
-    },
     "lintr::RY034::tests/testthat/dummy_packages/package/R/default_linter_testcode.R:25:73": {
       "package": "lintr",
       "code": "RY034",
@@ -846,15 +828,6 @@
       "severity": "warning",
       "message": "parameter `call` has a self-referential default that can never evaluate; forcing the promise errors ('promise already under evaluation')"
     },
-    "pkgdown::RY010::R/config.R:171:7": {
-      "package": "pkgdown",
-      "code": "RY010",
-      "path": "R/config.R",
-      "line": 171,
-      "column": 7,
-      "severity": "warning",
-      "message": "variable `ffi_standalone_check_number_1.0.7` is not bound in this scope"
-    },
     "pkgdown::RY070::R/templates.R:57:5": {
       "package": "pkgdown",
       "code": "RY070",
@@ -926,357 +899,6 @@
       "column": 9,
       "severity": "warning",
       "message": "`if` condition is `NULL<len=0>`, expected length-1 logical (or a value R coerces to logical)"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:11:14": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 11,
-      "column": 14,
-      "severity": "warning",
-      "message": "variable `f1` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:11:18": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 11,
-      "column": 18,
-      "severity": "warning",
-      "message": "variable `x2` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:12:14": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 12,
-      "column": 14,
-      "severity": "warning",
-      "message": "variable `f1` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:12:18": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 12,
-      "column": 18,
-      "severity": "warning",
-      "message": "variable `f2` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:12:22": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 12,
-      "column": 22,
-      "severity": "warning",
-      "message": "variable `f3` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:12:26": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 12,
-      "column": 26,
-      "severity": "warning",
-      "message": "variable `x3` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:13:14": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 13,
-      "column": 14,
-      "severity": "warning",
-      "message": "variable `f1` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:16:14": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 16,
-      "column": 14,
-      "severity": "warning",
-      "message": "variable `f1` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:16:18": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 16,
-      "column": 18,
-      "severity": "warning",
-      "message": "variable `f2` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:16:22": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 16,
-      "column": 22,
-      "severity": "warning",
-      "message": "variable `f3` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:17:30": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 17,
-      "column": 30,
-      "severity": "warning",
-      "message": "variable `f1` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:17:34": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 17,
-      "column": 34,
-      "severity": "warning",
-      "message": "variable `f2` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:17:46": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 17,
-      "column": 46,
-      "severity": "warning",
-      "message": "variable `e` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:20:14": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 20,
-      "column": 14,
-      "severity": "warning",
-      "message": "variable `f1` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:20:18": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 20,
-      "column": 18,
-      "severity": "warning",
-      "message": "variable `f2` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:20:22": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 20,
-      "column": 22,
-      "severity": "warning",
-      "message": "variable `x4` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:21:14": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 21,
-      "column": 14,
-      "severity": "warning",
-      "message": "variable `f1` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:21:18": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 21,
-      "column": 18,
-      "severity": "warning",
-      "message": "variable `x5` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:22:14": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 22,
-      "column": 14,
-      "severity": "warning",
-      "message": "variable `f1` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:25:6": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 25,
-      "column": 6,
-      "severity": "warning",
-      "message": "variable `A` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:28:14": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 28,
-      "column": 14,
-      "severity": "warning",
-      "message": "variable `B` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:5:14": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 5,
-      "column": 14,
-      "severity": "warning",
-      "message": "variable `a` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:5:17": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 5,
-      "column": 17,
-      "severity": "warning",
-      "message": "variable `f1` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:5:21": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 5,
-      "column": 21,
-      "severity": "warning",
-      "message": "variable `f2` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:5:25": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 5,
-      "column": 25,
-      "severity": "warning",
-      "message": "variable `f3` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:6:14": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 6,
-      "column": 14,
-      "severity": "warning",
-      "message": "variable `f1` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:6:26": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 6,
-      "column": 26,
-      "severity": "warning",
-      "message": "variable `b` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:9:14": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 9,
-      "column": 14,
-      "severity": "warning",
-      "message": "variable `f1` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:9:18": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 9,
-      "column": 18,
-      "severity": "warning",
-      "message": "variable `f2` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/import.R:9:22": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/import.R",
-      "line": 9,
-      "column": 22,
-      "severity": "warning",
-      "message": "variable `f3` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/modules.R:11:8": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/modules.R",
-      "line": 11,
-      "column": 8,
-      "severity": "warning",
-      "message": "variable `f` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/modules.R:16:17": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/modules.R",
-      "line": 16,
-      "column": 17,
-      "severity": "warning",
-      "message": "variable `H` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/modules.R:3:9": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/modules.R",
-      "line": 3,
-      "column": 9,
-      "severity": "warning",
-      "message": "variable `B` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/modules.R:5:9": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/modules.R",
-      "line": 5,
-      "column": 9,
-      "severity": "warning",
-      "message": "variable `symbol` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/pacman.R:10:16": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/pacman.R",
-      "line": 10,
-      "column": 16,
-      "severity": "warning",
-      "message": "variable `A` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/pacman.R:11:15": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/pacman.R",
-      "line": 11,
-      "column": 15,
-      "severity": "warning",
-      "message": "variable `B` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/pacman.R:3:16": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/pacman.R",
-      "line": 3,
-      "column": 16,
-      "severity": "warning",
-      "message": "variable `a` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/pacman.R:5:16": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/pacman.R",
-      "line": 5,
-      "column": 16,
-      "severity": "warning",
-      "message": "variable `e` is not bound in this scope"
-    },
-    "renv::RY010::tests/testthat/resources/targets.R:2:27": {
-      "package": "renv",
-      "code": "RY010",
-      "path": "tests/testthat/resources/targets.R",
-      "line": 2,
-      "column": 27,
-      "severity": "warning",
-      "message": "variable `oops` is not bound in this scope"
     },
     "renv::RY031::R/sandbox.R:244:11": {
       "package": "renv",
@@ -1539,51 +1161,6 @@
       "severity": "warning",
       "message": "argument `columns = FALSE` to `stream_read_generic` is a constant shadowing the identically-named formal of an enclosing function, so the caller's `columns` value is silently ignored; forward it as `columns = columns` instead"
     },
-    "styler::RY010::tests/testthat/public-api/renvpkg/tests/testthat/test-package-xyz.R:2:18": {
-      "package": "styler",
-      "code": "RY010",
-      "path": "tests/testthat/public-api/renvpkg/tests/testthat/test-package-xyz.R",
-      "line": 2,
-      "column": 18,
-      "severity": "warning",
-      "message": "variable `x` is not bound in this scope"
-    },
-    "styler::RY010::tests/testthat/public-api/xyzpackage-qmd/tests/testthat/test-package-xyz.R:2:18": {
-      "package": "styler",
-      "code": "RY010",
-      "path": "tests/testthat/public-api/xyzpackage-qmd/tests/testthat/test-package-xyz.R",
-      "line": 2,
-      "column": 18,
-      "severity": "warning",
-      "message": "variable `x` is not bound in this scope"
-    },
-    "styler::RY010::tests/testthat/public-api/xyzpackage-rmd/tests/testthat/test-package-xyz.R:2:18": {
-      "package": "styler",
-      "code": "RY010",
-      "path": "tests/testthat/public-api/xyzpackage-rmd/tests/testthat/test-package-xyz.R",
-      "line": 2,
-      "column": 18,
-      "severity": "warning",
-      "message": "variable `x` is not bound in this scope"
-    },
-    "styler::RY010::tests/testthat/public-api/xyzpackage-rnw/tests/testthat/test-package-xyz.R:2:18": {
-      "package": "styler",
-      "code": "RY010",
-      "path": "tests/testthat/public-api/xyzpackage-rnw/tests/testthat/test-package-xyz.R",
-      "line": 2,
-      "column": 18,
-      "severity": "warning",
-      "message": "variable `x` is not bound in this scope"
-    },
-    "styler::RY010::tests/testthat/public-api/xyzpackage/tests/testthat/test-package-xyz.R:2:18": {
-      "package": "styler",
-      "code": "RY010",
-      "path": "tests/testthat/public-api/xyzpackage/tests/testthat/test-package-xyz.R",
-      "line": 2,
-      "column": 18,
-      "severity": "warning",
-      "message": "variable `x` is not bound in this scope"
-    },
     "testthat::RY000::tests/testthat/test-parallel/syntax-error/tests/testthat/test-error-1.R:6:1": {
       "package": "testthat",
       "code": "RY000",
@@ -1638,15 +1215,6 @@
       "severity": "warning",
       "message": "variable `self.` is not bound in this scope"
     },
-    "torch::RY010::tools/torchgen/R/functional.R:47:15": {
-      "package": "torch",
-      "code": "RY010",
-      "path": "tools/torchgen/R/functional.R",
-      "line": 47,
-      "column": 15,
-      "severity": "warning",
-      "message": "variable `transpose` is not bound in this scope"
-    },
     "torch::RY111::R/nnf-activation.R:384:45": {
       "package": "torch",
       "code": "RY111",
@@ -1691,15 +1259,6 @@
       "column": 50,
       "severity": "warning",
       "message": "variable `path` is not bound in this scope"
-    },
-    "usethis::RY010::R/vscode.R:7:44": {
-      "package": "usethis",
-      "code": "RY010",
-      "path": "R/vscode.R",
-      "line": 7,
-      "column": 44,
-      "severity": "warning",
-      "message": "variable `path_package` is not bound in this scope"
     }
   }
 }

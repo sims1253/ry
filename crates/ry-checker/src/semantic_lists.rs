@@ -42,18 +42,25 @@ pub struct SemanticList {
     pub claim: &'static str,
 }
 
-/// Base calls that hand a function's own arguments to other code without
-/// naming each formal: `match.call()` and `sys.call()` capture the call,
-/// a zero-argument `environment()` returns the current frame and `mget()`
-/// on that frame reads its bindings by string. A narrow subset of [`FRAME_REFLECTION`]: calls that reach the
-/// caller's frame instead (`parent.frame()`) or evaluate code
-/// (`eval()`, `local()`) are left out. RY111 treats a function that calls
-/// one of these as reading every formal (#974).
+/// Base and rlang calls that hand a function's own arguments to other code
+/// without naming each formal: `match.call()`, `sys.call()`, `rlang::call_match()`,
+/// and `rlang::current_call()` capture the call; zero-argument `environment()`
+/// and `rlang::current_env()` return the current frame; `mget()`, `get()`, and
+/// `get0()` on that frame read its bindings by string. A narrow subset of
+/// [`FRAME_REFLECTION`]: calls that reach the caller's frame instead
+/// (`parent.frame()`) or evaluate code (`eval()`, `local()`) are left out.
+/// RY111 treats a function that calls one of these as reading every formal
+/// (#974, #1014).
 pub const ARGUMENT_REFLECTION: &[&str] = &[
     "match.call",
     "sys.call",
+    "call_match",
+    "current_call",
     "environment",
+    "current_env",
     "mget",
+    "get",
+    "get0",
     "UseMethod",
     "NextMethod",
     "callNextMethod",

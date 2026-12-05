@@ -10,11 +10,23 @@ impl Checker {
     /// blocked on r-typeshed (issue #41); see `assertion_call_target`.
     pub(super) fn infer_assert_scalar_call(
         &mut self,
-        lookup_name: &str,
+        semantic_name: &str,
         args: &[Arg],
         scope: &mut Scope,
     ) -> Option<RType> {
-        let target = assertion_call_target(lookup_name)?;
+        let bare = match crate::resolve::split_qualified(semantic_name) {
+            None => semantic_argument_name(semantic_name),
+            Some((package, member)) => {
+                let package = semantic_argument_name(package);
+                let member = semantic_argument_name(member);
+                if package == "checkmate" && member == "assert_function" {
+                    "assert_function"
+                } else {
+                    return None;
+                }
+            }
+        };
+        let target = assertion_call_target(bare)?;
         if let Some(Expr::Ident { name: var, .. }) = args.first().map(|a| &a.value) {
             scope.insert(var.clone(), target);
         }

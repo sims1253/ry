@@ -1223,10 +1223,10 @@ pub(crate) fn infer_literal_default(e: &Expr) -> RType {
     }
 }
 
-/// True if `e` is syntactically a `return(...)` or `invisible(...)` call.
+/// True if `e` is syntactically a `return(...)` call.
 pub(crate) fn is_return_call(e: &Expr) -> bool {
     matches!(e, Expr::Call { func, .. }
-        if matches!(func.as_ref(), Expr::Ident { name, .. } if name == "return" || name == "invisible"))
+        if matches!(func.as_ref(), Expr::Ident { name, .. } if name == "return"))
 }
 
 /// True if the string is an R operator symbol that might be referenced

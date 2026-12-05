@@ -414,6 +414,9 @@ pub struct Checker {
     // never takes (issue #703). Unlike `discarding`, it keeps reference
     // and scope capture, so navigation over dead code is unaffected.
     in_dead_arm: bool,
+    // Active closure-signature recursion depth during `walk_body_returns` so
+    // trailing `Stmt::FunctionDef` values build full signatures in-place.
+    closure_signature_depth: usize,
     // Names mentioned by enclosing `if` narrowings, and the subset that
     // still carried `NULL` at the tail unseen call of the just-evaluated
     // statement/expression (#971, #1000). Empty outside guarded `if` arms.
@@ -796,6 +799,7 @@ impl Checker {
             escaped_external_bindings: false,
             discarding: false,
             in_dead_arm: false,
+            closure_signature_depth: 0,
             guarded_null_names: Vec::new(),
             tail_unseen_exit_nulls: Vec::new(),
             shadowed_diverging_call_heads: FxSet::default(),

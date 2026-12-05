@@ -407,6 +407,7 @@ impl Checker {
             else_,
             IfWalk::Value,
         )
+        .unwrap_or_else(RType::unknown)
     }
 
     /// Infer the result type of `switch(EXPR, ...)`. Both forms are

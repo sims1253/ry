@@ -618,13 +618,20 @@ impl Checker {
     }
 
     /// Whether this checker's file namespace (`NAMESPACE` `importFrom` or
+    /// external bindings) may mask a bare base function `name` (#996, #1007,
+    /// #1014).
+    pub(crate) fn namespace_may_mask_base(&self, name: &str) -> bool {
+        self.imported_from
+            .get(name)
+            .is_some_and(|package| package != "base")
+            || (self.external_bindings.contains(name)
+                && self.imported_from.get(name).map(String::as_str) != Some("base"))
+    }
+
+    /// Whether this checker's file namespace (`NAMESPACE` `importFrom` or
     /// external bindings) may mask bare `return(...)` (#1007).
     pub(crate) fn namespace_may_mask_return(&self) -> bool {
-        self.imported_from
-            .get("return")
-            .is_some_and(|package| package != "base")
-            || (self.external_bindings.contains("return")
-                && self.imported_from.get("return").map(String::as_str) != Some("base"))
+        self.namespace_may_mask_base("return")
     }
 
     /// Whether a project or namespace binding may mask bare `return(...)` at

@@ -1246,17 +1246,17 @@ expression: snapshots
       severity: error
       span:
         column: 5
-        end: 543
-        line: 15
-        start: 532
+        end: 273
+        line: 11
+        start: 262
     - code: RY040
       message: "cannot apply arithmetic op to `character` and `integer`"
       severity: error
       span:
         column: 5
-        end: 565
-        line: 16
-        start: 549
+        end: 295
+        line: 12
+        start: 279
   fixture: err_qualified_invisible_type.R
 - diagnostics:
     - code: RY040

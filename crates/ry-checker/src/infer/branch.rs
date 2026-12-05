@@ -11,12 +11,19 @@ impl Checker {
         statements: &[Stmt],
         dead: bool,
         scope: &mut Scope,
-        returns: Option<&mut Vec<RType>>,
-    ) {
+        mut returns: Option<&mut Vec<RType>>,
+    ) -> Option<RType> {
         let outer = self.in_dead_arm;
         self.in_dead_arm |= dead;
-        self.walk_block(statements, scope, returns);
+        let mut tail = None;
+        self.walk_block_with(statements, |checker, statement, last| {
+            let value = checker.walk_stmt(statement, scope, returns.as_deref_mut());
+            if last {
+                tail = value;
+            }
+        });
         self.in_dead_arm = outer;
+        tail
     }
 
     /// Walk one arm for [`Self::walk_journal_if`] and return its value
@@ -27,10 +34,9 @@ impl Checker {
         dead: bool,
         scope: &mut Scope,
         walk: &mut IfWalk<'_>,
-    ) -> RType {
+    ) -> Option<RType> {
         if let (IfArm::Statements(statements), IfWalk::Statement(returns)) = (arm, &mut *walk) {
-            self.walk_if_arm(statements, dead, scope, returns.as_deref_mut());
-            return RType::unknown();
+            return self.walk_if_arm(statements, dead, scope, returns.as_deref_mut());
         }
         let outer = self.in_dead_arm;
         self.in_dead_arm |= dead;
@@ -39,7 +45,7 @@ impl Checker {
             IfArm::Expr(expression) => self.infer(expression, scope),
         };
         self.in_dead_arm = outer;
-        value
+        Some(value)
     }
 
     fn arm_diverges(&self, arm: IfArm<'_>) -> bool {
@@ -115,7 +121,7 @@ impl Checker {
         then: IfArm<'_>,
         else_: Option<IfArm<'_>>,
         mut walk: IfWalk<'_>,
-    ) -> RType {
+    ) -> Option<RType> {
         let mut narrowed = HashSet::new();
         let guarded_len = self.guarded_null_names.len();
         narrowing.collect_names(&mut self.guarded_null_names);
@@ -157,7 +163,7 @@ impl Checker {
         // Without an `else`, R returns NULL on the FALSE path.
         let else_value = match else_ {
             Some(arm) => self.walk_journal_arm(arm, literal_cond == Some(true), scope, &mut walk),
-            None => RType::new(Mode::Null, Length::Zero),
+            None => Some(RType::new(Mode::Null, Length::Zero)),
         };
         let else_unseen_nulls = std::mem::take(&mut self.tail_unseen_exit_nulls);
         self.guarded_null_names.truncate(guarded_len);
@@ -187,11 +193,12 @@ impl Checker {
             }
             (false, false) => {}
         }
-        let value = match (then_delta.unreachable, has_else && else_delta.unreachable) {
-            (true, false) => else_value,
-            (false, true) => then_value,
-            _ => then_value.join(else_value),
-        };
+        let value = join_branch_tail(
+            then_delta.unreachable,
+            has_else && else_delta.unreachable,
+            then_value,
+            else_value,
+        );
         // Equal inferred function types do not prove equal lexical targets.
         // Drop an adopted declaration identity if any reaching branch may
         // bind the name to a different definition, even when its RType is
@@ -670,6 +677,26 @@ impl Checker {
             else_unseen_nulls,
         );
         value
+    }
+}
+
+/// Join the tail values of an `if`/`else` pair, ignoring unreachable arms.
+pub(super) fn join_branch_tail(
+    then_unreachable: bool,
+    else_unreachable: bool,
+    then_value: Option<RType>,
+    else_value: Option<RType>,
+) -> Option<RType> {
+    match (then_unreachable, else_unreachable) {
+        (true, true) => None,
+        (true, false) => else_value,
+        (false, true) => then_value,
+        (false, false) => match (then_value, else_value) {
+            (Some(a), Some(b)) => Some(a.join(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        },
     }
 }
 

@@ -790,7 +790,21 @@ impl Checker {
         args: &[Arg],
         scope: &mut Scope,
     ) -> Option<RType> {
-        if semantic_name != "assign" {
+        let bare = semantic_argument_name(crate::semantic_lists::bare_name(semantic_name));
+        let base_query = if semantic_name.contains("::") {
+            semantic_name
+        } else {
+            bare
+        };
+        if bare != "assign"
+            || (semantic_name.contains("::")
+                && self.literal_bindings_may_be_shadowed(
+                    ["::", "`::`", ":::", "`:::`"],
+                    &HashSet::new(),
+                    scope,
+                ))
+            || !self.resolves_to_base_lenient(base_query, scope)
+        {
             return None;
         }
         let matched = match_arguments(

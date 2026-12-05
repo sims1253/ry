@@ -10,7 +10,7 @@ use crate::{FxMap, FxSet, UserFn};
 use ry_core::Span;
 
 mod s4;
-pub(crate) use s4::{GenericDecl, S4Call, S4Class, S4Inventory, S4Selection, S4Shape};
+pub(crate) use s4::{GenericDecl, S4Call, S4Class, S4ClassChain, S4Inventory, S4Selection};
 
 /// Source identity of one function literal.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

@@ -556,6 +556,10 @@ impl Checker {
             return t;
         }
 
+        if let Some(t) = self.infer_s4_generator_call(&name, &semantic_name, args, scope) {
+            return t;
+        }
+
         // `assign`/`delayedAssign` into the current frame bind the target name.
         if !head_masked
             && let Some(t) = self

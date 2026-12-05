@@ -152,8 +152,12 @@ expression: rows
   diagnostics: []
 - case: s4 method on a named signature dispatches
   diagnostics: []
-- case: s4 slot access and assignment are silent for any slot
-  diagnostics: []
+- case: s4 slot access and assignment treat slot names as data and flag undeclared slot writes
+  diagnostics:
+    - code: RY060
+      line: 307
+      message: "no slot of name `undeclared` for this object of class `C`"
+      severity: error
 - case: named vector columns survive transposed data frame constructors
   diagnostics: []
 - case: unknown vector names do not invent a data frame schema

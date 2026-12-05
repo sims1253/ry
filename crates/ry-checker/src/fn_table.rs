@@ -232,8 +232,8 @@ fn rebind_captured(
 impl FnTable {
     /// What other files' R6 member and S4 slot diagnostics depend on; the
     /// snapshot and the staleness check both use it.
-    pub(crate) fn member_fingerprint(&self) -> crate::collect::R6Fingerprint {
-        self.r6.fingerprint(self.functions.s4().declares_classes())
+    pub(crate) fn member_fingerprint(&self) -> crate::collect::MemberFingerprint {
+        self.r6.fingerprint(self.functions.s4())
     }
 
     /// The argument names of each call that can reach a project function

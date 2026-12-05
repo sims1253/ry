@@ -92,13 +92,21 @@ impl Checker {
             // Mixed chains such as x@foo$bar and x$foo@bar can replace the
             // root through a custom setter. Do not synthesize record columns
             // or retain a list-origin proof for that root.
+            let mut retained_s4_class = None;
             if let Expr::Index {
-                base, kind, args, ..
+                base,
+                kind,
+                args,
+                span,
             } = target
             {
                 // A direct slot replacement does not invoke the getter. Inner
                 // getters in a mixed chain still evaluate through the base.
-                self.infer(base, scope);
+                let receiver = self.infer(base, scope);
+                if *kind == IndexKind::Slot {
+                    retained_s4_class =
+                        self.check_s4_slot_write(base, &receiver, args, scope, *span);
+                }
                 if matches!(kind, IndexKind::Single | IndexKind::Double) {
                     for argument in args {
                         self.infer(&argument.value, scope);
@@ -111,7 +119,11 @@ impl Checker {
                 root = base;
             }
             if let Expr::Ident { name, .. } = root {
-                scope.insert(name.clone(), RType::unknown());
+                let updated = match retained_s4_class {
+                    Some(class) => RType::unknown().with_class(ClassVector::s4_instance(&class)),
+                    None => RType::unknown(),
+                };
+                scope.insert(name.clone(), updated);
             }
             scope.invalidate_ops_environment();
             return;

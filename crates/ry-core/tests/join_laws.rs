@@ -44,6 +44,8 @@ fn class() -> impl Strategy<Value = ClassVector> {
         1 => Just(ClassVector::single("foo")),
         1 => Just(ClassVector::single("bar")),
         1 => Just(ClassVector::guard("foo")),
+        1 => Just(ClassVector::s4_instance("foo")),
+        1 => Just(ClassVector::s4_instance("bar")),
         1 => Just(ClassVector::from_slice(&["foo", "bar"])),
         1 => Just(ClassVector::storage_proxy()),
     ]

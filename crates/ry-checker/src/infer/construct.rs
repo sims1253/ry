@@ -120,10 +120,11 @@ impl Checker {
             {
                 // S3 dispatch and `inherits()` also see an S4 instance's
                 // superclasses, which its class attribute does not list.
-                let Some(shape) = self.s4_class_shape(class, scope) else {
+                if self.s4_class_chain(class, scope).is_none() {
                     return RType::unknown().with_class(ClassVector::guard(class));
-                };
-                self.check_s4_new_slots(class, &shape.slots, args, class_index, scope);
+                }
+                let label = format!("new(\"{class}\")");
+                self.check_s4_new_slots(class, &label, args, Some(class_index), scope);
                 // An unnamed argument passes an instance whose attributes
                 // the result keeps, and `.Object` may replace the object.
                 let seeded = args.iter().enumerate().any(|(index, argument)| {

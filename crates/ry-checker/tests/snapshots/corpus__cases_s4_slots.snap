@@ -94,3 +94,81 @@ expression: rows
   diagnostics: []
 - case: an attribute write reaches aliases of the instance
   diagnostics: []
+- case: setClass generator reports unknown slot arguments and tracks instances
+  diagnostics:
+    - code: RY090
+      line: 247
+      message: "unknown argument `yy` to `Pt()`: class `Pt` has no slot `yy`"
+      severity: warning
+    - code: RY090
+      line: 248
+      message: "unknown argument `yy` to `Pt()`: class `Pt` has no slot `yy`"
+      severity: warning
+    - code: RY060
+      line: 250
+      message: "no slot of name `yy` for this object of class `Pt`"
+      severity: error
+    - code: RY060
+      line: 252
+      message: "no slot of name `yy` for this object of class `Pt`"
+      severity: error
+- case: setClass generator forwarding Class or partial Class tag stays silent
+  diagnostics: []
+- case: call before generator binding stays silent
+  diagnostics: []
+- case: call after rm() with list or named arg stays silent
+  diagnostics: []
+- case: call after rm() with named dot arg stays silent
+  diagnostics: []
+- case: rebound or parameter-shadowed generator stays silent
+  diagnostics: []
+- case: parameter-shadowed generator stays silent
+  diagnostics: []
+- case: S4 slot write on missing slot reports RY060 while valid slot retains instance
+  diagnostics:
+    - code: RY060
+      line: 292
+      message: "no slot of name `yy` for this object of class `Pt`"
+      severity: error
+    - code: RY060
+      line: 295
+      message: "no slot of name `typo` for this object of class `Pt`"
+      severity: error
+- case: S3 @<- method silences S4 slot writes
+  diagnostics: []
+- case: top-level superassigned setClass declares the class
+  diagnostics:
+    - code: RY090
+      line: 307
+      message: "unknown argument `yy` to `new(\"Pt\")`: class `Pt` has no slot `yy`"
+      severity: warning
+- case: "backticked and methods::-backticked setClass heads are recognized"
+  diagnostics:
+    - code: RY090
+      line: 313
+      message: "unknown argument `yy` to `new(\"Pt1\")`: class `Pt1` has no slot `yy`"
+      severity: warning
+    - code: RY090
+      line: 314
+      message: "unknown argument `yy` to `new(\"Pt2\")`: class `Pt2` has no slot `yy`"
+      severity: warning
+- case: "base::list prototype head is accepted"
+  diagnostics:
+    - code: RY090
+      line: 319
+      message: "unknown argument `yy` to `new(\"Pt\")`: class `Pt` has no slot `yy`"
+      severity: warning
+- case: scalar character representation naming a superclass is accepted
+  diagnostics:
+    - code: RY090
+      line: 325
+      message: "unknown argument `yy` to `new(\"Pt\")`: class `Pt` has no slot `yy`"
+      severity: warning
+- case: "assign(\"@x\", 1) does not silence S4 slot checks"
+  diagnostics:
+    - code: RY060
+      line: 332
+      message: "no slot of name `yy` for this object of class `Pt`"
+      severity: error
+- case: bare list in slots stays silent under an open search path
+  diagnostics: []

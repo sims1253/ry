@@ -35,6 +35,8 @@ pub(crate) struct S4Inventory {
     computed_name: bool,
     /// Top-level `setClass()` calls whose slots and superclasses are literal.
     classes: FxMap<String, S4Class>,
+    /// Top-level `Gen <- setClass("A", ...)` bindings: generator name -> (class name, defining path).
+    generators: FxMap<String, (String, String)>,
     /// Per class name, every call anywhere that defines or changes it
     /// (`setClass`, `setValidity`, `removeClass`, ...).
     class_definitions: FxMap<String, u32>,
@@ -55,20 +57,45 @@ pub(crate) struct S4Class {
     /// Direct superclasses, `VIRTUAL` excluded.
     pub(crate) contains: Vec<String>,
     /// Whether the class definition uses a bare `setClass`, `representation`,
-    /// or `prototype` head that an open search path could mask.
+    /// `prototype`, `list`, or `c` head that an open search path could mask.
     pub(crate) bare_head: bool,
 }
 
 /// What a proven class chain declares for its instances.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct S4Shape {
     /// Slots `new()` accepts by name.
     pub(crate) slots: FxSet<String>,
     /// Prototype attributes `@` can also read.
     pub(crate) attributes: FxSet<String>,
     /// Whether any class in the chain used a bare `setClass`, `representation`,
-    /// or `prototype` head.
+    /// `prototype`, `list`, or `c` head.
     pub(crate) bare_head: bool,
+}
+
+/// Borrowed class chain for a proven project S4 class, avoiding per-check
+/// `S4Shape` allocation.
+#[derive(Clone, Debug)]
+pub(crate) struct S4ClassChain<'a> {
+    classes: Vec<&'a S4Class>,
+}
+
+impl S4ClassChain<'_> {
+    pub(crate) fn has_slot(&self, slot: &str) -> bool {
+        self.classes
+            .iter()
+            .any(|class| class.slots.iter().any(|s| s == slot))
+    }
+
+    pub(crate) fn has_attribute(&self, attribute: &str) -> bool {
+        self.classes
+            .iter()
+            .any(|class| class.attributes.iter().any(|a| a == attribute))
+    }
+
+    pub(crate) fn bare_head(&self) -> bool {
+        self.classes.iter().any(|class| class.bare_head)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -186,6 +213,20 @@ impl S4Inventory {
         self.classes.insert(name.to_string(), class);
     }
 
+    /// Record a top-level `binding <- setClass("class", ...)` generator and the
+    /// path of the file that declares it.
+    pub(crate) fn declare_generator(&mut self, binding: &str, class: &str, path: &str) {
+        self.generators
+            .insert(binding.to_string(), (class.to_string(), path.to_string()));
+    }
+
+    /// The `(class_name, defining_path)` of a top-level `binding <- setClass(...)` generator.
+    pub(crate) fn generator_class(&self, binding: &str) -> Option<(&str, &str)> {
+        self.generators
+            .get(binding)
+            .map(|(class, path)| (class.as_str(), path.as_str()))
+    }
+
     /// Whether some literal top-level `setClass()` declares a class.
     pub(crate) fn declares_classes(&self) -> bool {
         !self.classes.is_empty()
@@ -200,12 +241,12 @@ impl S4Inventory {
         }
     }
 
-    /// The complete slot set of class `name`: its one defining call is a
+    /// Borrow the proven class chain of `name`: its one defining call is a
     /// literal top-level `setClass()`, and so is every superclass's. `None`
     /// when any class in the chain may be defined differently at run time
     /// or extends a class from outside the project.
-    pub(crate) fn class_shape(&self, name: &str) -> Option<S4Shape> {
-        let mut shape = S4Shape::default();
+    pub(crate) fn class_chain(&self, name: &str) -> Option<S4ClassChain<'_>> {
+        let mut classes = Vec::new();
         let mut pending = vec![name];
         let mut seen = FxSet::default();
         while let Some(class_name) = pending.pop() {
@@ -216,10 +257,22 @@ impl S4Inventory {
                 return None;
             }
             let class = self.classes.get(class_name)?;
+            classes.push(class);
+            pending.extend(class.contains.iter().map(String::as_str));
+        }
+        Some(S4ClassChain { classes })
+    }
+
+    /// The complete slot set of class `name`, materialized from
+    /// [`Self::class_chain`].
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn class_shape(&self, name: &str) -> Option<S4Shape> {
+        let chain = self.class_chain(name)?;
+        let mut shape = S4Shape::default();
+        for class in chain.classes {
             shape.slots.extend(class.slots.iter().cloned());
             shape.attributes.extend(class.attributes.iter().cloned());
             shape.bare_head |= class.bare_head;
-            pending.extend(class.contains.iter().map(String::as_str));
         }
         Some(shape)
     }
@@ -235,13 +288,23 @@ impl S4Inventory {
             })
     }
 
-    /// Merge a later file's registrations after this table's.
+    /// Merge a later file's registrations after this table's. Each collected
+    /// file's inventory must be appended at most once: `class_definitions`
+    /// sums per-file counts and `generics.methods` appends in registration
+    /// order.
     pub(crate) fn append(&mut self, later: &S4Inventory) {
+        debug_assert!(
+            !std::ptr::eq(self, later),
+            "S4Inventory::append must not merge an inventory into itself"
+        );
         self.all_incomplete |= later.all_incomplete;
         self.computed_name |= later.computed_name;
         self.computed_class |= later.computed_class;
         for (name, class) in &later.classes {
             self.classes.insert(name.clone(), class.clone());
+        }
+        for (binding, class) in &later.generators {
+            self.generators.insert(binding.clone(), class.clone());
         }
         for (name, count) in &later.class_definitions {
             *self.class_definitions.entry(name.clone()).or_default() += count;
@@ -520,4 +583,102 @@ fn dispatch_classes(
         (position > 0).then(|| LITERAL_CLASSES[literal].to_string())
     });
     Some(classes.collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(items: &[&str]) -> FxSet<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn class_shape_collects_slots_attributes_and_bare_head_across_chain() {
+        let mut inv = S4Inventory::default();
+        inv.note_class_definition(Some("Base"));
+        inv.declare_class(
+            "Base",
+            S4Class {
+                slots: vec!["id".into()],
+                attributes: vec!["tag".into()],
+                contains: vec![],
+                bare_head: true,
+            },
+        );
+        inv.note_class_definition(Some("Child"));
+        inv.declare_class(
+            "Child",
+            S4Class {
+                slots: vec!["x".into()],
+                attributes: vec!["extra".into()],
+                contains: vec!["Base".into()],
+                bare_head: false,
+            },
+        );
+        assert_eq!(
+            inv.class_shape("Child"),
+            Some(S4Shape {
+                slots: set(&["id", "x"]),
+                attributes: set(&["tag", "extra"]),
+                bare_head: true,
+            })
+        );
+    }
+
+    #[test]
+    fn class_shape_rejects_external_superclass_duplicate_or_computed_def() {
+        let mut inv = S4Inventory::default();
+        inv.note_class_definition(Some("ExternalChild"));
+        inv.declare_class(
+            "ExternalChild",
+            S4Class {
+                slots: vec!["x".into()],
+                contains: vec!["numeric".into()],
+                ..S4Class::default()
+            },
+        );
+        assert_eq!(inv.class_shape("ExternalChild"), None);
+
+        inv.note_class_definition(Some("Dup"));
+        inv.note_class_definition(Some("Dup"));
+        inv.declare_class("Dup", S4Class::default());
+        assert_eq!(inv.class_shape("Dup"), None);
+
+        inv.note_class_definition(Some("Ok"));
+        inv.declare_class(
+            "Ok",
+            S4Class {
+                slots: vec!["a".into()],
+                ..S4Class::default()
+            },
+        );
+        assert!(inv.class_shape("Ok").is_some());
+        inv.note_class_definition(None);
+        assert_eq!(inv.class_shape("Ok"), None);
+    }
+
+    #[test]
+    fn class_shape_handles_diamond_and_cycle() {
+        let mut inv = S4Inventory::default();
+        for (name, slot, contains) in [("A", "a", vec!["B"]), ("B", "b", vec!["A"])] {
+            inv.note_class_definition(Some(name));
+            inv.declare_class(
+                name,
+                S4Class {
+                    slots: vec![slot.into()],
+                    contains: contains.into_iter().map(String::from).collect(),
+                    ..S4Class::default()
+                },
+            );
+        }
+        assert_eq!(
+            inv.class_shape("A"),
+            Some(S4Shape {
+                slots: set(&["a", "b"]),
+                attributes: set(&[]),
+                bare_head: false,
+            })
+        );
+    }
 }

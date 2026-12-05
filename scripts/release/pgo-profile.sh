@@ -86,15 +86,15 @@ if [[ -n ${CARGO_ENCODED_RUSTFLAGS+x} ]]; then
     IFS=$'\x1f' read -r -d '' -a base_flags < <(printf '%s\0' "$CARGO_ENCODED_RUSTFLAGS") || true
   fi
 elif [[ -n ${RUSTFLAGS:-} ]]; then
-  IFS=' ' read -r -d '' -a raw_flags < <(printf '%s\0' "$RUSTFLAGS") || true
-  for flag in "${raw_flags[@]}"; do
+  IFS=$' \t\n' read -r -d '' -a raw_flags < <(printf '%s\0' "$RUSTFLAGS") || true
+  for flag in ${raw_flags[@]+"${raw_flags[@]}"}; do
     flag="${flag#"${flag%%[![:space:]]*}"}"
     flag="${flag%"${flag##*[![:space:]]}"}"
     [[ -n $flag ]] && base_flags+=("$flag")
   done
 fi
 
-gen_flags=("${base_flags[@]}" "${dist_flags[@]}" "-Cprofile-generate=$work/raw")
+gen_flags=(${base_flags[@]+"${base_flags[@]}"} ${dist_flags[@]+"${dist_flags[@]}"} "-Cprofile-generate=$work/raw")
 CARGO_ENCODED_RUSTFLAGS="$(join_encoded_flags "${gen_flags[@]}")" CARGO_TARGET_DIR="$work/target" \
   cargo build --profile dist --locked -p ry-cli --target "$target"
 ry=$work/target/$target/dist/ry$exe
@@ -136,11 +136,11 @@ rm -rf "$work/target" "$work/raw"
 if [[ -n ${CARGO_ENCODED_RUSTFLAGS+x} || $work == *[[:space:]]* ]]; then
   # Cargo splits RUSTFLAGS on whitespace and ignores it when CARGO_ENCODED_RUSTFLAGS
   # is set, so include dist_flags alongside the profile path.
-  use_flags=("${base_flags[@]}" "${dist_flags[@]}" "-Cprofile-use=$work/ry.profdata")
+  use_flags=(${base_flags[@]+"${base_flags[@]}"} ${dist_flags[@]+"${dist_flags[@]}"} "-Cprofile-use=$work/ry.profdata")
   out_var=CARGO_ENCODED_RUSTFLAGS
   out_val=$(join_encoded_flags "${use_flags[@]}")
 else
-  use_flags=("${base_flags[@]}" "-Cprofile-use=$work/ry.profdata")
+  use_flags=(${base_flags[@]+"${base_flags[@]}"} "-Cprofile-use=$work/ry.profdata")
   out_var=RUSTFLAGS
   out_val=$(IFS=' '; printf '%s' "${use_flags[*]}")
 fi
@@ -152,7 +152,7 @@ if [[ -n ${GITHUB_ENV:-} ]]; then
   else
     printf '%s=%s\n' "$out_var" "$out_val" >> "$GITHUB_ENV"
   fi
-  echo "Release build for $target uses -Cprofile-use=$work/ry.profdata"
+  echo "Release build for $target exports $out_var (${use_flags[*]})"
 else
   printf 'export %s=%s\n' "$out_var" "$(shell_quote_single "$out_val")"
 fi

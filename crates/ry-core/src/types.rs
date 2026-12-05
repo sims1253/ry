@@ -530,7 +530,8 @@ impl RType {
     /// cap).
     ///
     /// Unknown is absorbing: joining anything with unknown yields unknown,
-    /// keeping only a length above one that both sides prove.
+    /// keeping only a length above one and `non_function` when both sides
+    /// prove them.
     /// Known environment and language values join like any other mode.
     ///
     /// The S3 class vector, column schema, and function signature are

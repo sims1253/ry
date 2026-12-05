@@ -587,3 +587,49 @@ fn arithmetic_locals_report_at_medium_and_namespace_ops_methods_silence_them() {
         "{diagnostics:?}"
     );
 }
+
+#[test]
+fn arithmetic_non_function_survives_joins_and_unary_ops() {
+    // Loop-carried arithmetic local (#1004).
+    let looped =
+        check("f <- function(mu, xs) {\n  v <- mu * 2\n  for (x in xs) v <- v + x\n  v(mu)\n}\n");
+    assert!(
+        looped.iter().any(|d| d.code == "RY070"),
+        "loop-carried arithmetic local should emit RY070: {looped:?}"
+    );
+
+    // Unary `-` and `+` on an unknown operand (#1004).
+    for op in ["-", "+"] {
+        let source = format!("g <- function(mu) {{ v <- {op}mu; v(mu) }}\n");
+        let diags = check(&source);
+        let ry070: Vec<_> = diags.iter().filter(|d| d.code == "RY070").collect();
+        assert_eq!(
+            ry070.len(),
+            1,
+            "unary `{op}` arithmetic local should emit RY070: {diags:?}"
+        );
+        assert_eq!(ry070[0].confidence, ry_core::diagnostic::Confidence::Medium);
+    }
+
+    // Negative controls: mixed branch, rebound unary operator, project Ops method.
+    for (label, source) in [
+        (
+            "mixed unknown branch",
+            "f <- function(mu, p, g) {\n  if (p) v <- -mu else v <- g\n  v(mu)\n}\n",
+        ),
+        (
+            "rebound unary minus",
+            "`-` <- function(x) identity\ng <- function(mu) { v <- -mu; v(mu) }\n",
+        ),
+        (
+            "project Ops method",
+            "Ops.tag <- function(e1, e2) function(x) 42\ng <- function(mu) { v <- -mu; v(mu) }\n",
+        ),
+    ] {
+        let diags = check(source);
+        assert!(
+            diags.iter().all(|d| d.code != "RY070"),
+            "{label} must stay silent: {diags:?}"
+        );
+    }
+}

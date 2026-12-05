@@ -1471,7 +1471,11 @@ impl Checker {
                             RType::unknown()
                         } else if t.mode.is_unknown_or_non_vector() {
                             // `-quote(a)` errors in R; not modeled yet.
-                            RType::unknown()
+                            let mut result = RType::unknown();
+                            if t.mode.is_unknown() {
+                                self.mark_arithmetic_non_function(&mut result, symbol, scope);
+                            }
+                            result
                         } else {
                             let mode = match t.mode {
                                 Mode::Logical | Mode::Null => Mode::Integer,

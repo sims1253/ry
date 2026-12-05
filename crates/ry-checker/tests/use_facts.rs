@@ -1,4 +1,4 @@
-use ry_checker::{CalleeOrigin, Checker, UseFact};
+use ry_checker::{CalleeOrigin, Checker, TypeOrigin, UseFact};
 use ry_core::{Mode, RParser};
 
 #[test]
@@ -15,9 +15,10 @@ fn use_capture_is_optional_and_preserves_diagnostics() {
     assert_eq!(captured.check(&file), expected);
     let facts = captured.take_use_facts();
     assert_eq!(facts.reads.len(), 1);
-    let (span, ty) = &facts.reads[0];
+    let (span, read) = &facts.reads[0];
     assert_eq!(&file.source[span.start..span.end], "x");
-    assert_eq!(ty.mode, Mode::Integer);
+    assert_eq!(read.ty.mode, Mode::Integer);
+    assert_eq!(read.origin, TypeOrigin::Inferred);
     assert!(captured.take_use_facts().reads.is_empty());
 }
 
@@ -31,7 +32,7 @@ fn a_read_has_the_type_flowing_to_that_use() {
     checker.check(&file);
     let facts = checker.take_use_facts();
     let mode_at = |needle: usize| match facts.at(needle) {
-        Some(UseFact::Read(_, ty)) => ty.mode,
+        Some(UseFact::Read(_, read)) => read.ty.mode,
         other => panic!("no read at {needle}: {other:?}"),
     };
     assert_eq!(mode_at(source.find("a <- x").unwrap() + 5), Mode::Integer);
@@ -413,5 +414,139 @@ x <- Gen$new()
     assert!(
         matches!(facts.at(offset), Some(UseFact::Read(..))),
         "expected Gen in Gen$new() to record a read use-fact: {facts:?}"
+    );
+}
+
+#[test]
+fn read_and_call_facts_record_declared_vs_inferred_provenance() {
+    use ry_core::declarations::{
+        AssignmentSemantics, AtomicMode, DeclarationRecord, DeclarationSource, DeclarationTarget,
+        DeclaredParameter, DeclaredSignature, EvaluationSemantics, EvidenceUse, ParameterForm,
+        SupplyStatus, Translation, TypeExpr,
+    };
+
+    let source = "\
+early <- f(1L, FALSE)
+f <- function(x, cond) {
+  a <- x
+  for (i in integer()) {}
+  e <- x
+  if (length(x) <= 1L) stop(\"short\")
+  g <- x
+  if (cond) {
+    x <- 1L
+    b <- x
+  }
+  c <- x
+  x <- \"s\"
+  d <- x
+}
+bad_formal <- function(y) y
+r <- f(1L, TRUE)
+rb <- bad_formal(1L)
+v <- letters
+m <- nchar(\"ab\")
+t1 <- ifelse(c(TRUE, FALSE), 1L, 2L)
+t2 <- ifelse(logical(0), 1L, 2L)
+s1 <- shiny::testServer(function() NULL, {})
+helper <- function(z) paste(z)
+h <- helper(1L)
+";
+    let mut parser = RParser::new().unwrap();
+    let file = parser.parse("R/main.R", source).unwrap();
+    let def_span = |stmt: &ry_core::ast::Stmt| match stmt {
+        ry_core::ast::Stmt::Assign {
+            value: ry_core::ast::Expr::Function { span, .. },
+            ..
+        } => *span,
+        other => panic!("expected function assignment, got {other:?}"),
+    };
+    let definition = def_span(&file.stmts[1]);
+    let bad_definition = def_span(&file.stmts[2]);
+    let make_record = |def: ry_core::Span, display: &str| DeclarationRecord {
+        source: DeclarationSource {
+            provider: "test".into(),
+            provider_version: None,
+            path: "R/main.R".into(),
+            target: DeclarationTarget {
+                path: "R/main.R".into(),
+                definition: def,
+                display_name: Some(display.into()),
+            },
+            span: def,
+            raw: String::new(),
+        },
+        evidence: EvidenceUse::AdoptedContract,
+        assumptions: Vec::new(),
+        translation: Translation::Exact(DeclaredSignature {
+            parameters: vec![DeclaredParameter {
+                name: "x".into(),
+                form: ParameterForm::Ordinary,
+                supplied: SupplyStatus::Required,
+                evaluation: EvaluationSemantics::Promise,
+                constraint: Some(TypeExpr::atomic(AtomicMode::Integer)),
+            }],
+            return_constraint: None,
+            assignment: AssignmentSemantics::EntryOnly,
+        }),
+    };
+    let mut checker = Checker::new("R/main.R");
+    checker.set_declaration_records(vec![
+        make_record(definition, "f"),
+        make_record(bad_definition, "bad_formal"),
+    ]);
+    checker.enable_use_capture();
+    checker.check(&file);
+    let facts = checker.take_use_facts();
+
+    let read_origin = |needle: &str, ident_offset: usize| {
+        let pos = source.find(needle).unwrap() + ident_offset;
+        match facts.at(pos) {
+            Some(UseFact::Read(_, read)) => read.origin,
+            other => panic!("no read at {needle}: {other:?}"),
+        }
+    };
+    assert_eq!(read_origin("a <- x", 5), TypeOrigin::Contract);
+    assert_eq!(read_origin("e <- x", 5), TypeOrigin::Contract);
+    assert_eq!(read_origin("g <- x", 5), TypeOrigin::Mixed);
+    assert_eq!(read_origin("b <- x", 5), TypeOrigin::Inferred);
+    assert_eq!(read_origin("c <- x", 5), TypeOrigin::Mixed);
+    assert_eq!(read_origin("d <- x", 5), TypeOrigin::Inferred);
+    assert_eq!(read_origin("v <- letters", 5), TypeOrigin::Stub);
+
+    assert_eq!(
+        call_at(&facts, source, "nchar(").result_origin,
+        TypeOrigin::Stub
+    );
+    assert_eq!(
+        call_at(&facts, source, "ifelse(c(").result_origin,
+        TypeOrigin::Stub
+    );
+    assert_eq!(
+        call_at(&facts, source, "ifelse(logical(0)").result_origin,
+        TypeOrigin::Mixed
+    );
+    assert_eq!(
+        call_at(&facts, source, "shiny::testServer(").result_origin,
+        TypeOrigin::Stub
+    );
+    assert_eq!(
+        call_at(&facts, source, "helper(1L)").result_origin,
+        TypeOrigin::Inferred
+    );
+    let early_call = call_at(&facts, source, "f(1L, FALSE)");
+    assert!(
+        early_call.declared_contract.is_none(),
+        "call before definition must not claim adopted contract: {early_call:?}"
+    );
+    let bad_call = call_at(&facts, source, "bad_formal(1L)");
+    assert!(
+        bad_call.declared_contract.is_none(),
+        "rejected formal-mismatch contract must not appear on call fact: {bad_call:?}"
+    );
+    let f_call = call_at(&facts, source, "f(1L, TRUE)");
+    assert!(
+        f_call.declared_contract.is_some(),
+        "expected adopted contract on call fact: {f_call:?}"
     );
 }

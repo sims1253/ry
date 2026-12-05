@@ -766,6 +766,9 @@ impl Checker {
                     }
                     Some(S3MethodSource::Stub(sig)) => {
                         let result = self.apply_sig(&sig, arg_types, &[]);
+                        if self.capturing_uses() {
+                            self.record_call_origin(span, crate::use_facts::TypeOrigin::Stub);
+                        }
                         return Some(dispatch_result(cv.guarded, result));
                     }
                     None => {}

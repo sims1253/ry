@@ -50,6 +50,7 @@ pub(crate) struct BindingState {
     pub loop_vector: bool,
     pub list_origin: bool,
     pub default_parameter: bool,
+    pub binding_origin: crate::use_facts::TypeOrigin,
     lexical: bool,
     lexical_definition: Option<Span>,
     alias: Option<String>,
@@ -64,6 +65,7 @@ impl BindingState {
             narrowed: self.narrowed,
             list_origin: self.list_origin,
             default_parameter: self.default_parameter,
+            binding_origin: self.binding_origin,
         }
     }
 
@@ -82,6 +84,7 @@ impl BindingState {
             loop_vector: scope.loop_vector_bindings.contains(name),
             list_origin: scope.list_origin_bindings.contains(name),
             default_parameter: scope.default_parameter_bindings.contains(name),
+            binding_origin: scope.binding_origin(name),
             lexical: scope.lexical_functions.contains(name),
             lexical_definition: scope.lexical_definition(name),
             alias: scope.function_aliases.get(name).cloned(),
@@ -114,6 +117,12 @@ impl BindingState {
             &name,
             self.default_parameter,
         );
+        put(
+            &mut scope.binding_origins,
+            name.clone(),
+            (self.binding_origin != crate::use_facts::TypeOrigin::Inferred)
+                .then_some(self.binding_origin),
+        );
         marker(&mut scope.lexical_functions, &name, self.lexical);
         put_persistent(
             &mut scope.lexical_definitions,
@@ -135,6 +144,7 @@ impl BindingState {
 pub(crate) struct AssignmentUndo {
     ty: Option<RType>,
     removed_markers: u8,
+    binding_origin: Option<crate::use_facts::TypeOrigin>,
     lexical_definition: Option<Span>,
     alias: Option<String>,
     box_object: Option<box_imports::BoxObject>,
@@ -154,6 +164,9 @@ impl AssignmentUndo {
             name.clone(),
             self.lexical_definition,
         );
+        if let Some(origin) = self.binding_origin {
+            scope.binding_origins.insert(name.clone(), origin);
+        }
         debug_assert!(!scope.function_aliases.contains_key(&name));
         if let Some(alias) = self.alias {
             scope.function_aliases.insert(name.clone(), alias);
@@ -247,6 +260,7 @@ pub(crate) struct BindingView<'a> {
     pub narrowed: bool,
     pub list_origin: bool,
     pub default_parameter: bool,
+    pub binding_origin: crate::use_facts::TypeOrigin,
 }
 
 impl BranchDelta {
@@ -289,6 +303,7 @@ impl BranchDelta {
                 narrowed: base.narrowed_bindings.contains(name),
                 list_origin: base.has_list_origin(name),
                 default_parameter: base.is_default_parameter(name),
+                binding_origin: base.binding_origin(name),
             }
         }
     }
@@ -378,6 +393,11 @@ impl Scope {
         } else {
             self.function_aliases.remove(&name)
         };
+        let binding_origin = if self.binding_origins.is_empty() {
+            None
+        } else {
+            self.binding_origins.remove(&name)
+        };
         let lexical_definition = self.lexical_definitions.remove(&name);
         let box_object = if self.box_objects.is_empty() {
             None
@@ -394,6 +414,7 @@ impl Scope {
         let previous = if let Some(current) = self.bindings.get_mut(&name) {
             if current == &ty
                 && removed_markers == 0
+                && binding_origin.is_none()
                 && lexical_definition.is_none()
                 && alias.is_none()
                 && box_object.is_none()
@@ -411,6 +432,7 @@ impl Scope {
             AssignmentUndo {
                 ty: previous,
                 removed_markers,
+                binding_origin,
                 lexical_definition,
                 alias,
                 box_object,
@@ -861,6 +883,7 @@ mod tests {
             left.default_parameter_bindings,
             right.default_parameter_bindings
         );
+        assert_eq!(left.binding_origins, right.binding_origins);
         assert_eq!(left.list_origin_bindings, right.list_origin_bindings);
         assert_eq!(left.lexical_functions, right.lexical_functions);
         assert_eq!(left.lexical_definitions, right.lexical_definitions);

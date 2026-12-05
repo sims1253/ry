@@ -715,6 +715,7 @@ impl Checker {
             head.declaration_function.as_ref(),
             args,
             arg_types,
+            span,
         );
     }
 

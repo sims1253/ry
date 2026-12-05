@@ -9,12 +9,45 @@ use ry_core::types::{ClassVector, RType};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
+/// Where a hover fact's type came from: a declaration (an adopted typehint
+/// contract or a base/package stub), `ry`'s own inference, or a join of paths
+/// with different origins.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TypeOrigin {
+    /// Observed by `ry` from literals, expressions, or project function bodies.
+    #[default]
+    Inferred,
+    /// Promised by an adopted source declaration (such as a `typehint` contract).
+    Contract,
+    /// Promised by a base or package stub (typeshed).
+    Stub,
+    /// Joined across paths or visits with different origins (e.g. a declared
+    /// parameter reassigned on one branch).
+    Mixed,
+}
+
+impl TypeOrigin {
+    /// Join two origins along a control-flow merge or across multiple visits.
+    pub fn join(self, other: Self) -> Self {
+        if self == other { self } else { Self::Mixed }
+    }
+}
+
+/// What the checker knew at an identifier read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReadFact {
+    /// The type the identifier had there, joined over every visit of the site.
+    pub ty: RType,
+    /// Where `ty` came from.
+    pub origin: TypeOrigin,
+}
+
 /// What the checker knew at each use site of one file, sorted by span.
 #[derive(Clone, Debug, Default)]
 pub struct UseFacts {
     /// Identifier reads and the type each had there, joined over every
     /// visit of the site.
-    pub reads: Vec<(Span, RType)>,
+    pub reads: Vec<(Span, ReadFact)>,
     /// Call heads and what each resolved to.
     pub calls: Vec<(Span, CallFact)>,
 }
@@ -51,7 +84,7 @@ impl UseFacts {
 /// One fact from [`UseFacts::at`].
 #[derive(Clone, Copy, Debug)]
 pub enum UseFact<'a> {
-    Read(Span, &'a RType),
+    Read(Span, &'a ReadFact),
     Call(Span, &'a CallFact),
 }
 
@@ -65,6 +98,10 @@ pub struct CallFact {
     pub params: Option<Vec<String>>,
     /// The call's result type, joined over every visit of the site.
     pub result: RType,
+    /// Where `result` came from.
+    pub result_origin: TypeOrigin,
+    /// Adopted declaration contract attached to the callee, when any.
+    pub declared_contract: Option<ry_core::declarations::DeclaredSignature>,
     /// Why `result` is opaque, when ry can attribute it (#809).
     pub opacity: Option<OpacityReason>,
     /// The project S3 method the call dispatches to, or the candidates
@@ -112,19 +149,27 @@ pub enum CalleeOrigin {
 /// The capture state while a walk records use facts.
 #[derive(Default)]
 pub(crate) struct UseCapture {
-    reads: HashMap<Span, RType>,
+    reads: HashMap<Span, ReadFact>,
     /// Each head with what the visits so far observed: none until a walk
     /// finishes the call.
     calls: HashMap<Span, (CallFact, Option<Observed>)>,
     /// S3 dispatch noted while a call is inferred, keyed by the call's
     /// span and consumed when its result is recorded.
     dispatch: HashMap<Span, S3Dispatch>,
+    /// Result provenance noted while a call is inferred, keyed by the call's
+    /// span and consumed when its result is recorded.
+    result_origin: HashMap<Span, TypeOrigin>,
+    /// Adopted declaration contract noted while a call is checked, keyed by
+    /// the call's span and consumed when its result is recorded.
+    declared_contract: HashMap<Span, ((String, Span), ry_core::declarations::DeclaredSignature)>,
 }
 
 /// The joined result of every finished visit of one call, and the opacity
-/// reason and dispatch they all agree on.
+/// reason, dispatch, and adopted contract they all agree on.
 struct Observed {
     result: RType,
+    result_origin: TypeOrigin,
+    declared_contract: Option<((String, Span), ry_core::declarations::DeclaredSignature)>,
     opacity: Option<OpacityReason>,
     dispatch: Option<S3Dispatch>,
 }
@@ -134,18 +179,24 @@ impl UseCapture {
         self.reads.clear();
         self.calls.clear();
         self.dispatch.clear();
+        self.result_origin.clear();
+        self.declared_contract.clear();
     }
 
     pub(crate) fn take(&mut self) -> UseFacts {
         let mut reads: Vec<_> = self.reads.drain().collect();
         reads.sort_by_key(|(span, _)| (span.start, span.end));
         self.dispatch.clear();
+        self.result_origin.clear();
+        self.declared_contract.clear();
         let mut calls: Vec<_> = self
             .calls
             .drain()
             .map(|(span, (mut call, observed))| {
                 if let Some(observed) = observed {
                     call.result = observed.result;
+                    call.result_origin = observed.result_origin;
+                    call.declared_contract = observed.declared_contract.map(|(_, sig)| sig);
                     call.opacity = observed.opacity.filter(|_| call.result.mode.is_unknown());
                     call.dispatch = observed.dispatch;
                 }
@@ -172,8 +223,8 @@ impl Checker {
             .is_some_and(|written| spelling(written).eq(spelling(name)))
     }
 
-    /// Record the type an identifier read had.
-    pub(crate) fn record_read(&mut self, name: &str, span: Span, ty: &RType) {
+    /// Record the type an identifier read had and where it came from.
+    pub(crate) fn record_read(&mut self, name: &str, span: Span, ty: &RType, origin: TypeOrigin) {
         // Cheap when capture is off: batch checks take this path.
         if self.use_capture.is_none() || self.discarding || !self.written_as(span, name) {
             return;
@@ -183,9 +234,14 @@ impl Checker {
                 .reads
                 .entry(span)
                 .and_modify(|previous| {
-                    *previous = std::mem::replace(previous, RType::unknown()).join(ty.clone());
+                    previous.ty =
+                        std::mem::replace(&mut previous.ty, RType::unknown()).join(ty.clone());
+                    previous.origin = previous.origin.join(origin);
                 })
-                .or_insert_with(|| ty.clone());
+                .or_insert_with(|| ReadFact {
+                    ty: ty.clone(),
+                    origin,
+                });
         }
     }
 
@@ -230,10 +286,39 @@ impl Checker {
                 callee,
                 params,
                 result: RType::unknown(),
+                result_origin: TypeOrigin::Inferred,
+                declared_contract: None,
                 opacity: None,
                 dispatch: None,
             };
             capture.calls.insert(span, (call, None));
+        }
+    }
+
+    /// Note the adopted declaration contract proven to govern the call at `call_span`.
+    pub(crate) fn record_call_contract(
+        &mut self,
+        call_span: Span,
+        target: (String, Span),
+        signature: ry_core::declarations::DeclaredSignature,
+    ) {
+        if self.discarding {
+            return;
+        }
+        if let Some(capture) = &mut self.use_capture {
+            capture
+                .declared_contract
+                .insert(call_span, (target, signature));
+        }
+    }
+
+    /// Note where the result of the call at `call_span` came from.
+    pub(crate) fn record_call_origin(&mut self, call_span: Span, origin: TypeOrigin) {
+        if self.discarding {
+            return;
+        }
+        if let Some(capture) = &mut self.use_capture {
+            capture.result_origin.insert(call_span, origin);
         }
     }
 
@@ -254,13 +339,23 @@ impl Checker {
             return;
         };
         let dispatch = capture.dispatch.remove(&call_span);
+        let result_origin = capture
+            .result_origin
+            .remove(&call_span)
+            .unwrap_or(TypeOrigin::Inferred);
+        let declared_contract = capture.declared_contract.remove(&call_span);
         if let Some((_, observed)) = capture.calls.get_mut(&span) {
-            // A reason or a dispatch stands only if every visit gives it: a
-            // visit that resolved the call differently leaves the join
-            // unexplained.
+            // A reason, dispatch, or contract stands only if every visit agrees on it:
+            // a visit that resolved the call differently leaves the join unexplained.
             *observed = Some(match observed.take() {
                 Some(previous) => Observed {
                     result: previous.result.join(result.clone()),
+                    result_origin: previous.result_origin.join(result_origin),
+                    declared_contract: previous.declared_contract.filter(|(target, _)| {
+                        declared_contract
+                            .as_ref()
+                            .is_some_and(|(next_target, _)| next_target == target)
+                    }),
                     opacity: previous.opacity.filter(|reason| opacity == Some(*reason)),
                     dispatch: previous
                         .dispatch
@@ -268,6 +363,8 @@ impl Checker {
                 },
                 None => Observed {
                     result: result.clone(),
+                    result_origin,
+                    declared_contract,
                     opacity,
                     dispatch,
                 },

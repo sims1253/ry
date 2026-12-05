@@ -383,7 +383,11 @@ impl Checker {
         if !speculative {
             self.check_typeshed_call_arguments(lookup_name, &signature, args, &arg_types, span);
         }
-        Some(self.apply_sig(&signature, &arg_types, args))
+        let result = self.apply_sig(&signature, &arg_types, args);
+        if self.capturing_uses() {
+            self.record_call_origin(span, crate::use_facts::TypeOrigin::Stub);
+        }
+        Some(result)
     }
 
     /// `assign("name", ..., envir = asNamespace("pkg"))`: the binding

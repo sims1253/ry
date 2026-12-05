@@ -48,6 +48,24 @@ pub(crate) fn join_path(paths: &mut Option<Box<Scope>>, incoming: &Scope) {
     joined
         .lexical_definitions
         .retain(|name, definition| incoming.lexical_definition(name) == Some(*definition));
+    if !joined.binding_origins.is_empty() || !incoming.binding_origins.is_empty() {
+        let origin_names: Vec<String> = joined
+            .binding_origins
+            .keys()
+            .chain(incoming.binding_origins.keys())
+            .cloned()
+            .collect();
+        for name in origin_names {
+            let merged = joined
+                .binding_origin(&name)
+                .join(incoming.binding_origin(&name));
+            if merged == crate::use_facts::TypeOrigin::Inferred {
+                joined.binding_origins.remove(&name);
+            } else {
+                joined.binding_origins.insert(name, merged);
+            }
+        }
+    }
     joined.uncertainty |= incoming.uncertainty;
     if incoming.data_mask_env_unknown() {
         joined.invalidate_data_mask_env();
@@ -219,12 +237,27 @@ impl Checker {
             }
             let scalar_before = scope.scalar_asserted_bindings.clone();
             let vector_before = scope.loop_vector_bindings.clone();
+            let origins_before = scope.binding_origins.clone();
             scope.uncertainty |= exit.uncertainty;
             if exit.data_mask_env_unknown() {
                 scope.invalidate_data_mask_env();
             }
+            let exit_origins = exit.binding_origins;
             for (binding, ty) in exit.bindings {
                 let list_origin = exit.list_origin_bindings.contains(&binding);
+                let exit_origin = exit_origins
+                    .get(&binding)
+                    .copied()
+                    .unwrap_or(crate::use_facts::TypeOrigin::Inferred);
+                let origin = if entered {
+                    exit_origin
+                } else {
+                    let entry_origin = origins_before
+                        .get(&binding)
+                        .copied()
+                        .unwrap_or(crate::use_facts::TypeOrigin::Inferred);
+                    entry_origin.join(exit_origin)
+                };
                 let scalar_asserted = scalar_before.contains(&binding)
                     && exit.scalar_asserted_bindings.contains(&binding);
                 // A possibly empty loop keeps the entry value's vector path.
@@ -242,6 +275,9 @@ impl Checker {
                             entered || scope.lexical_definition(&binding) == Some(*definition)
                         });
                 scope.insert(binding.clone(), ty);
+                if origin != crate::use_facts::TypeOrigin::Inferred {
+                    scope.set_binding_origin(binding.clone(), origin);
+                }
                 if list_origin {
                     scope.mark_list_origin(binding.clone());
                 }

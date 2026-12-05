@@ -140,9 +140,15 @@ impl Checker {
         self.check_test_template_mode_collapse(&site, span);
 
         if !may_be_empty && !definite_collapse {
+            if self.capturing_uses() {
+                self.record_call_origin(span, crate::use_facts::TypeOrigin::Stub);
+            }
             return Some(result);
         }
         if definite_collapse {
+            if self.capturing_uses() {
+                self.record_call_origin(span, crate::use_facts::TypeOrigin::Mixed);
+            }
             // Nothing is overwritten at all: the result IS the (logical)
             // test vector.
             return Some(RType {
@@ -162,8 +168,14 @@ impl Checker {
             && (!matches!(test_ty.length, Length::Zero)
                 || self.test_binding_is_open_world(test_expr, scope))
         {
+            if self.capturing_uses() {
+                self.record_call_origin(span, crate::use_facts::TypeOrigin::Mixed);
+            }
             let collapsed = RType::new(Mode::Logical, result.length);
             return Some(RType::union(std::sync::Arc::from([collapsed, result])));
+        }
+        if self.capturing_uses() {
+            self.record_call_origin(span, crate::use_facts::TypeOrigin::Stub);
         }
         Some(result)
     }

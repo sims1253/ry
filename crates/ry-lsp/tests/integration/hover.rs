@@ -40,8 +40,10 @@ fn hover_shows_the_type_an_identifier_has_at_each_use() {
 
     let first = hover(&mut session, &uri, 1, 5).expect("a hover on the first read");
     assert!(first.contains("x: integer<len=1>"), "{first}");
+    assert!(first.contains("Inferred."), "{first}");
     let second = hover(&mut session, &uri, 3, 5).expect("a hover on the second read");
     assert!(second.contains("x: character<len=1>"), "{second}");
+    assert!(second.contains("Inferred."), "{second}");
     // Operators and literals have no use fact.
     assert_eq!(hover(&mut session, &uri, 1, 7), None);
     assert_eq!(hover(&mut session, &uri, 1, 9), None);
@@ -94,11 +96,13 @@ fn hover_on_a_call_head_names_its_callee_and_result() {
         "{project}"
     );
     assert!(project.contains("Result here: `character"), "{project}");
+    assert!(project.contains("(inferred)."), "{project}");
 
     let base = hover(&mut session, &main, 1, 6).expect("a hover on a base call");
     assert!(base.contains("From the base R stubs"), "{base}");
     assert!(base.contains("nchar(x"), "{base}");
     assert!(base.contains("Result here: `integer"), "{base}");
+    assert!(base.contains("(declared, stub)."), "{base}");
 
     let qualified = hover(&mut session, &main, 2, 6).expect("a hover on a qualified call");
     assert!(qualified.contains("stats::sd(x"), "{qualified}");
@@ -191,5 +195,80 @@ fn hover_names_the_s3_method_a_call_dispatches_to() {
         candidates.contains("for this generic or its group generic:\n- `print.foo` at `main.R:1`"),
         "{candidates}"
     );
+    join_session(session, server);
+}
+
+#[test]
+fn hover_distinguishes_declared_and_inferred_facts() {
+    let fixture = FixtureProject::empty().unwrap();
+    fixture
+        .write_file(
+            "ry.toml",
+            "[annotations.typehint]\nadopt = true\nversion = '0.1.0'\npaths = ['R/**']\n",
+        )
+        .unwrap();
+    let source = "\
+f <- function(x) {
+  #| x integer
+  1L
+}
+r <- f(1L)
+v <- letters
+m <- nchar(\"ab\")
+";
+    let path = fixture.write_file("R/main.R", source).unwrap();
+    let uri = file_uri(&path);
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    session.open(&uri, 1, source).unwrap();
+
+    let call = hover(&mut session, &uri, 4, 5).expect("hover on call with typehint contract");
+    assert!(
+        call.contains("Declared contract: `(x: class[\"integer\"])`."),
+        "{call}"
+    );
+    assert!(
+        call.contains("Result here: `integer<len=1>` (inferred)."),
+        "{call}"
+    );
+
+    let stub = hover(&mut session, &uri, 5, 6).expect("hover on stub constant read");
+    assert!(stub.contains("letters: character<len=26>"), "{stub}");
+    assert!(stub.contains("Declared (stub)."), "{stub}");
+
+    let stub_call = hover(&mut session, &uri, 6, 6).expect("hover on stub call");
+    assert!(stub_call.contains("(declared, stub)."), "{stub_call}");
+
+    join_session(session, server);
+}
+
+#[test]
+fn hover_handles_utf16_and_report_chunks() {
+    let fixture = FixtureProject::empty().unwrap();
+    fixture
+        .write_file("ry.toml", "[reports]\nenabled = true\n")
+        .unwrap();
+    // Line 0: prose with astral emoji
+    // Line 1: ```{r}
+    // Line 2: msg <- "😀"
+    // Line 3: val <- paste0(msg, "é")
+    // Line 4: out <- val
+    // Line 5: ```
+    let source = "Note 😀\n```{r}\nmsg <- \"😀\"\nval <- paste0(msg, \"é\")\nout <- val\n```\n";
+    let path = fixture.write_file("report.qmd", source).unwrap();
+    let uri = file_uri(&path);
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    session.open(&uri, 1, source).unwrap();
+
+    // Hover `msg` inside `paste0(msg, "é")` on line 3, UTF-16 col 14.
+    let read = hover(&mut session, &uri, 3, 14).expect("hover on identifier in qmd chunk");
+    assert!(read.contains("msg: character<len=1>"), "{read}");
+    assert!(read.contains("Inferred."), "{read}");
+
+    // Hover `paste0` on line 3, UTF-16 col 7.
+    let call = hover(&mut session, &uri, 3, 7).expect("hover on call head in qmd chunk");
+    assert!(call.contains("paste0("), "{call}");
+
+    // Hover prose outside any R chunk returns None.
+    assert_eq!(hover(&mut session, &uri, 0, 0), None);
     join_session(session, server);
 }

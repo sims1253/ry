@@ -35,8 +35,9 @@ pub(crate) struct R6NameUses {
     pub(crate) bindings: u32,
     /// Every read of the name.
     pub(crate) reads: u32,
-    /// Reads that cannot change a generator: `G$new`, `G$classname`, and
-    /// `inherit = G` in an `R6Class()` call.
+    /// Reads that cannot change a generator: `G$new(...)` and `G$classname`.
+    /// `inherit = G` is accounted for separately in [`R6Inventory::closed`]
+    /// only when the inheriting subclass is itself closed.
     pub(crate) inert_reads: u32,
     /// A replacement write (`G$x <- v`, `class(G) <- v`) or a string-named
     /// `assign()` touches the name.
@@ -54,6 +55,23 @@ pub(crate) struct R6NameUses {
     pub(crate) introspected: bool,
 }
 
+/// Lazily computed set of non-escaping generator names, derived from
+/// `generators`, `inherits`, and `uses`. Reset whenever the inventory changes.
+#[derive(Debug, Default)]
+struct NonEscapingCache(std::sync::OnceLock<FxSet<String>>);
+
+impl Clone for NonEscapingCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for NonEscapingCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 /// The project's R6 generators and the uses of every name.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct R6Inventory {
@@ -61,6 +79,10 @@ pub(crate) struct R6Inventory {
     pub(crate) generators: FxMap<String, R6Generator>,
     /// Top-level `R6Class()` bindings whose member set is not literal.
     pub(crate) open_generators: FxSet<String>,
+    /// Direct top-level `Child <- R6Class(..., inherit = Parent)` edges,
+    /// tracked separately from `generators` so a non-escaping open child
+    /// (e.g. `portable = FALSE`) does not make its parent look escaped.
+    pub(crate) inherits: FxMap<String, String>,
     pub(crate) uses: FxMap<String, R6NameUses>,
     /// Names code may probe for before calling them: every string literal,
     /// and every `$name` that is read without being called. A member call
@@ -71,6 +93,7 @@ pub(crate) struct R6Inventory {
     /// time (`registerS3method()`, `setHook()`, `attach()`), so `$` dispatch
     /// and the meaning of `list` are not fixed by its source.
     pub(crate) runtime_dispatch: bool,
+    non_escaping: NonEscapingCache,
 }
 
 impl R6Inventory {
@@ -88,6 +111,12 @@ impl R6Inventory {
         }
         self.open_generators
             .extend(other.open_generators.iter().cloned());
+        self.inherits.extend(
+            other
+                .inherits
+                .iter()
+                .map(|(child, parent)| (child.clone(), parent.clone())),
+        );
         for (name, uses) in &other.uses {
             let entry = self.uses.entry(name.clone()).or_default();
             entry.bindings += uses.bindings;
@@ -100,6 +129,7 @@ impl R6Inventory {
         }
         self.runtime_dispatch |= other.runtime_dispatch;
         self.probed.extend(other.probed.iter().cloned());
+        self.non_escaping = NonEscapingCache::default();
     }
 
     /// What other files' R6 and S4 slot diagnostics depend on, for
@@ -112,10 +142,15 @@ impl R6Inventory {
         if self.generators.is_empty() && !s4_classes {
             return R6Fingerprint::default();
         }
+        let non_escaping = self.non_escaping();
         let mut closed: Vec<(String, R6Generator)> = self
             .generators
-            .keys()
-            .filter_map(|name| Some((name.clone(), self.closed(name)?.clone())))
+            .iter()
+            .filter(|(name, _)| {
+                !self.open_generators.contains(name.as_str())
+                    && non_escaping.contains(name.as_str())
+            })
+            .map(|(name, generator)| (name.clone(), generator.clone()))
             .collect();
         closed.sort_by(|left, right| left.0.cmp(&right.0));
         let mut probed: Vec<String> = self.probed.iter().cloned().collect();
@@ -150,15 +185,67 @@ impl R6Inventory {
     }
 
     /// A generator whose instances are exactly what its literal says: bound
-    /// once, never modified, read only to construct or inherit from.
+    /// once, never modified, read only to construct or by non-escaping subclasses.
     pub(crate) fn closed(&self, name: &str) -> Option<&R6Generator> {
         let generator = self.generators.get(name)?;
-        let uses = self.uses.get(name).copied().unwrap_or_default();
-        (!self.open_generators.contains(name)
-            && uses.bindings == 1
-            && !uses.modified
-            && uses.reads == uses.inert_reads)
-            .then_some(generator)
+        if self.open_generators.contains(name) {
+            return None;
+        }
+        if self.inherits.is_empty() {
+            let uses = self.uses.get(name).copied().unwrap_or_default();
+            return (uses.bindings == 1 && !uses.modified && uses.reads == uses.inert_reads)
+                .then_some(generator);
+        }
+        self.non_escaping().contains(name).then_some(generator)
+    }
+
+    /// Every generator name that cannot escape to mutate itself or an ancestor,
+    /// computed once per merged inventory and reused across `fingerprint()` and
+    /// `closed()` lookups.
+    fn non_escaping(&self) -> &FxSet<String> {
+        self.non_escaping
+            .0
+            .get_or_init(|| self.compute_non_escaping())
+    }
+
+    /// Iterative leaf-upward topological pass over `inherits` (`child -> parent`),
+    /// so chains take linear time and cycles never become non-escaping.
+    fn compute_non_escaping(&self) -> FxSet<String> {
+        let mut remaining_children: FxMap<&str, u32> = FxMap::default();
+        let mut nodes: FxSet<&str> = self.generators.keys().map(String::as_str).collect();
+        for (child, parent) in &self.inherits {
+            nodes.insert(child.as_str());
+            *remaining_children.entry(parent.as_str()).or_default() += 1;
+        }
+        let mut queue: Vec<&str> = nodes
+            .into_iter()
+            .filter(|name| !remaining_children.contains_key(name))
+            .collect();
+        let mut non_escaping: FxSet<String> = FxSet::default();
+        let mut ok_children: FxMap<&str, u32> = FxMap::default();
+        while let Some(name) = queue.pop() {
+            let uses = self.uses.get(name).copied().unwrap_or_default();
+            let subclass_reads = ok_children.get(name).copied().unwrap_or(0);
+            let is_non_escaping = uses.bindings == 1
+                && !uses.modified
+                && uses.reads == uses.inert_reads + subclass_reads;
+            if is_non_escaping {
+                non_escaping.insert(name.to_string());
+            }
+            if let Some(parent) = self.inherits.get(name) {
+                let parent = parent.as_str();
+                if is_non_escaping {
+                    *ok_children.entry(parent).or_default() += 1;
+                }
+                if let Some(remaining) = remaining_children.get_mut(parent) {
+                    *remaining -= 1;
+                    if *remaining == 0 {
+                        queue.push(parent);
+                    }
+                }
+            }
+        }
+        non_escaping
     }
 }
 
@@ -187,8 +274,29 @@ pub(super) fn is_r6_class_head(func: &Expr) -> Option<bool> {
 }
 
 impl Checker {
+    /// Record direct top-level `name <- R6Class(...)` bindings.
+    pub(super) fn collect_r6_generators(&mut self, stmts: &[Stmt]) {
+        for statement in stmts {
+            let Stmt::Assign { target, value, .. } = statement else {
+                continue;
+            };
+            let mut value = value;
+            while let Expr::BinOp {
+                op: BinOpKind::Assign,
+                rhs,
+                ..
+            } = value
+            {
+                value = rhs;
+            }
+            if let Expr::Ident { name, .. } = target {
+                self.collect_r6_generator(name, value);
+            }
+        }
+    }
+
     /// Record `name <- R6Class(...)` at a file's top level.
-    pub(super) fn collect_r6_generator(&mut self, name: &str, value: &Expr) {
+    fn collect_r6_generator(&mut self, name: &str, value: &Expr) {
         let Expr::Call { func, args, .. } = value else {
             return;
         };
@@ -196,8 +304,13 @@ impl Checker {
             return;
         };
         let generator = r6_generator(args, bare_head);
+        let inherit = r6_inherit_target(args);
         let name = symbol(name);
         let inventory = &mut Arc::make_mut(&mut self.fn_table).r6;
+        inventory.non_escaping = NonEscapingCache::default();
+        if let Some(parent) = inherit {
+            inventory.inherits.insert(name.clone(), parent);
+        }
         match generator {
             Some(generator) => {
                 if inventory
@@ -228,13 +341,24 @@ impl Checker {
         };
         let mut runtime_dispatch = false;
         let _ = walk_stmts(stmts, policy, |node, _| -> ControlFlow<(), Descend> {
-            // Any mention counts: `Map(registerS3method, ...)` and
-            // `do.call("attach", ...)` call them without naming the head.
+            // Any mention counts: `Map(registerS3method, ...)`,
+            // `do.call("attach", ...)`, and `e$registerS3method(...)`
+            // (whose `$` argument is skipped by `dollar_args: false`) call
+            // them without naming the bare head.
             if let AstNode::Expr(Expr::Ident { name, .. } | Expr::String(name, _)) = node
-                && matches!(
-                    bare_name(name),
-                    "registerS3method" | ".S3method" | "setHook" | "attach"
-                )
+                && is_runtime_dispatch_name(name)
+            {
+                runtime_dispatch = true;
+            }
+            if let AstNode::Expr(Expr::Index {
+                kind: IndexKind::Dollar,
+                args,
+                ..
+            }) = node
+                && args
+                    .first()
+                    .and_then(|arg| arg.name.as_deref())
+                    .is_some_and(is_runtime_dispatch_name)
             {
                 runtime_dispatch = true;
             }
@@ -374,17 +498,6 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
                     }
                 }
             }
-            if is_r6_class_head(func).is_some() {
-                let names: Vec<&str> = R6_CLASS_FORMALS.to_vec();
-                let matches = match_arguments(&names, args);
-                for (index, argument) in args.iter().enumerate() {
-                    if matches.param_for_arg[index] == Some(4)
-                        && let Expr::Ident { name, .. } = &argument.value
-                    {
-                        uses.entry(symbol(name)).or_default().inert_reads += 1;
-                    }
-                }
-            }
             // `assign("G", v)` and friends bind a name spelled as a string,
             // positionally or by name; any string argument may be it.
             if ident_name(func).map(bare_name).is_some_and(|head| {
@@ -483,6 +596,27 @@ fn note_r6_modified(target: &Expr, uses: &mut FxMap<String, R6NameUses>, replace
             }
         }
         _ => {}
+    }
+}
+
+/// The direct `inherit = Parent` binding name of an `R6Class()` call when
+/// `parent_env` is absent and formals match cleanly.
+fn r6_inherit_target(args: &[Arg]) -> Option<String> {
+    let names: Vec<&str> = R6_CLASS_FORMALS.to_vec();
+    let matches = match_arguments(&names, args);
+    if !matches.unmatched_named.is_empty() || matches.param_for_arg.iter().any(Option::is_none) {
+        return None;
+    }
+    let argument = |formal: &str| {
+        let index = R6_CLASS_FORMALS.iter().position(|name| *name == formal)?;
+        matches.arg_for_param(index).map(|index| &args[index].value)
+    };
+    if argument("parent_env").is_some() {
+        return None;
+    }
+    match argument("inherit") {
+        Some(Expr::Ident { name, .. }) => Some(symbol(name)),
+        _ => None,
     }
 }
 
@@ -593,41 +727,102 @@ fn r6_generator(args: &[Arg], bare_head: bool) -> Option<R6Generator> {
     })
 }
 
-/// Whether a member body runs a replacement function on `self`
-/// (`class(self) <- v`), which can change the class `$` dispatches on.
+/// Whether `name` names a runtime dispatch or search-path mutator.
+fn is_runtime_dispatch_name(name: &str) -> bool {
+    matches!(
+        bare_name(semantic_argument_name(name)),
+        "registerS3method" | ".S3method" | "setHook" | "attach"
+    )
+}
+
+/// Whether a member body runs a replacement function on `self` or an alias
+/// of `self` (`class(self) <- v`, `y <- self; class(y) <- v`), which can
+/// change the class `$` dispatches on.
 fn replaces_self(members: &[Arg]) -> bool {
-    fn rooted_at_self(target: &Expr) -> bool {
+    fn replacement_root(target: &Expr, in_call: bool) -> Option<String> {
         match target {
-            Expr::Call { args, .. } => args
-                .first()
-                .is_some_and(|first| rooted_at_self(&first.value)),
-            Expr::Index { base, .. } => rooted_at_self(base),
-            Expr::Ident { name, .. } => symbol(name) == "self",
-            _ => false,
+            Expr::Call { args, .. } => replacement_root(&args.first()?.value, true),
+            Expr::Index { base, .. } => replacement_root(base, in_call),
+            Expr::Ident { name, .. } | Expr::String(name, _) if in_call => Some(symbol(name)),
+            _ => None,
+        }
+    }
+    fn collect_rhs_idents(expr: &Expr, out: &mut Vec<String>) {
+        match expr {
+            Expr::Ident { name, .. } => out.push(symbol(name)),
+            Expr::BinOp {
+                op: BinOpKind::Assign | BinOpKind::SuperAssign,
+                rhs,
+                ..
+            } => collect_rhs_idents(rhs, out),
+            Expr::Block { body, .. } => match body.last() {
+                Some(Stmt::Expr(expr)) => collect_rhs_idents(expr, out),
+                Some(Stmt::Assign { value, .. }) => collect_rhs_idents(value, out),
+                _ => {}
+            },
+            Expr::If { then, else_, .. } => {
+                collect_rhs_idents(then, out);
+                if let Some(else_) = else_ {
+                    collect_rhs_idents(else_, out);
+                }
+            }
+            _ => {}
         }
     }
     members.iter().any(|member| {
-        walk_expr(
+        let mut alias_edges: Vec<(String, String)> = Vec::new();
+        let mut replacement_roots: Vec<String> = Vec::new();
+        let _ = walk_expr(
             &member.value,
             Walk::ALL,
             |node, _| -> ControlFlow<(), Descend> {
-                let target = match node {
-                    AstNode::Stmt(Stmt::Assign { target, .. }) => Some(target),
+                let assignment = match node {
+                    AstNode::Stmt(Stmt::Assign { target, value, .. }) => Some((target, value)),
                     AstNode::Expr(Expr::BinOp {
                         op: BinOpKind::Assign | BinOpKind::SuperAssign,
                         lhs,
+                        rhs,
                         ..
-                    }) => Some(lhs.as_ref()),
+                    }) => Some((lhs.as_ref(), rhs.as_ref())),
                     _ => None,
                 };
-                match target {
-                    Some(target @ Expr::Call { .. }) if rooted_at_self(target) => {
-                        ControlFlow::Break(())
+                if let Some((target, value)) = assignment {
+                    match target {
+                        Expr::Call { .. } | Expr::Index { .. } => {
+                            if let Some(root) = replacement_root(target, false) {
+                                replacement_roots.push(root);
+                            }
+                        }
+                        Expr::Ident { name, .. } | Expr::String(name, _) => {
+                            let lhs = symbol(name);
+                            let mut sources = Vec::new();
+                            collect_rhs_idents(value, &mut sources);
+                            for rhs in sources {
+                                alias_edges.push((lhs.clone(), rhs));
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => ControlFlow::Continue(Descend::Into),
                 }
+                ControlFlow::Continue(Descend::Into)
             },
-        )
-        .is_break()
+        );
+        if replacement_roots.is_empty() {
+            return false;
+        }
+        let mut aliases: FxSet<String> = FxSet::default();
+        aliases.insert("self".to_string());
+        loop {
+            let mut changed = false;
+            for (lhs, rhs) in &alias_edges {
+                if aliases.contains(rhs) && aliases.insert(lhs.clone()) {
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        replacement_roots.iter().any(|root| aliases.contains(root))
     })
 }

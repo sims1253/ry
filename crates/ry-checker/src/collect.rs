@@ -80,9 +80,6 @@ impl Checker {
                     for target in targets.into_iter().rev() {
                         self.collect_fns_assign(target, value);
                     }
-                    if let Expr::Ident { name, .. } = target {
-                        self.collect_r6_generator(name, value);
-                    }
                 }
                 ControlFlow::Continue(match statement {
                     Stmt::If { .. } | Stmt::For { .. } | Stmt::While { .. } => Descend::Into,
@@ -98,6 +95,7 @@ impl Checker {
             self.register_binding(target, value.unwrap_or(&promise));
         }
         self.collect_capture_writes(stmts);
+        self.collect_r6_generators(stmts);
         self.collect_r6_name_uses(stmts);
         self.collect_s4_classes(stmts);
         let mut registered = FxSet::default();

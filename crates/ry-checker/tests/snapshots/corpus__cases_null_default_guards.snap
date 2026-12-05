@@ -180,3 +180,27 @@ expression: rows
       line: 391
       message: "`switch` EXPR is formal `format`, whose default is `NULL<len=0>`, which is not a length-1 vector; calling without `format` errors with \"EXPR must be a length 1 vector\" (use `match.arg()` to select from the default)"
       severity: warning
+- case: an early return on a negated mode test keeps a NULL default from a switch
+  diagnostics: []
+- case: a stop() guard on a negated mode test keeps a NULL default from a switch
+  diagnostics: []
+- case: an early return or stop on a positive mode test still reaches the NULL default
+  diagnostics:
+    - code: RY001
+      line: 428
+      message: "`switch` EXPR is formal `x`, whose default is `NULL<len=0>`, which is not a length-1 vector; calling without `x` errors with \"EXPR must be a length 1 vector\" (use `match.arg()` to select from the default)"
+      severity: warning
+    - code: RY001
+      line: 432
+      message: "`switch` EXPR is formal `x`, whose default is `NULL<len=0>`, which is not a length-1 vector; calling without `x` errors with \"EXPR must be a length 1 vector\" (use `match.arg()` to select from the default)"
+      severity: warning
+- case: "an early return or stop on negated inherits(x, \"NULL\") still reaches the NULL default"
+  diagnostics:
+    - code: RY001
+      line: 441
+      message: "`switch` EXPR is formal `x`, whose default is `NULL<len=0>`, which is not a length-1 vector; calling without `x` errors with \"EXPR must be a length 1 vector\" (use `match.arg()` to select from the default)"
+      severity: warning
+    - code: RY001
+      line: 445
+      message: "`switch` EXPR is formal `x`, whose default is `NULL<len=0>`, which is not a length-1 vector; calling without `x` errors with \"EXPR must be a length 1 vector\" (use `match.arg()` to select from the default)"
+      severity: warning

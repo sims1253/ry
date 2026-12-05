@@ -359,8 +359,10 @@ impl Checker {
             original.is_some_and(|original| narrow_away_from_null(original).is_some())
                 || [&then_delta, &else_delta].into_iter().any(|delta| {
                     let view = delta.binding(scope, name, original);
-                    let view = BranchGuardView::new(view.ty, view.narrowed, false);
+                    let view = BranchGuardView::new(view.ty, view.narrowed, view.default_parameter);
                     view.is_unknown_narrowing()
+                        || ((scope.is_default_parameter(name) || view.default_parameter)
+                            && view.is_concrete_non_null_narrowing())
                         || original.is_some_and(|original| view.is_length_bound_narrowing(original))
                 })
         });
@@ -565,11 +567,12 @@ impl Checker {
         {
             if let Some(ty) = ty {
                 if default_parameter {
-                    // An opaque formal keeps the guard's proof that its
-                    // default cannot reach the continuation (#970).
+                    // Keep the guard's non-NULL proof on the formal when
+                    // the surviving arm narrowed it to a type NULL cannot
+                    // satisfy (#970, #1002).
                     let guarded =
                         BranchGuardView::new(Some(&ty), guard_narrowed, default_parameter)
-                            .is_unknown_narrowing();
+                            .excludes_null_narrowing();
                     scope.insert_parameter_default(name.clone(), ty.clone());
                     if guarded {
                         scope.insert_narrowed(name, ty);
@@ -613,11 +616,6 @@ impl Checker {
     }
 }
 
-/// One arm's recorded view of a guard-narrowed binding: the type the arm
-/// left on the binding (narrowed or rebound), whether that write was a
-/// narrowing refinement, and whether the binding is a defaulted
-/// parameter whose recorded type only describes the omitted-argument
-/// call shape.
 /// One guard-narrowed binding as the surviving arm leaves it for the
 /// code after the `if`.
 struct ContinuationFact {
@@ -627,6 +625,11 @@ struct ContinuationFact {
     guard_narrowed: bool,
 }
 
+/// One arm's recorded view of a guard-narrowed binding: the type the arm
+/// left on the binding (narrowed or rebound), whether that write was a
+/// narrowing refinement, and whether the binding is a defaulted
+/// parameter whose recorded type only describes the omitted-argument
+/// call shape.
 pub(crate) struct BranchGuardView<'a> {
     pub ty: Option<&'a RType>,
     pub narrowed: bool,
@@ -645,6 +648,18 @@ impl<'a> BranchGuardView<'a> {
     /// The guard proved the recorded type wrong on this arm's path.
     pub(crate) fn is_unknown_narrowing(&self) -> bool {
         self.narrowed && self.ty.is_some_and(|ty| *ty == RType::unknown())
+    }
+
+    /// The guard narrowed this binding to a type NULL cannot satisfy
+    /// (`is.null(x)`, `is.character(x)`, `is.numeric(x)`, ...).
+    pub(crate) fn excludes_null_narrowing(&self) -> bool {
+        self.narrowed && self.ty.is_some_and(guard_excludes_null)
+    }
+
+    /// The guard narrowed this binding to a concrete non-NULL mode (or
+    /// union of concrete non-NULL modes), excluding opaque length bounds.
+    pub(crate) fn is_concrete_non_null_narrowing(&self) -> bool {
+        self.excludes_null_narrowing() && self.ty.is_some_and(|ty| !ty.mode.is_unknown())
     }
 
     /// The guard only raised `original`'s length lower bound on this
@@ -714,6 +729,16 @@ pub(crate) fn union_guard_continuation_refinement(views: UnionGuardViews<'_>) ->
     let defaulted = views.original_default_parameter
         || views.then.default_parameter
         || views.else_.default_parameter;
+    // A `return` guard on a defaulted parameter whose surviving arm
+    // narrowed it to a concrete non-NULL mode (`if (!is.character(x))
+    // return()`) keeps the guard's non-NULL proof in the continuation
+    // (#1002).
+    if defaulted
+        && let Some(view) = surviving
+        && view.is_concrete_non_null_narrowing()
+    {
+        return view.ty.cloned();
+    }
     // A `return` guard on a length bound (`if (length(x) <= 1L)
     // return(NULL)`) leaves the surviving arm's bound exact.
     if !defaulted

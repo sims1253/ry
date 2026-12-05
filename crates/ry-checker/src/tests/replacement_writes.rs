@@ -677,3 +677,52 @@ fn dataset_bracket_writes_bind_a_local_copy_unless_the_operator_is_rebound() {
         "expected RY040 on invalid subscript expression: {diagnostics:?}"
     );
 }
+
+/// `$<-` (and `[[<-` with a list element) on an unbound classless atomic
+/// dataset binds a coerced local copy so subsequent `$` reads do not fire
+/// RY061 on the stock vector type; opaque and classed unbound receivers still
+/// exit without binding (#986).
+#[test]
+fn unbound_classless_atomic_dataset_write_binds_coerced_local_copy() {
+    let diagnostics = check("f <- function() { letters$x <- 1; letters$x }\n");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+    let (diagnostics, scope) = check_with_scope("letters$x <- 1\nletters$x\n");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let letters = scope.get("letters").expect("a local copy of letters");
+    assert_eq!(letters.mode, Mode::List, "{letters:?}");
+    assert!(
+        letters
+            .columns
+            .as_ref()
+            .is_some_and(|schema| schema.get("x").is_some()),
+        "{letters:?}"
+    );
+
+    let (diagnostics, scope) = check_with_scope("letters[[1]] <- list(1)\nletters$x\n");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(
+        scope.get("letters").map(|ty| ty.mode),
+        Some(Mode::List),
+        "{:?}",
+        scope.get("letters")
+    );
+
+    let (diagnostics, scope) =
+        check_with_scope("`$<-` <- function(x, name, value) x\nletters$x <- 1\nletters$x\n");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(scope.get("letters"), Some(&RType::unknown()));
+
+    // Negative controls: opaque and classed unbound receivers do not bind.
+    let (diagnostics, scope) = check_with_scope(".Options$x <- 1\n");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(scope.get(".Options").is_none(), "{:?}", scope.get(".Options"));
+
+    let (diagnostics, scope) = check_with_scope("AirPassengers$x <- 1\n");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(
+        scope.get("AirPassengers").is_none(),
+        "{:?}",
+        scope.get("AirPassengers")
+    );
+}

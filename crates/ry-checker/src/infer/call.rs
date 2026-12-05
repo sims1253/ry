@@ -623,7 +623,8 @@ impl Checker {
         // or FnTable functions, and the tail would return their result type
         // without narrowing the subject binding.
         // A masking binding's body does not guarantee the narrowing.
-        if !head_masked && let Some(t) = self.infer_assert_scalar_call(&lookup_name, args, scope) {
+        if !head_masked && let Some(t) = self.infer_assert_scalar_call(&semantic_name, args, scope)
+        {
             return t;
         }
         if let Some(t) = self.infer_stub_assertion_call(&name, &lookup_name, &call, args, scope) {

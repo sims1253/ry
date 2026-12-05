@@ -652,6 +652,24 @@ fn unseen_guard_exit_nested_if_pipes_and_string_heads_silence_ry001() {
            }\n\
          }\n\
          row_count(iris)",
+        // Nested `{ ... }` blocks ending in an unseen call (#1014).
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { { insight::format_error(\"bad\") } }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Error-callback parameter whose body is unknown (#1014).
+        "row_count <- function(data, count = NULL, on_err) {\n\
+           if (is.null(count)) on_err(\"bad\")\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Error-callback parameter shadowing a seen stub name (#1014).
+        "row_count <- function(data, count = NULL, message) {\n\
+           if (is.null(count)) message(\"bad\")\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
     ];
     for source in sources {
         let file = parse_file("test.R", source);
@@ -715,6 +733,19 @@ fn unseen_guard_exit_negative_controls_still_report_ry001() {
              helper <- function() message(\"null\")\n\
              helper()\n\
            }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Overwritten callback parameter is a known local function, not unseen (#1014).
+        "row_count <- function(data, count = NULL, on_err) {\n\
+           on_err <- function(msg) message(msg)\n\
+           if (is.null(count)) on_err(\"bad\")\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Trailing empty block after an unseen call is not a tail unseen exit (#1014).
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { { insight::format_error(\"bad\") }; {} }\n\
            if (is.na(count)) 1 else 2\n\
          }\n\
          row_count(iris)",

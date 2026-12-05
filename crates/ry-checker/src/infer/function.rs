@@ -421,6 +421,8 @@ impl Checker {
         {
             self.block_walks += 1;
         }
+        let saved_depth = self.closure_signature_depth;
+        self.closure_signature_depth = depth;
         let mut tail = None;
         self.walk_block_with(body, |checker, statement, last| {
             let value = checker.walk_stmt(statement, scope, Some(&mut *returns));
@@ -428,9 +430,14 @@ impl Checker {
                 tail = value;
             }
         });
+        self.closure_signature_depth = saved_depth;
         let implicit = match body.last() {
-            // An exit call's value is already in `returns`.
-            Some(Stmt::Expr(_)) => tail.filter(|_| !scope.unreachable),
+            // An exit call's value is already in `returns`; trailing `if` and
+            // function-definition statements captured their values during their
+            // own walks without re-inferring in a merged scope.
+            Some(Stmt::Expr(_) | Stmt::If { .. } | Stmt::FunctionDef { .. }) => {
+                tail.filter(|_| !scope.unreachable)
+            }
             _ => self.trailing_return_type(body, scope, depth),
         };
         returns.extend(implicit);

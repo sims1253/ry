@@ -161,10 +161,14 @@ fn scan_stmt_inner(stmt: &Stmt, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Spa
 fn scan_target(expr: &Expr, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Span, FxSet<String>>) {
     match expr {
         Expr::Ident { .. } => {}
-        Expr::Index { base, args, .. } => {
+        Expr::Index {
+            base, kind, args, ..
+        } => {
             scan_target(base, frames, map);
-            for argument in args {
-                scan_expr(&argument.value, frames, map);
+            if !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
+                for argument in args {
+                    scan_expr(&argument.value, frames, map);
+                }
             }
         }
         other => scan_expr(other, frames, map),
@@ -172,34 +176,139 @@ fn scan_target(expr: &Expr, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Span, F
 }
 
 /// Whether this call reaches the current frame's own arguments. Only the
-/// zero-argument `environment()` returns the current frame
-/// (`environment(f)` is another function's environment), and `mget()`
-/// reads the current frame only when its `envir` (named or second
-/// positional) is absent or is `environment()` itself.
+/// zero-argument `environment()` / `rlang::current_env()` / `rlang::current_call()`
+/// refer to the current frame (`environment(f)` is another function's
+/// environment), `rlang::call_match()` reflects the current call when `call` is
+/// omitted / `NULL` / a current-call capture, and `mget()` / `get()` / `get0()`
+/// read the current frame only when their environment argument is absent or is
+/// the current frame itself.
 fn reflects_own_arguments(func: &Expr, args: &[Arg]) -> bool {
-    let Some(name) = ident_name(func).map(crate::semantic_lists::bare_name) else {
+    let Some(raw) = ident_name(func) else {
         return false;
     };
-    if !crate::semantic_lists::ARGUMENT_REFLECTION.contains(&name) {
+    let (pkg, member) = match crate::resolve::split_qualified(raw) {
+        Some((pkg, member)) => (
+            Some(semantic_argument_name(pkg)),
+            semantic_argument_name(member),
+        ),
+        None => (None, semantic_argument_name(raw)),
+    };
+    if !crate::semantic_lists::ARGUMENT_REFLECTION.contains(&member) {
         return false;
     }
+    if let Some(pkg) = pkg {
+        let expected_pkg = match member {
+            "call_match" | "current_call" | "current_env" => "rlang",
+            "callNextMethod" | "callGeneric" => "methods",
+            _ => "base",
+        };
+        if pkg != expected_pkg {
+            return false;
+        }
+    }
     let current_frame = |expr: &Expr| {
-        matches!(expr, Expr::Call { func, args, .. }
-            if args.is_empty()
-                && ident_name(func).map(crate::semantic_lists::bare_name) == Some("environment"))
+        let Expr::Call { func, args, .. } = expr else {
+            return false;
+        };
+        if !args.is_empty() {
+            return false;
+        }
+        let Some(raw) = ident_name(func) else {
+            return false;
+        };
+        match crate::resolve::split_qualified(raw) {
+            None => matches!(semantic_argument_name(raw), "environment" | "current_env"),
+            Some((pkg, member)) => {
+                let pkg = semantic_argument_name(pkg);
+                let member = semantic_argument_name(member);
+                (pkg == "base" && member == "environment")
+                    || (pkg == "rlang" && member == "current_env")
+            }
+        }
     };
-    match name {
-        "environment" => args.is_empty(),
+    let is_current_sys_call = |call_args: &[Arg]| {
+        let matched = match_arguments(&["which"], call_args);
+        matched
+            .arg_for_param(0)
+            .map(|index| &call_args[index].value)
+            .filter(|expr| !matches!(expr, Expr::Missing(_)))
+            .is_none_or(|expr| {
+                matches!(expr, Expr::Integer(0, _))
+                    || matches!(expr, Expr::Double(v, _) if *v == 0.0)
+            })
+    };
+    let current_call_expr = |expr: &Expr| {
+        if matches!(expr, Expr::Null(_)) {
+            return true;
+        }
+        let Expr::Call { func, args, .. } = expr else {
+            return false;
+        };
+        let Some(raw) = ident_name(func) else {
+            return false;
+        };
+        let (pkg, member) = match crate::resolve::split_qualified(raw) {
+            Some((pkg, member)) => (
+                Some(semantic_argument_name(pkg)),
+                semantic_argument_name(member),
+            ),
+            None => (None, semantic_argument_name(raw)),
+        };
+        match member {
+            "current_call" => args.is_empty() && pkg.is_none_or(|p| p == "rlang"),
+            "sys.call" => is_current_sys_call(args) && pkg.is_none_or(|p| p == "base"),
+            "match.call" => pkg.is_none_or(|p| p == "base"),
+            _ => false,
+        }
+    };
+    let current_frame_pos = |expr: &Expr| {
+        current_frame(expr)
+            || matches!(
+                expr,
+                Expr::UnaryOp {
+                    op: UnaryOpKind::Neg,
+                    expr: inner,
+                    ..
+                } if matches!(inner.as_ref(), Expr::Integer(1, _))
+                    || matches!(inner.as_ref(), Expr::Double(v, _) if *v == 1.0)
+            )
+    };
+    let present_arg = |matched: &ArgumentMatch, param: usize| {
+        matched
+            .arg_for_param(param)
+            .map(|index| &args[index].value)
+            .filter(|expr| !matches!(expr, Expr::Missing(_)))
+    };
+    match member {
+        "environment" | "current_env" | "current_call" => args.is_empty(),
+        "sys.call" => is_current_sys_call(args),
+        "call_match" => {
+            let matched = match_arguments(
+                &["call", "fn", "...", "defaults", "dots_env", "dots_expand"],
+                args,
+            );
+            present_arg(&matched, 0).is_none_or(current_call_expr)
+        }
         "mget" => {
-            let envir = args
-                .iter()
-                .find(|argument| argument.name.as_deref() == Some("envir"))
-                .or_else(|| {
-                    args.iter()
-                        .filter(|argument| argument.name.is_none())
-                        .nth(1)
-                });
-            envir.is_none_or(|argument| current_frame(&argument.value))
+            let matched = match_arguments(
+                &["x", "envir", "mode", "ifnotfound", "inherits", "pos"],
+                args,
+            );
+            if let Some(envir) = present_arg(&matched, 1) {
+                return current_frame(envir);
+            }
+            present_arg(&matched, 5).is_none_or(current_frame_pos)
+        }
+        "get0" => {
+            let matched = match_arguments(&["x", "envir", "mode", "inherits", "ifnotfound"], args);
+            present_arg(&matched, 1).is_none_or(current_frame)
+        }
+        "get" => {
+            let matched = match_arguments(&["x", "pos", "envir", "mode", "inherits"], args);
+            if let Some(envir) = present_arg(&matched, 2) {
+                return current_frame(envir);
+            }
+            present_arg(&matched, 1).is_none_or(current_frame_pos)
         }
         _ => true,
     }
@@ -239,10 +348,16 @@ fn scan_expr_inner(expr: &Expr, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Spa
             scan_expr(rhs, frames, map);
         }
         Expr::UnaryOp { expr, .. } => scan_expr(expr, frames, map),
-        Expr::Index { base, args, .. } => {
+        Expr::Index {
+            base, kind, args, ..
+        } => {
             scan_expr(base, frames, map);
-            for argument in args {
-                scan_expr(&argument.value, frames, map);
+            // `$` and `@` select a literal field or slot name, never a
+            // lexical read of a formal sharing that name (#1014).
+            if !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
+                for argument in args {
+                    scan_expr(&argument.value, frames, map);
+                }
             }
         }
         Expr::If {
@@ -754,21 +869,25 @@ impl Checker {
                         .is_some_and(|reads| reads.contains(tag))
                 })
         };
-        let candidates: Vec<(&str, PinnedConstant, Span)> = args
+        let candidates: Vec<(&str, PinnedConstant, Span, Span)> = args
             .iter()
             .filter_map(|argument| {
                 let tag = argument.name.as_deref()?;
-                if tag.is_empty() || tag == "..." || owning_frame(tag).is_none() {
+                if tag.is_empty() || tag == "..." {
                     return None;
                 }
+                let owner_span = owning_frame(tag)?.function_span;
                 match &argument.value {
                     Expr::Logical(value, span) => {
-                        Some((tag, PinnedConstant::Logical(*value), *span))
+                        Some((tag, PinnedConstant::Logical(*value), *span, owner_span))
                     }
-                    Expr::Null(span) => Some((tag, PinnedConstant::Null, *span)),
-                    Expr::String(value, span) => {
-                        Some((tag, PinnedConstant::String(value.as_str()), *span))
-                    }
+                    Expr::Null(span) => Some((tag, PinnedConstant::Null, *span, owner_span)),
+                    Expr::String(value, span) => Some((
+                        tag,
+                        PinnedConstant::String(value.as_str()),
+                        *span,
+                        owner_span,
+                    )),
                     _ => None,
                 }
             })
@@ -813,13 +932,23 @@ impl Checker {
         // A lone `NULL` or string pin is often a deliberate one: a method
         // that supports a single value keeps the generic's formal for
         // compatibility (`get_data.phylolm(source = "frame")`). Two or more
-        // dead formals pinned in one call is a copied signature that was
-        // never forwarded, as in insight's `get_predicted.gamlss` (#974).
-        // Count formals, not actuals: a repeated tag (`ci = NULL, ci =
-        // NULL`, which R rejects) pins one formal.
-        let distinct: FxSet<&str> = pinned.iter().map(|(tag, ..)| *tag).collect();
-        let copied_signature = distinct.len() >= 2;
-        for (tag, value, span) in pinned {
+        // dead formals of the *same* enclosing function pinned in one call
+        // is a copied signature that was never forwarded, as in insight's
+        // `get_predicted.gamlss` (#974, #1014). Count distinct formals per
+        // owning frame: a repeated tag (`ci = NULL, ci = NULL`, which R
+        // rejects) pins one formal, and unrelated formals from distinct
+        // nested functions do not combine into a copied signature.
+        let mut distinct_per_owner: FxMap<Span, FxSet<&str>> = FxMap::default();
+        for (tag, _, _, owner_span) in &pinned {
+            distinct_per_owner
+                .entry(*owner_span)
+                .or_default()
+                .insert(*tag);
+        }
+        for (tag, value, span, owner_span) in pinned {
+            let copied_signature = distinct_per_owner
+                .get(&owner_span)
+                .is_some_and(|tags| tags.len() >= 2);
             let constant = match value {
                 PinnedConstant::Logical(true) => "TRUE".to_owned(),
                 PinnedConstant::Logical(false) => "FALSE".to_owned(),

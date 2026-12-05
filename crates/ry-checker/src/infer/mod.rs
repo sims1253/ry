@@ -446,63 +446,8 @@ impl Checker {
                 // `base::return(...)` exits in R just like the bare
                 // keyword, while `base::invisible(...)` (like bare
                 // `invisible(...)`) returns a value and does not.
-                if let Expr::Call { func, args, .. } = e {
-                    if let Expr::Ident {
-                        name,
-                        span: head_span,
-                    } = func.as_ref()
-                    {
-                        let bare = crate::semantic_lists::bare_name(name);
-                        let exit_head = (bare == "return" || bare == "invisible")
-                            && (!name.contains("::")
-                                || crate::semantic_lists::is_base_qualified(name));
-                        // R selects the head first (#933). A local or
-                        // project binding of the name as written (whatever
-                        // it aliases) may be what R calls, but a project
-                        // binding may also be installed only after the call
-                        // runs, so the head may or may not be base's
-                        // (#996). Infer the arguments, which base's head
-                        // evaluates too, but check nothing against the
-                        // masking signature, claim nothing about the value
-                        // supplied, and keep the code after a `return`
-                        // unreachable as base's would.
-                        if exit_head && self.call_head_binding(name, bare, scope).is_local() {
-                            for argument in args {
-                                self.infer(&argument.value, scope);
-                            }
-                            if let Some(r) = returns
-                                && !scope.unreachable
-                            {
-                                r.push(RType::unknown());
-                            }
-                            if bare == "return" {
-                                self.record_return_path(scope);
-                                scope.unreachable = true;
-                            }
-                            self.tail_unseen_exit_nulls.clear();
-                            return None;
-                        }
-                        if exit_head {
-                            self.record_statement_exit_head(name, *head_span, scope);
-                            let t = args
-                                .first()
-                                .map(|a| self.infer(&a.value, scope))
-                                .unwrap_or_else(|| RType::new(Mode::Null, Length::Zero));
-                            self.record_call_result(*head_span, *head_span, &t, None);
-                            // An argument that cannot finish yields no value.
-                            if let Some(r) = returns
-                                && !scope.unreachable
-                            {
-                                r.push(t);
-                            }
-                            if bare == "return" {
-                                self.record_return_path(scope);
-                                scope.unreachable = true;
-                            }
-                            self.tail_unseen_exit_nulls.clear();
-                            return None;
-                        }
-                    }
+                if let Some(value) = self.try_walk_statement_exit(e, scope, returns, true) {
+                    return value;
                 }
                 // RY110: a `stopifnot(...)` argument is a validation
                 // guard whose accepted path is the continuation, and a
@@ -531,7 +476,7 @@ impl Checker {
                 let literal_cond = network::literal_logical(cond);
                 #[cfg(test)]
                 if !self.journal_branches {
-                    self.walk_cloned_if(
+                    return self.walk_cloned_if(
                         scope,
                         &narrowing,
                         &failed_ns,
@@ -540,9 +485,8 @@ impl Checker {
                         else_.as_deref(),
                         returns,
                     );
-                    return None;
                 }
-                self.walk_journal_if(
+                return self.walk_journal_if(
                     scope,
                     &narrowing,
                     &failed_ns,
@@ -610,6 +554,14 @@ impl Checker {
                 // `infer`'s `Expr::Function` arm, so its superassignment
                 // targets are applied here (issue #374).
                 self.apply_superassignment_updates(params, body, scope);
+                if returns.is_some() {
+                    return Some(self.function_value_from_literal(
+                        params,
+                        body,
+                        scope,
+                        self.closure_signature_depth,
+                    ));
+                }
             }
             Stmt::Return { value, .. } => {
                 if let Some(v) = value {
@@ -910,6 +862,81 @@ impl Checker {
         value
     }
 
+    /// Handle statement-position `return(...)` (when `handle_return` is true)
+    /// and `invisible(...)` calls (bare or `base::`-qualified). Returns
+    /// `Some(stmt_value)` when `e` was handled here, or `None` to fall through
+    /// to ordinary expression inference.
+    fn try_walk_statement_exit(
+        &mut self,
+        e: &Expr,
+        scope: &mut Scope,
+        returns: Option<&mut Vec<RType>>,
+        handle_return: bool,
+    ) -> Option<Option<RType>> {
+        let Expr::Call { func, args, .. } = e else {
+            return None;
+        };
+        let Expr::Ident {
+            name,
+            span: head_span,
+        } = func.as_ref()
+        else {
+            return None;
+        };
+        let bare = crate::semantic_lists::bare_name(name);
+        let exit_head = ((handle_return && bare == "return") || bare == "invisible")
+            && (!name.contains("::") || crate::semantic_lists::is_base_qualified(name));
+        if !exit_head {
+            return None;
+        }
+        // R selects the head first (#933). A local, project, or non-base
+        // imported binding of the name may be what R calls, while a project
+        // binding may also be installed only after the call runs (#996). An
+        // explicit non-base `NAMESPACE` import always masks `base::return` in
+        // the package's imports environment, so code after it remains reachable.
+        let imported_non_base = !name.contains("::") && self.namespace_may_mask_base(bare);
+        let masked = self.call_head_binding(name, bare, scope).is_local() || imported_non_base;
+        if masked {
+            for argument in args {
+                self.infer(&argument.value, scope);
+            }
+            self.tail_unseen_exit_nulls.clear();
+            if bare == "return" && !imported_non_base {
+                if let Some(r) = returns
+                    && !scope.unreachable
+                {
+                    r.push(RType::unknown());
+                }
+                self.record_return_path(scope);
+                scope.unreachable = true;
+                return Some(None);
+            }
+            return Some(Some(RType::unknown()));
+        }
+        self.record_statement_exit_head(name, *head_span, scope);
+        let t = args
+            .first()
+            .map(|a| self.infer(&a.value, scope))
+            .unwrap_or_else(|| RType::new(Mode::Null, Length::Zero));
+        self.record_call_result(*head_span, *head_span, &t, None);
+        self.tail_unseen_exit_nulls.clear();
+        if bare == "return" {
+            // An argument that cannot finish yields no value.
+            if let Some(r) = returns
+                && !scope.unreachable
+            {
+                r.push(t);
+            }
+            self.record_return_path(scope);
+            scope.unreachable = true;
+            return Some(None);
+        }
+        // `invisible(x)` does not exit the function: return its value so
+        // `walk_body_returns` records it only when it is the block's final
+        // statement (#1014).
+        Some(Some(t))
+    }
+
     pub(crate) fn infer_stmt_value(&mut self, stmt: &Stmt, scope: &mut Scope) -> RType {
         ry_core::stack::grow(|| self.infer_stmt_value_inner(stmt, scope))
     }
@@ -927,7 +954,12 @@ impl Checker {
                 self.tail_unseen_exit_nulls = rhs_unseen;
                 vt
             }
-            Stmt::Expr(e) => self.infer(e, scope),
+            Stmt::Expr(e) => {
+                if let Some(value) = self.try_walk_statement_exit(e, scope, None, false) {
+                    return value.unwrap_or_else(RType::unknown);
+                }
+                self.infer(e, scope)
+            }
             Stmt::Return { value, .. } => {
                 let value = value
                     .as_ref()

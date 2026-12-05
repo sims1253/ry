@@ -341,12 +341,19 @@ impl Checker {
 
     /// Resolve a call head the same way call sites do (`Callee::parse` +
     /// `select_in`, decoded backtick/string names, and live local bindings)
-    /// and report whether no stub, project function, or local binding is
-    /// visible for it.
+    /// and report whether no stub, project function, or local non-parameter
+    /// binding is visible for it. A formal parameter (`on_err`) is an opaque
+    /// caller-supplied callback whose body is unknown (#1014), so it counts
+    /// as unseen until overwritten by a local binding.
     fn call_head_is_unseen(&self, func: &Expr, scope: &Scope) -> bool {
         let Some(parsed) = parse_call_head(func) else {
             return false;
         };
+        if let Callee::Bare(decoded) = parsed.callee
+            && scope_has_decoded_parameter(scope, parsed.raw_name, decoded)
+        {
+            return true;
+        }
         if self.resolve_typeshed_sig_for_head(&parsed).is_some()
             || self
                 .fn_table
@@ -500,6 +507,18 @@ fn scope_has_decoded_binding(scope: &Scope, raw: &str, decoded: &str) -> bool {
     scope.get(raw).is_some()
         || (decoded != raw && scope.get(decoded).is_some())
         || (decoded == raw && scope.get(&format!("`{decoded}`")).is_some())
+}
+
+fn scope_has_decoded_parameter(scope: &Scope, raw: &str, decoded: &str) -> bool {
+    let local_fn = scope.lexical_definition(raw).is_some()
+        || (decoded != raw && scope.lexical_definition(decoded).is_some())
+        || (decoded == raw && scope.lexical_definition(&format!("`{decoded}`")).is_some());
+    if local_fn {
+        return false;
+    }
+    scope.is_parameter(raw)
+        || (decoded != raw && scope.is_parameter(decoded))
+        || (decoded == raw && scope.is_parameter(&format!("`{decoded}`")))
 }
 
 /// Whether a divergence query treats a source-level `return(...)` call

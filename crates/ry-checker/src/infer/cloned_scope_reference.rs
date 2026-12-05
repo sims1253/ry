@@ -12,7 +12,7 @@ impl Checker {
         then: &[Stmt],
         else_: Option<&[Stmt]>,
         mut returns: Option<&mut Vec<RType>>,
-    ) {
+    ) -> Option<RType> {
         let has_else = else_.is_some();
         let base_loop_vectors = scope.loop_vector_bindings.clone();
         let (mut then_scope, mut else_scope, narrowed) = apply_narrowing(scope, narrowing);
@@ -44,7 +44,7 @@ impl Checker {
             .cloned()
             .collect();
         self.tail_unseen_exit_nulls.clear();
-        self.walk_if_arm(
+        let then_value = self.walk_if_arm(
             then,
             literal_cond == Some(false),
             &mut then_scope,
@@ -52,9 +52,12 @@ impl Checker {
         );
         let then_unseen_nulls = std::mem::take(&mut self.tail_unseen_exit_nulls);
         self.tail_unseen_exit_nulls.clear();
-        if let Some(else_) = else_ {
-            self.walk_if_arm(else_, literal_cond == Some(true), &mut else_scope, returns);
-        }
+        let else_value = match else_ {
+            Some(else_) => {
+                self.walk_if_arm(else_, literal_cond == Some(true), &mut else_scope, returns)
+            }
+            None => Some(RType::new(Mode::Null, Length::Zero)),
+        };
         let else_unseen_nulls = std::mem::take(&mut self.tail_unseen_exit_nulls);
         self.guarded_null_names.truncate(guarded_len);
         // Same join as `box_imports::join_box_provenance`, over whole branch
@@ -233,6 +236,12 @@ impl Checker {
             then_unseen_nulls,
             else_unseen_nulls,
         );
+        super::branch::join_branch_tail(
+            then_scope.unreachable,
+            has_else && else_scope.unreachable,
+            then_value,
+            else_value,
+        )
     }
     pub(crate) fn merge_branch_bindings(
         &self,

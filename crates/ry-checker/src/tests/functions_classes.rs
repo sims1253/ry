@@ -330,6 +330,35 @@ fn call_with_cleanup_symbol_is_quiet_with_or_without_registration() {
     );
 }
 
+/// Positive witness for the `.registration = TRUE` gate on `call_with_cleanup`:
+/// when `call_with_cleanup` is a seen project-defined wrapper (not an unseen
+/// callee), its first argument is suppressed as a native routine only when
+/// `useDynLib(..., .registration = TRUE)` is declared, and reports RY010
+/// without it.
+#[test]
+fn call_with_cleanup_seen_wrapper_requires_registration() {
+    let src = "\
+call_with_cleanup <- function(sym, ...) .Call(sym, ...)
+f <- function(x) call_with_cleanup(map_impl, environment(), x)
+";
+
+    let with_reg = check_with(src, |c| {
+        c.set_package_facts(registered_native_package());
+    });
+    assert!(
+        !with_reg.iter().any(|d| d.message.contains("map_impl")),
+        "registered native symbol must not be reported unbound: {with_reg:?}"
+    );
+
+    let without_reg = check(src);
+    assert!(
+        without_reg
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("map_impl")),
+        "without .registration = TRUE, a seen call_with_cleanup wrapper must report map_impl unbound: {without_reg:?}"
+    );
+}
+
 /// The registration gate licenses the native-symbol position only. Other
 /// arguments of the same call are still ordinary reads.
 #[test]

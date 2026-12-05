@@ -1004,7 +1004,7 @@ impl Checker {
             .get(name)
             .is_some_and(|package| package != "base")
         {
-            // `importFrom(otherpkg, trace)` binds another package's function.
+            // `importFrom(otherpkg, tracemem)` binds another package's function.
             return false;
         } else {
             name
@@ -1195,7 +1195,7 @@ impl Checker {
             {
                 // No signature, project body, or local binding says how this
                 // callee evaluates the actual, and it may quote it (#969). A
-                // base function without a stub (`trace`) still forces it, and
+                // base function without a stub (`tracemem`) still forces it, and
                 // so does `:=`, which R cannot find outside data.table.
                 let previous = std::mem::replace(&mut scope.unseen_callee_argument, true);
                 let inferred = self.infer_with_injection(value, scope, injection);

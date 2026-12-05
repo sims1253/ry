@@ -351,6 +351,7 @@ pub(crate) struct FileSearchPath {
     pub(crate) eager_attachments: HashSet<String>,
     pub(crate) namespace_imports: Option<BTreeMap<String, BTreeSet<String>>>,
     pub(crate) pre_attached: BTreeSet<String>,
+    pub(crate) imported_from: HashMap<String, String>,
 }
 
 /// Package attachments harvested from a single file during pass 1.

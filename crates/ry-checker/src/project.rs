@@ -1002,6 +1002,7 @@ impl Project {
                         pre_attached: facts
                             .map(|facts| facts.pre_attached.clone())
                             .unwrap_or_default(),
+                        imported_from: self.imported_from.get(path).cloned().unwrap_or_default(),
                     },
                 )
             })

@@ -239,17 +239,15 @@ impl Checker {
             }
             // A script (or testthat file): pre-attached packages (`ry.toml`,
             // DESCRIPTION `Depends`, testthat helpers) already sit ahead of
-            // `base` before the file starts; in-file top-level `library()`
-            // calls mask `base` once executed; inside function bodies, in-file
-            // attachments (including function-body `library()` calls) also sit
-            // above `base` so they preserve their `search_path` precedence over
-            // older pre-attached packages.
+            // `base` before the file starts; any `library()` call that has
+            // already executed on the current path masks `base`; and inside a
+            // function body, top-level eager attachments also mask `base`
+            // because the function runs after the file is sourced (without
+            // promoting uncalled sibling functions' `library()` calls).
             None => {
                 self.package_facts.pre_attached.contains(*package)
-                    || (self.eager_attachments.contains(*package)
-                        && !self.attachment_pending(package))
-                    || (!self.runs_eagerly()
-                        && self.attach_order.iter().any(|seen| seen == *package))
+                    || self.executed_attachments.contains(*package)
+                    || (!self.runs_eagerly() && self.eager_attachments.contains(*package))
             }
         };
         let excluded_namespace_only =

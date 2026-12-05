@@ -671,6 +671,7 @@ impl Checker {
             std::mem::replace(&mut self.native_path, function.source_native_path.clone());
         let previous_namespace =
             std::mem::replace(&mut self.namespace, function.source_package.clone());
+        let previous_executed_attachments = std::mem::take(&mut self.executed_attachments);
         let previous_search_path = self
             .file_search_paths
             .get(&function.source_path)
@@ -688,6 +689,7 @@ impl Checker {
                         &mut self.package_facts.pre_attached,
                         search_path.pre_attached,
                     ),
+                    std::mem::replace(&mut self.imported_from, search_path.imported_from),
                 )
             });
         // Spans are per file and this pass walks functions across files, so
@@ -727,12 +729,14 @@ impl Checker {
         self.path = previous_path;
         self.native_path = previous_native_path;
         self.namespace = previous_namespace;
+        self.executed_attachments = previous_executed_attachments;
         if let Some((
             bare_loaded,
             attach_order,
             eager_attachments,
             namespace_imports,
             pre_attached,
+            imported_from,
         )) = previous_search_path
         {
             self.bare_loaded = bare_loaded;
@@ -740,6 +744,7 @@ impl Checker {
             self.eager_attachments = eager_attachments;
             self.package_facts.namespace_imports = namespace_imports;
             self.package_facts.pre_attached = pre_attached;
+            self.imported_from = imported_from;
         }
         joined
     }

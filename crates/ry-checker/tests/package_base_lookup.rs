@@ -571,3 +571,84 @@ fn pre_attached_package_keeps_masking_base_in_scripts_and_tests() {
         "helper pre-attached masks base: {codes:?}"
     );
 }
+
+#[test]
+fn uncalled_function_attachment_does_not_mask_base_in_other_functions() {
+    // An uncalled function's `library(pkg_a)` must not mask base inside a
+    // sibling function, whereas a `library(pkg_a)` executed in the same
+    // function body does mask base for subsequent statements in that body.
+    let stubs_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        stubs_dir.path().join("pkg_a.json"),
+        r#"{"version":"test","functions":{"nchar":{"params":["x"],"return":{"mode":"character","length":"1"}}}}"#,
+    )
+    .unwrap();
+    let user_stubs = ry_typeshed::load_stub_dir(stubs_dir.path()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let codes = check_files_with(
+        dir.path(),
+        "",
+        &Config::default(),
+        &user_stubs,
+        &[(
+            "sibling.R",
+            "load_pkg <- function() library(pkg_a)\nf <- function() nchar(\"a\") + 1\nx <- f()\n",
+        )],
+    );
+    assert!(
+        codes.is_empty(),
+        "uncalled sibling attachment must not mask base: {codes:?}"
+    );
+
+    let codes = check_files_with(
+        dir.path(),
+        "",
+        &Config::default(),
+        &user_stubs,
+        &[(
+            "same_fn.R",
+            "f <- function() {\n  library(pkg_a)\n  nchar(\"a\") + 1\n}\n",
+        )],
+    );
+    assert_eq!(codes, ["RY040"]);
+}
+
+#[test]
+fn return_type_pass_respects_definition_file_import_from() {
+    // Pass-2 return inference must install the definition file's explicit
+    // `importFrom` alongside `namespace_imports` so `importFrom(base, nzchar)`
+    // beats a whole-package `import(pkg_a)` that also exports `nzchar`.
+    let stubs_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        stubs_dir.path().join("pkg_a.json"),
+        r#"{"version":"test","functions":{"nzchar":{"params":["x"],"return":{"mode":"character","length":"1"}}}}"#,
+    )
+    .unwrap();
+    let user_stubs = ry_typeshed::load_stub_dir(stubs_dir.path()).unwrap();
+    let pkg_dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(pkg_dir.path().join("R")).unwrap();
+    std::fs::write(
+        pkg_dir.path().join("DESCRIPTION"),
+        "Package: fixture\nVersion: 0.0.0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        pkg_dir.path().join("NAMESPACE"),
+        "import(pkg_a)\nimportFrom(base, nzchar)\nexport(g)\n",
+    )
+    .unwrap();
+    let codes = check_files_with(
+        pkg_dir.path(),
+        "R",
+        &Config::default(),
+        &user_stubs,
+        &[
+            ("f.R", "f <- function() nzchar(\"a\")\n"),
+            ("g.R", "g <- function() f() + 1\n"),
+        ],
+    );
+    assert!(
+        codes.is_empty(),
+        "pass-2 must keep importFrom(base, nzchar) over import(pkg_a): {codes:?}"
+    );
+}

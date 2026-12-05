@@ -535,7 +535,7 @@ impl Checker {
                         scope.mark_search_path_unknown();
                     }
                     Arc::make_mut(&mut self.loaded).insert(package.clone());
-                    if self.runs_eagerly() && !self.in_dead_arm {
+                    if !self.in_dead_arm {
                         self.executed_attachments.insert(package.clone());
                     }
                     Arc::make_mut(&mut self.bare_loaded).insert(package);
@@ -872,9 +872,11 @@ impl Checker {
                 // Paired pop: `push_enclosing_formals` mutates only
                 // `enclosing_formals` (see its definition), unlike
                 // `enter_function_body`'s wider frame state.
+                let saved_executed_attachments = self.executed_attachments.clone();
                 self.push_enclosing_formals(params, body, *span);
                 self.walk_block(body, &mut inner, None);
                 self.enclosing_formals.pop();
+                self.executed_attachments = saved_executed_attachments;
                 RType::scalar(Mode::Function)
             }
             Expr::Call { args, .. } => {

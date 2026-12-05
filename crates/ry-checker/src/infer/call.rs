@@ -66,7 +66,19 @@ impl Checker {
         let kind = self.base_value_kind(func, args, scope);
         let result = self.infer_call_inner(func, args, scope, span, environment_known_before_call);
         self.apply_visible_frame_writes(func, args, scope);
-        let result = kind.unwrap_or(result);
+        let result = match kind {
+            Some(kind_result) => {
+                if self.capturing_uses() {
+                    // `infer_call_inner` may have recorded `Stub` from the
+                    // typeshed signature for this head; the base-value kind
+                    // replaces that result with ry's own construction, so
+                    // explicitly overwrite the origin back to `Inferred`.
+                    self.record_call_origin(span, crate::use_facts::TypeOrigin::Inferred);
+                }
+                kind_result
+            }
+            None => result,
+        };
         let opacity = self.observe_call_opacity(span, &result);
         self.record_call_result(span_of(func), span, &result, opacity);
         scope.uncertainty.unseen_rebinds |= !keeps_bindings;
@@ -933,7 +945,11 @@ impl Checker {
         // against `load_package(pkg)`; an unqualified call falls back
         // from base to loaded packages (reverse load order).
         if let Some(sig) = call.head.signature() {
-            return self.apply_sig(sig, &call.arg_types, args);
+            let result = self.apply_sig(sig, &call.arg_types, args);
+            if self.capturing_uses() {
+                self.record_call_origin(span, crate::use_facts::TypeOrigin::Stub);
+            }
+            return result;
         }
 
         // Unknown function: opaque.

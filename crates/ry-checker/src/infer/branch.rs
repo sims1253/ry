@@ -313,6 +313,7 @@ impl Checker {
                         ty: binding.ty.cloned(),
                         default_parameter: binding.default_parameter,
                         guard_narrowed: binding.narrowed,
+                        binding_origin: binding.binding_origin,
                     }
                 })
             })
@@ -453,11 +454,13 @@ impl Checker {
                     (other_state, Some(state))
                 };
                 let original = scope.get(name);
+                let original_origin = scope.binding_origin(name);
                 let base_view = || crate::scope_journal::BindingView {
                     ty: original,
                     narrowed: scope.narrowed_bindings.contains(name),
                     list_origin: scope.has_list_origin(name),
                     default_parameter: scope.is_default_parameter(name),
+                    binding_origin: original_origin,
                 };
                 let then_binding = then_state
                     .as_deref()
@@ -475,6 +478,7 @@ impl Checker {
                         continue;
                     }
                     if let Some(ty) = continuation.ty {
+                        let continuation_origin = continuation.binding_origin;
                         if original != Some(ty) {
                             let list_origin = continuation.list_origin;
                             let continuation_state = if then_reaches {
@@ -490,6 +494,11 @@ impl Checker {
                             if list_origin {
                                 scope.mark_list_origin(name);
                             }
+                            if continuation_origin != crate::use_facts::TypeOrigin::Inferred {
+                                scope.set_binding_origin(name.clone(), continuation_origin);
+                            }
+                        } else if continuation_origin != original_origin {
+                            scope.set_binding_origin(name.clone(), continuation_origin);
                         }
                     }
                     continue;
@@ -498,8 +507,21 @@ impl Checker {
                     !(narrowed.contains(name) && binding.narrowed)
                         && binding.ty.is_some_and(|ty| original != Some(ty))
                 };
+                let arm_origin = |binding: &crate::scope_journal::BindingView<'_>| {
+                    if narrowed.contains(name) && binding.narrowed {
+                        original_origin
+                    } else {
+                        binding.binding_origin
+                    }
+                };
                 let then_changed = changed(&then_binding);
                 let else_changed = has_else && changed(&else_binding);
+                let then_origin = arm_origin(&then_binding);
+                let else_origin = if has_else {
+                    arm_origin(&else_binding)
+                } else {
+                    original_origin
+                };
                 let list_origin = (then_binding.ty.is_none() || then_binding.list_origin)
                     && (else_binding.ty.is_none() || else_binding.list_origin);
                 let then_ty = then_changed.then(|| {
@@ -514,7 +536,7 @@ impl Checker {
                         .and_then(|state| state.ty.take())
                         .expect("changed type is owned by its delta")
                 });
-                let merged = match (then_ty, else_ty) {
+                let (merged, merged_origin) = match (then_ty, else_ty) {
                     (Some(a), Some(b)) => {
                         let definitely_rebound = definitely_rebound.get_or_insert_with(|| {
                             let mut names = then.definitely_assigned_names();
@@ -525,23 +547,34 @@ impl Checker {
                             names
                         });
                         let joined = a.join(b);
+                        let joined_origin = then_origin.join(else_origin);
                         match original {
-                            Some(parent) if !definitely_rebound.contains(name.as_str()) => {
-                                parent.clone().join(joined)
-                            }
-                            _ => joined,
+                            Some(parent) if !definitely_rebound.contains(name.as_str()) => (
+                                parent.clone().join(joined),
+                                original_origin.join(joined_origin),
+                            ),
+                            _ => (joined, joined_origin),
                         }
                     }
                     (Some(a), None) | (None, Some(a)) => match original {
-                        Some(parent) => parent.clone().join(a),
-                        None => RType::unknown(),
+                        Some(parent) => (parent.clone().join(a), then_origin.join(else_origin)),
+                        None => (RType::unknown(), crate::use_facts::TypeOrigin::Inferred),
                     },
-                    (None, None) => continue,
+                    (None, None) => {
+                        let joined_origin = then_origin.join(else_origin);
+                        if joined_origin != original_origin {
+                            scope.set_binding_origin(name.clone(), joined_origin);
+                        }
+                        continue;
+                    }
                 };
 
                 scope.insert(name.clone(), merged);
                 if list_origin {
                     scope.mark_list_origin(name);
+                }
+                if merged_origin != crate::use_facts::TypeOrigin::Inferred {
+                    scope.set_binding_origin(name.clone(), merged_origin);
                 }
             }
         }
@@ -563,6 +596,7 @@ impl Checker {
             ty,
             default_parameter,
             guard_narrowed,
+            binding_origin,
         } in continuation_facts
         {
             if let Some(ty) = ty {
@@ -575,10 +609,13 @@ impl Checker {
                             .excludes_null_narrowing();
                     scope.insert_parameter_default(name.clone(), ty.clone());
                     if guarded {
-                        scope.insert_narrowed(name, ty);
+                        scope.insert_narrowed(name.clone(), ty);
                     }
                 } else {
-                    scope.insert(name, ty);
+                    scope.insert(name.clone(), ty);
+                }
+                if binding_origin != crate::use_facts::TypeOrigin::Inferred {
+                    scope.set_binding_origin(name, binding_origin);
                 }
             }
         }
@@ -623,6 +660,7 @@ struct ContinuationFact {
     ty: Option<RType>,
     default_parameter: bool,
     guard_narrowed: bool,
+    binding_origin: crate::use_facts::TypeOrigin,
 }
 
 /// One arm's recorded view of a guard-narrowed binding: the type the arm

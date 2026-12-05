@@ -4,6 +4,13 @@ All notable changes to ry are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- LSP hover now distinguishes declared facts (adopted contracts and package
+  stubs) from inferred and mixed facts on variable reads and call results,
+  renders adopted callee contracts, and is backed by a corpus-wide hover
+  robustness test (#1003).
+
 ## [0.14.0] - 2026-12-05
 
 This release adds language server hover (inferred types, resolved callees,

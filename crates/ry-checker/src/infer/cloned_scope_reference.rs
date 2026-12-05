@@ -278,6 +278,7 @@ impl Checker {
                 if narrowed.contains(name) && continuation.narrowed_bindings.contains(name) {
                     continue;
                 }
+                let continuation_origin = continuation.binding_origin(name);
                 if scope.get(name) != Some(ty) {
                     // The continuation is the only route forward, so its
                     // provenance is a fact in the parent (same capture-
@@ -287,6 +288,11 @@ impl Checker {
                     if had_list_origin {
                         scope.mark_list_origin(name.clone());
                     }
+                    if continuation_origin != crate::use_facts::TypeOrigin::Inferred {
+                        scope.set_binding_origin(name.clone(), continuation_origin);
+                    }
+                } else if scope.binding_origin(name) != continuation_origin {
+                    scope.set_binding_origin(name.clone(), continuation_origin);
                 }
             }
             return;
@@ -338,15 +344,31 @@ impl Checker {
         } else {
             HashSet::new()
         };
-        for (name, (then_t, else_t)) in branch_types {
-            let merged = match (then_t, else_t) {
+        for (&name, &(then_t, else_t)) in &branch_types {
+            let original_origin = scope.binding_origin(name);
+            let then_origin =
+                if narrowed.contains(name) && then_scope.narrowed_bindings.contains(name) {
+                    original_origin
+                } else {
+                    then_scope.binding_origin(name)
+                };
+            let else_origin = if !has_else
+                || (narrowed.contains(name) && else_scope.narrowed_bindings.contains(name))
+            {
+                original_origin
+            } else {
+                else_scope.binding_origin(name)
+            };
+            let (merged, merged_origin) = match (then_t, else_t) {
                 (Some(a), Some(b)) => {
                     let joined = a.clone().join(b.clone());
+                    let joined_origin = then_origin.join(else_origin);
                     match scope.get(name) {
-                        Some(parent) if !definitely_rebound.contains(name) => {
-                            parent.clone().join(joined)
-                        }
-                        _ => joined,
+                        Some(parent) if !definitely_rebound.contains(name) => (
+                            parent.clone().join(joined),
+                            original_origin.join(joined_origin),
+                        ),
+                        _ => (joined, joined_origin),
                     }
                 }
                 (Some(a), None) | (None, Some(a)) => {
@@ -354,8 +376,11 @@ impl Checker {
                     // unchanged assignment or an implicit no-else path.
                     // If no parent binding exists, the name may be missing.
                     match scope.get(name) {
-                        Some(parent) => parent.clone().join(a.clone()),
-                        None => RType::unknown(),
+                        Some(parent) => (
+                            parent.clone().join(a.clone()),
+                            then_origin.join(else_origin),
+                        ),
+                        None => (RType::unknown(), crate::use_facts::TypeOrigin::Inferred),
                     }
                 }
                 (None, None) => continue,
@@ -366,14 +391,47 @@ impl Checker {
             // path errors first — so absence is vacuous agreement. A branch
             // that keeps the parent binding (inherited into the clone)
             // demands the parent's marker instead.
-            let then_origin =
+            let then_list =
                 !then_scope.bindings.contains_key(name) || then_scope.has_list_origin(name);
-            let else_origin =
+            let else_list =
                 !else_scope.bindings.contains_key(name) || else_scope.has_list_origin(name);
-            let keeps_list_origin = then_origin && else_origin;
+            let keeps_list_origin = then_list && else_list;
             scope.insert(name, merged);
             if keeps_list_origin {
                 scope.mark_list_origin(name);
+            }
+            if merged_origin != crate::use_facts::TypeOrigin::Inferred {
+                scope.set_binding_origin(name, merged_origin);
+            }
+        }
+        // Also merge origin-only changes (where a branch reassigned a declared
+        // binding to an inferred value of the exact same `RType`). Skip names
+        // already finalized by `branch_types` above so we do not re-read their
+        // post-merge origin as `original_origin`.
+        let origin_names: Vec<String> = scope
+            .binding_origins
+            .keys()
+            .filter(|name| !branch_types.contains_key(name.as_str()))
+            .cloned()
+            .collect();
+        for name in origin_names {
+            let original_origin = scope.binding_origin(&name);
+            let then_origin =
+                if narrowed.contains(&name) && then_scope.narrowed_bindings.contains(&name) {
+                    original_origin
+                } else {
+                    then_scope.binding_origin(&name)
+                };
+            let else_origin = if !has_else
+                || (narrowed.contains(&name) && else_scope.narrowed_bindings.contains(&name))
+            {
+                original_origin
+            } else {
+                else_scope.binding_origin(&name)
+            };
+            let joined_origin = then_origin.join(else_origin);
+            if joined_origin != original_origin {
+                scope.set_binding_origin(name, joined_origin);
             }
         }
     }
@@ -390,6 +448,7 @@ impl Checker {
     ) {
         for name in narrowed {
             if let Some(ty) = continuation.get(name) {
+                let binding_origin = continuation.binding_origin(name);
                 if continuation.is_default_parameter(name) {
                     scope.insert_parameter_default(name.clone(), ty.clone());
                     // Mirrors the journal walk's non-NULL guard mark (#970, #1002).
@@ -404,6 +463,9 @@ impl Checker {
                     }
                 } else {
                     scope.insert(name.clone(), ty.clone());
+                }
+                if binding_origin != crate::use_facts::TypeOrigin::Inferred {
+                    scope.set_binding_origin(name.clone(), binding_origin);
                 }
             }
         }

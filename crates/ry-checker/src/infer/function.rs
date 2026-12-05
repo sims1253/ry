@@ -162,6 +162,7 @@ impl Checker {
                 } else {
                     fn_scope.insert_parameter(p.name.clone(), entry);
                 }
+                fn_scope.set_binding_origin(p.name.clone(), crate::use_facts::TypeOrigin::Contract);
             } else if p.default.is_some() {
                 fn_scope.insert_parameter_default(p.name.clone(), t);
             } else {

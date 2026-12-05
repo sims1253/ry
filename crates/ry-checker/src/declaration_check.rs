@@ -693,6 +693,7 @@ impl crate::Checker {
         function: Option<&crate::UserFn>,
         args: &[ry_core::ast::Arg],
         arg_types: &[RType],
+        call_span: Span,
     ) {
         if self.discarding || original_name.contains("::") {
             return;
@@ -704,11 +705,12 @@ impl crate::Checker {
             .declarations
             .target(&function.source_path, function.definition_span)
             .and_then(|decision| decision.signature.as_ref())
+            .cloned()
         else {
             return;
         };
         if matches_formals(
-            signature,
+            &signature,
             function
                 .params
                 .iter()
@@ -717,6 +719,13 @@ impl crate::Checker {
         .is_err()
         {
             return;
+        }
+        if self.capturing_uses() {
+            self.record_call_contract(
+                call_span,
+                (function.source_path.clone(), function.definition_span),
+                signature.clone(),
+            );
         }
         let names: Vec<_> = function
             .params

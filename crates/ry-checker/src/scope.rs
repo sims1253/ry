@@ -224,6 +224,9 @@ pub struct Scope {
     /// parameter's runtime type, so an explicit `is.*()` guard may replace
     /// an otherwise incompatible default-derived type in its true branch.
     pub default_parameter_bindings: FxSet<String>,
+    /// Non-inferred provenance for bindings whose type came from an adopted
+    /// declaration (or a join involving one). Absent means `TypeOrigin::Inferred`.
+    pub(crate) binding_origins: FxMap<String, crate::use_facts::TypeOrigin>,
     /// Bare-identifier function aliases, keyed by the local binding name.
     /// The value is the ultimate semantic callee name used by call inference.
     pub function_aliases: FxMap<String, String>,
@@ -409,6 +412,7 @@ impl Scope {
                 .chain(self.scalar_asserted_bindings.iter())
                 .chain(self.loop_vector_bindings.iter())
                 .chain(self.default_parameter_bindings.iter())
+                .chain(self.binding_origins.keys())
                 .chain(self.list_origin_bindings.iter())
                 .chain(self.lexical_functions.iter())
                 .chain(self.lexical_definitions.keys())
@@ -431,6 +435,7 @@ impl Scope {
         self.loop_vector_bindings.clear();
         self.list_origin_bindings.clear();
         self.default_parameter_bindings.clear();
+        self.binding_origins.clear();
         self.function_aliases.clear();
         self.keep_box_calls_after_writes();
         self.lexical_functions.clear();
@@ -568,6 +573,9 @@ impl Scope {
         if !self.default_parameter_bindings.is_empty() {
             self.default_parameter_bindings.remove(&name);
         }
+        if !self.binding_origins.is_empty() {
+            self.binding_origins.remove(&name);
+        }
         if !self.narrowed_bindings.is_empty() {
             self.narrowed_bindings.remove(&name);
         }
@@ -596,6 +604,9 @@ impl Scope {
             self.loop_vector_bindings.remove(&name);
         }
         self.lexical_definitions.remove(&name);
+        if let Some(origin) = self.binding_origins.get_mut(&name) {
+            *origin = origin.join(crate::use_facts::TypeOrigin::Inferred);
+        }
         let previous = self.bindings.insert(name.clone(), t);
         self.finish_binding_change(journal, previous);
         self.narrowed_bindings.insert(name);
@@ -637,10 +648,37 @@ impl Scope {
         if semantic != name {
             self.forget_lexical_definition(semantic);
         }
+        if !self.binding_origins.is_empty() {
+            self.binding_origins.remove(&name);
+        }
         let previous = self.bindings.insert(name.clone(), t);
         self.finish_binding_change(journal, previous);
         self.parameter_bindings.insert(name.clone());
         self.default_parameter_bindings.insert(name);
+    }
+
+    pub(crate) fn binding_origin(&self, name: &str) -> crate::use_facts::TypeOrigin {
+        self.binding_origins
+            .get(name)
+            .copied()
+            .unwrap_or(crate::use_facts::TypeOrigin::Inferred)
+    }
+
+    pub(crate) fn set_binding_origin(
+        &mut self,
+        name: impl Into<String>,
+        origin: crate::use_facts::TypeOrigin,
+    ) {
+        let name = name.into();
+        if self.binding_origin(&name) == origin {
+            return;
+        }
+        self.journal_binding(&name);
+        if origin == crate::use_facts::TypeOrigin::Inferred {
+            self.binding_origins.remove(&name);
+        } else {
+            self.binding_origins.insert(name, origin);
+        }
     }
 
     pub(crate) fn mark_list_origin(&mut self, name: impl Into<String>) {

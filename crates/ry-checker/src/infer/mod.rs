@@ -935,7 +935,12 @@ impl Checker {
 
     // Keep reference observation after every exit from the existing value
     // lookup ladder. Calls retain their distinct function-lookup path.
-    fn infer_identifier(&mut self, name: &str, span: &Span, scope: &mut Scope) -> RType {
+    fn infer_identifier(
+        &mut self,
+        name: &str,
+        span: &Span,
+        scope: &mut Scope,
+    ) -> (RType, crate::use_facts::TypeOrigin) {
         // RY123 before the lookup ladder: a qualified access performs a
         // namespace load at runtime even when an import/typeshed entry
         // surfaces it as a bound name. A backticked `` `pkg::f` `` or a
@@ -944,6 +949,7 @@ impl Checker {
         self.maybe_check_failed_namespace_access(name, *span, scope);
         let mut found_lexical = false;
         let mut unresolved = false;
+        let mut origin = crate::use_facts::TypeOrigin::Inferred;
         if scope.is_parameter(name) || scope.get(name).is_none() {
             // Forcing a promise can mutate methods or install active bindings.
             scope.invalidate_ops_environment();
@@ -980,6 +986,7 @@ impl Checker {
                 {
                     RType::unknown()
                 } else {
+                    origin = scope.binding_origin(name);
                     t.clone()
                 }
             }
@@ -1010,6 +1017,7 @@ impl Checker {
                 // Typed package values take precedence over existence-only
                 // import bindings so constants retain their declared type.
                 if let Some(value_type) = self.resolve_typeshed_value(name) {
+                    origin = crate::use_facts::TypeOrigin::Stub;
                     return value_type;
                 }
                 if self.external_bindings.contains(name) {
@@ -1043,6 +1051,7 @@ impl Checker {
                     return if function_values_may_be_shadowed {
                         RType::unknown()
                     } else {
+                        origin = crate::use_facts::TypeOrigin::Stub;
                         RType::scalar(Mode::Function)
                     };
                 }
@@ -1060,6 +1069,7 @@ impl Checker {
                     return if function_values_may_be_shadowed {
                         RType::unknown()
                     } else {
+                        origin = crate::use_facts::TypeOrigin::Stub;
                         RType::scalar(Mode::Function)
                     };
                 }
@@ -1103,6 +1113,7 @@ impl Checker {
                     return if function_values_may_be_shadowed {
                         RType::unknown()
                     } else {
+                        origin = crate::use_facts::TypeOrigin::Stub;
                         RType::scalar(Mode::Function)
                     };
                 }
@@ -1181,7 +1192,7 @@ impl Checker {
             );
             self.finish_reference_read(name, *span, scope);
         }
-        result
+        (result, origin)
     }
 
     /// Infer the type of an expression, emitting diagnostics for misuse.
@@ -1219,8 +1230,8 @@ impl Checker {
             | Expr::Null(..)
             | Expr::Na(..) => infer_literal_default(e),
             Expr::Ident { name, span } => {
-                let result = self.infer_identifier(name, span, scope);
-                self.record_read(name, *span, &result);
+                let (result, origin) = self.infer_identifier(name, span, scope);
+                self.record_read(name, *span, &result, origin);
                 let semantic_name = semantic_argument_name(name);
                 if self.declarations.has_contracts()
                     && !proven_parameter_read(scope, name)

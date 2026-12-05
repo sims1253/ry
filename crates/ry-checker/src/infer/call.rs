@@ -945,7 +945,17 @@ impl Checker {
         args: &[Arg],
         scope: &mut Scope,
     ) -> RType {
-        let arg_types: Vec<RType> = args.iter().map(|a| self.infer(&a.value, scope)).collect();
+        let arg_types: Vec<RType> = args
+            .iter()
+            .map(|a| {
+                if let Some(operand) = triple_bang_splice_operand(a) {
+                    let _ = self.infer(operand, scope);
+                    RType::unknown()
+                } else {
+                    self.infer(&a.value, scope)
+                }
+            })
+            .collect();
         if let Some(rt) = self.callback_return_type(func, &arg_types, scope) {
             return rt;
         }
@@ -1028,7 +1038,13 @@ impl Checker {
         let mask_unproven = !matches!(head.callee(), ResolvedCallee::Stub(_));
         let supplied_data_mask_source = resolved_sig.and_then(|signature| {
             data_mask_source_arg(signature, args).map(|argument_index| {
-                let data = self.infer(&args[argument_index].value, scope);
+                let arg = &args[argument_index];
+                let data = if let Some(operand) = triple_bang_splice_operand(arg) {
+                    let _ = self.infer(operand, scope);
+                    RType::unknown()
+                } else {
+                    self.infer(&arg.value, scope)
+                };
                 let mask = if mask_unproven {
                     RType::unknown()
                 } else {
@@ -1116,9 +1132,18 @@ impl Checker {
                 arg_types.push(data.clone());
                 continue;
             }
-            if let Some(mode) = declared_mode {
-                let inferred = match mode {
-                    EvalMode::Normal => self.infer_with_injection(&a.value, scope, injection),
+            // An unnamed `!!!expr` argument is rlang's list-splicing idiom
+            // (not triple logical negation) even when a stub or wrapper lacks
+            // `injection` metadata. Peel only the three leading `!` operators
+            // so the operand is checked under the original injection mode.
+            let (value, spliced) = if let Some(operand) = triple_bang_splice_operand(a) {
+                (operand, true)
+            } else {
+                (&a.value, false)
+            };
+            let inferred = if let Some(mode) = declared_mode {
+                match mode {
+                    EvalMode::Normal => self.infer_with_injection(value, scope, injection),
                     EvalMode::QuotedSymbol => {
                         if matches!(a.value, Expr::Ident { .. }) {
                             RType::unknown()
@@ -1130,7 +1155,7 @@ impl Checker {
                     EvalMode::DataMask => {
                         // Formula extras evaluate in the caller when their
                         // declared data argument is absent.
-                        let Some(mask) = supplied_data_mask_source
+                        if let Some(mask) = supplied_data_mask_source
                             .as_ref()
                             .map(|(_, _, mask)| mask.clone())
                             .or_else(|| {
@@ -1139,16 +1164,16 @@ impl Checker {
                                     .is_some_and(|signature| signature.data_mask_source.is_none())
                                     .then(RType::unknown)
                             })
-                        else {
-                            arg_types.push(self.infer_with_injection(&a.value, scope, injection));
-                            continue;
-                        };
-                        let mut local = self.dplyr_data_mask_scope(scope, &mask);
-                        local.insert(".", RType::unknown());
-                        if user_dispatch {
-                            local = local.with_unknown_data_mask();
+                        {
+                            let mut local = self.dplyr_data_mask_scope(scope, &mask);
+                            local.insert(".", RType::unknown());
+                            if user_dispatch {
+                                local = local.with_unknown_data_mask();
+                            }
+                            self.infer_with_injection(value, &mut local, injection)
+                        } else {
+                            self.infer_with_injection(value, scope, injection)
                         }
-                        self.infer_with_injection(&a.value, &mut local, injection)
                     }
                     EvalMode::TidySelect => {
                         let mask = supplied_data_mask_source
@@ -1159,10 +1184,9 @@ impl Checker {
                         if user_dispatch {
                             local = local.with_unknown_data_mask();
                         }
-                        self.infer_tidyselect_expr(&a.value, &mut local, injection)
+                        self.infer_tidyselect_expr(value, &mut local, injection)
                     }
-                };
-                arg_types.push(inferred);
+                }
             } else if resolved_sig.is_none()
                 && user_function.is_none()
                 && head.lexical_binding.is_none()
@@ -1174,11 +1198,13 @@ impl Checker {
                 // base function without a stub (`trace`) still forces it, and
                 // so does `:=`, which R cannot find outside data.table.
                 let previous = std::mem::replace(&mut scope.unseen_callee_argument, true);
-                arg_types.push(self.infer_with_injection(&a.value, scope, injection));
+                let inferred = self.infer_with_injection(value, scope, injection);
                 scope.unseen_callee_argument = previous;
+                inferred
             } else {
-                arg_types.push(self.infer_with_injection(&a.value, scope, injection));
-            }
+                self.infer_with_injection(value, scope, injection)
+            };
+            arg_types.push(if spliced { RType::unknown() } else { inferred });
         }
         CallResolution {
             arg_types,
@@ -1466,6 +1492,46 @@ struct CallResolution {
 
 pub(crate) fn is_user_infix_name(name: &str) -> bool {
     name.len() > 2 && name.starts_with('%') && name.ends_with('%')
+}
+
+/// If `arg` is an unparenthesized, unnamed `!!!expr` splice argument (three
+/// nested unary `!` operators), return `expr` after peeling exactly three `!`
+/// operators so nested expressions keep the original injection mode.
+fn triple_bang_splice_operand(arg: &Arg) -> Option<&Expr> {
+    if arg.name.is_some() {
+        return None;
+    }
+    let Expr::UnaryOp {
+        op: UnaryOpKind::Not,
+        expr: second,
+        span: outer_span,
+    } = &arg.value
+    else {
+        return None;
+    };
+    if arg.span != *outer_span {
+        return None;
+    }
+    let Expr::UnaryOp {
+        op: UnaryOpKind::Not,
+        expr: third,
+        span: second_span,
+    } = second.as_ref()
+    else {
+        return None;
+    };
+    let Expr::UnaryOp {
+        op: UnaryOpKind::Not,
+        expr: operand,
+        span: third_span,
+    } = third.as_ref()
+    else {
+        return None;
+    };
+    if second_span.end != outer_span.end || third_span.end != outer_span.end {
+        return None;
+    }
+    Some(operand.as_ref())
 }
 
 /// The callee of a direct call, spelled as an identifier or a string

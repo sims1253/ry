@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-05
+
+- Bundle ry 0.14.0 with S4 and R6 class checks, embedded-stub version-drift
+  auditing, `ry check --fix`, opacity statistics, opt-in RY130, PGO release
+  binaries, and `r-typeshed` 0.7.3. See the core `CHANGELOG.md`.
 - Hover on identifiers and call heads shows the inferred type at each use,
   the resolved callee (including S3 method dispatch), formals, and why an
   opaque call result is unknown (#816).

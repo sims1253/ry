@@ -2,7 +2,7 @@
   "name": "ry-checker",
   "displayName": "ry - R Type Checker",
   "description": "Static type checker for R.",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "publisher": "scholzmx",
   "icon": "images/icon.png",
   "license": "MIT",

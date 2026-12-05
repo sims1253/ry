@@ -574,3 +574,425 @@ fn length_lower_bound_exit_controls_stay_silent() {
         );
     }
 }
+
+#[test]
+fn unseen_guard_exit_nested_if_pipes_and_string_heads_silence_ry001() {
+    // Issue #1000 items 0, 1 (reversed guard), 3 (parity), 4 (pipes & string heads).
+    let sources = [
+        // Trailing nested `if` ending in unseen error helper (item 0).
+        "row_count <- function(data, count = NULL, verbose = TRUE) {\n\
+           if (is.null(count)) {\n\
+             if (verbose) insight::format_error(\"`count` must not be NULL.\")\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Trailing nested `if`/`else` with unseen helper in inner `else` arm.
+        "row_count <- function(data, count = NULL, verbose = TRUE) {\n\
+           if (is.null(count)) {\n\
+             if (verbose) message(\"null\") else insight::format_error(\"bad\")\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Reversed guard where the `else` arm carries NULL and ends in an unseen call.
+        "row_count <- function(data, count = NULL) {\n\
+           if (!is.null(count)) { count } else { insight::format_error(\"bad\") }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Magrittr and native pipes ending in an unseen call (item 4).
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { \"bad\" %>% insight::format_error() }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { \"bad\" |> insight::format_error() }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { \"bad\" %>% insight::format_error }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // String call head for an unseen function (item 4).
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { \"unseen_error\"(\"bad\") }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Sibling inner arm binding or self-assignment target must not mask the call head.
+        "row_count <- function(data, count = NULL, flag = TRUE) {\n\
+           if (is.null(count)) {\n\
+             if (flag) helper() else helper <- function() message(\"ok\")\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { helper <- helper() }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Inner guard refines NULL out of the outer arm's final view, but entry + call site carried NULL.
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count) || is.null(data)) {\n\
+             if (is.null(count)) insight::format_error(\"bad\")\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Inner guard over the same `x` as its enclosing guard still refines `x` inside the outer arm.
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) {\n\
+             if (is.null(count)) insight::format_error(\"bad\")\n\
+             if (is.na(count)) 1 else 2\n\
+           }\n\
+         }\n\
+         row_count(iris)",
+    ];
+    for source in sources {
+        let file = parse_file("test.R", source);
+        for journal_branches in [true, false] {
+            let mut checker = Checker::new("test.R");
+            checker.journal_branches = journal_branches;
+            let diagnostics = checker.check(&file);
+            assert!(
+                diagnostics.iter().all(|d| d.code != "RY001"),
+                "journal={journal_branches} {source}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unseen_guard_exit_negative_controls_still_report_ry001() {
+    // Issue #1000 items 1 (per-arm gating), 2 (backtick heads), 4 (seen pipes/strings),
+    // 5 (arm-local helpers), and 3 (journal vs cloned-scope parity).
+    let sources = [
+        // Item 1a: `else` arm is non-NULL; NULL arm continues -> RY001 must fire.
+        "f <- function(z) z\n\
+         row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { f(count) } else { y <- 1; insight::format_error(\"bad\") }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Item 1b: `then` arm is non-NULL (`!is.null`); NULL path continues -> RY001 must fire.
+        "row_count <- function(data, count = NULL) {\n\
+           if (!is.null(count)) { y <- 1; insight::format_error(\"bad\") }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Item 2: backticked project helper and backticked typeshed call are seen.
+        "helper <- function() message(\"null\")\n\
+         row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { `helper`() }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { `message`(\"null\") }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Item 4: string call head and pipe to a seen helper still report RY001.
+        "helper <- function() message(\"null\")\n\
+         row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { \"helper\"() }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { \"null\" %>% message() }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Item 5: arm-local helper (direct and inside nested `if`) is visible, not unseen.
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) {\n\
+             helper <- function() message(\"null\")\n\
+             helper()\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        "row_count <- function(data, count = NULL, verbose = TRUE) {\n\
+           if (is.null(count)) {\n\
+             if (verbose) {\n\
+               helper <- function() message(\"null\")\n\
+               helper()\n\
+             }\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Inner non-NULL or dead (`if (FALSE)`) guard does not exit the outer NULL path.
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) {\n\
+             if (!is.null(count)) insight::format_error(\"bad\")\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) {\n\
+             if (FALSE) insight::format_error(\"bad\")\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Expression-position inner non-NULL / dead `if`.
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) {\n\
+             y <- if (!is.null(count)) insight::format_error(\"bad\")\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Stopping sibling leaves the NULL arm as the sole reaching continuation.
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) external::log(\"missing\") else stop(\"bad\")\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) external::log(\"missing\") else \"bad\" |> stop()\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) external::log(\"missing\") else \"stop\"(\"bad\")\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Backtick-defined stopping sibling resolves via `Callee` + `select_in`.
+        "`reject` <- function(...) stop(\"bad\")\n\
+         row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) external::log(\"missing\") else \"bad\" |> reject()\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Non-NULL inner arm introducing a fresh NULL does not propagate out to the outer guard.
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) {\n\
+             if (!is.null(count)) { count <- NULL; external::log(\"reset\") }\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Quoted pipe LHS and leading-dot magrittr functional sequence do not diverge.
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) stop(\"bad\") |> quote()\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) . %>% stop()\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Arm-local helper shadowing a stopping project helper does not diverge on a pipe.
+        "reject <- function(...) stop(\"bad\")\n\
+         row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) {\n\
+             reject <- function(...) message(\"still null\")\n\
+             \"missing\" |> reject()\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Nested arm shadowing a stopping project helper with a stopping sibling still reaches NULL.
+        "reject <- function(...) stop(\"bad\")\n\
+         row_count <- function(data, count = NULL, flag = TRUE) {\n\
+           if (is.null(count)) {\n\
+             if (flag) {\n\
+               reject <- function(...) message(\"still null\")\n\
+               \"missing\" |> reject()\n\
+             } else {\n\
+               stop(\"bad\")\n\
+             }\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Unseen call after `stop()` in an inner arm is unreachable and does not exit the outer NULL path.
+        "row_count <- function(data, count = NULL, flag = TRUE) {\n\
+           if (is.null(count)) {\n\
+             if (flag) { stop(\"bad\"); insight::format_error(\"unreachable\") }\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        "row_count <- function(data, count = NULL, flag = TRUE) {\n\
+           if (is.null(count)) {\n\
+             if (flag) { value <- stop(\"bad\"); insight::format_error(\"unreachable\") }\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Arm-local helper shadowed and later overwritten with a non-function still does not diverge.
+        "reject <- function(...) stop(\"bad\")\n\
+         row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) {\n\
+             reject <- function(...) message(\"still null\")\n\
+             \"missing\" |> reject()\n\
+             reject <- 1L\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Later write to `stop` does not retroactively mask an earlier unshadowed `stop()`.
+        "row_count <- function(data, count = NULL, flag = TRUE) {\n\
+           if (is.null(count)) {\n\
+             if (flag) { value <- stop(\"bad\"); stop <- 1L; insight::format_error(\"unreachable\") }\n\
+           }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Project helper that locally shadows `stop` does not diverge.
+        "reject <- function(...) { stop <- message; stop(\"still null\") }\n\
+         row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { \"bad\" |> reject() }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Later assignment in a collected helper does not mask an earlier `stop()`, so sibling diverges.
+        "reject <- function(...) { stop(\"bad\"); stop <- message }\n\
+         row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) external::log(\"missing\") else \"bad\" |> reject()\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Project-defined `stop()` shadows `base::stop` and does not inherit its `no_return` stub.
+        "stop <- function(...) message(\"not an error\")\n\
+         row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { \"bad\" |> stop() }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Collected helper with an early `return()` before `stop()` may return to its caller.
+        "reject <- function(...) {\n\
+           if (getOption(\"allow_missing\", TRUE)) return(NULL)\n\
+           stop(\"missing\")\n\
+         }\n\
+         row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { \"bad\" |> reject() }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+        // Pipe placeholder extraction after an unseen LHS call is not a tail unseen exit.
+        "row_count <- function(data, count = NULL) {\n\
+           if (is.null(count)) { external::rows() |> _$col }\n\
+           if (is.na(count)) 1 else 2\n\
+         }\n\
+         row_count(iris)",
+    ];
+    for source in sources {
+        let file = parse_file("test.R", source);
+        for journal_branches in [true, false] {
+            let mut checker = Checker::new("test.R");
+            checker.journal_branches = journal_branches;
+            let diagnostics = checker.check(&file);
+            assert!(
+                diagnostics.iter().any(|d| d.code == "RY001"),
+                "expected RY001 (journal={journal_branches}) for:\n{source}\ngot: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unseen_guard_exit_qualified_project_helper_is_seen() {
+    // Issue #1000 item 2: `mypkg::helper()` resolves to a project function in `mypkg`,
+    // so it is NOT misclassified as an unseen exit helper.
+    let source = "\
+helper <- function() message(\"null\")
+row_count <- function(data, count = NULL) {
+  if (is.null(count)) { mypkg::helper() }
+  if (is.na(count)) 1 else 2
+}
+row_count(iris)
+";
+    let file = parse_file("R/row_count.R", source);
+    for journal_branches in [true, false] {
+        let mut checker = Checker::new("R/row_count.R");
+        checker.set_package_facts(ry_workspace::PackageFacts {
+            source_package: Some("mypkg".to_string()),
+            ..Default::default()
+        });
+        checker.journal_branches = journal_branches;
+        let diagnostics = checker.check(&file);
+        assert!(
+            diagnostics.iter().any(|d| d.code == "RY001"),
+            "expected RY001 (journal={journal_branches}), got: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn unseen_guard_exit_preserves_union_guard_and_complement_types() {
+    // Issue #1000 item 6: unseen-exit refinement preserves union-guard facts
+    // and non-NULL complement types instead of clobbering to `RType::unknown()`.
+    let rebind_before_unseen = "\
+x <- NULL
+if (is.null(x)) {
+  x <- 1L
+  unseen_logger(\"assigned default\")
+}
+";
+    let union_complement = "\
+flag <- sample(c(TRUE, FALSE), 1)
+x <- if (flag) 1.0 else NULL
+if (is.null(x)) {
+  insight::format_error(\"must not be NULL\")
+}
+";
+    let non_null_arm_introduces_null = "\
+flag <- sample(c(TRUE, FALSE), 1)
+x <- if (flag) 1.0 else NULL
+if (is.null(x)) {
+  x <- 1L
+} else {
+  x <- NULL
+  external::log(\"reset\")
+}
+";
+    for (source, expected_mode) in [
+        (rebind_before_unseen, Mode::Integer),
+        (union_complement, Mode::Double),
+        (non_null_arm_introduces_null, Mode::Union),
+    ] {
+        let file = parse_file("test.R", source);
+        for journal_branches in [true, false] {
+            let mut checker = Checker::new("test.R");
+            checker.journal_branches = journal_branches;
+            let (_diags, scope) = checker.check_with_scope(&file);
+            assert_eq!(
+                scope.get("x").map(|ty| ty.mode),
+                Some(expected_mode),
+                "journal={journal_branches} {source}: scope x = {:?}",
+                scope.get("x")
+            );
+        }
+    }
+    // Concrete non-NULL mode narrowing survives an unseen exit on a NULL-defaulted formal.
+    let concrete_mode = "\
+f <- function(x = NULL) {
+  if (!is.character(x)) insight::format_error(\"bad\")
+  sqrt(x)
+}
+f()
+";
+    let file = parse_file("test.R", concrete_mode);
+    for journal_branches in [true, false] {
+        let mut checker = Checker::new("test.R");
+        checker.journal_branches = journal_branches;
+        let diagnostics = checker.check(&file);
+        assert!(
+            diagnostics.iter().any(|d| d.code == "RY092"),
+            "expected RY092 (journal={journal_branches}), got: {diagnostics:?}"
+        );
+    }
+}

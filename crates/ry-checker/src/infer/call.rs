@@ -56,7 +56,9 @@ impl Checker {
             scope.invalidate_ops_environment();
         }
         // R fixes the call head before promises can mutate its binding, so
-        // classify the effect now and apply it after the call is checked.
+        // classify the effect and unseen-exit status now, before arguments run.
+        let call_unseen_nulls = self.unseen_call_exit_nulls(func, scope);
+        self.record_shadowed_diverging_call_head(func, scope);
         let effect = self.call_effect(func, args, scope);
         // Related-location evidence (#672) survives only an audited base
         // call, never an inert user helper or `message()`.
@@ -86,6 +88,7 @@ impl Checker {
         if !pure {
             scope.invalidate_ops_environment();
         }
+        self.tail_unseen_exit_nulls = call_unseen_nulls;
         result
     }
 

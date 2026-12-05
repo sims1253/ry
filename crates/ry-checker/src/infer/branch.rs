@@ -49,49 +49,44 @@ impl Checker {
         }
     }
 
-    /// Whether the arm ends in a call to a function ry has no stub, project
-    /// body, or local binding for. Such a call may never return (easystats'
-    /// `insight::format_error()` always errors), so the arm may exit. A
-    /// trailing assignment (`y <- insight::format_error()`) counts too.
-    pub(super) fn arm_ends_in_unseen_call(&self, arm: IfArm<'_>, scope: &Scope) -> bool {
-        let last = match arm {
-            IfArm::Statements(statements) => match statements.last() {
-                Some(
-                    Stmt::Expr(expression)
-                    | Stmt::Assign {
-                        value: expression, ..
-                    },
-                ) => expression,
-                _ => return false,
-            },
-            IfArm::Expr(Expr::Block { body, .. }) => match body.last() {
-                Some(
-                    Stmt::Expr(expression)
-                    | Stmt::Assign {
-                        value: expression, ..
-                    },
-                ) => expression,
-                _ => return false,
-            },
-            IfArm::Expr(expression) => expression,
+    /// Propagate tail unseen-exit NULL witnesses from a nested `if`'s arms
+    /// up to enclosing guards. An arm's witness is forwarded only when that
+    /// arm can reach its unseen tail (not already diverging), and for any
+    /// name tested by this inner guard only when that arm carried `NULL` at
+    /// entry. Shared by the journal walk and the test-only cloned-scope
+    /// reference.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn propagate_nested_unseen_exits(
+        &mut self,
+        guarded_len: usize,
+        narrowed: &HashSet<String>,
+        then_can_reach_tail: bool,
+        else_can_reach_tail: bool,
+        then_null_entry: &[String],
+        else_null_entry: &[String],
+        then_unseen_nulls: Vec<String>,
+        else_unseen_nulls: Vec<String>,
+    ) {
+        self.tail_unseen_exit_nulls.clear();
+        if guarded_len == 0 {
+            return;
+        }
+        let mut forward = |can_reach: bool, witnesses: Vec<String>, entry: &[String]| {
+            if !can_reach {
+                return;
+            }
+            for name in witnesses {
+                let entry_ok = !narrowed.contains(&name) || entry.contains(&name);
+                if entry_ok
+                    && self.guarded_null_names.contains(&name)
+                    && !self.tail_unseen_exit_nulls.contains(&name)
+                {
+                    self.tail_unseen_exit_nulls.push(name);
+                }
+            }
         };
-        let last = match last {
-            Expr::BinOp {
-                op: BinOpKind::Assign | BinOpKind::SuperAssign,
-                rhs,
-                ..
-            } => rhs.as_ref(),
-            other => other,
-        };
-        let Expr::Call { func, .. } = last else {
-            return false;
-        };
-        let Some(name) = ident_name(func) else {
-            return false;
-        };
-        self.resolve_typeshed_sig_ref(name).is_none()
-            && self.fn_table.functions.live_named(name).is_none()
-            && scope.get(name).is_none()
+        forward(then_can_reach_tail, then_unseen_nulls, then_null_entry);
+        forward(else_can_reach_tail, else_unseen_nulls, else_null_entry);
     }
 
     fn arm_diverges_for_continuation(&self, arm: IfArm<'_>) -> bool {
@@ -122,13 +117,22 @@ impl Checker {
         mut walk: IfWalk<'_>,
     ) -> RType {
         let mut narrowed = HashSet::new();
+        let guarded_len = self.guarded_null_names.len();
+        narrowing.collect_names(&mut self.guarded_null_names);
         let saved_executed_attachments = self.executed_attachments.clone();
         let mark = scope.begin_snapshot();
         for name in apply_narrowing_branch(scope, narrowing, NarrowingBranch::Then) {
             narrowed.insert(name.to_string());
         }
         apply_failed_namespace_branch(scope, failed_ns, NarrowingBranch::Then);
+        let then_null_entry: Vec<String> = self.guarded_null_names[guarded_len..]
+            .iter()
+            .filter(|name| scope.get(name.as_str()).is_some_and(type_carries_null))
+            .cloned()
+            .collect();
+        self.tail_unseen_exit_nulls.clear();
         let then_value = self.walk_journal_arm(then, literal_cond == Some(false), scope, &mut walk);
+        let then_unseen_nulls = std::mem::take(&mut self.tail_unseen_exit_nulls);
         let then_executed_attachments = std::mem::replace(
             &mut self.executed_attachments,
             saved_executed_attachments.clone(),
@@ -144,11 +148,19 @@ impl Checker {
             narrowed.insert(name.to_string());
         }
         apply_failed_namespace_branch(scope, failed_ns, NarrowingBranch::Else);
+        let else_null_entry: Vec<String> = self.guarded_null_names[guarded_len..]
+            .iter()
+            .filter(|name| scope.get(name.as_str()).is_some_and(type_carries_null))
+            .cloned()
+            .collect();
+        self.tail_unseen_exit_nulls.clear();
         // Without an `else`, R returns NULL on the FALSE path.
         let else_value = match else_ {
             Some(arm) => self.walk_journal_arm(arm, literal_cond == Some(true), scope, &mut walk),
             None => RType::new(Mode::Null, Length::Zero),
         };
+        let else_unseen_nulls = std::mem::take(&mut self.tail_unseen_exit_nulls);
+        self.guarded_null_names.truncate(guarded_len);
         let else_executed_attachments =
             std::mem::replace(&mut self.executed_attachments, saved_executed_attachments);
         let else_failed_namespaces = std::mem::take(&mut scope.failed_namespaces);
@@ -376,13 +388,6 @@ impl Checker {
                 .iter()
                 .any(|name| delta.changed.contains_key(*name))
         };
-        // A guard arm that may exit through an unseen call leaves the
-        // narrowed bindings unknown after the `if`: the guarded value may
-        // never reach it (#971).
-        let guard_may_exit_unseen = !narrowed.is_empty()
-            && ((!then_diverges && self.arm_ends_in_unseen_call(then, scope))
-                || else_
-                    .is_some_and(|arm| !else_diverges && self.arm_ends_in_unseen_call(arm, scope)));
         let then_return_diverges = guard_may_refine
             && !then_diverges
             && !binds_return(&then_delta)
@@ -401,6 +406,14 @@ impl Checker {
                     let original_default_parameter = scope.is_default_parameter(name);
                     let then_binding = then_delta.binding(scope, name, Some(original));
                     let else_binding = else_delta.binding(scope, name, Some(original));
+                    let then_may_exit_unseen = !then_diverges
+                        && !else_diverges
+                        && then_null_entry.iter().any(|n| n == name)
+                        && then_unseen_nulls.iter().any(|n| n == name);
+                    let else_may_exit_unseen = !else_diverges
+                        && !then_diverges
+                        && else_null_entry.iter().any(|n| n == name)
+                        && else_unseen_nulls.iter().any(|n| n == name);
                     union_guard_continuation_refinement(UnionGuardViews {
                         original,
                         then: BranchGuardView::new(
@@ -416,6 +429,8 @@ impl Checker {
                         original_default_parameter,
                         then_return_diverges,
                         else_return_diverges,
+                        then_may_exit_unseen,
+                        else_may_exit_unseen,
                         then_reaches,
                         else_reaches,
                         has_else,
@@ -622,11 +637,6 @@ impl Checker {
         for (name, refined) in union_guard_facts {
             scope.insert_narrowed(name, refined);
         }
-        if guard_may_exit_unseen {
-            for name in &narrowed {
-                scope.insert_narrowed(name.clone(), RType::unknown());
-            }
-        }
         let old_loop_vectors: Vec<_> = scope.loop_vector_bindings.iter().cloned().collect();
         for name in old_loop_vectors {
             if !loop_vectors_after.contains(&name) {
@@ -649,6 +659,16 @@ impl Checker {
         };
         cache.clear();
         self.journal_delta_cache = cache;
+        self.propagate_nested_unseen_exits(
+            guarded_len,
+            &narrowed,
+            !then_diverges && !then_return_diverges,
+            !else_diverges && !else_return_diverges,
+            &then_null_entry,
+            &else_null_entry,
+            then_unseen_nulls,
+            else_unseen_nulls,
+        );
         value
     }
 }
@@ -695,7 +715,9 @@ impl<'a> BranchGuardView<'a> {
     }
 
     /// The guard narrowed this binding to a concrete non-NULL mode (or
-    /// union of concrete non-NULL modes), excluding opaque length bounds.
+    /// union of concrete non-NULL modes). Concrete-mode length bounds also
+    /// satisfy this; only unknown-mode narrowings (including opaque length
+    /// bounds) are excluded.
     pub(crate) fn is_concrete_non_null_narrowing(&self) -> bool {
         self.excludes_null_narrowing() && self.ty.is_some_and(|ty| !ty.mode.is_unknown())
     }
@@ -785,49 +807,91 @@ pub(crate) fn union_guard_continuation_refinement(views: UnionGuardViews<'_>) ->
     {
         return view.ty.cloned();
     }
-    let complement = narrow_away_from_null(views.original)?;
-    match views.original.mode {
-        Mode::Union => {
-            if defaulted {
-                return None;
+    if let Some(complement) = narrow_away_from_null(views.original) {
+        let exact = match views.original.mode {
+            Mode::Union => {
+                if defaulted {
+                    None
+                } else {
+                    union_guard_refinement_shapes(&views, complement.clone())
+                }
             }
-            union_guard_refinement_shapes(&views, complement)
+            // A pure-NULL binding: a return guard leaves only the non-NULL
+            // path, whose remainder is unknown (`if (is.null(x)) return()`),
+            // exactly as a `stop()` guard does. Otherwise only the
+            // replacement shape refines (see the doc comment above), in
+            // either guard orientation.
+            Mode::Null => {
+                if views.then_return_diverges != views.else_return_diverges {
+                    union_guard_refinement_shapes(&views, complement.clone())
+                } else if views.then_return_diverges
+                    || !views.then_reaches
+                    || (!views.else_reaches && views.has_else)
+                {
+                    None
+                } else if let Some(rebound) = rebind_view_type(views.original, &views.then)
+                    && is_complement_view(&complement, &views.else_)
+                {
+                    // The caller-supplied path holds an unmodeled value.
+                    Some(if defaulted { RType::unknown() } else { rebound })
+                } else if let Some(rebound) = rebind_view_type(views.original, &views.else_)
+                    && is_complement_view(&complement, &views.then)
+                {
+                    Some(if defaulted { RType::unknown() } else { rebound })
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if exact.is_some() {
+            return exact;
         }
-        // A pure-NULL binding: a return guard leaves only the non-NULL
-        // path, whose remainder is unknown (`if (is.null(x)) return()`),
-        // exactly as a `stop()` guard does. Otherwise only the
-        // replacement shape refines (see the doc comment above), in
-        // either guard orientation.
-        Mode::Null => {
-            if views.then_return_diverges != views.else_return_diverges {
-                return union_guard_refinement_shapes(&views, complement);
+        // Unseen-exit fallback (#971, #1000): gated per arm on whether
+        // the arm ending in an unseen call actually carries the NULL
+        // member the guard eliminated, preserving the surviving arm's
+        // non-NULL remainder or rebind instead of clobbering to unknown.
+        if !views.then_return_diverges
+            && !views.else_return_diverges
+            && let Some(surviving) = unseen_exit_surviving_view(&views)
+        {
+            if is_complement_view(&complement, surviving) {
+                if !(views.original.mode == Mode::Union && defaulted) {
+                    return Some(complement);
+                }
+            } else if let Some(rebound) = rebind_view_type(views.original, surviving) {
+                if !(views.original.mode == Mode::Union && defaulted) {
+                    return Some(rebound);
+                }
+            } else if defaulted && surviving.is_concrete_non_null_narrowing() {
+                return surviving.ty.cloned();
             }
-            if views.then_return_diverges
-                || !views.then_reaches
-                || (!views.else_reaches && views.has_else)
-            {
-                return None;
-            }
-            // `if (is.null(d)) d <- v` rebinds in the then arm over the
-            // guard's complement; `if (!is.null(d)) ... else d <- v`
-            // mirrors it.
-            let rebound = if let Some(rebound) = rebind_view_type(views.original, &views.then)
-                && is_complement_view(&complement, &views.else_)
-            {
-                rebound
-            } else if let Some(rebound) = rebind_view_type(views.original, &views.else_)
-                && is_complement_view(&complement, &views.then)
-            {
-                rebound
-            } else {
-                return None;
-            };
-            if defaulted {
-                // The caller-supplied path holds an unmodeled value.
-                return Some(RType::unknown());
-            }
-            Some(rebound)
         }
+        return None;
+    }
+    // Unspecialized defaulted parameter (`original` is `unknown`): a
+    // NULL-arm unseen exit keeps the surviving arm's `unknown` narrowing
+    // so `switch()` sees the non-NULL guard mark (#970, #1000).
+    if !views.then_return_diverges
+        && !views.else_return_diverges
+        && unseen_exit_surviving_view(&views).is_some_and(BranchGuardView::is_unknown_narrowing)
+    {
+        return Some(RType::unknown());
+    }
+    None
+}
+
+/// The surviving arm's view when exactly one arm carries a `NULL` member
+/// at guard entry and at its tail unseen call, and its sibling can actually
+/// reach the continuation (#971, #1000).
+fn unseen_exit_surviving_view<'a>(
+    views: &'a UnionGuardViews<'a>,
+) -> Option<&'a BranchGuardView<'a>> {
+    let then_null_exits = views.then_may_exit_unseen && (!views.has_else || views.else_reaches);
+    let else_null_exits = views.else_may_exit_unseen && views.then_reaches;
+    match (then_null_exits, else_null_exits) {
+        (true, false) => Some(&views.else_),
+        (false, true) => Some(&views.then),
         _ => None,
     }
 }
@@ -843,6 +907,8 @@ fn union_guard_refinement_shapes(views: &UnionGuardViews<'_>, complement: RType)
         original_default_parameter: _,
         then_return_diverges,
         else_return_diverges,
+        then_may_exit_unseen: _,
+        else_may_exit_unseen: _,
         then_reaches,
         else_reaches,
         has_else,
@@ -920,6 +986,10 @@ pub(crate) struct UnionGuardViews<'a> {
     /// full view, not the return-blind continuation view).
     pub then_return_diverges: bool,
     pub else_return_diverges: bool,
+    /// The arm does not provably diverge, but ends in a call to an unseen
+    /// function that may never return (#971, #1000).
+    pub then_may_exit_unseen: bool,
+    pub else_may_exit_unseen: bool,
     pub then_reaches: bool,
     pub else_reaches: bool,
     pub has_else: bool,

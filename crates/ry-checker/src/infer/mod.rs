@@ -229,7 +229,11 @@ impl Checker {
     ) -> Option<RType> {
         // Statement and expression walks recurse once per `else if` arm
         // and per nesting level.
-        ry_core::stack::grow(|| self.walk_stmt_inner(s, scope, returns))
+        let result = ry_core::stack::grow(|| self.walk_stmt_inner(s, scope, returns));
+        if !matches!(s, Stmt::Expr(_) | Stmt::Assign { .. } | Stmt::If { .. }) {
+            self.tail_unseen_exit_nulls.clear();
+        }
+        result
     }
 
     fn walk_stmt_inner(
@@ -270,6 +274,7 @@ impl Checker {
                 let scope_marked_origin = expression_has_list_origin(value, scope);
                 let class_write = self.prepare_class_attribute(target, value, scope);
                 let vt = self.infer(value, scope);
+                let rhs_unseen = std::mem::take(&mut self.tail_unseen_exit_nulls);
                 // The value keeps list origin whenever its inferred mode
                 // is `List` — broader than the stubs' `mode: list`
                 // declarations, since a user-defined list-returning
@@ -413,6 +418,7 @@ impl Checker {
                         scope,
                     );
                 }
+                self.tail_unseen_exit_nulls = rhs_unseen;
             }
             Stmt::Expr(e) => {
                 if let Expr::Call { func, args, .. } = e
@@ -473,6 +479,7 @@ impl Checker {
                                 self.record_return_path(scope);
                                 scope.unreachable = true;
                             }
+                            self.tail_unseen_exit_nulls.clear();
                             return None;
                         }
                         if exit_head {
@@ -492,6 +499,7 @@ impl Checker {
                                 self.record_return_path(scope);
                                 scope.unreachable = true;
                             }
+                            self.tail_unseen_exit_nulls.clear();
                             return None;
                         }
                     }
@@ -819,6 +827,9 @@ impl Checker {
         statements: &[Stmt],
         mut walk: impl FnMut(&mut Self, &Stmt, bool),
     ) {
+        if statements.is_empty() {
+            self.tail_unseen_exit_nulls.clear();
+        }
         // A cast held by an enclosing block waits on that block's next
         // statement, not on statements nested inside the current one.
         let enclosing = self.held_cast.take();
@@ -867,6 +878,7 @@ impl Checker {
                 format!("variable `{name}` is not bound in this scope"),
             );
         }
+        self.tail_unseen_exit_nulls.clear();
         RType::unknown()
     }
 
@@ -910,14 +922,20 @@ impl Checker {
             Stmt::Assign { target, value, .. } => {
                 let class_write = self.prepare_class_attribute(target, value, scope);
                 let vt = self.infer(value, scope);
+                let rhs_unseen = std::mem::take(&mut self.tail_unseen_exit_nulls);
                 self.try_assign_value(target, vt.clone(), class_write, scope);
+                self.tail_unseen_exit_nulls = rhs_unseen;
                 vt
             }
             Stmt::Expr(e) => self.infer(e, scope),
-            Stmt::Return { value, .. } => value
-                .as_ref()
-                .map(|v| self.infer(v, scope))
-                .unwrap_or_else(|| RType::new(Mode::Null, Length::Zero)),
+            Stmt::Return { value, .. } => {
+                let value = value
+                    .as_ref()
+                    .map(|v| self.infer(v, scope))
+                    .unwrap_or_else(|| RType::new(Mode::Null, Length::Zero));
+                self.tail_unseen_exit_nulls.clear();
+                value
+            }
             Stmt::If {
                 cond, then, else_, ..
             } => self.infer_if_value(
@@ -1197,7 +1215,25 @@ impl Checker {
 
     /// Infer the type of an expression, emitting diagnostics for misuse.
     pub(crate) fn infer(&mut self, e: &Expr, scope: &mut Scope) -> RType {
-        ry_core::stack::grow(|| self.infer_inner(e, scope))
+        let result = ry_core::stack::grow(|| self.infer_inner(e, scope));
+        if !matches!(
+            e,
+            Expr::Call { .. }
+                | Expr::Block { .. }
+                | Expr::If { .. }
+                | Expr::BinOp {
+                    op: BinOpKind::Assign
+                        | BinOpKind::SuperAssign
+                        | BinOpKind::PipeForward
+                        | BinOpKind::PipeNative
+                        | BinOpKind::PipeAssign
+                        | BinOpKind::PipeTee,
+                    ..
+                }
+        ) {
+            self.tail_unseen_exit_nulls.clear();
+        }
+        result
     }
 
     fn infer_inner(&mut self, e: &Expr, scope: &mut Scope) -> RType {
@@ -1308,6 +1344,7 @@ impl Checker {
                     }
                     let class_write = self.prepare_class_attribute(lhs, rhs, scope);
                     let rt = self.infer(rhs, scope);
+                    let rhs_unseen = std::mem::take(&mut self.tail_unseen_exit_nulls);
                     let known_string = condition_string_literal(rhs, scope)
                         .filter(|_| !scope.uncertainty.literal_values && !scope.uncertainty.effects)
                         .filter(|_| {
@@ -1325,6 +1362,7 @@ impl Checker {
                     if matches!(lhs.as_ref(), Expr::Ident { name, .. } if name.contains('\\')) {
                         self.invalidate_declaration_identities(scope);
                     }
+                    self.tail_unseen_exit_nulls = rhs_unseen;
                     return rt;
                 }
                 // `:` sequence operator: when both operands are

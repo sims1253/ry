@@ -188,6 +188,7 @@ impl Checker {
             self.in_leading_dot_chain = false;
             let _ = self.infer_pipe_with_lhs_type(lhs, rhs, span, lhs_t, form, scope);
             scope.replace_binding_only(".", previous);
+            self.tail_unseen_exit_nulls.clear();
             return RType::scalar(Mode::Function);
         }
         // Infer the LHS so diagnostics fire on it (e.g. unbound name).
@@ -221,11 +222,13 @@ impl Checker {
             // generic arm below and keeps its normal index inference.
             Expr::Index { .. } if is_placeholder_chain(rhs, form) => {
                 let chain_t = lhs_t.clone();
-                self.with_dot_bound(form, &lhs_t, scope, |checker, scope| {
+                let result = self.with_dot_bound(form, &lhs_t, scope, |checker, scope| {
                     checker
                         .infer_placeholder_chain(rhs, chain_t, form, span, scope)
                         .unwrap_or_else(RType::unknown)
-                })
+                });
+                self.tail_unseen_exit_nulls.clear();
+                result
             }
             // A braced magrittr RHS is a unary lambda whose `.` pronoun is
             // bound to the LHS (`x %>% { .$field == value }`).
@@ -238,7 +241,10 @@ impl Checker {
             // itself (the `.` refers to the LHS). This is distinct from
             // the general `Ident` arm below, which would treat `.` as a
             // function name and call `.(lhs)`.
-            Expr::Ident { .. } if form.is_placeholder(rhs) => lhs_t,
+            Expr::Ident { .. } if form.is_placeholder(rhs) => {
+                self.tail_unseen_exit_nulls.clear();
+                lhs_t
+            }
             Expr::Call {
                 func,
                 args,
@@ -339,6 +345,7 @@ impl Checker {
                 scope,
             );
             scope.replace_binding_only(".", previous);
+            self.tail_unseen_exit_nulls.clear();
             return RType::scalar(Mode::Function);
         }
         let lhs_t = self.infer(lhs, scope);

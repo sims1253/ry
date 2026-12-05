@@ -412,6 +412,15 @@ pub struct Checker {
     // never takes (issue #703). Unlike `discarding`, it keeps reference
     // and scope capture, so navigation over dead code is unaffected.
     in_dead_arm: bool,
+    // Names mentioned by enclosing `if` narrowings, and the subset that
+    // still carried `NULL` at the tail unseen call of the just-evaluated
+    // statement/expression (#971, #1000). Empty outside guarded `if` arms.
+    guarded_null_names: Vec<String>,
+    tail_unseen_exit_nulls: Vec<String>,
+    // Call-head spans whose bare callee was shadowed by a local binding at
+    // call-head evaluation time, so divergence checks never treat them as
+    // reaching an unshadowed `stop()` or diverging project helper (#1000).
+    shadowed_diverging_call_heads: FxSet<Span>,
     // Spans of error-assertion probe arguments currently being inferred
     // (`expect_error(<probe>)`, `try(<probe>)`, ...; issue #344). A
     // diagnostic whose span lies inside one is demoted one confidence
@@ -781,6 +790,9 @@ impl Checker {
             escaped_external_bindings: false,
             discarding: false,
             in_dead_arm: false,
+            guarded_null_names: Vec::new(),
+            tail_unseen_exit_nulls: Vec::new(),
+            shadowed_diverging_call_heads: FxSet::default(),
             assertion_probe_spans: Vec::new(),
             fn_table,
             known_vars: Arc::new(HashSet::new()),

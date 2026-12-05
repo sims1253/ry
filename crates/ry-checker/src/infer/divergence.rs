@@ -22,7 +22,7 @@ impl Checker {
     /// facts use the return-blind
     /// [`Self::block_diverges_for_continuation`].
     pub(super) fn block_diverges(&self, stmts: &[Stmt]) -> bool {
-        self.block_diverges_with_visited(stmts, &mut HashSet::new(), DivergenceView::Full)
+        self.block_diverges_with_visited(stmts, &mut HashSet::new(), DivergenceView::Full, None)
     }
 
     /// Single-expression entry for the [`DivergenceView::Full`] view
@@ -37,7 +37,12 @@ impl Checker {
     /// facts consume; see [`DivergenceView`] for the pinned behavior
     /// this preserves.
     pub(super) fn block_diverges_for_continuation(&self, stmts: &[Stmt]) -> bool {
-        self.block_diverges_with_visited(stmts, &mut HashSet::new(), DivergenceView::ReturnBlind)
+        self.block_diverges_with_visited(
+            stmts,
+            &mut HashSet::new(),
+            DivergenceView::ReturnBlind,
+            None,
+        )
     }
 
     fn block_diverges_with_visited(
@@ -45,10 +50,23 @@ impl Checker {
         stmts: &[Stmt],
         visited: &mut HashSet<String>,
         view: DivergenceView,
+        mut helper_writes: Option<&mut crate::collect::WriteSet>,
     ) -> bool {
-        stmts
-            .iter()
-            .any(|statement| self.stmt_diverges(statement, visited, view))
+        for statement in stmts {
+            if self.stmt_diverges(statement, visited, view, helper_writes.as_deref_mut()) {
+                return true;
+            }
+            if let Some(writes) = helper_writes.as_deref_mut() {
+                if stmt_may_return(statement) {
+                    return false;
+                }
+                writes.extend(crate::collect::frame_writes(
+                    &[],
+                    std::slice::from_ref(statement),
+                ));
+            }
+        }
+        false
     }
 
     fn stmt_diverges(
@@ -56,9 +74,10 @@ impl Checker {
         statement: &Stmt,
         visited: &mut HashSet<String>,
         view: DivergenceView,
+        helper_writes: Option<&mut crate::collect::WriteSet>,
     ) -> bool {
         // Recurses once per `else if` arm and per nesting level.
-        ry_core::stack::grow(|| self.stmt_diverges_inner(statement, visited, view))
+        ry_core::stack::grow(|| self.stmt_diverges_inner(statement, visited, view, helper_writes))
     }
 
     fn stmt_diverges_inner(
@@ -66,14 +85,37 @@ impl Checker {
         statement: &Stmt,
         visited: &mut HashSet<String>,
         view: DivergenceView,
+        helper_writes: Option<&mut crate::collect::WriteSet>,
     ) -> bool {
         match statement {
             Stmt::Return { .. } => true,
-            Stmt::Expr(expression) => self.expr_diverges(expression, visited, view),
-            Stmt::If { then, else_, .. } => else_.as_ref().is_some_and(|else_| {
-                self.block_diverges_with_visited(then, visited, view)
-                    && self.block_diverges_with_visited(else_, visited, view)
-            }),
+            Stmt::Expr(expression)
+            | Stmt::Assign {
+                value: expression, ..
+            } => self.expr_diverges_in(expression, visited, view, helper_writes.as_deref()),
+            Stmt::If { then, else_, .. } => {
+                else_.as_ref().is_some_and(|else_| match helper_writes {
+                    Some(writes) => {
+                        let mut then_writes = writes.clone();
+                        let mut else_writes = writes.clone();
+                        self.block_diverges_with_visited(
+                            then,
+                            visited,
+                            view,
+                            Some(&mut then_writes),
+                        ) && self.block_diverges_with_visited(
+                            else_,
+                            visited,
+                            view,
+                            Some(&mut else_writes),
+                        )
+                    }
+                    None => {
+                        self.block_diverges_with_visited(then, visited, view, None)
+                            && self.block_diverges_with_visited(else_, visited, view, None)
+                    }
+                })
+            }
             _ => false,
         }
     }
@@ -84,7 +126,17 @@ impl Checker {
         visited: &mut HashSet<String>,
         view: DivergenceView,
     ) -> bool {
-        ry_core::stack::grow(|| self.expr_diverges_inner(expression, visited, view))
+        self.expr_diverges_in(expression, visited, view, None)
+    }
+
+    fn expr_diverges_in(
+        &self,
+        expression: &Expr,
+        visited: &mut HashSet<String>,
+        view: DivergenceView,
+        helper_writes: Option<&crate::collect::WriteSet>,
+    ) -> bool {
+        ry_core::stack::grow(|| self.expr_diverges_inner(expression, visited, view, helper_writes))
     }
 
     fn expr_diverges_inner(
@@ -92,54 +144,362 @@ impl Checker {
         expression: &Expr,
         visited: &mut HashSet<String>,
         view: DivergenceView,
+        helper_writes: Option<&crate::collect::WriteSet>,
     ) -> bool {
         match expression {
-            Expr::Call { func, .. } => {
-                let Some(name) = ident_name(func) else {
-                    return false;
-                };
-                if name == "return" || crate::semantic_lists::bare_name(name) == "return" {
-                    return view.recognizes_return();
-                }
-                if name == "UseMethod" || crate::semantic_lists::bare_name(name) == "UseMethod" {
-                    return true;
-                }
-                if self
-                    .resolve_typeshed_sig(name)
-                    .is_some_and(|signature| signature.no_return)
+            Expr::Call { func, .. } => self.call_head_diverges(func, visited, view, helper_writes),
+            Expr::BinOp {
+                op: BinOpKind::Assign | BinOpKind::SuperAssign,
+                rhs,
+                ..
+            } => self.expr_diverges_in(rhs, visited, view, helper_writes),
+            Expr::BinOp {
+                op:
+                    op @ (BinOpKind::PipeForward
+                    | BinOpKind::PipeNative
+                    | BinOpKind::PipeTee
+                    | BinOpKind::PipeAssign),
+                lhs,
+                rhs,
+                ..
+            } => {
+                // A leading-dot magrittr chain (`. %>% stop()`) builds a
+                // function value without executing its RHS; never treat it as
+                // diverging. Only the executed RHS establishes divergence
+                // (a quoting RHS like `stop("bad") |> quote()` never forces
+                // the LHS).
+                if matches!(
+                    op,
+                    BinOpKind::PipeForward | BinOpKind::PipeTee | BinOpKind::PipeAssign
+                ) && is_leading_dot_pipe_lhs(lhs)
                 {
-                    return true;
-                }
-                // A collected helper whose body itself diverges is a known
-                // never-returning function. The visited set keeps recursive
-                // helpers conservative rather than recursing forever. The
-                // body is judged return-blind whatever the caller's view:
-                // its `return` exits the callee, and the call's caller
-                // continues past the call site.
-                if !visited.insert(name.to_string()) {
                     return false;
                 }
-                let diverges = self
-                    .fn_table
-                    .functions
-                    .live_named(name)
-                    .is_some_and(|function| {
-                        self.block_diverges_with_visited(
-                            &function.body,
-                            visited,
-                            DivergenceView::ReturnBlind,
-                        )
-                    });
-                visited.remove(name);
-                diverges
+                self.expr_diverges_in(rhs, visited, view, helper_writes)
+                    || (matches!(
+                        op,
+                        BinOpKind::PipeForward | BinOpKind::PipeTee | BinOpKind::PipeAssign
+                    ) && matches!(rhs.as_ref(), Expr::Ident { name, .. } if name != ".")
+                        && self.call_head_diverges(rhs, visited, view, helper_writes))
             }
-            Expr::Block { body, .. } => self.block_diverges_with_visited(body, visited, view),
+            Expr::Block { body, .. } => match helper_writes {
+                Some(writes) => {
+                    let mut block_writes = writes.clone();
+                    self.block_diverges_with_visited(body, visited, view, Some(&mut block_writes))
+                }
+                None => self.block_diverges_with_visited(body, visited, view, None),
+            },
             Expr::If { then, else_, .. } => else_.as_ref().is_some_and(|else_| {
-                self.expr_diverges(then, visited, view) && self.expr_diverges(else_, visited, view)
+                self.expr_diverges_in(then, visited, view, helper_writes)
+                    && self.expr_diverges_in(else_, visited, view, helper_writes)
             }),
             _ => false,
         }
     }
+
+    fn call_head_diverges(
+        &self,
+        func: &Expr,
+        visited: &mut HashSet<String>,
+        view: DivergenceView,
+        helper_writes: Option<&crate::collect::WriteSet>,
+    ) -> bool {
+        let Some(parsed) = parse_call_head(func) else {
+            return false;
+        };
+        let member = parsed.callee.member();
+        if let Callee::Bare(decoded) = parsed.callee {
+            let shadowed = match helper_writes {
+                Some(writes) => writes.may_write(decoded),
+                None => self.shadowed_diverging_call_heads.contains(&span_of(func)),
+            };
+            if shadowed {
+                return false;
+            }
+        }
+        if member == "return"
+            && matches!(
+                parsed.callee,
+                Callee::Bare(_)
+                    | Callee::Qualified {
+                        package: "base",
+                        ..
+                    }
+            )
+        {
+            return view.recognizes_return();
+        }
+        if member == "UseMethod"
+            && matches!(
+                parsed.callee,
+                Callee::Bare(_)
+                    | Callee::Qualified {
+                        package: "base",
+                        ..
+                    }
+            )
+        {
+            return true;
+        }
+        // Check a selected project definition before falling back to a stub,
+        // matching R's lookup order so a project-defined `stop()` shadows
+        // `base::stop` instead of inheriting its `no_return` stub (#1000).
+        // The visited set keeps recursive helpers conservative rather than
+        // recursing forever, and the body is judged return-blind because its
+        // `return` exits only the callee.
+        if let Some(function) = self
+            .fn_table
+            .functions
+            .select_in(parsed.callee, self.namespace.as_deref())
+        {
+            if !visited.insert(member.to_string()) {
+                return false;
+            }
+            let mut writes = crate::collect::default_local_writes(&function.source_params);
+            for param in &function.params {
+                if param.name != "..." {
+                    writes
+                        .names
+                        .insert(semantic_argument_name(&param.name).to_string());
+                }
+            }
+            let diverges = self.block_diverges_with_visited(
+                &function.body,
+                visited,
+                DivergenceView::ReturnBlind,
+                Some(&mut writes),
+            );
+            visited.remove(member);
+            return diverges;
+        }
+        self.resolve_typeshed_sig_for_head(&parsed)
+            .is_some_and(|signature| signature.no_return)
+    }
+
+    /// Record `span_of(func)` when `func` is a bare call head whose live
+    /// binding in `scope` shadows an unshadowed `stop()`/`return`/project
+    /// diverging callee at call-head evaluation time (#1000).
+    pub(super) fn record_shadowed_diverging_call_head(&mut self, func: &Expr, scope: &Scope) {
+        let Some(parsed) = parse_call_head(func) else {
+            return;
+        };
+        let Callee::Bare(decoded) = parsed.callee else {
+            return;
+        };
+        let project_def = self
+            .fn_table
+            .functions
+            .select_in(parsed.callee, self.namespace.as_deref())
+            .map(|function| (function.source_path.as_str(), function.definition_span));
+        let shadows = |name: &str| {
+            if scope.is_lexical_function(name) {
+                return true;
+            }
+            let Some(ty) = scope.get(name) else {
+                return false;
+            };
+            if !ty.mode.may_be_function() {
+                return false;
+            }
+            match project_def {
+                Some((def_path, def_span)) => {
+                    !(def_path == self.path && scope.lexical_definition(name) == Some(def_span))
+                }
+                None => true,
+            }
+        };
+        let is_shadowed = shadows(parsed.raw_name)
+            || (decoded != parsed.raw_name && shadows(decoded))
+            || (decoded == parsed.raw_name && shadows(&format!("`{decoded}`")));
+        if is_shadowed {
+            self.shadowed_diverging_call_heads.insert(span_of(func));
+        }
+    }
+
+    /// When evaluating a live call head inside a guarded `if` arm, return
+    /// the subset of enclosing guard-narrowed names that still carry `NULL`
+    /// in `scope` if no stub, project function, or local binding is visible
+    /// for `func` (#971, #1000). Evaluated at call-head time before arguments
+    /// or enclosing assignment targets are written, so arm-local definitions,
+    /// sibling branches, dead arms (`if (FALSE)`), and inner non-NULL guards
+    /// are all judged against the exact scope reaching the call.
+    pub(super) fn unseen_call_exit_nulls(&self, func: &Expr, scope: &Scope) -> Vec<String> {
+        if self.in_dead_arm
+            || self.guarded_null_names.is_empty()
+            || !self.call_head_is_unseen(func, scope)
+        {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for name in &self.guarded_null_names {
+            if !out.contains(name) && scope.get(name.as_str()).is_some_and(type_carries_null) {
+                out.push(name.clone());
+            }
+        }
+        out
+    }
+
+    /// Resolve a call head the same way call sites do (`Callee::parse` +
+    /// `select_in`, decoded backtick/string names, and live local bindings)
+    /// and report whether no stub, project function, or local binding is
+    /// visible for it.
+    fn call_head_is_unseen(&self, func: &Expr, scope: &Scope) -> bool {
+        let Some(parsed) = parse_call_head(func) else {
+            return false;
+        };
+        if self.resolve_typeshed_sig_for_head(&parsed).is_some()
+            || self
+                .fn_table
+                .functions
+                .select_in(parsed.callee, self.namespace.as_deref())
+                .is_some()
+        {
+            return false;
+        }
+        match parsed.callee {
+            Callee::Bare(decoded) => !scope_has_decoded_binding(scope, parsed.raw_name, decoded),
+            Callee::Qualified { .. } => true,
+        }
+    }
+
+    fn resolve_typeshed_sig_for_head<'s>(
+        &'s self,
+        parsed: &ParsedCallHead<'_>,
+    ) -> Option<&'s FunctionSig> {
+        match parsed.callee {
+            Callee::Bare(decoded) => self.resolve_typeshed_sig_ref(decoded),
+            Callee::Qualified { package, member } => {
+                if parsed.raw_matches_decoded {
+                    self.resolve_typeshed_sig_ref(parsed.raw_name)
+                } else {
+                    self.resolve_typeshed_sig_ref(&format!("{package}::{member}"))
+                }
+            }
+        }
+    }
+}
+
+struct ParsedCallHead<'a> {
+    raw_name: &'a str,
+    callee: Callee<'a>,
+    raw_matches_decoded: bool,
+}
+
+fn parse_call_head(func: &Expr) -> Option<ParsedCallHead<'_>> {
+    let (raw_name, is_string) = match func {
+        Expr::Ident { name, .. } => (name.as_str(), false),
+        Expr::String(name, _) => (name.as_str(), true),
+        _ => return None,
+    };
+    if is_string {
+        return Some(ParsedCallHead {
+            raw_name,
+            callee: Callee::Bare(raw_name),
+            raw_matches_decoded: true,
+        });
+    }
+    // A single backtick-quoted bare identifier (e.g. `` `helper` `` or
+    // `` `a::b` ``) is a bare name, not a namespace-qualified call.
+    let single_backticked_bare = raw_name.len() >= 2
+        && raw_name.starts_with('`')
+        && raw_name.ends_with('`')
+        && !raw_name[1..raw_name.len() - 1].contains('`');
+    let parsed = if single_backticked_bare {
+        Callee::Bare(raw_name)
+    } else {
+        Callee::parse(raw_name)
+    };
+    match parsed {
+        Callee::Bare(bare) => {
+            let decoded = semantic_argument_name(bare);
+            Some(ParsedCallHead {
+                raw_name: bare,
+                callee: Callee::Bare(decoded),
+                raw_matches_decoded: decoded == bare,
+            })
+        }
+        Callee::Qualified { package, member } => {
+            let pkg = semantic_argument_name(package);
+            let mem = semantic_argument_name(member);
+            Some(ParsedCallHead {
+                raw_name,
+                callee: Callee::Qualified {
+                    package: pkg,
+                    member: mem,
+                },
+                raw_matches_decoded: pkg == package && mem == member,
+            })
+        }
+    }
+}
+
+fn is_leading_dot_pipe_lhs(mut expr: &Expr) -> bool {
+    loop {
+        match expr {
+            Expr::Ident { name, .. } => return name == ".",
+            Expr::BinOp {
+                op: BinOpKind::PipeForward | BinOpKind::PipeTee | BinOpKind::PipeAssign,
+                lhs,
+                ..
+            } => expr = lhs,
+            _ => return false,
+        }
+    }
+}
+
+/// Whether `statement` contains a reachable `return` in the current function
+/// frame (excluding nested function literals). Used inside collected-helper
+/// divergence analysis so an early `return()` before a later `stop()` keeps
+/// the helper from being treated as an unconditional exit (#1000).
+fn stmt_may_return(statement: &Stmt) -> bool {
+    use ry_core::walk::{AstNode, Descend, Walk, walk_stmts};
+    use std::ops::ControlFlow;
+    let policy = Walk {
+        fn_bodies: false,
+        ..Walk::ALL
+    };
+    walk_stmts(
+        std::slice::from_ref(statement),
+        policy,
+        |node, _| match node {
+            AstNode::Stmt(Stmt::Return { .. }) => ControlFlow::Break(()),
+            AstNode::Expr(Expr::Call { func, .. })
+                if parse_call_head(func).is_some_and(|parsed| {
+                    parsed.callee.member() == "return"
+                        && matches!(
+                            parsed.callee,
+                            Callee::Bare(_)
+                                | Callee::Qualified {
+                                    package: "base",
+                                    ..
+                                }
+                        )
+                }) =>
+            {
+                ControlFlow::Break(())
+            }
+            _ => ControlFlow::Continue(Descend::Into),
+        },
+    )
+    .is_break()
+}
+
+/// Whether `ty` is pure `NULL` or a union containing a `NULL` member.
+pub(super) fn type_carries_null(ty: &RType) -> bool {
+    match ty.mode {
+        Mode::Null => true,
+        Mode::Union => ty
+            .members
+            .as_ref()
+            .is_some_and(|members| members.iter().any(|member| member.mode == Mode::Null)),
+        _ => false,
+    }
+}
+
+fn scope_has_decoded_binding(scope: &Scope, raw: &str, decoded: &str) -> bool {
+    scope.get(raw).is_some()
+        || (decoded != raw && scope.get(decoded).is_some())
+        || (decoded == raw && scope.get(&format!("`{decoded}`")).is_some())
 }
 
 /// Whether a divergence query treats a source-level `return(...)` call

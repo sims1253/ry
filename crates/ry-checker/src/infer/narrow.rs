@@ -66,6 +66,42 @@ impl Narrowing {
         self.mentions_where(&|var| var == name)
     }
 
+    /// Append every variable name mentioned by this narrowing to `out`,
+    /// deduplicating only within the newly appended slice so nested guards
+    /// over the same name keep their own arm-entry slice.
+    pub(crate) fn collect_names(&self, out: &mut Vec<String>) {
+        let start = out.len();
+        self.collect_names_since(start, out);
+    }
+
+    fn collect_names_since(&self, start: usize, out: &mut Vec<String>) {
+        match self {
+            Narrowing::Compound {
+                base,
+                on_true,
+                on_false,
+            } => {
+                base.collect_names_since(start, out);
+                for narrowing in on_true.iter().chain(on_false) {
+                    narrowing.collect_names_since(start, out);
+                }
+            }
+            Narrowing::None => {}
+            Narrowing::Positive { var, .. }
+            | Narrowing::Negative { var, .. }
+            | Narrowing::NonNullElse { var }
+            | Narrowing::ScalarElse { var, .. }
+            | Narrowing::ScalarThen { var }
+            | Narrowing::Supplied { var }
+            | Narrowing::LengthAtLeast { var, .. }
+            | Narrowing::Unreached { var } => {
+                if !out[start..].iter().any(|existing| existing == var) {
+                    out.push(var.clone());
+                }
+            }
+        }
+    }
+
     fn mentions_where(&self, about: &dyn Fn(&str) -> bool) -> bool {
         match self {
             Narrowing::Compound {

@@ -162,6 +162,10 @@ pub(crate) struct FnTable {
     /// body then cannot prove that a captured global literal is still the
     /// binding when it runs.
     pub(crate) unproven_top_level: bool,
+    /// Byte spans `(start, end)` of top-level statements per file whose
+    /// evaluation may have effects (including invoking an earlier function
+    /// before a later same-file definition runs).
+    pub(crate) opaque_top_level_spans: FxMap<String, Vec<(usize, usize)>>,
     // Collected once so conservative syntax checks do not rescan all functions.
     pub(crate) has_escaped_binding_names: bool,
     // Operator lookup also checks formals/nested names during source-less
@@ -293,6 +297,12 @@ impl FnTable {
         }
         self.has_escaped_binding_names |= collected.has_escaped_binding_names;
         self.unproven_top_level |= collected.unproven_top_level;
+        for (path, spans) in &collected.opaque_top_level_spans {
+            self.opaque_top_level_spans
+                .entry(path.clone())
+                .or_default()
+                .extend(spans.iter().copied());
+        }
         self.has_escaped_operator_names |= collected.has_escaped_operator_names;
         self.has_escaped_slot_names |= collected.has_escaped_slot_names;
         self.may_install_bindings |= collected.may_install_bindings;

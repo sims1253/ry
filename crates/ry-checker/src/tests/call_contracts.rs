@@ -81,6 +81,9 @@ fn only_a_proven_base_operation_on_a_supplied_unclassed_actual_is_a_demand() {
         // An eager call before the definition reaches base, and a quoted
         // local spelling binds the same name.
         "y <- sort('b'); sort <- function(x) x + 1L",
+        "invoke <- function() paste('a'); invoke(); paste <- function(x) x + 1L",
+        "paste <- function(x) x + 1L; invoke <- function(`paste`) paste('a'); invoke(base::paste)",
+        "paste <- function(x) x + 1L; invoke <- function(`pa\\x73te`) paste('a'); invoke(base::paste)",
         // An enclosing frame may bind the name: a forced default (S6), a
         // later write (S7), or an installer.
         "f <- function(x) x + 1L; h <- function(y = { f <- paste; NULL }) { y; f('a') }",

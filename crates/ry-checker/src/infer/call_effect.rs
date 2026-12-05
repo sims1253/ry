@@ -62,7 +62,9 @@ impl Checker {
         };
         // An exactly identified project definition is what runs, whatever
         // its name spells (`"base::length"(...)`, `"pkg::f"(...)`).
-        if let Some(function) = self.declaration_helper(semantic_argument_name(&name), scope) {
+        if let Some(function) =
+            self.declaration_helper(semantic_argument_name(&name), scope, span_of(func))
+        {
             return user_function_effect(args, || function.outward_writes().clone());
         }
         if self.audited_base_call(&name, args, scope) {
@@ -382,9 +384,10 @@ mod tests {
     }
 
     fn checker_for(source: &str) -> Checker {
-        let file = crate::tests::parse_file("call-effect.R", source);
-        let mut checker = Checker::new("call-effect.R");
+        let file = crate::tests::parse_file("defs.R", source);
+        let mut checker = Checker::new("defs.R");
         checker.collect_fns(&file.stmts);
+        checker.path = "call-effect.R".to_string();
         checker
     }
 
@@ -531,7 +534,7 @@ mod tests {
     fn classification_ignores_pass_mode_and_adopted_records() {
         let source = "f <- function(x) {\n  #| x integer\n  x\n}\nnoop <- function() NULL\n";
         let calls = "f('a')\nnoop()\nlength(x)\nmessage('hi')\nis.null(NULL)\npkg::run()\n";
-        let file = crate::tests::parse_file("call-effect.R", source);
+        let file = crate::tests::parse_file("defs.R", source);
         let mut plain = checker_for(source);
         let mut adopted = checker_for(source);
         let scope = ScopedPaths::new(std::path::Path::new("."), &["**".into()]).unwrap();

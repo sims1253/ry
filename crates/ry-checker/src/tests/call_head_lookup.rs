@@ -633,3 +633,48 @@ fn arithmetic_non_function_survives_joins_and_unary_ops() {
         );
     }
 }
+
+#[test]
+fn unforced_argument_proof_rejects_shadowed_and_early_callees() {
+    // Issue #962: each case forces `"oops" + 1L` in R because the callee or a
+    // called stub is shadowed or not yet bound when the wrapper runs. Use
+    // `get(..., envir = parent.frame())` rather than `evalq()` so the project
+    // does not trigger `may_install_bindings`.
+    for source in [
+        "f <- function(y, list) list()\nf(\"oops\" + 1L, list = function() get(\"y\", envir = parent.frame()))\n",
+        "f <- function(y, `base::list`) `base::list`()\nf(\"oops\" + 1L, function() get(\"y\", envir = parent.frame()))\n",
+        "f <- function(y, `:::`) base:::list()\nf(\"oops\" + 1L, function(a, b) function() get(\"y\", envir = parent.frame()))\n",
+        "f <- function(y, `+`) 1L + 1L\nf(\"oops\" + 1L, function(a, b) get(\"y\", envir = parent.frame()))\n",
+        "f <- function(y, `[<-`) {\n  x <- 1L\n  x[1L] <- 2L\n  x\n}\nf(\"oops\" + 1L, function(...) get(\"y\", envir = parent.frame()))\n",
+        "f <- function(y, `{`) { 1L }\nf(\"oops\" + 1L, function(...) get(\"y\", envir = parent.frame()))\n",
+        "f <- function(y, `::`) base::list\nf(\"oops\" + 1L, function(a, b) get(\"y\", envir = parent.frame()))\n",
+        "f <- function(y, list) lapply(1L, list)\nf(\"oops\" + 1L, function(...) get(\"y\", envir = parent.frame(2L)))\n",
+        "outer <- function(list) {\n  f <- function(y) list()\n  f(\"oops\" + 1L)\n}\nouter(function() get(\"y\", envir = parent.frame()))\n",
+        "f <- function(y, cb) lapply(base::list(cb), function(list, x = list()) x)\nf(\"oops\" + 1L, function() get(\"y\", envir = parent.frame()))\n",
+        "invoke <- function() sum(\"oops\" + 1L)\ninvoke()\nsum <- function(x) 1L\n",
+        "lapply(1L, function(i) sum(\"oops\" + 1L))\nsum <- function(x) 1L\n",
+        "sum <- function(x) 1L\ninvoke <- function(`sum`) sum(\"oops\" + 1L)\ninvoke(base::sum)\n",
+        "paste <- function(x) 1L\ninvoke <- function(`pa\\x73te`, z = paste(\"oops\" + 1L)) z\ninvoke(base::paste)\n",
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            diagnostics.iter().any(|d| d.code == "RY040"),
+            "expected RY040 for:\n{source}\ngot: {diagnostics:?}"
+        );
+    }
+
+    // Controls: deferred call after pure definitions, call-free callee beside
+    // an unused installer, and a sibling caller's formal that does not enclose
+    // the callee's definition all stay silent on the unforced actual.
+    for source in [
+        "deferred <- function() later(\"oops\" + 1L)\nlater <- function(x) NULL\n",
+        "f <- function(y) NULL\nunused <- function() source\nf(\"oops\" + 1L)\n",
+        "outer <- function() {\n  f <- function(y) list()\n  g <- function(list) f(\"oops\" + 1L)\n  g(function() 1L)\n}\n",
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            diagnostics.is_empty(),
+            "expected no diagnostics for:\n{source}\ngot: {diagnostics:?}"
+        );
+    }
+}

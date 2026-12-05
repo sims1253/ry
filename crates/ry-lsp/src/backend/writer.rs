@@ -132,6 +132,13 @@ impl WatcherState {
     }
 }
 
+/// Which open paths a deferred rescan should republish once watcher
+/// registration settles.
+enum PendingRescan {
+    AllOpen,
+    Filtered(Vec<String>),
+}
+
 pub(super) struct IndexWriter {
     client: Client,
     state: Arc<Mutex<State>>,
@@ -143,7 +150,7 @@ pub(super) struct IndexWriter {
     watcher_state: WatcherState,
     /// Set when a rescan is waiting for an in-flight watcher registration
     /// to finish so disk reads happen after watchers are installed.
-    pending_rescan: bool,
+    pending_rescan: Option<PendingRescan>,
     /// Paths requested since the last pass, and when the next pass runs.
     pending: HashSet<String>,
     deadline: Option<Instant>,
@@ -169,7 +176,7 @@ impl IndexWriter {
                 registered: None,
                 uncertain: false,
             },
-            pending_rescan: false,
+            pending_rescan: None,
             pending: HashSet::new(),
             deadline: None,
             indexed: false,
@@ -320,12 +327,12 @@ impl IndexWriter {
                     self.start_settings_pull(reload);
                 }
                 Some(SettingsUpdate::Inline(settings)) => {
-                    let reload = reload || self.cancel_pending_pull();
+                    let reload = self.cancel_pending_pull() || reload;
                     self.apply_inline_settings(settings);
                     self.finish_configure(reload);
                 }
                 None => {
-                    let reload = reload || self.cancel_pending_pull();
+                    let reload = self.cancel_pending_pull() || reload;
                     self.finish_configure(reload);
                 }
             },
@@ -359,28 +366,32 @@ impl IndexWriter {
         // an event. If registration is still in flight, defer the scan until
         // it settles without blocking the writer loop.
         self.refresh_watchers();
-        self.rescan_or_defer();
+        self.rescan_or_defer(PendingRescan::AllOpen);
     }
 
-    fn rescan_open_documents(&mut self) {
+    fn run_rescan(&mut self, republish: PendingRescan) {
         self.rescan();
-        let open = lock(&self.state).docs.paths();
-        self.request(open);
+        let paths = match republish {
+            PendingRescan::AllOpen => lock(&self.state).docs.paths(),
+            PendingRescan::Filtered(paths) => paths,
+        };
+        self.request(paths);
     }
 
-    fn rescan_or_defer(&mut self) {
+    fn rescan_or_defer(&mut self, republish: PendingRescan) {
         if self.watcher_state.is_idle() {
-            self.pending_rescan = false;
-            self.rescan_open_documents();
+            self.pending_rescan = None;
+            self.run_rescan(republish);
         } else {
-            self.pending_rescan = true;
+            self.pending_rescan = Some(republish);
         }
     }
 
     fn maybe_finish_rescan(&mut self) {
-        if self.pending_rescan && self.watcher_state.is_idle() {
-            self.pending_rescan = false;
-            self.rescan_open_documents();
+        if self.watcher_state.is_idle()
+            && let Some(republish) = self.pending_rescan.take()
+        {
+            self.run_rescan(republish);
         }
     }
 
@@ -687,7 +698,7 @@ impl IndexWriter {
     /// Start an asynchronous `workspace/configuration` pull for each folder
     /// root plus the fallback context, without blocking the index writer (#976).
     fn start_settings_pull(&mut self, reload: bool) {
-        let reload = reload || self.cancel_pending_pull();
+        let reload = self.cancel_pending_pull() || reload;
         let scopes: Vec<(Option<PathBuf>, PathBuf)> = {
             let state = lock(&self.state);
             state
@@ -771,6 +782,7 @@ impl IndexWriter {
             }
             (to_clear, keep, state.server_settings.clone())
         };
+        let had_added = !added.is_empty();
         let added_contexts = if added.is_empty() {
             Vec::new()
         } else {
@@ -792,10 +804,15 @@ impl IndexWriter {
         }
         self.published_uris
             .retain(|path, _| !under_removed_root(path));
-        self.refresh_watchers();
-        self.rescan_or_defer();
         self.clear(to_clear);
-        self.request(to_republish);
+        if had_added && self.pending_pull.is_some() {
+            // Reissue the in-flight pull so newly added folders receive the
+            // pulled settings rather than keeping pre-pull global settings.
+            self.start_settings_pull(false);
+            return;
+        }
+        self.refresh_watchers();
+        self.rescan_or_defer(PendingRescan::Filtered(to_republish));
     }
 
     /// Reload and rescan when package metadata, data, stub, or config files

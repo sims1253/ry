@@ -104,23 +104,13 @@ impl Client {
             });
             on_reply(parsed);
         });
-        let inserted = {
-            let mut pending = self.pending();
-            match pending.as_mut() {
-                Some(map) => {
-                    map.insert(id.clone(), callback);
-                    true
-                }
-                None => false,
-            }
-        };
-        if !inserted {
-            return None;
-        }
+        let mut pending = self.pending();
+        let map = pending.as_mut()?;
+        map.insert(id.clone(), callback);
+        // `outgoing` is unbounded, so enqueueing never blocks and holding the
+        // lock keeps registration atomic with respect to `stop_replies()`.
         if !self.send(Request::new(id.clone(), R::METHOD.to_owned(), params)) {
-            if let Some(pending) = self.pending().as_mut() {
-                pending.remove(&id);
-            }
+            map.remove(&id);
             return None;
         }
         Some(id)

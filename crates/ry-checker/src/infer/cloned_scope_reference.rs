@@ -31,15 +31,32 @@ impl Checker {
                 )
             })
             .collect();
+        let guarded_len = self.guarded_null_names.len();
+        narrowing.collect_names(&mut self.guarded_null_names);
+        let then_null_entry: Vec<String> = self.guarded_null_names[guarded_len..]
+            .iter()
+            .filter(|name| then_scope.get(name.as_str()).is_some_and(type_carries_null))
+            .cloned()
+            .collect();
+        let else_null_entry: Vec<String> = self.guarded_null_names[guarded_len..]
+            .iter()
+            .filter(|name| else_scope.get(name.as_str()).is_some_and(type_carries_null))
+            .cloned()
+            .collect();
+        self.tail_unseen_exit_nulls.clear();
         self.walk_if_arm(
             then,
             literal_cond == Some(false),
             &mut then_scope,
             returns.as_deref_mut(),
         );
+        let then_unseen_nulls = std::mem::take(&mut self.tail_unseen_exit_nulls);
+        self.tail_unseen_exit_nulls.clear();
         if let Some(else_) = else_ {
             self.walk_if_arm(else_, literal_cond == Some(true), &mut else_scope, returns);
         }
+        let else_unseen_nulls = std::mem::take(&mut self.tail_unseen_exit_nulls);
+        self.guarded_null_names.truncate(guarded_len);
         // Same join as `box_imports::join_box_provenance`, over whole branch
         // scopes instead of journal deltas.
         let box_provenance: Vec<_> = {
@@ -69,18 +86,6 @@ impl Checker {
                 })
                 .collect()
         };
-        // Judged against the pre-`if` scope, as the journal walk does,
-        // with the same `narrowed` prefilter.
-        let unseen_candidate = !narrowed.is_empty();
-        let then_ends_unseen =
-            unseen_candidate && self.arm_ends_in_unseen_call(IfArm::Statements(then), scope);
-        let else_ends_unseen = unseen_candidate
-            && else_.is_some_and(|arm| self.arm_ends_in_unseen_call(IfArm::Statements(arm), scope));
-        // Merge branch bindings back into the parent scope. In R,
-        // assignments inside an `if` branch leak to the enclosing
-        // scope, so a name bound conditionally must still be visible
-        // after the `if` (otherwise uses fire RY010 false positives).
-        self.merge_branch_bindings(scope, &then_scope, &else_scope, (then, else_), &narrowed);
         // Refinements normally remain branch-local (see
         // `apply_narrowing`). A diverging arm is the exception: the
         // continuation is reachable only through its sibling, so its
@@ -91,6 +96,47 @@ impl Checker {
             || self.block_diverges_for_continuation(then);
         let else_diverges = (scope.loop_frame.is_some() && else_scope.unreachable)
             || else_.is_some_and(|statements| self.block_diverges_for_continuation(statements));
+        let guard_may_refine =
+            narrowed_originals
+                .iter()
+                .any(|(name, original, original_default_parameter)| {
+                    original
+                        .as_ref()
+                        .is_some_and(|original| narrow_away_from_null(original).is_some())
+                        || [&then_scope, &else_scope].into_iter().any(|arm| {
+                            let view = BranchGuardView::new(
+                                arm.get(name.as_str()),
+                                arm.narrowed_bindings.contains(name.as_str()),
+                                arm.is_default_parameter(name.as_str()),
+                            );
+                            view.is_unknown_narrowing()
+                                || ((*original_default_parameter || view.default_parameter)
+                                    && view.is_concrete_non_null_narrowing())
+                                || original.as_ref().is_some_and(|original| {
+                                    view.is_length_bound_narrowing(original)
+                                })
+                        })
+                });
+        let guard_may_refine =
+            guard_may_refine && !super::ops_chooser::operator_rebound(self, "return", scope);
+        let binds_return = |arm: &Scope| {
+            ["return", "`return`"]
+                .iter()
+                .any(|name| arm.get(name) != scope.get(name))
+        };
+        let then_return_diverges = guard_may_refine
+            && !then_diverges
+            && !binds_return(&then_scope)
+            && self.block_diverges(then);
+        let else_return_diverges = guard_may_refine
+            && !else_diverges
+            && !binds_return(&else_scope)
+            && else_.is_some_and(|statements| self.block_diverges(statements));
+        // Merge branch bindings back into the parent scope. In R,
+        // assignments inside an `if` branch leak to the enclosing
+        // scope, so a name bound conditionally must still be visible
+        // after the `if` (otherwise uses fire RY010 false positives).
+        self.merge_branch_bindings(scope, &then_scope, &else_scope, (then, else_), &narrowed);
         // Mirror the journal join: a continuing arm keeps a scalar fact only
         // if it still holds it, and passes on its binding uncertainty.
         scope.scalar_asserted_bindings.retain(|name| {
@@ -130,50 +176,7 @@ impl Checker {
         // Mirror of the journal walk's `union_guard_facts`: the exact
         // union-minus-NULL continuation refinement a null-guard proves.
         // Both walks share `union_guard_continuation_refinement`, so the
-        // parity harness cannot drift on this behavior. The extra
-        // full-view divergence walks use the same cheap prefilter the
-        // journal walk applies (this walk is test-only, but symmetry
-        // keeps its cost profile comparable): they only run when at
-        // least one narrowed binding can yield a refinement at all — a
-        // union with a NULL member or a pure-`NULL` binding, the set
-        // `narrow_away_from_null` admits, a binding an arm narrowed to
-        // an unknown value, or one whose length bound an arm raised.
-        let guard_may_refine =
-            narrowed_originals
-                .iter()
-                .any(|(name, original, original_default_parameter)| {
-                    original
-                        .as_ref()
-                        .is_some_and(|original| narrow_away_from_null(original).is_some())
-                        || [&then_scope, &else_scope].into_iter().any(|arm| {
-                            let view = BranchGuardView::new(
-                                arm.get(name.as_str()),
-                                arm.narrowed_bindings.contains(name.as_str()),
-                                arm.is_default_parameter(name.as_str()),
-                            );
-                            view.is_unknown_narrowing()
-                                || ((*original_default_parameter || view.default_parameter)
-                                    && view.is_concrete_non_null_narrowing())
-                                || original.as_ref().is_some_and(|original| {
-                                    view.is_length_bound_narrowing(original)
-                                })
-                        })
-                });
-        let guard_may_refine =
-            guard_may_refine && !super::ops_chooser::operator_rebound(self, "return", scope);
-        let binds_return = |arm: &Scope| {
-            ["return", "`return`"]
-                .iter()
-                .any(|name| arm.get(name) != scope.get(name))
-        };
-        let then_return_diverges = guard_may_refine
-            && !then_diverges
-            && !binds_return(&then_scope)
-            && self.block_diverges(then);
-        let else_return_diverges = guard_may_refine
-            && !else_diverges
-            && !binds_return(&else_scope)
-            && else_.is_some_and(|statements| self.block_diverges(statements));
+        // parity harness cannot drift on this behavior.
         for (name, original, original_default_parameter) in narrowed_originals {
             let Some(original) = original else {
                 continue;
@@ -188,6 +191,14 @@ impl Checker {
                 else_scope.narrowed_bindings.contains(name.as_str()),
                 else_scope.is_default_parameter(name.as_str()),
             );
+            let then_may_exit_unseen = !then_diverges
+                && !else_diverges
+                && then_null_entry.iter().any(|n| n == &name)
+                && then_unseen_nulls.iter().any(|n| n == &name);
+            let else_may_exit_unseen = !else_diverges
+                && !then_diverges
+                && else_null_entry.iter().any(|n| n == &name)
+                && else_unseen_nulls.iter().any(|n| n == &name);
             let Some(refined) = union_guard_continuation_refinement(UnionGuardViews {
                 original: &original,
                 then: then_view,
@@ -195,6 +206,8 @@ impl Checker {
                 original_default_parameter,
                 then_return_diverges,
                 else_return_diverges,
+                then_may_exit_unseen,
+                else_may_exit_unseen,
                 then_reaches: !then_scope.unreachable,
                 else_reaches: has_else && !else_scope.unreachable,
                 has_else,
@@ -203,12 +216,6 @@ impl Checker {
             };
             scope.insert_narrowed(name, refined);
         }
-        // Mirror of the journal walk's unseen-exit degrade (#971).
-        if (!then_diverges && then_ends_unseen) || (!else_diverges && else_ends_unseen) {
-            for name in &narrowed {
-                scope.insert_narrowed(name.clone(), RType::unknown());
-            }
-        }
         scope.loop_vector_bindings = loop_vectors_after;
         scope.apply_box_provenance(box_provenance);
         // When both explicit arms throw, no route reaches the
@@ -216,6 +223,16 @@ impl Checker {
         if has_else && then_scope.unreachable && else_scope.unreachable {
             scope.unreachable = true;
         }
+        self.propagate_nested_unseen_exits(
+            guarded_len,
+            &narrowed,
+            !then_diverges && !then_return_diverges,
+            !else_diverges && !else_return_diverges,
+            &then_null_entry,
+            &else_null_entry,
+            then_unseen_nulls,
+            else_unseen_nulls,
+        );
     }
     pub(crate) fn merge_branch_bindings(
         &self,

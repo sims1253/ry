@@ -51,6 +51,9 @@ impl Checker {
         // this closure, not from calling it later, so its demotion does
         // not reach the body; probes inside the body still apply.
         let saved_error_probes = std::mem::take(&mut self.assertion_probe_spans);
+        let saved_guarded_nulls = std::mem::take(&mut self.guarded_null_names);
+        let saved_tail_unseen_nulls = std::mem::take(&mut self.tail_unseen_exit_nulls);
+        let saved_shadowed_call_heads = std::mem::take(&mut self.shadowed_diverging_call_heads);
         let mut fn_scope = scope.function_execution_scope();
         fn_scope.invalidate_ops_environment();
         // A new frame's own bindings start with nothing run in it. Bindings
@@ -236,6 +239,9 @@ impl Checker {
             self.vacuous_map_results = saved;
         }
         self.assertion_probe_spans = saved_error_probes;
+        self.guarded_null_names = saved_guarded_nulls;
+        self.tail_unseen_exit_nulls = saved_tail_unseen_nulls;
+        self.shadowed_diverging_call_heads = saved_shadowed_call_heads;
         if let Some(kind) = self
             .dynamic_closure_literals
             .placeholders

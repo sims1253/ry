@@ -203,10 +203,12 @@ impl Checker {
         if is_load_hook {
             self.load_hook_frames.push(self.enclosing_formals.len());
         }
+        let saved_executed_attachments = self.executed_attachments.clone();
         self.check_discarded_branch_results(body);
         self.begin_exit_paths(&fn_scope);
         self.walk_block(body, &mut fn_scope, None);
         let returned = self.end_exit_paths();
+        self.executed_attachments = saved_executed_attachments;
         if is_load_hook {
             self.load_hook_frames.pop();
         }
@@ -376,7 +378,9 @@ impl Checker {
         // are walked without splitting the scope (v1 approximation).
         let mut returns: Vec<RType> = Vec::new();
         let prev_depth = std::mem::replace(&mut self.closure_depth, depth + 1);
+        let saved_executed_attachments = self.executed_attachments.clone();
         self.walk_body_returns(body, &mut scope, &mut returns, depth + 1);
+        self.executed_attachments = saved_executed_attachments;
         self.closure_depth = prev_depth;
         self.discarding = prev_discarding;
         known_join(returns)

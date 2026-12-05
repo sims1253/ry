@@ -205,7 +205,11 @@ impl Checker {
         exact
             .into_iter()
             .flatten()
-            .chain(open.then(|| self.open_stubs(lookup)).into_iter().flatten())
+            .chain(
+                open.then(|| self.open_stubs(member, lookup))
+                    .into_iter()
+                    .flatten(),
+            )
             .map(move |(typeshed, provider)| (typeshed, member, provider))
     }
 
@@ -214,10 +218,11 @@ impl Checker {
     /// `bare_loaded`. Schema lookup reads `loaded`, the project-wide union,
     /// so declarative verbs resolve everywhere, like the dplyr NSE gating
     /// they share inference with.
-    fn open_stubs(
-        &self,
+    fn open_stubs<'s, 'n>(
+        &'s self,
+        name: &'n str,
         lookup: StubLookup,
-    ) -> impl Iterator<Item = (&Typeshed, SchemaProvider)> + '_ {
+    ) -> impl Iterator<Item = (&'s Typeshed, SchemaProvider)> + use<'s, 'n> {
         let attached = if lookup == StubLookup::Schema {
             &self.loaded
         } else {
@@ -226,16 +231,27 @@ impl Checker {
         // Eager top-level code cannot see a package before its `library()`
         // call runs; it keeps base ahead of it.
         let masks_base = move |package: &&str| match &self.package_facts.namespace_imports {
-            // Namespace code: whole imports sit above base from load time,
-            // whatever this file's own `library()` calls have done.
-            Some(imports) => imports.contains(*package),
-            // A script: only a package this file attaches outside function
-            // bodies has a known search-path position, and eager code sees
-            // it once its `library()` has run. Packages attached before the
-            // file (DESCRIPTION, ry.toml, helpers) or only inside a function
-            // stay below base, as before #933.
-            None => self.eager_attachments.contains(*package) && !self.attachment_pending(package),
+            // Namespace code: `import(pkg)` puts every non-excluded export
+            // above base from load time, whatever this file's own `library()`
+            // calls have done.
+            Some(imports) => {
+                imports.contains_key(*package) && !self.namespace_import_excludes(package, name)
+            }
+            // A script (or testthat file): pre-attached packages (`ry.toml`,
+            // DESCRIPTION `Depends`, testthat helpers) already sit ahead of
+            // `base` before the file starts; any `library()` call that has
+            // already executed on the current path masks `base`; and inside a
+            // function body, top-level eager attachments also mask `base`
+            // because the function runs after the file is sourced (without
+            // promoting uncalled sibling functions' `library()` calls).
+            None => {
+                self.package_facts.pre_attached.contains(*package)
+                    || self.executed_attachments.contains(*package)
+                    || (!self.runs_eagerly() && self.eager_attachments.contains(*package))
+            }
         };
+        let excluded_namespace_only =
+            move |package: &&str| self.excluded_namespace_import(package, name);
         let stub = |package: &str| {
             self.package_typeshed(package)
                 .map(|typeshed| (typeshed, SchemaProvider::Package))
@@ -249,15 +265,39 @@ impl Checker {
             )))
             .chain(
                 self.search_path(attached)
-                    .filter(move |package| !masks_base(package))
+                    .filter(move |package| {
+                        !masks_base(package) && !excluded_namespace_only(package)
+                    })
                     .filter_map(stub),
             )
+    }
+
+    /// Whether the file's namespace `import(package, except = ...)` statically
+    /// excludes `name`, independent of search-path attachment state.
+    fn namespace_import_excludes(&self, package: &str, name: &str) -> bool {
+        self.package_facts
+            .namespace_imports
+            .as_ref()
+            .and_then(|imports| imports.get(package))
+            .is_some_and(|excluded| excluded.contains(name))
+    }
+
+    /// Whether `package` is a namespace-only `import(pkg, except = ...)` that
+    /// excludes `name` (not also independently attached on the search path).
+    pub(crate) fn excluded_namespace_import(&self, package: &str, name: &str) -> bool {
+        self.namespace_import_excludes(package, name)
+            && !self.package_facts.pre_attached.contains(package)
+            && !self
+                .attach_order
+                .iter()
+                .any(|seen| seen == package && !self.attachment_pending(seen))
     }
 
     /// Whether eager code is running before this file's own `library()`
     /// call for `package` has executed, so R has not attached it yet.
     fn attachment_pending(&self, package: &str) -> bool {
         self.runs_eagerly()
+            && !self.package_facts.pre_attached.contains(package)
             && self.eager_attachments.contains(package)
             && !self.executed_attachments.contains(package)
     }
@@ -343,7 +383,7 @@ impl Checker {
         // Each package appears once on the search path, so one declaration
         // cannot count twice.
         let mut predicates = self
-            .open_stubs(StubLookup::Ordinary)
+            .open_stubs(name, StubLookup::Ordinary)
             .filter_map(|(typeshed, _)| typeshed.functions.get(name))
             .filter(is_predicate);
         let first = predicates.next()?;
@@ -431,7 +471,7 @@ impl Checker {
             // namespace.
             || self.external_bindings.contains(name)
             || self
-                .open_stubs(StubLookup::Ordinary)
+                .open_stubs(name, StubLookup::Ordinary)
                 .any(|(typeshed, _)| typeshed.functions.contains_key(name))
     }
 

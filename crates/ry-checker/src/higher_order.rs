@@ -715,7 +715,9 @@ impl Checker {
                 fn_scope.insert(p.name.clone(), t);
             }
             let mut returns = Vec::new();
+            let saved_executed_attachments = self.executed_attachments.clone();
             self.walk_body_returns(body, &mut fn_scope, &mut returns, 0);
+            self.executed_attachments = saved_executed_attachments;
             return Some(known_join(returns));
         }
         None

@@ -1050,7 +1050,8 @@ impl Checker {
                 // `map` used as a value) resolves to a function too.
                 // Equally shadowable by a mask.
                 if self.bare_loaded.iter().any(|pkg| {
-                    self.package_is_known(pkg)
+                    !self.excluded_namespace_import(pkg, name)
+                        && self.package_is_known(pkg)
                         && self
                             .package_typeshed(pkg)
                             .map(|t| t.functions.contains_key(name))

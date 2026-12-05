@@ -155,6 +155,8 @@ pub(crate) struct CollectedFile {
     pub(crate) fn_table: FnTable,
     pub(crate) return_slots: ReturnSlots,
     pub(crate) loaded: HashSet<String>,
+    pub(crate) attach_order: Vec<String>,
+    pub(crate) eager_attachments: HashSet<String>,
 }
 
 /// A package namespace's share of the project-wide binding pools, built from
@@ -907,12 +909,18 @@ impl Project {
                 );
                 collector
                     .set_imported_from(self.imported_from.get(path).cloned().unwrap_or_default());
-                let loaded = collector.collect_file_fns(file);
+                let crate::FileAttachments {
+                    all_attached: loaded,
+                    attach_order,
+                    eager_attachments,
+                } = collector.collect_file_fns(file);
                 let (fn_table, return_slots) = collector.into_tables();
                 let collected = CollectedFile {
                     fn_table,
                     return_slots,
                     loaded,
+                    attach_order,
+                    eager_attachments,
                 };
                 (path.clone(), collected)
             })
@@ -984,12 +992,39 @@ impl Project {
         refiner.set_loaded(self.loaded.clone());
         refiner.set_user_stubs(Arc::clone(&self.user_stubs));
         refiner.set_box_modules(Arc::clone(box_modules));
-        // Pass 2 has no per-file search path, so its stub lookups keep base
+        // Fallback when a function has no recorded definition file: keep base
         // ahead of every attached package, the conservative pre-#933 order.
         refiner.set_package_facts(ry_workspace::PackageFacts {
-            namespace_imports: Some(HashSet::new()),
+            namespace_imports: Some(BTreeMap::new()),
             ..Default::default()
         });
+        let file_search_paths = self
+            .collected_files
+            .iter()
+            .map(|(path, collected)| {
+                let facts = self.package_facts.get(path);
+                let bare_loaded = Arc::new(
+                    self.bare_loaded
+                        .get(path)
+                        .cloned()
+                        .unwrap_or_else(|| self.loaded.clone()),
+                );
+                (
+                    path.clone(),
+                    crate::FileSearchPath {
+                        bare_loaded,
+                        attach_order: collected.attach_order.clone(),
+                        eager_attachments: collected.eager_attachments.clone(),
+                        namespace_imports: facts.and_then(|facts| facts.namespace_imports.clone()),
+                        pre_attached: facts
+                            .map(|facts| facts.pre_attached.clone())
+                            .unwrap_or_default(),
+                        imported_from: self.imported_from.get(path).cloned().unwrap_or_default(),
+                    },
+                )
+            })
+            .collect();
+        refiner.set_file_search_paths(file_search_paths);
         // Pass 2 has no per-file context. Without the registrations, a
         // package's own method for a stub generic (`group_by.tbl_lazy`)
         // would be read as the stub's default-receiver return.

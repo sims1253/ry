@@ -41,7 +41,7 @@ extension activation, package sizes, and the historical dashboard.
   First line `# no-diag`.
 - Other corpus fixtures declare the expected rule; see
   `crates/ry-checker/tests/corpus.rs` for the expectation syntax.
-- `testdata/oracle/*.R` -- first line is `# oracle: must-pass`,
+- `crates/ry-checker/testdata/oracle/*.R` -- first line is `# oracle: must-pass`,
   `# oracle: must-flag`, `# oracle: must-warn RYxxx`,
   `# oracle: must-flag-only RYxxx`, or
   `# oracle: known-gap <one-line reason>`. A `must-warn` fixture uses
@@ -79,7 +79,7 @@ extension activation, package sizes, and the historical dashboard.
   environment, so to check a function's result, assign it at top level.
   Use base R only. Do not commit a fixture for a fact that ry gets wrong;
   add it with the fix.
-- Vendored packages live in `testdata/vendor/<pkg>/` with their
+- Vendored packages live in `crates/ry-checker/testdata/vendor/<pkg>/` with their
   LICENSE. Snapshots are updated with
   `INSTA_UPDATE=always cargo test -p ry-checker --test vendor_snapshot`
   and every diagnostic in a snapshot must be triaged in the comment

@@ -287,7 +287,7 @@ pub const RULES: &[Rule] = &[
         name: "undefined-column",
         default_severity: Severity::Error,
         status: RuleStatus::Stable,
-        summary: "Column access on a value whose schema does not contain that column, or a slot read (`x@name`) on a proven instance of a project S4 class whose class chain defines no such slot.",
+        summary: "Column access on a value whose schema does not contain that column, or a slot read or write (`x@name` / `x@name <- v`) on a proven instance of a project S4 class whose class chain defines no such slot.",
         example_source: include_str!("rule_examples/RY060.txt"),
     },
     Rule {
@@ -319,7 +319,7 @@ pub const RULES: &[Rule] = &[
         name: "unknown-argument",
         default_severity: Severity::Warning,
         status: RuleStatus::Stable,
-        summary: "A named call argument does not match any formal parameter after R's exact and partial argument matching, or a `new(\"A\", name = v)` argument names no slot of project S4 class `A`.",
+        summary: "A named call argument does not match any formal parameter after R's exact and partial argument matching, or a `new(\"A\", name = v)` or `setClass()` generator call (`A(name = v)`) argument names no slot of project S4 class `A`.",
         example_source: include_str!("rule_examples/RY090.txt"),
     },
     Rule {
@@ -473,7 +473,7 @@ pub const RULES: &[Rule] = &[
         name: "constant-argument-shadowing",
         default_severity: Severity::Warning,
         status: RuleStatus::Stable,
-        summary: "A call passes literal `TRUE` or `FALSE` to a formal that an enclosing function exposes under the same name, as in `na.rm = TRUE` inside `function(x, na.rm = FALSE)`, and that function never reads the formal. The caller's value is ignored. Forward it with `na.rm = na.rm`. Reported only when the name exactly matches a formal of the resolved callee. `NULL` and string constants are reported only when the same call pins two or more dead formals with constants (of any of these kinds), a copied signature that was never forwarded. Silent for partial names, unknown callees, `T`, `F`, `NA`, numeric constants, a lone `NULL` or string pin, and functions that call `match.call()`, `sys.call()`, `environment()` or `mget()`, which may forward every formal.",
+        summary: "A call passes literal `TRUE` or `FALSE` to a formal that an enclosing function exposes under the same name, as in `na.rm = TRUE` inside `function(x, na.rm = FALSE)`, and that function never reads the formal. The caller's value is ignored. Forward it with `na.rm = na.rm`. Reported only when the name exactly matches a formal of the resolved callee. `NULL` and string constants are reported only when the same call pins two or more distinct unread formals of the same enclosing function with constants (of any of these kinds), a copied signature that was never forwarded. Silent for partial names, unknown callees, `T`, `F`, `NA`, numeric constants, a lone `NULL` or string pin, and functions that inspect the current frame or call (`match.call()`, `sys.call()`, `environment()`, `mget()`, current-frame `get()`/`get0()`, `rlang::call_match()`, `rlang::current_call()`, `rlang::current_env()` with default/current targets) or forward via S3/S4 dispatch (`UseMethod()`, `NextMethod()`, `callNextMethod()`, `callGeneric()`), which may forward every formal.",
         example_source: include_str!("rule_examples/RY111.txt"),
     },
     Rule {

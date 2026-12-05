@@ -85,13 +85,20 @@ struct PendingPull {
 enum WatcherState {
     Idle {
         registered: Option<Vec<PathBuf>>,
+        /// Set after a register/unregister timeout when the client may still
+        /// have applied the timed-out request. The next refresh runs an
+        /// error-tolerant unregister before registering so a slow client never
+        /// rejects a duplicate watcher id and a late unregister never leaves
+        /// watchers permanently absent.
+        uncertain: bool,
     },
     Unregistering {
         generation: u64,
         request_id: RequestId,
-        previous: Vec<PathBuf>,
+        previous: Option<Vec<PathBuf>>,
         desired: Vec<PathBuf>,
         relative: bool,
+        tolerate_error: bool,
         deadline: Instant,
     },
     Registering {
@@ -158,7 +165,10 @@ impl IndexWriter {
             replies,
             next_generation: 0,
             pending_pull: None,
-            watcher_state: WatcherState::Idle { registered: None },
+            watcher_state: WatcherState::Idle {
+                registered: None,
+                uncertain: false,
+            },
             pending_rescan: false,
             pending: HashSet::new(),
             deadline: None,
@@ -183,6 +193,11 @@ impl IndexWriter {
         .min()
     }
 
+    /// Apply one work item; `false` once the writer stopped.
+    fn handle_checked(&mut self, work: Work) -> bool {
+        crate::server::contain("index writer work", || self.handle(work)) != Some(false)
+    }
+
     /// Process work and async client replies until shutdown or until every
     /// handler is gone. A due pass runs only when no work or reply is queued,
     /// so it never publishes a state a queued event is about to change.
@@ -190,8 +205,7 @@ impl IndexWriter {
         loop {
             match self.work.try_recv() {
                 Ok(work) => {
-                    let running = crate::server::contain("index writer work", || self.handle(work));
-                    if running == Some(false) {
+                    if !self.handle_checked(work) {
                         return;
                     }
                     continue;
@@ -213,8 +227,7 @@ impl IndexWriter {
                 crossbeam_channel::select! {
                     recv(self.work) -> msg => match msg {
                         Ok(work) => {
-                            let running = crate::server::contain("index writer work", || self.handle(work));
-                            if running == Some(false) {
+                            if !self.handle_checked(work) {
                                 return;
                             }
                         }
@@ -231,8 +244,7 @@ impl IndexWriter {
                 crossbeam_channel::select! {
                     recv(self.work) -> msg => match msg {
                         Ok(work) => {
-                            let running = crate::server::contain("index writer work", || self.handle(work));
-                            if running == Some(false) {
+                            if !self.handle_checked(work) {
                                 return;
                             }
                         }
@@ -262,21 +274,17 @@ impl IndexWriter {
         if self.watcher_state.deadline().is_some_and(|d| now >= d) {
             let state = std::mem::replace(
                 &mut self.watcher_state,
-                WatcherState::Idle { registered: None },
+                WatcherState::Idle {
+                    registered: None,
+                    uncertain: true,
+                },
             );
             match state {
-                WatcherState::Unregistering {
-                    request_id,
-                    previous,
-                    ..
-                } => {
+                WatcherState::Unregistering { request_id, .. } => {
                     self.client.cancel_pending(&request_id);
                     tracing::warn!(
                         "failed to unregister workspace watcher: no reply within {REPLY_LIMIT:?}"
                     );
-                    self.watcher_state = WatcherState::Idle {
-                        registered: Some(previous),
-                    };
                     crate::server::contain("index writer deferred rescan", || {
                         self.maybe_finish_rescan();
                     });
@@ -286,7 +294,6 @@ impl IndexWriter {
                     tracing::warn!(
                         "failed to register workspace watcher: no reply within {REPLY_LIMIT:?}"
                     );
-                    self.watcher_state = WatcherState::Idle { registered: None };
                     crate::server::contain("index writer deferred rescan", || {
                         self.maybe_finish_rescan();
                     });
@@ -331,7 +338,10 @@ impl IndexWriter {
                 if let Some(id) = self.watcher_state.request_id() {
                     self.client.cancel_pending(id);
                 }
-                self.watcher_state = WatcherState::Idle { registered: None };
+                self.watcher_state = WatcherState::Idle {
+                    registered: None,
+                    uncertain: false,
+                };
                 let _ = done.send(());
                 return false;
             }
@@ -352,12 +362,16 @@ impl IndexWriter {
         self.rescan_or_defer();
     }
 
+    fn rescan_open_documents(&mut self) {
+        self.rescan();
+        let open = lock(&self.state).docs.paths();
+        self.request(open);
+    }
+
     fn rescan_or_defer(&mut self) {
         if self.watcher_state.is_idle() {
             self.pending_rescan = false;
-            self.rescan();
-            let open = lock(&self.state).docs.paths();
-            self.request(open);
+            self.rescan_open_documents();
         } else {
             self.pending_rescan = true;
         }
@@ -366,9 +380,7 @@ impl IndexWriter {
     fn maybe_finish_rescan(&mut self) {
         if self.pending_rescan && self.watcher_state.is_idle() {
             self.pending_rescan = false;
-            self.rescan();
-            let open = lock(&self.state).docs.paths();
-            self.request(open);
+            self.rescan_open_documents();
         }
     }
 
@@ -415,10 +427,14 @@ impl IndexWriter {
                     previous,
                     desired,
                     relative,
+                    tolerate_error,
                     ..
                 } = std::mem::replace(
                     &mut self.watcher_state,
-                    WatcherState::Idle { registered: None },
+                    WatcherState::Idle {
+                        registered: None,
+                        uncertain: false,
+                    },
                 )
                 else {
                     return;
@@ -428,10 +444,19 @@ impl IndexWriter {
                         self.start_register_watchers(desired, relative);
                         self.maybe_finish_rescan();
                     }
+                    Err(error) if tolerate_error => {
+                        tracing::debug!(
+                            %error,
+                            "ignoring unregister error while reconciling watcher state"
+                        );
+                        self.start_register_watchers(desired, relative);
+                        self.maybe_finish_rescan();
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "failed to unregister workspace watcher");
                         self.watcher_state = WatcherState::Idle {
-                            registered: Some(previous),
+                            registered: previous,
+                            uncertain: false,
                         };
                         self.maybe_finish_rescan();
                     }
@@ -449,24 +474,32 @@ impl IndexWriter {
                     pending, desired, ..
                 } = std::mem::replace(
                     &mut self.watcher_state,
-                    WatcherState::Idle { registered: None },
+                    WatcherState::Idle {
+                        registered: None,
+                        uncertain: false,
+                    },
                 )
                 else {
                     return;
                 };
                 match result {
                     Ok(()) => {
+                        let changed = pending != desired;
                         self.watcher_state = WatcherState::Idle {
-                            registered: Some(pending.clone()),
+                            registered: Some(pending),
+                            uncertain: false,
                         };
-                        if pending != desired {
+                        if changed {
                             self.refresh_watchers();
                         }
                         self.maybe_finish_rescan();
                     }
                     Err(error) => {
                         tracing::warn!(%error, "failed to register workspace watcher");
-                        self.watcher_state = WatcherState::Idle { registered: None };
+                        self.watcher_state = WatcherState::Idle {
+                            registered: None,
+                            uncertain: false,
+                        };
                         self.maybe_finish_rescan();
                     }
                 }
@@ -499,12 +532,18 @@ impl IndexWriter {
             } => {
                 *current = desired;
             }
-            WatcherState::Idle { registered } => {
-                if registered.as_ref() == Some(&desired) {
+            WatcherState::Idle {
+                registered,
+                uncertain,
+            } => {
+                if !*uncertain && registered.as_ref() == Some(&desired) {
                     return;
                 }
+                let tolerate_error = *uncertain;
                 if let Some(previous) = registered.take() {
-                    self.start_unregister_watchers(previous, desired, relative);
+                    self.start_unregister_watchers(Some(previous), desired, relative, false);
+                } else if tolerate_error {
+                    self.start_unregister_watchers(None, desired, relative, true);
                 } else {
                     self.start_register_watchers(desired, relative);
                 }
@@ -514,9 +553,10 @@ impl IndexWriter {
 
     fn start_unregister_watchers(
         &mut self,
-        previous: Vec<PathBuf>,
+        previous: Option<Vec<PathBuf>>,
         desired: Vec<PathBuf>,
         relative: bool,
+        tolerate_error: bool,
     ) {
         let generation = self.next_gen();
         let reply_tx = self.reply_tx.clone();
@@ -538,11 +578,13 @@ impl IndexWriter {
                 previous,
                 desired,
                 relative,
+                tolerate_error,
                 deadline: Instant::now() + REPLY_LIMIT,
             };
         } else {
             self.watcher_state = WatcherState::Idle {
-                registered: Some(previous),
+                registered: previous,
+                uncertain: tolerate_error,
             };
         }
     }
@@ -565,7 +607,10 @@ impl IndexWriter {
                 deadline: Instant::now() + REPLY_LIMIT,
             };
         } else {
-            self.watcher_state = WatcherState::Idle { registered: None };
+            self.watcher_state = WatcherState::Idle {
+                registered: None,
+                uncertain: false,
+            };
         }
     }
 

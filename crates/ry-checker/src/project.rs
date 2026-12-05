@@ -222,17 +222,6 @@ impl TableSnapshot {
     }
 }
 
-/// Replace `current` with `new` when they differ, returning whether the
-/// replacement happened.
-fn set_if_changed<T: PartialEq>(current: &mut T, new: T) -> bool {
-    if *current == new {
-        false
-    } else {
-        *current = new;
-        true
-    }
-}
-
 impl Project {
     pub fn new() -> Self {
         Self::default()
@@ -405,12 +394,14 @@ impl Project {
     }
 
     pub fn set_bare_loaded(&mut self, loaded: HashMap<String, HashSet<String>>) {
+        if self.bare_loaded == loaded {
+            return;
+        }
         if let Some(audit) = self.audit_twin.as_deref_mut() {
             audit.set_bare_loaded(loaded.clone());
         }
-        if set_if_changed(&mut self.bare_loaded, loaded) {
-            self.mark_all_dirty();
-        }
+        self.bare_loaded = loaded;
+        self.mark_all_dirty();
     }
 
     fn has_box_imports(&self) -> bool {
@@ -528,52 +519,62 @@ impl Project {
     /// `NAMESPACE`'s `importFrom()` directives. Per-file scoping prevents an
     /// import in one checked package from leaking into an unrelated package.
     pub fn set_external_bindings(&mut self, bindings: HashMap<String, HashSet<String>>) {
+        if self.external_bindings == bindings {
+            return;
+        }
         if let Some(audit) = self.audit_twin.as_deref_mut() {
             audit.set_external_bindings(bindings.clone());
         }
-        if set_if_changed(&mut self.external_bindings, bindings) {
-            self.mark_all_dirty();
-        }
+        self.external_bindings = bindings;
+        self.mark_all_dirty();
     }
 
     pub fn set_package_facts(&mut self, facts: HashMap<String, ry_workspace::PackageFacts>) {
+        if self.package_facts == facts {
+            return;
+        }
         if let Some(audit) = self.audit_twin.as_deref_mut() {
             audit.set_package_facts(facts.clone());
         }
-        if set_if_changed(&mut self.package_facts, facts) {
-            self.collected_files.clear();
-            self.mark_all_dirty();
-        }
+        self.package_facts = facts;
+        self.collected_files.clear();
+        self.mark_all_dirty();
     }
 
     pub fn set_imported_from(&mut self, imports: HashMap<String, HashMap<String, String>>) {
+        if self.imported_from == imports {
+            return;
+        }
         if let Some(audit) = self.audit_twin.as_deref_mut() {
             audit.set_imported_from(imports.clone());
         }
-        if set_if_changed(&mut self.imported_from, imports) {
-            self.mark_all_dirty();
-        }
+        self.imported_from = imports;
+        self.mark_all_dirty();
     }
 
     pub fn set_external_s3_methods(&mut self, methods: HashMap<String, HashSet<(String, String)>>) {
+        if self.external_s3_methods == methods {
+            return;
+        }
         if let Some(audit) = self.audit_twin.as_deref_mut() {
             audit.set_external_s3_methods(methods.clone());
         }
-        if set_if_changed(&mut self.external_s3_methods, methods) {
-            self.mark_all_dirty();
-        }
+        self.external_s3_methods = methods;
+        self.mark_all_dirty();
     }
 
     pub fn set_external_s3_method_functions(
         &mut self,
         functions: HashMap<String, HashMap<(String, String), String>>,
     ) {
+        if self.external_s3_method_functions == functions {
+            return;
+        }
         if let Some(audit) = self.audit_twin.as_deref_mut() {
             audit.set_external_s3_method_functions(functions.clone());
         }
-        if set_if_changed(&mut self.external_s3_method_functions, functions) {
-            self.mark_all_dirty();
-        }
+        self.external_s3_method_functions = functions;
+        self.mark_all_dirty();
     }
 
     /// Editor facts for one file (assignment-site types and per-use facts)
@@ -674,12 +675,14 @@ impl Project {
         &mut self,
         bindings: HashMap<String, HashMap<usize, HashSet<String>>>,
     ) {
+        if self.load_bindings == bindings {
+            return;
+        }
         if let Some(audit) = self.audit_twin.as_deref_mut() {
             audit.set_load_bindings(bindings.clone());
         }
-        if set_if_changed(&mut self.load_bindings, bindings) {
-            self.mark_all_dirty();
-        }
+        self.load_bindings = bindings;
+        self.mark_all_dirty();
     }
 
     /// Run the three-pass check from scratch and return each file's
@@ -750,16 +753,31 @@ impl Project {
             self.audit_emit_count = 0;
             return diagnostics;
         }
-        let (audited_diagnostics, audit_declarations, audit_emitted) =
+        let collect_declaration_keys = |findings: &[(String, Vec<DeclarationFinding>)]| {
+            findings
+                .iter()
+                .flat_map(|(_, findings)| findings)
+                .map(|finding| {
+                    (
+                        finding.path.clone(),
+                        finding.kind,
+                        finding.span.start,
+                        finding.span.end,
+                    )
+                })
+                .collect::<HashSet<_>>()
+        };
+        let (audited_diagnostics, audited_declarations, audit_emitted) =
             match self.audit_twin.as_deref_mut() {
                 Some(audit) => {
                     let diags = audit.check_incremental_effective();
-                    (diags, audit.declaration_findings.clone(), audit.emit_count)
+                    let decls = collect_declaration_keys(&audit.declaration_findings);
+                    (diags, decls, audit.emit_count)
                 }
                 None => {
                     let mut audit = Box::new(self.build_audit_twin());
                     let diags = audit.check_effective();
-                    let decls = audit.declaration_findings.clone();
+                    let decls = collect_declaration_keys(&audit.declaration_findings);
                     let emitted = audit.emit_count;
                     self.audit_twin = Some(audit);
                     (diags, decls, emitted)
@@ -778,18 +796,6 @@ impl Project {
             let confidence = audited.entry(key).or_insert(diagnostic.confidence);
             *confidence = (*confidence).max(diagnostic.confidence);
         }
-        let audited_declarations: HashSet<_> = audit_declarations
-            .iter()
-            .flat_map(|(_, findings)| findings)
-            .map(|finding| {
-                (
-                    finding.path.clone(),
-                    finding.kind,
-                    finding.span.start,
-                    finding.span.end,
-                )
-            })
-            .collect();
         for (_, findings) in &mut self.declaration_findings {
             findings.retain(|finding| {
                 audited_declarations.contains(&(
@@ -1123,7 +1129,7 @@ impl Project {
         // Pass 2. Compute the scope before moving the tables into the
         // refiner, because `fn_table` records S3 generic-to-method edges.
         let mut fixpoint_scope = self.compute_fixpoint_scope();
-        let prev_degraded_use = if fixpoint_scope.is_none() {
+        let mut prev_degraded_use = if fixpoint_scope.is_none() {
             self.degraded_use.swap(false, Ordering::Relaxed)
         } else {
             self.degraded_use.load(Ordering::Relaxed)
@@ -1149,6 +1155,7 @@ impl Project {
             let attempted_counts = std::mem::take(&mut refiner.refinement_counts);
             let (table, slots, _) = self.merge_collected(self.cached_in_order());
             refiner = self.refiner(table, slots, &box_modules);
+            prev_degraded_use |= self.degraded_use.swap(false, Ordering::Relaxed);
             refiner.run_fixpoint_scoped(None);
             #[cfg(test)]
             for (name, count) in attempted_counts {

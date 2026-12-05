@@ -88,7 +88,9 @@ impl Client {
     /// Send a request and invoke `on_reply` on the main loop once the client
     /// answers (or when the connection closes), without blocking the caller.
     /// Returns the `RequestId` so the caller can drop a superseded or
-    /// timed-out waiter via [`Self::cancel_pending`].
+    /// timed-out waiter via [`Self::cancel_pending`]. When `None` is returned
+    /// the request was never sent and `on_reply` will not run; callers must
+    /// fall back on their own.
     pub(crate) fn request_callback<R: lsp_types::request::Request>(
         &self,
         params: R::Params,

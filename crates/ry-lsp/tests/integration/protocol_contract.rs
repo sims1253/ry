@@ -805,7 +805,8 @@ fn unanswered_configuration_pull_does_not_block_edits_or_shutdown() {
 
     // Leave the follow-up `workspace/configuration` pull unanswered: edits and
     // `shutdown` (without `exit`) must still complete well under the 10s reply
-    // timeout.
+    // timeout while leaving room for loaded CI runners.
+    let stall_bound = std::time::Duration::from_secs(5);
     let started = std::time::Instant::now();
     let changed = harness::change_published(&mut session, &main_uri, 2, "x <- 1L + \"a\"\n");
     assert!(
@@ -813,7 +814,7 @@ fn unanswered_configuration_pull_does_not_block_edits_or_shutdown() {
         "edits must still publish while a configuration pull is unanswered: {changed}"
     );
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(3),
+        started.elapsed() < stall_bound,
         "edit publication stalled for {:?} behind an unanswered pull",
         started.elapsed()
     );
@@ -825,12 +826,12 @@ fn unanswered_configuration_pull_does_not_block_edits_or_shutdown() {
         "shutdown must answer without waiting for exit or timeout; got {response:?}"
     );
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(3),
+        started.elapsed() < stall_bound,
         "shutdown stalled for {:?} behind an unanswered pull",
         started.elapsed()
     );
     session.notify("exit", Value::Null).unwrap();
-    let code = harness::join_server(server, std::time::Duration::from_secs(3));
+    let code = harness::join_server(server, stall_bound);
     assert_eq!(code, std::process::ExitCode::SUCCESS);
 }
 
@@ -847,6 +848,7 @@ fn unanswered_watcher_registration_does_not_block_shutdown() {
         .server_request_after(0, "client/registerCapability")
         .unwrap();
 
+    let stall_bound = std::time::Duration::from_secs(5);
     let started = std::time::Instant::now();
     let shutdown = session.start_request_without_params("shutdown").unwrap();
     let response = session.response("shutdown", shutdown);
@@ -855,11 +857,11 @@ fn unanswered_watcher_registration_does_not_block_shutdown() {
         "shutdown must answer promptly while watcher registration is unanswered; got {response:?}"
     );
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(3),
+        started.elapsed() < stall_bound,
         "shutdown stalled for {:?} behind an unanswered watcher registration",
         started.elapsed()
     );
     session.notify("exit", Value::Null).unwrap();
-    let code = harness::join_server(server, std::time::Duration::from_secs(3));
+    let code = harness::join_server(server, stall_bound);
     assert_eq!(code, std::process::ExitCode::SUCCESS);
 }

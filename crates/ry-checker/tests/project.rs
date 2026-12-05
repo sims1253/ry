@@ -2705,6 +2705,13 @@ fn degraded_stub_incremental_audit_emits_only_affected_files() {
     assert_eq!(project.emit_count, 1);
     assert_eq!(project.audit_emit_count, 1);
 
+    // A no-op repeat incremental check re-emits nothing on either side while
+    // keeping every cached finding intact.
+    let noop = project.check_incremental();
+    assert_eq!(noop, make_cold(&sources));
+    assert_eq!(project.emit_count, 0);
+    assert_eq!(project.audit_emit_count, 0);
+
     // Removing the last degraded call and triggering a full incremental re-emit
     // (e.g. via a loaded-package change) clears `degraded_use` and drops the
     // audit twin.

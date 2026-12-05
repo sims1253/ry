@@ -100,6 +100,9 @@ impl Checker {
         else {
             return None;
         };
+        if signature.is_degraded() {
+            return Some(RType::unknown());
+        }
         let bindings = match_params(&signature.params, args);
         let bound = |param: &str| -> Option<usize> {
             bound_argument_index_matched(&signature.params, &bindings, param)
@@ -124,9 +127,6 @@ impl Checker {
         let branch_mode = shared_branch_mode(&value_types);
         let result = self.apply_sig(signature, arg_types, args);
 
-        if signature.is_degraded() {
-            return Some(RType::unknown());
-        }
         let site = TestTemplateSite {
             lookup_name,
             definite_collapse,

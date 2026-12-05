@@ -716,7 +716,11 @@ fn unbound_classless_atomic_dataset_write_binds_coerced_local_copy() {
     // Negative controls: opaque and classed unbound receivers do not bind.
     let (diagnostics, scope) = check_with_scope(".Options$x <- 1\n");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert!(scope.get(".Options").is_none(), "{:?}", scope.get(".Options"));
+    assert!(
+        scope.get(".Options").is_none(),
+        "{:?}",
+        scope.get(".Options")
+    );
 
     let (diagnostics, scope) = check_with_scope("AirPassengers$x <- 1\n");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");

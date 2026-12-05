@@ -78,6 +78,23 @@ impl PartialEq for NonEscapingCache {
     }
 }
 
+/// Lazily computed result of [`InstallerInventory::top_level_tainted`],
+/// derived from `installers` and `uses`. Reset whenever the inventory changes.
+#[derive(Debug, Default)]
+struct TopLevelTaintedCache(std::sync::OnceLock<bool>);
+
+impl Clone for TopLevelTaintedCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for TopLevelTaintedCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 /// The project's R6 generators and the uses of every name.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct R6Inventory {
@@ -102,6 +119,7 @@ pub(crate) struct R6Inventory {
     /// Target-frame summary of binding installers across the project (#978).
     pub(crate) installers: InstallerInventory,
     non_escaping: NonEscapingCache,
+    top_level_tainted: TopLevelTaintedCache,
 }
 
 impl R6Inventory {
@@ -140,6 +158,7 @@ impl R6Inventory {
         self.installers.extend(&other.installers);
         self.probed.extend(other.probed.iter().cloned());
         self.non_escaping = NonEscapingCache::default();
+        self.top_level_tainted = TopLevelTaintedCache::default();
     }
 
     /// What other files' R6 member and S4 slot diagnostics depend on, for
@@ -192,7 +211,6 @@ impl R6Inventory {
             .filter(|(name, uses)| {
                 (uses.bindings > 0 || uses.dynamic_writes)
                     && (matches!(name.as_str(), "$" | "$<-" | "[[<-" | "[<-" | "R6Class")
-                        || INSTALLER_TARGET_HELPERS.contains(&name.as_str())
                         || crate::semantic_lists::is_s4_slot_helper(name))
             })
             .map(|(name, _)| name.clone())
@@ -211,17 +229,14 @@ impl R6Inventory {
 
     /// Whether any binding installer can reach the top-level / namespace frame
     /// at load time, has an unknown target, escapes as a `parent.frame()`
-    /// helper, or runs in a project that masks environment-target helpers.
+    /// helper, or relies on a bare environment/quote helper masked by a
+    /// potentially callable top-level or dynamic binding. Memoized per merged
+    /// inventory and invalidated whenever the inventory changes.
     pub(crate) fn top_level_installers_tainted(&self) -> bool {
-        if self.installers.top_level_tainted(&self.uses) {
-            return true;
-        }
-        self.installers.has_any_installer
-            && INSTALLER_TARGET_HELPERS.iter().any(|helper| {
-                self.uses
-                    .get(*helper)
-                    .is_some_and(|uses| uses.bindings > 0 || uses.dynamic_writes)
-            })
+        *self
+            .top_level_tainted
+            .0
+            .get_or_init(|| self.installers.top_level_tainted(&self.uses))
     }
 
     /// A generator whose instances are exactly what its literal says: bound
@@ -444,10 +459,9 @@ impl Checker {
     pub(super) fn collect_r6_installers(&mut self, stmts: &[Stmt]) {
         let installers =
             collect_file_installers(stmts, self.package_facts.source_package.as_deref());
-        Arc::make_mut(&mut self.fn_table)
-            .r6
-            .installers
-            .extend(&installers);
+        let inventory = &mut Arc::make_mut(&mut self.fn_table).r6;
+        inventory.installers.extend(&installers);
+        inventory.top_level_tainted = TopLevelTaintedCache::default();
     }
 }
 

@@ -19,7 +19,7 @@ use capture::*;
 pub(crate) use capture::{captured_arguments, formals_read_by, probes_promise};
 use force_flow::*;
 use installers::*;
-pub(crate) use installers::{INSTALLER_TARGET_HELPERS, InstallerFingerprint, InstallerInventory};
+pub(crate) use installers::{InstallerFingerprint, InstallerInventory};
 pub(crate) use parameter_use::parameter_is_defused;
 use parameter_use::*;
 pub(crate) use r6::{MemberFingerprint, R6Inventory};

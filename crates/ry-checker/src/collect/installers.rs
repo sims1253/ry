@@ -75,6 +75,14 @@ pub(crate) struct InstallerInventory {
     /// String literals seen in the project, used to detect functions invoked by
     /// string name (e.g. `lapply(1L, "configure")`).
     pub(crate) string_refs: FxSet<String>,
+    /// Bare helper names from [`is_installer_target_helper`] actually relied upon
+    /// by target/quote classification (qualified `base::`/`rlang::` calls cannot
+    /// be masked and are excluded).
+    pub(crate) used_target_helpers: FxSet<String>,
+    /// Names from [`is_installer_target_helper`] bound at top level (or via `<<-`)
+    /// to a potentially callable value (excluding provably non-callable values
+    /// such as literals or `new.env()`, which R's function-mode lookup skips).
+    pub(crate) top_level_callable_helpers: FxSet<String>,
     /// Per-function installer effects keyed by bare semantic function name.
     pub(crate) fn_effects: FxMap<String, FnInstallerEffects>,
 }
@@ -90,24 +98,27 @@ pub(crate) struct InstallerFingerprint {
 }
 
 /// Environment-target and quoting helper names whose bare spelling target
-/// classification trusts only when no project binding masks them.
-pub(crate) const INSTALLER_TARGET_HELPERS: &[&str] = &[
-    "new.env",
-    "environment",
-    "parent.frame",
-    "sys.frame",
-    "emptyenv",
-    "baseenv",
-    "quote",
-    "current_env",
-    "caller_env",
-    "global_env",
-    "ns_env",
-    "new_environment",
-    "env",
-    "empty_env",
-    "base_env",
-];
+/// classification trusts only when no potentially callable binding masks them.
+fn is_installer_target_helper(name: &str) -> bool {
+    matches!(
+        name,
+        "new.env"
+            | "environment"
+            | "parent.frame"
+            | "sys.frame"
+            | "emptyenv"
+            | "baseenv"
+            | "quote"
+            | "current_env"
+            | "caller_env"
+            | "global_env"
+            | "ns_env"
+            | "new_environment"
+            | "env"
+            | "empty_env"
+            | "base_env"
+    )
+}
 
 impl InstallerInventory {
     pub(crate) fn extend(&mut self, other: &Self) {
@@ -117,6 +128,10 @@ impl InstallerInventory {
         self.top_level_calls
             .extend(other.top_level_calls.iter().cloned());
         self.string_refs.extend(other.string_refs.iter().cloned());
+        self.used_target_helpers
+            .extend(other.used_target_helpers.iter().cloned());
+        self.top_level_callable_helpers
+            .extend(other.top_level_callable_helpers.iter().cloned());
         for (name, effects) in &other.fn_effects {
             self.fn_effects
                 .entry(name.clone())
@@ -127,18 +142,44 @@ impl InstallerInventory {
 
     /// Whether an installer that can reach the top-level / namespace frame runs
     /// at load time (at top level, in `.onLoad`, or in a function called
-    /// transitively from them, including S3 method dispatch), or any
-    /// unknown-target / escaped installer exists.
+    /// transitively from them, including S3 method dispatch), any
+    /// unknown-target / escaped installer exists, or a relied-upon bare
+    /// environment/quote helper is masked by a potentially callable top-level
+    /// or dynamic binding.
     pub(crate) fn top_level_tainted(&self, uses: &FxMap<String, R6NameUses>) -> bool {
+        self.top_level_tainted_with(uses, None)
+    }
+
+    fn top_level_tainted_with(
+        &self,
+        uses: &FxMap<String, R6NameUses>,
+        precomputed_writers: Option<&FxSet<&str>>,
+    ) -> bool {
         if self.any_frame || self.top_level_writes_top {
             return true;
         }
-        let top_level_writers = self.top_level_reaching_fns();
+        // Only treat helper masking as taint when a bare helper actually relied
+        // upon by target/quote classification is bound at top level (or via
+        // `<<-` / string `assign()`) to a potentially callable value.
+        if self.used_target_helpers.iter().any(|helper| {
+            self.top_level_callable_helpers.contains(helper)
+                || uses.get(helper).is_some_and(|u| u.dynamic_writes)
+        }) {
+            return true;
+        }
+        let owned_writers;
+        let top_level_writers = match precomputed_writers {
+            Some(writers) => writers,
+            None => {
+                owned_writers = self.top_level_reaching_fns();
+                &owned_writers
+            }
+        };
         // If a function that installs into `parent.frame()` or reaches the
         // namespace/global frame escapes as a value (referenced outside call
         // position, e.g. `lapply(1L, configure)` or `lapply(1L, "configure")`),
         // any indirect call could invoke it.
-        if self.any_installer_fn_escaped(uses, &top_level_writers) {
+        if self.any_installer_fn_escaped(uses, top_level_writers) {
             return true;
         }
         // A direct top-level call to a `CallerFrame` installer (or an S3 method
@@ -257,20 +298,17 @@ impl InstallerInventory {
     ) -> bool {
         let mut local = FnInstallerEffects::default();
         let mut any_frame = false;
-        let mut has_any = false;
         let mut string_refs = FxSet::default();
-        let mut ctx = FrameScanContext {
+        let mut scanner = InstallerScanner::new_function(
             source_package,
-            effects: &mut local,
-            any_frame: &mut any_frame,
-            has_any: &mut has_any,
-            string_refs: &mut string_refs,
-            nested_depth: 0,
-        };
-        for default in params.iter().filter_map(|param| param.default.as_ref()) {
-            ctx.scan_expr(default);
-        }
-        ctx.scan_stmts(body);
+            &mut local,
+            &mut any_frame,
+            None,
+            &mut string_refs,
+            None,
+            None,
+        );
+        scanner.scan_function_scope(params, body, false);
 
         if any_frame || local.writes_own_frame {
             return true;
@@ -279,6 +317,27 @@ impl InstallerInventory {
         // function that writes to `.GlobalEnv` (directly or through callees)
         // can overwrite a top-level generator before reading it.
         if !in_package && local.writes_top_level {
+            return true;
+        }
+        // A string-named invocation (e.g. `lapply(1L, "configure")`) inside this
+        // frame can invoke a caller-frame-writing (or in scripts, top-level-writing)
+        // helper.
+        if string_refs.iter().any(|name| {
+            self.fn_effects
+                .get(name)
+                .is_some_and(|effects| effects.writes_caller_frame)
+                || (!in_package && self.reaches_top_level(name))
+        }) {
+            return true;
+        }
+        // An S3 method runs with the generic's caller as its `parent.frame()`,
+        // so calling a generic whose `<generic>.<class>` method writes its
+        // caller frame (or in scripts, reaches top-level) taints this frame.
+        let generic_callees: FxSet<&str> = local.callees.iter().map(String::as_str).collect();
+        if self.fn_effects.iter().any(|(name, effects)| {
+            s3_generic_in_str_set(name, &generic_callees)
+                && (effects.writes_caller_frame || (!in_package && self.reaches_top_level(name)))
+        }) {
             return true;
         }
         for callee in &local.callees {
@@ -304,14 +363,13 @@ impl InstallerInventory {
             .map(|(name, _)| name.clone())
             .collect();
         caller_frame_fns.sort();
-        let mut top_level_writing_fns: Vec<String> = self
-            .top_level_reaching_fns()
-            .into_iter()
-            .map(str::to_string)
-            .collect();
+        let top_level_writers = self.top_level_reaching_fns();
+        let top_level_tainted = self.top_level_tainted_with(uses, Some(&top_level_writers));
+        let mut top_level_writing_fns: Vec<String> =
+            top_level_writers.into_iter().map(str::to_string).collect();
         top_level_writing_fns.sort();
         InstallerFingerprint {
-            top_level_tainted: self.top_level_tainted(uses),
+            top_level_tainted,
             any_frame: self.any_frame,
             has_any_installer: self.has_any_installer,
             caller_frame_fns,
@@ -326,61 +384,292 @@ pub(super) fn collect_file_installers(
     source_package: Option<&str>,
 ) -> InstallerInventory {
     let mut inventory = InstallerInventory::default();
-    let mut ctx = TopLevelScanContext {
-        source_package,
-        inventory: &mut inventory,
-    };
-    ctx.scan_stmts(stmts);
+    let mut scanner = InstallerScanner::new_top_level(source_package, &mut inventory);
+    scanner.scan_stmts(stmts);
     inventory
 }
 
-struct TopLevelScanContext<'a> {
-    source_package: Option<&'a str>,
-    inventory: &'a mut InstallerInventory,
+enum ScanMode<'a> {
+    TopLevel(&'a mut InstallerInventory),
+    Function {
+        effects: &'a mut FnInstallerEffects,
+        any_frame: &'a mut bool,
+        has_any: Option<&'a mut bool>,
+        string_refs: &'a mut FxSet<String>,
+        used_target_helpers: Option<&'a mut FxSet<String>>,
+        top_level_callable_helpers: Option<&'a mut FxSet<String>>,
+        nested_depth: usize,
+    },
 }
 
-impl TopLevelScanContext<'_> {
+/// Unified AST scanner for both top-level file collection and per-function
+/// frame analysis, parameterized by [`ScanMode`] so call classification and
+/// traversal rules stay in one place.
+struct InstallerScanner<'a> {
+    source_package: Option<&'a str>,
+    mode: ScanMode<'a>,
+    /// Per-function-scope stack of [`is_installer_target_helper`] names bound
+    /// locally to formals, `for` variables, or potentially callable values.
+    local_callable_helpers: Vec<FxSet<String>>,
+    /// Per-function-scope stack of bare [`is_installer_target_helper`] names
+    /// relied upon by target/quote classification inside that scope.
+    local_used_helpers: Vec<FxSet<String>>,
+}
+
+impl<'a> InstallerScanner<'a> {
+    fn new_top_level(
+        source_package: Option<&'a str>,
+        inventory: &'a mut InstallerInventory,
+    ) -> Self {
+        Self {
+            source_package,
+            mode: ScanMode::TopLevel(inventory),
+            local_callable_helpers: Vec::new(),
+            local_used_helpers: Vec::new(),
+        }
+    }
+
+    fn new_function(
+        source_package: Option<&'a str>,
+        effects: &'a mut FnInstallerEffects,
+        any_frame: &'a mut bool,
+        has_any: Option<&'a mut bool>,
+        string_refs: &'a mut FxSet<String>,
+        used_target_helpers: Option<&'a mut FxSet<String>>,
+        top_level_callable_helpers: Option<&'a mut FxSet<String>>,
+    ) -> Self {
+        Self {
+            source_package,
+            mode: ScanMode::Function {
+                effects,
+                any_frame,
+                has_any,
+                string_refs,
+                used_target_helpers,
+                top_level_callable_helpers,
+                nested_depth: 0,
+            },
+            local_callable_helpers: Vec::new(),
+            local_used_helpers: Vec::new(),
+        }
+    }
+
+    fn is_top_level(&self) -> bool {
+        matches!(self.mode, ScanMode::TopLevel(_))
+    }
+
     fn note_target(&mut self, target: InstallerTarget) {
-        self.inventory.has_any_installer = true;
-        match target {
-            InstallerTarget::Fresh => {}
-            InstallerTarget::OwnFrame
-            | InstallerTarget::CallerFrame
-            | InstallerTarget::GlobalEnv
-            | InstallerTarget::Namespace => {
-                self.inventory.top_level_writes_top = true;
+        match &mut self.mode {
+            ScanMode::TopLevel(inventory) => {
+                inventory.has_any_installer = true;
+                match target {
+                    InstallerTarget::Fresh => {}
+                    InstallerTarget::OwnFrame
+                    | InstallerTarget::CallerFrame
+                    | InstallerTarget::GlobalEnv
+                    | InstallerTarget::Namespace => {
+                        inventory.top_level_writes_top = true;
+                    }
+                    InstallerTarget::AnyFrame => {
+                        inventory.any_frame = true;
+                    }
+                }
             }
-            InstallerTarget::AnyFrame => {
-                self.inventory.any_frame = true;
+            ScanMode::Function {
+                effects,
+                any_frame,
+                has_any,
+                nested_depth,
+                ..
+            } => {
+                if let Some(flag) = has_any.as_deref_mut() {
+                    *flag = true;
+                }
+                if *nested_depth == 0 {
+                    match target {
+                        InstallerTarget::Fresh => {}
+                        InstallerTarget::OwnFrame => effects.writes_own_frame = true,
+                        InstallerTarget::CallerFrame => effects.writes_caller_frame = true,
+                        InstallerTarget::GlobalEnv | InstallerTarget::Namespace => {
+                            effects.writes_top_level = true;
+                        }
+                        InstallerTarget::AnyFrame => **any_frame = true,
+                    }
+                } else {
+                    // Inside a nested function defined within this function:
+                    // - `OwnFrame` writes only to the nested function's own frame.
+                    // - `CallerFrame` can write into this enclosing function's frame
+                    //   or, if the closure escapes (e.g. returned from a factory), into
+                    //   whichever frame later invokes it (`any_frame`).
+                    // - `GlobalEnv`/`Namespace` can reach top-level when called.
+                    match target {
+                        InstallerTarget::Fresh | InstallerTarget::OwnFrame => {}
+                        InstallerTarget::CallerFrame => {
+                            effects.writes_own_frame = true;
+                            **any_frame = true;
+                        }
+                        InstallerTarget::GlobalEnv | InstallerTarget::Namespace => {
+                            effects.writes_top_level = true;
+                        }
+                        InstallerTarget::AnyFrame => **any_frame = true,
+                    }
+                }
             }
         }
     }
 
     fn note_callee(&mut self, callee: &str) {
-        if let Some(local_name) = project_callee_name(callee, self.source_package) {
-            self.inventory.top_level_calls.insert(local_name);
+        let Some(local_name) = project_callee_name(callee, self.source_package) else {
+            return;
+        };
+        match &mut self.mode {
+            ScanMode::TopLevel(inventory) => {
+                inventory.top_level_calls.insert(local_name);
+            }
+            ScanMode::Function { effects, .. } => {
+                effects.callees.insert(local_name);
+            }
+        }
+    }
+
+    fn note_string(&mut self, value: &str) {
+        let string_refs = match &mut self.mode {
+            ScanMode::TopLevel(inventory) => &mut inventory.string_refs,
+            ScanMode::Function { string_refs, .. } => *string_refs,
+        };
+        if !string_refs.contains(value) {
+            string_refs.insert(value.to_owned());
+        }
+    }
+
+    fn note_used_helper(&mut self, bare: &str) {
+        if !is_installer_target_helper(bare) {
+            return;
+        }
+        if let Some(scope) = self.local_used_helpers.last_mut()
+            && !scope.contains(bare)
+        {
+            scope.insert(bare.to_owned());
+        }
+        match &mut self.mode {
+            ScanMode::TopLevel(inventory) => {
+                if !inventory.used_target_helpers.contains(bare) {
+                    inventory.used_target_helpers.insert(bare.to_owned());
+                }
+            }
+            ScanMode::Function {
+                used_target_helpers: Some(set),
+                ..
+            } => {
+                if !set.contains(bare) {
+                    set.insert(bare.to_owned());
+                }
+            }
+            ScanMode::Function {
+                used_target_helpers: None,
+                ..
+            } => {}
+        }
+    }
+
+    fn note_used_helpers(&mut self, helpers: &[&str]) {
+        for helper in helpers {
+            self.note_used_helper(helper);
+        }
+    }
+
+    fn note_helper_binding(&mut self, name: &str, rhs: Option<&Expr>, is_super_assign: bool) {
+        let bare = semantic_argument_name(name);
+        if !is_installer_target_helper(bare) {
+            return;
+        }
+        if let Some(rhs_expr) = rhs {
+            let mut relied = Vec::new();
+            if is_non_callable_expr(rhs_expr, &mut relied) {
+                self.note_used_helpers(&relied);
+                return;
+            }
+        }
+        if is_super_assign || self.is_top_level() {
+            match &mut self.mode {
+                ScanMode::TopLevel(inventory) => {
+                    if !inventory.top_level_callable_helpers.contains(bare) {
+                        inventory.top_level_callable_helpers.insert(bare.to_owned());
+                    }
+                }
+                ScanMode::Function {
+                    top_level_callable_helpers: Some(set),
+                    ..
+                } => {
+                    if !set.contains(bare) {
+                        set.insert(bare.to_owned());
+                    }
+                }
+                ScanMode::Function {
+                    top_level_callable_helpers: None,
+                    ..
+                } => {}
+            }
+        } else if let Some(scope) = self.local_callable_helpers.last_mut()
+            && !scope.contains(bare)
+        {
+            scope.insert(bare.to_owned());
+        }
+    }
+
+    fn scan_function_scope(&mut self, params: &[Param], body: &[Stmt], nested: bool) {
+        if nested && let ScanMode::Function { nested_depth, .. } = &mut self.mode {
+            *nested_depth += 1;
+        }
+        let mut formals = FxSet::default();
+        for param in params {
+            let bare = semantic_argument_name(&param.name);
+            if is_installer_target_helper(bare) {
+                formals.insert(bare.to_owned());
+            }
+        }
+        self.local_callable_helpers.push(formals);
+        self.local_used_helpers.push(FxSet::default());
+
+        for default in params.iter().filter_map(|param| param.default.as_ref()) {
+            self.scan_expr(default);
+        }
+        self.scan_stmts(body);
+
+        let callable = self.local_callable_helpers.pop().unwrap_or_default();
+        let used = self.local_used_helpers.pop().unwrap_or_default();
+        if used.iter().any(|helper| callable.contains(helper)) {
+            self.note_target(InstallerTarget::AnyFrame);
+        }
+        if let Some(parent_used) = self.local_used_helpers.last_mut() {
+            parent_used.extend(used);
+        }
+        if nested && let ScanMode::Function { nested_depth, .. } = &mut self.mode {
+            *nested_depth -= 1;
         }
     }
 
     fn scan_named_function(&mut self, name: &str, params: &[Param], body: &[Stmt]) {
+        let ScanMode::TopLevel(inventory) = &mut self.mode else {
+            self.scan_function_scope(params, body, true);
+            return;
+        };
         let mut effects = FnInstallerEffects::default();
         let mut any_frame = false;
         let mut has_any = false;
-        let mut ctx = FrameScanContext {
-            source_package: self.source_package,
-            effects: &mut effects,
-            any_frame: &mut any_frame,
-            has_any: &mut has_any,
-            string_refs: &mut self.inventory.string_refs,
-            nested_depth: 0,
-        };
-        for default in params.iter().filter_map(|param| param.default.as_ref()) {
-            ctx.scan_expr(default);
-        }
-        ctx.scan_stmts(body);
-        self.inventory.has_any_installer |= has_any;
-        self.inventory.any_frame |= any_frame;
-        self.inventory
+        let mut scanner = InstallerScanner::new_function(
+            self.source_package,
+            &mut effects,
+            &mut any_frame,
+            Some(&mut has_any),
+            &mut inventory.string_refs,
+            Some(&mut inventory.used_target_helpers),
+            Some(&mut inventory.top_level_callable_helpers),
+        );
+        scanner.scan_function_scope(params, body, false);
+        inventory.has_any_installer |= has_any;
+        inventory.any_frame |= any_frame;
+        inventory
             .fn_effects
             .entry(semantic_argument_name(name).to_string())
             .or_default()
@@ -393,37 +682,39 @@ impl TopLevelScanContext<'_> {
         body: &[Stmt],
         immediately_invoked: bool,
     ) {
+        let ScanMode::TopLevel(inventory) = &mut self.mode else {
+            self.scan_function_scope(params, body, true);
+            return;
+        };
         let mut effects = FnInstallerEffects::default();
         let mut any_frame = false;
         let mut has_any = false;
-        let mut ctx = FrameScanContext {
-            source_package: self.source_package,
-            effects: &mut effects,
-            any_frame: &mut any_frame,
-            has_any: &mut has_any,
-            string_refs: &mut self.inventory.string_refs,
-            nested_depth: 0,
-        };
-        for default in params.iter().filter_map(|param| param.default.as_ref()) {
-            ctx.scan_expr(default);
-        }
-        ctx.scan_stmts(body);
-        self.inventory.has_any_installer |= has_any;
-        self.inventory.any_frame |= any_frame;
+        let mut scanner = InstallerScanner::new_function(
+            self.source_package,
+            &mut effects,
+            &mut any_frame,
+            Some(&mut has_any),
+            &mut inventory.string_refs,
+            Some(&mut inventory.used_target_helpers),
+            Some(&mut inventory.top_level_callable_helpers),
+        );
+        scanner.scan_function_scope(params, body, false);
+        inventory.has_any_installer |= has_any;
+        inventory.any_frame |= any_frame;
         if effects.writes_top_level {
-            self.inventory.top_level_writes_top = true;
+            inventory.top_level_writes_top = true;
         }
         if effects.writes_caller_frame {
             if immediately_invoked {
-                self.inventory.top_level_writes_top = true;
+                inventory.top_level_writes_top = true;
             } else {
                 // An anonymous closure that writes to `parent.frame()` can
                 // escape (e.g. `setter <- local(function() list2env(..., parent.frame()))`)
                 // and later be invoked in any frame.
-                self.inventory.any_frame = true;
+                inventory.any_frame = true;
             }
         }
-        self.inventory.top_level_calls.extend(effects.callees);
+        inventory.top_level_calls.extend(effects.callees);
     }
 
     fn scan_stmts(&mut self, stmts: &[Stmt]) {
@@ -452,7 +743,14 @@ impl TopLevelScanContext<'_> {
                     targets.push(lhs);
                     rhs = inner_rhs;
                 }
-                if let Expr::Function { params, body, .. } = rhs {
+                for target in &targets {
+                    if let Some(name) = binding_name(target) {
+                        self.note_helper_binding(name, Some(rhs), false);
+                    }
+                }
+                if self.is_top_level()
+                    && let Expr::Function { params, body, .. } = rhs
+                {
                     let mut bound_named = false;
                     let mut has_indirect_target = false;
                     for target in targets {
@@ -494,7 +792,10 @@ impl TopLevelScanContext<'_> {
                     self.scan_stmts(else_);
                 }
             }
-            Stmt::For { iter, body, .. } => {
+            Stmt::For {
+                name, iter, body, ..
+            } => {
+                self.note_helper_binding(name, None, false);
                 self.scan_expr(iter);
                 self.scan_stmts(body);
             }
@@ -532,8 +833,13 @@ impl TopLevelScanContext<'_> {
                     return;
                 }
                 if matches!(op, BinOpKind::Assign | BinOpKind::SuperAssign) {
-                    if let Expr::Function { params, body, .. } = rhs.as_ref()
-                        && *op == BinOpKind::Assign
+                    let is_super = *op == BinOpKind::SuperAssign;
+                    if let Some(name) = binding_name(lhs) {
+                        self.note_helper_binding(name, Some(rhs), is_super);
+                    }
+                    if self.is_top_level()
+                        && !is_super
+                        && let Expr::Function { params, body, .. } = rhs.as_ref()
                         && let Some(name) = binding_name(lhs)
                     {
                         self.scan_named_function(name, params, body);
@@ -569,7 +875,7 @@ impl TopLevelScanContext<'_> {
                 }
             }
             Expr::String(value, _) => {
-                self.inventory.string_refs.insert(value.clone());
+                self.note_string(value);
             }
             Expr::Integer(..)
             | Expr::Double(..)
@@ -588,7 +894,9 @@ impl TopLevelScanContext<'_> {
         raw_args: &[Arg],
         prepended: bool,
     ) {
-        if let Expr::Function { params, body, .. } = func {
+        if self.is_top_level()
+            && let Expr::Function { params, body, .. } = func
+        {
             self.scan_anonymous_function(params, body, true);
             for arg in raw_args {
                 self.scan_expr(&arg.value);
@@ -602,7 +910,11 @@ impl TopLevelScanContext<'_> {
             }
             return;
         };
-        if let Some((target, skip_arg_indices)) = classify_installer_call(name, classify_args) {
+        let mut used_helpers = Vec::new();
+        if let Some((target, skip_arg_indices)) =
+            classify_installer_call(name, classify_args, &mut used_helpers)
+        {
+            self.note_used_helpers(&used_helpers);
             self.note_callee(name);
             self.note_target(target);
             for (raw_index, arg) in raw_args.iter().enumerate() {
@@ -632,7 +944,11 @@ impl TopLevelScanContext<'_> {
             }
             return;
         }
-        if let Some(target) = classify_standalone_accessor_call(name, classify_args) {
+        used_helpers.clear();
+        if let Some(target) =
+            classify_standalone_accessor_call(name, classify_args, &mut used_helpers)
+        {
+            self.note_used_helpers(&used_helpers);
             self.note_callee(name);
             self.note_target(target);
             for arg in raw_args {
@@ -674,7 +990,10 @@ impl TopLevelScanContext<'_> {
             // An explicit `envir` changes the evaluation frame of `what`, so a
             // caller-frame or top-level `envir` propagates through `do.call`.
             if !safe_external && let Some(env_idx) = envir_index {
-                let env_target = classify_env_expr(&classify_args[env_idx].value);
+                let mut used_helpers = Vec::new();
+                let env_target =
+                    classify_env_expr(&classify_args[env_idx].value, &mut used_helpers);
+                self.note_used_helpers(&used_helpers);
                 if !matches!(
                     env_target,
                     InstallerTarget::Fresh | InstallerTarget::OwnFrame
@@ -713,298 +1032,67 @@ impl TopLevelScanContext<'_> {
     }
 }
 
-/// Scans a single function body + defaults (and its nested function bodies).
-struct FrameScanContext<'a> {
-    source_package: Option<&'a str>,
-    effects: &'a mut FnInstallerEffects,
-    any_frame: &'a mut bool,
-    has_any: &'a mut bool,
-    string_refs: &'a mut FxSet<String>,
-    nested_depth: usize,
+/// Whether `expr` provably evaluates to a non-function value, which R's
+/// function-mode lookup skips when resolving bare calls (`env()`, `quote()`).
+fn is_non_callable_expr<'a>(expr: &'a Expr, relied_helpers: &mut Vec<&'a str>) -> bool {
+    match expr {
+        Expr::Integer(..)
+        | Expr::Double(..)
+        | Expr::Logical(..)
+        | Expr::String(..)
+        | Expr::Null(..)
+        | Expr::Na(..) => true,
+        Expr::Call { func, .. } => {
+            let Expr::Ident { name, .. } = func.as_ref() else {
+                return false;
+            };
+            let known_non_fn = matches!(
+                base_bare_name(name),
+                Some(
+                    "new.env"
+                        | "environment"
+                        | "parent.frame"
+                        | "sys.frame"
+                        | "globalenv"
+                        | "emptyenv"
+                        | "baseenv"
+                        | "topenv"
+                        | "asNamespace"
+                        | "getNamespace"
+                        | "as.environment"
+                        | "pos.to.env"
+                        | "list"
+                        | "c"
+                        | "data.frame"
+                )
+            ) || matches!(
+                rlang_bare_name(name),
+                Some(
+                    "new_environment"
+                        | "env"
+                        | "current_env"
+                        | "caller_env"
+                        | "global_env"
+                        | "ns_env"
+                        | "empty_env"
+                        | "base_env"
+                )
+            );
+            if known_non_fn {
+                record_bare_helper(name, relied_helpers);
+                true
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
 }
 
-impl FrameScanContext<'_> {
-    fn note_target(&mut self, target: InstallerTarget) {
-        *self.has_any = true;
-        if self.nested_depth == 0 {
-            match target {
-                InstallerTarget::Fresh => {}
-                InstallerTarget::OwnFrame => self.effects.writes_own_frame = true,
-                InstallerTarget::CallerFrame => self.effects.writes_caller_frame = true,
-                InstallerTarget::GlobalEnv | InstallerTarget::Namespace => {
-                    self.effects.writes_top_level = true;
-                }
-                InstallerTarget::AnyFrame => *self.any_frame = true,
-            }
-        } else {
-            // Inside a nested function defined within this function:
-            // - `OwnFrame` writes only to the nested function's own frame.
-            // - `CallerFrame` can write into this enclosing function's frame
-            //   or, if the closure escapes (e.g. returned from a factory), into
-            //   whichever frame later invokes it (`any_frame`).
-            // - `GlobalEnv`/`Namespace` can reach top-level when called.
-            match target {
-                InstallerTarget::Fresh | InstallerTarget::OwnFrame => {}
-                InstallerTarget::CallerFrame => {
-                    self.effects.writes_own_frame = true;
-                    *self.any_frame = true;
-                }
-                InstallerTarget::GlobalEnv | InstallerTarget::Namespace => {
-                    self.effects.writes_top_level = true;
-                }
-                InstallerTarget::AnyFrame => *self.any_frame = true,
-            }
-        }
-    }
-
-    fn note_callee(&mut self, callee: &str) {
-        if let Some(local_name) = project_callee_name(callee, self.source_package) {
-            self.effects.callees.insert(local_name);
-        }
-    }
-
-    fn scan_stmts(&mut self, stmts: &[Stmt]) {
-        for stmt in stmts {
-            self.scan_stmt(stmt);
-        }
-    }
-
-    fn scan_stmt(&mut self, stmt: &Stmt) {
-        ry_core::stack::grow(|| self.scan_stmt_inner(stmt));
-    }
-
-    fn scan_stmt_inner(&mut self, stmt: &Stmt) {
-        match stmt {
-            Stmt::Assign { target, value, .. } => {
-                if binding_name(target).is_none() {
-                    self.scan_expr(target);
-                }
-                self.scan_expr(value);
-            }
-            Stmt::FunctionDef { params, body, .. } => {
-                self.scan_nested_function(params, body);
-            }
-            Stmt::Return { value, .. } => {
-                if let Some(expr) = value {
-                    self.scan_expr(expr);
-                }
-            }
-            Stmt::Expr(expr) => self.scan_expr(expr),
-            Stmt::If {
-                cond, then, else_, ..
-            } => {
-                self.scan_expr(cond);
-                self.scan_stmts(then);
-                if let Some(else_) = else_ {
-                    self.scan_stmts(else_);
-                }
-            }
-            Stmt::For { iter, body, .. } => {
-                self.scan_expr(iter);
-                self.scan_stmts(body);
-            }
-            Stmt::While { cond, body, .. } => {
-                self.scan_expr(cond);
-                self.scan_stmts(body);
-            }
-        }
-    }
-
-    fn scan_nested_function(&mut self, params: &[Param], body: &[Stmt]) {
-        self.nested_depth += 1;
-        for default in params.iter().filter_map(|param| param.default.as_ref()) {
-            self.scan_expr(default);
-        }
-        self.scan_stmts(body);
-        self.nested_depth -= 1;
-    }
-
-    fn scan_expr(&mut self, expr: &Expr) {
-        ry_core::stack::grow(|| self.scan_expr_inner(expr));
-    }
-
-    fn scan_expr_inner(&mut self, expr: &Expr) {
-        match expr {
-            Expr::Ident { name, .. } => {
-                if let Some(target) = classify_value_ident(name) {
-                    self.note_target(target);
-                }
-            }
-            Expr::Call { func, args, .. } => self.scan_call_with_args(func, args, args, false),
-            Expr::Function { params, body, .. } => {
-                self.scan_nested_function(params, body);
-            }
-            Expr::BinOp { op, lhs, rhs, .. } => {
-                if is_pipe_op(*op)
-                    && let Expr::Call { func, args, .. } = rhs.as_ref()
-                    && let Expr::Ident { name, .. } = func.as_ref()
-                    && (is_any_installer_name(name) || is_do_call(name))
-                {
-                    self.scan_expr(lhs);
-                    let (effective, prepended) = expand_piped_args(*op, lhs, args);
-                    self.scan_call_with_args(func, &effective, args, prepended);
-                    return;
-                }
-                if matches!(op, BinOpKind::Assign | BinOpKind::SuperAssign) {
-                    if binding_name(lhs).is_none() {
-                        self.scan_expr(lhs);
-                    }
-                } else {
-                    self.scan_expr(lhs);
-                }
-                self.scan_expr(rhs);
-            }
-            Expr::UnaryOp { expr, .. } => self.scan_expr(expr),
-            Expr::Index {
-                base, kind, args, ..
-            } => {
-                self.scan_expr(base);
-                if *kind != IndexKind::Dollar {
-                    for arg in args {
-                        self.scan_expr(&arg.value);
-                    }
-                }
-            }
-            Expr::Block { body, .. } => self.scan_stmts(body),
-            Expr::If {
-                cond, then, else_, ..
-            } => {
-                self.scan_expr(cond);
-                self.scan_expr(then);
-                if let Some(else_) = else_ {
-                    self.scan_expr(else_);
-                }
-            }
-            Expr::String(value, _) => {
-                self.string_refs.insert(value.clone());
-            }
-            Expr::Integer(..)
-            | Expr::Double(..)
-            | Expr::Logical(..)
-            | Expr::Null(..)
-            | Expr::Na(..)
-            | Expr::Missing(..)
-            | Expr::Unknown(..) => {}
-        }
-    }
-
-    fn scan_call_with_args(
-        &mut self,
-        func: &Expr,
-        classify_args: &[Arg],
-        raw_args: &[Arg],
-        prepended: bool,
-    ) {
-        let Expr::Ident { name, .. } = func else {
-            self.scan_expr(func);
-            for arg in raw_args {
-                self.scan_expr(&arg.value);
-            }
-            return;
-        };
-        if let Some((target, skip_arg_indices)) = classify_installer_call(name, classify_args) {
-            self.note_callee(name);
-            self.note_target(target);
-            for (raw_index, arg) in raw_args.iter().enumerate() {
-                let effective_index = if prepended { raw_index + 1 } else { raw_index };
-                if skip_arg_indices.contains(&effective_index) && is_direct_env_accessor(&arg.value)
-                {
-                    self.scan_env_arg_children(&arg.value);
-                } else {
-                    self.scan_expr(&arg.value);
-                }
-            }
-            return;
-        }
-        if is_do_call(name) {
-            self.note_callee(name);
-            self.scan_do_call(classify_args, raw_args, prepended);
-            return;
-        }
-        if is_readonly_env_consumer(name) {
-            self.note_callee(name);
-            for arg in raw_args {
-                if is_direct_env_accessor(&arg.value) {
-                    self.scan_env_arg_children(&arg.value);
-                } else {
-                    self.scan_expr(&arg.value);
-                }
-            }
-            return;
-        }
-        if let Some(target) = classify_standalone_accessor_call(name, classify_args) {
-            self.note_callee(name);
-            self.note_target(target);
-            for arg in raw_args {
-                self.scan_expr(&arg.value);
-            }
-            return;
-        }
-        self.note_callee(name);
-        for arg in raw_args {
-            self.scan_expr(&arg.value);
-        }
-    }
-
-    fn scan_do_call(&mut self, classify_args: &[Arg], raw_args: &[Arg], prepended: bool) {
-        let matched = match_arguments(&["what", "args", "quote", "envir"], classify_args);
-        let what_index = matched.arg_for_param(0);
-        let envir_index = matched.arg_for_param(3);
-        let mut safe_external = false;
-        if has_dots_arg(classify_args) {
-            self.note_target(InstallerTarget::AnyFrame);
-        } else {
-            match what_index.map(|index| &classify_args[index].value) {
-                Some(Expr::String(s, _)) => {
-                    if is_any_installer_name(s) {
-                        self.note_target(InstallerTarget::AnyFrame);
-                    } else {
-                        self.note_callee(s);
-                    }
-                }
-                Some(Expr::Ident { name, .. })
-                    if is_safe_external_qualified_callee(name, self.source_package) =>
-                {
-                    safe_external = true;
-                }
-                _ => {
-                    self.note_target(InstallerTarget::AnyFrame);
-                }
-            }
-            if !safe_external && let Some(env_idx) = envir_index {
-                let env_target = classify_env_expr(&classify_args[env_idx].value);
-                if !matches!(
-                    env_target,
-                    InstallerTarget::Fresh | InstallerTarget::OwnFrame
-                ) {
-                    self.note_target(env_target);
-                }
-            }
-        }
-        for (raw_index, arg) in raw_args.iter().enumerate() {
-            let effective_index = if prepended { raw_index + 1 } else { raw_index };
-            if what_index == Some(effective_index)
-                && matches!(&arg.value, Expr::String(..) | Expr::Ident { .. })
-            {
-                continue;
-            }
-            if envir_index == Some(effective_index) && is_direct_env_accessor(&arg.value) {
-                self.scan_env_arg_children(&arg.value);
-            } else {
-                self.scan_expr(&arg.value);
-            }
-        }
-    }
-
-    fn scan_env_arg_children(&mut self, expr: &Expr) {
-        if let Expr::Call { func, args, .. } = expr {
-            if let Expr::Ident { name, .. } = func.as_ref() {
-                self.note_callee(name);
-            }
-            for arg in args {
-                self.scan_expr(&arg.value);
-            }
-        }
+fn record_bare_helper<'a>(name: &'a str, out: &mut Vec<&'a str>) {
+    let semantic = semantic_argument_name(name);
+    if !semantic.contains("::") {
+        out.push(semantic);
     }
 }
 
@@ -1191,6 +1279,7 @@ fn classify_value_ident(name: &str) -> Option<InstallerTarget> {
         let base_result = match bare {
             ".GlobalEnv" => Some(InstallerTarget::GlobalEnv),
             "load" | "source" | "sys.source" | "eval.parent" | "list2env" | "eval" | "evalq"
+            | "assign" | "delayedAssign" | "makeActiveBinding" | "rm" | "remove" | "do.call"
             | "globalenv" | "sys.frame" | "as.environment" | "pos.to.env" | "topenv" => {
                 Some(InstallerTarget::AnyFrame)
             }
@@ -1206,9 +1295,24 @@ fn classify_value_ident(name: &str) -> Option<InstallerTarget> {
     None
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EnvCallPosition {
+    /// Passed directly as an argument to a closure installer (e.g.
+    /// `list2env(x, envir = pos.to.env(-1))`), where R's lazy evaluation forces
+    /// `pos.to.env(-1)` / `as.environment(-1)` inside the installer's frame.
+    InstallerArg,
+    /// Evaluated directly in the enclosing function's frame (e.g.
+    /// `e <- pos.to.env(-1)`), where `-1` resolves to that function's caller.
+    Standalone,
+}
+
 /// Classify a standalone call to an environment accessor (`globalenv()`,
 /// `topenv()`, `sys.frame(-1)`, `as.environment(...)`, `pos.to.env(...)`).
-fn classify_standalone_accessor_call(name: &str, args: &[Arg]) -> Option<InstallerTarget> {
+fn classify_standalone_accessor_call<'a>(
+    name: &'a str,
+    args: &'a [Arg],
+    used_helpers: &mut Vec<&'a str>,
+) -> Option<InstallerTarget> {
     let bare = base_bare_name(name)?;
     if !matches!(
         bare,
@@ -1216,7 +1320,12 @@ fn classify_standalone_accessor_call(name: &str, args: &[Arg]) -> Option<Install
     ) {
         return None;
     }
-    Some(classify_env_call(name, args))
+    Some(classify_env_call(
+        name,
+        args,
+        EnvCallPosition::Standalone,
+        used_helpers,
+    ))
 }
 
 fn has_dots_arg(args: &[Arg]) -> bool {
@@ -1247,11 +1356,14 @@ fn literal_int(expr: &Expr) -> Option<i64> {
 }
 
 /// Whether `expr` is `quote(body)` / `base::quote(body)`.
-fn quoted_body(expr: &Expr) -> Option<&Expr> {
+fn quoted_body<'a>(expr: &'a Expr, used_helpers: &mut Vec<&'a str>) -> Option<&'a Expr> {
     let Expr::Call { func, args, .. } = expr else {
         return None;
     };
-    if matches!(func.as_ref(), Expr::Ident { name, .. } if base_bare_name(name) == Some("quote")) {
+    if let Expr::Ident { name, .. } = func.as_ref()
+        && base_bare_name(name) == Some("quote")
+    {
+        record_bare_helper(name, used_helpers);
         args.first().map(|arg| &arg.value)
     } else {
         None
@@ -1277,7 +1389,7 @@ fn contains_superassign(expr: &Expr) -> bool {
 }
 
 /// Classify an environment expression passed as `envir` / `local` / `env`.
-pub(crate) fn classify_env_expr(expr: &Expr) -> InstallerTarget {
+fn classify_env_expr<'a>(expr: &'a Expr, used_helpers: &mut Vec<&'a str>) -> InstallerTarget {
     match expr {
         Expr::Ident { name, .. } => match base_bare_name(name) {
             Some(".GlobalEnv") => InstallerTarget::GlobalEnv,
@@ -1287,13 +1399,18 @@ pub(crate) fn classify_env_expr(expr: &Expr) -> InstallerTarget {
             let Expr::Ident { name, .. } = func.as_ref() else {
                 return InstallerTarget::AnyFrame;
             };
-            classify_env_call(name, args)
+            classify_env_call(name, args, EnvCallPosition::InstallerArg, used_helpers)
         }
         _ => InstallerTarget::AnyFrame,
     }
 }
 
-fn classify_env_call(name: &str, args: &[Arg]) -> InstallerTarget {
+fn classify_env_call<'a>(
+    name: &'a str,
+    args: &'a [Arg],
+    position: EnvCallPosition,
+    used_helpers: &mut Vec<&'a str>,
+) -> InstallerTarget {
     if let Some(bare) = base_bare_name(name) {
         let base_match = match bare {
             "environment" if args.is_empty() => Some(InstallerTarget::OwnFrame),
@@ -1341,10 +1458,19 @@ fn classify_env_call(name: &str, args: &[Arg]) -> InstallerTarget {
             "new.env" | "list" | "emptyenv" | "baseenv" => Some(InstallerTarget::Fresh),
             "as.environment" | "pos.to.env" => Some(match args {
                 [arg] => match literal_int(&arg.value) {
-                    Some(-1) => InstallerTarget::OwnFrame,
+                    // When evaluated directly in a function (`e <- pos.to.env(-1)`),
+                    // `-1` resolves to the function's caller (`CallerFrame`). When
+                    // passed lazily as `envir = pos.to.env(-1)` to a closure
+                    // installer (`list2env`, `assign`, `eval`, ...), R forces it
+                    // inside the installer's frame, so `-1` resolves to the
+                    // enclosing function's own frame (`OwnFrame`).
+                    Some(-1) => match position {
+                        EnvCallPosition::Standalone => InstallerTarget::CallerFrame,
+                        EnvCallPosition::InstallerArg => InstallerTarget::OwnFrame,
+                    },
                     Some(1) => InstallerTarget::GlobalEnv,
                     None if matches!(&arg.value, Expr::String(s, _) if s.starts_with("package:")) => {
-                        InstallerTarget::Fresh
+                        InstallerTarget::Namespace
                     }
                     _ => InstallerTarget::AnyFrame,
                 },
@@ -1353,13 +1479,14 @@ fn classify_env_call(name: &str, args: &[Arg]) -> InstallerTarget {
             _ => None,
         };
         if let Some(target) = base_match {
+            record_bare_helper(name, used_helpers);
             return target;
         }
     }
     if let Some(bare) = rlang_bare_name(name) {
-        return match bare {
-            "current_env" if args.is_empty() => InstallerTarget::OwnFrame,
-            "caller_env" => match args {
+        let rlang_match = match bare {
+            "current_env" if args.is_empty() => Some(InstallerTarget::OwnFrame),
+            "caller_env" => Some(match args {
                 [] => InstallerTarget::CallerFrame,
                 [arg]
                     if matches!(
@@ -1370,27 +1497,35 @@ fn classify_env_call(name: &str, args: &[Arg]) -> InstallerTarget {
                     InstallerTarget::CallerFrame
                 }
                 _ => InstallerTarget::AnyFrame,
-            },
-            "global_env" if args.is_empty() => InstallerTarget::GlobalEnv,
-            "ns_env" => InstallerTarget::Namespace,
-            "new_environment" | "env" | "empty_env" | "base_env" => InstallerTarget::Fresh,
-            _ => InstallerTarget::AnyFrame,
+            }),
+            "global_env" if args.is_empty() => Some(InstallerTarget::GlobalEnv),
+            "ns_env" => Some(InstallerTarget::Namespace),
+            "new_environment" | "env" | "empty_env" | "base_env" => Some(InstallerTarget::Fresh),
+            _ => None,
         };
+        if let Some(target) = rlang_match {
+            record_bare_helper(name, used_helpers);
+            return target;
+        }
     }
     InstallerTarget::AnyFrame
 }
 
-fn is_closed_enclos(expr: &Expr) -> bool {
-    matches!(
-        expr,
-        Expr::Call { func, .. }
-            if matches!(
-                func.as_ref(),
-                Expr::Ident { name, .. }
-                    if matches!(base_bare_name(name), Some("emptyenv" | "baseenv"))
-                        || matches!(rlang_bare_name(name), Some("empty_env" | "base_env"))
-            )
-    )
+fn is_closed_enclos<'a>(expr: &'a Expr, used_helpers: &mut Vec<&'a str>) -> bool {
+    let Expr::Call { func, .. } = expr else {
+        return false;
+    };
+    let Expr::Ident { name, .. } = func.as_ref() else {
+        return false;
+    };
+    if matches!(base_bare_name(name), Some("emptyenv" | "baseenv"))
+        || matches!(rlang_bare_name(name), Some("empty_env" | "base_env"))
+    {
+        record_bare_helper(name, used_helpers);
+        true
+    } else {
+        false
+    }
 }
 
 /// Classify a call to a recognized binding installer. Returns `Some((target,
@@ -1398,7 +1533,11 @@ fn is_closed_enclos(expr: &Expr) -> bool {
 /// names; `env_arg_indices` lists argument positions already classified as the
 /// target environment so the caller does not double-count their top-level
 /// accessor.
-fn classify_installer_call(name: &str, args: &[Arg]) -> Option<(InstallerTarget, Vec<usize>)> {
+fn classify_installer_call<'a>(
+    name: &'a str,
+    args: &'a [Arg],
+    used_helpers: &mut Vec<&'a str>,
+) -> Option<(InstallerTarget, Vec<usize>)> {
     if let Some(bare) = base_bare_name(name) {
         let base_result = match bare {
             "list2env" => {
@@ -1411,7 +1550,7 @@ fn classify_installer_call(name: &str, args: &[Arg]) -> Option<(InstallerTarget,
                 };
                 let target = match &args[env_idx].value {
                     Expr::Null(_) => InstallerTarget::Fresh,
-                    other => classify_env_expr(other),
+                    other => classify_env_expr(other, used_helpers),
                 };
                 Some((target, vec![env_idx]))
             }
@@ -1421,7 +1560,10 @@ fn classify_installer_call(name: &str, args: &[Arg]) -> Option<(InstallerTarget,
                 }
                 let matched = match_arguments(&["file", "envir", "verbose"], args);
                 match matched.arg_for_param(1) {
-                    Some(env_idx) => Some((classify_env_expr(&args[env_idx].value), vec![env_idx])),
+                    Some(env_idx) => Some((
+                        classify_env_expr(&args[env_idx].value, used_helpers),
+                        vec![env_idx],
+                    )),
                     None => Some((InstallerTarget::OwnFrame, Vec::new())),
                 }
             }
@@ -1430,8 +1572,8 @@ fn classify_installer_call(name: &str, args: &[Arg]) -> Option<(InstallerTarget,
                 // `G <<- ...` or `assign(..., topenv())`) even with `local = TRUE`.
                 return Some((InstallerTarget::AnyFrame, Vec::new()));
             }
-            "eval" => Some(classify_eval_call(args, false)),
-            "evalq" => Some(classify_eval_call(args, true)),
+            "eval" => Some(classify_eval_call(args, false, used_helpers)),
+            "evalq" => Some(classify_eval_call(args, true, used_helpers)),
             "eval.parent" => {
                 if has_dots_arg(args) {
                     return Some((InstallerTarget::AnyFrame, Vec::new()));
@@ -1442,7 +1584,7 @@ fn classify_installer_call(name: &str, args: &[Arg]) -> Option<(InstallerTarget,
                 // syntactically visible to the scanner.
                 let Some(body) = matched
                     .arg_for_param(0)
-                    .and_then(|i| quoted_body(&args[i].value))
+                    .and_then(|i| quoted_body(&args[i].value, used_helpers))
                 else {
                     return Some((InstallerTarget::AnyFrame, Vec::new()));
                 };
@@ -1480,7 +1622,10 @@ fn classify_installer_call(name: &str, args: &[Arg]) -> Option<(InstallerTarget,
                     return Some((InstallerTarget::AnyFrame, Vec::new()));
                 }
                 if let Some(env_idx) = matched.arg_for_param(3) {
-                    return Some((classify_env_expr(&args[env_idx].value), vec![env_idx]));
+                    return Some((
+                        classify_env_expr(&args[env_idx].value, used_helpers),
+                        vec![env_idx],
+                    ));
                 }
                 if let Some(pos_idx) = matched.arg_for_param(2) {
                     let target = match literal_int(&args[pos_idx].value) {
@@ -1504,7 +1649,10 @@ fn classify_installer_call(name: &str, args: &[Arg]) -> Option<(InstallerTarget,
                     return Some((InstallerTarget::AnyFrame, Vec::new()));
                 }
                 match matched.arg_for_param(3) {
-                    Some(env_idx) => Some((classify_env_expr(&args[env_idx].value), vec![env_idx])),
+                    Some(env_idx) => Some((
+                        classify_env_expr(&args[env_idx].value, used_helpers),
+                        vec![env_idx],
+                    )),
                     None => Some((InstallerTarget::OwnFrame, Vec::new())),
                 }
             }
@@ -1520,7 +1668,10 @@ fn classify_installer_call(name: &str, args: &[Arg]) -> Option<(InstallerTarget,
                     return Some((InstallerTarget::AnyFrame, Vec::new()));
                 }
                 match matched.arg_for_param(2) {
-                    Some(env_idx) => Some((classify_env_expr(&args[env_idx].value), vec![env_idx])),
+                    Some(env_idx) => Some((
+                        classify_env_expr(&args[env_idx].value, used_helpers),
+                        vec![env_idx],
+                    )),
                     None => Some((InstallerTarget::AnyFrame, Vec::new())),
                 }
             }
@@ -1547,7 +1698,7 @@ fn classify_installer_call(name: &str, args: &[Arg]) -> Option<(InstallerTarget,
                         return Some((InstallerTarget::AnyFrame, Vec::new()));
                     }
                     if arg.name.as_deref().map(semantic_argument_name) == Some("envir") {
-                        return Some((classify_env_expr(&arg.value), vec![index]));
+                        return Some((classify_env_expr(&arg.value, used_helpers), vec![index]));
                     }
                 }
                 for arg in args {
@@ -1575,7 +1726,7 @@ fn classify_installer_call(name: &str, args: &[Arg]) -> Option<(InstallerTarget,
         let matched = match_arguments(&["expr", "env"], args);
         let Some(body) = matched
             .arg_for_param(0)
-            .and_then(|i| quoted_body(&args[i].value))
+            .and_then(|i| quoted_body(&args[i].value, used_helpers))
         else {
             return Some((InstallerTarget::AnyFrame, Vec::new()));
         };
@@ -1583,14 +1734,21 @@ fn classify_installer_call(name: &str, args: &[Arg]) -> Option<(InstallerTarget,
             return Some((InstallerTarget::AnyFrame, Vec::new()));
         }
         return match matched.arg_for_param(1) {
-            Some(env_idx) => Some((classify_env_expr(&args[env_idx].value), vec![env_idx])),
+            Some(env_idx) => Some((
+                classify_env_expr(&args[env_idx].value, used_helpers),
+                vec![env_idx],
+            )),
             None => Some((InstallerTarget::OwnFrame, Vec::new())),
         };
     }
     None
 }
 
-fn classify_eval_call(args: &[Arg], is_evalq: bool) -> (InstallerTarget, Vec<usize>) {
+fn classify_eval_call<'a>(
+    args: &'a [Arg],
+    is_evalq: bool,
+    used_helpers: &mut Vec<&'a str>,
+) -> (InstallerTarget, Vec<usize>) {
     if has_dots_arg(args) {
         return (InstallerTarget::AnyFrame, Vec::new());
     }
@@ -1602,7 +1760,7 @@ fn classify_eval_call(args: &[Arg], is_evalq: bool) -> (InstallerTarget, Vec<usi
     let body = if is_evalq {
         expr_arg
     } else {
-        expr_arg.and_then(quoted_body)
+        expr_arg.and_then(|expr| quoted_body(expr, used_helpers))
     };
     let Some(body) = body else {
         return (InstallerTarget::AnyFrame, Vec::new());
@@ -1611,7 +1769,7 @@ fn classify_eval_call(args: &[Arg], is_evalq: bool) -> (InstallerTarget, Vec<usi
     let env_target = match matched.arg_for_param(1) {
         Some(env_idx) => {
             skip.push(env_idx);
-            classify_env_expr(&args[env_idx].value)
+            classify_env_expr(&args[env_idx].value, used_helpers)
         }
         None => InstallerTarget::OwnFrame,
     };
@@ -1624,8 +1782,8 @@ fn classify_eval_call(args: &[Arg], is_evalq: bool) -> (InstallerTarget, Vec<usi
             return (InstallerTarget::Fresh, skip);
         }
         let target = match enclos_idx {
-            Some(idx) if is_closed_enclos(&args[idx].value) => InstallerTarget::Fresh,
-            Some(idx) => classify_env_expr(&args[idx].value),
+            Some(idx) if is_closed_enclos(&args[idx].value, used_helpers) => InstallerTarget::Fresh,
+            Some(idx) => classify_env_expr(&args[idx].value, used_helpers),
             None => InstallerTarget::OwnFrame,
         };
         return (target, skip);

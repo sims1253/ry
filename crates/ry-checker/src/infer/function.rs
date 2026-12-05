@@ -611,19 +611,18 @@ impl Checker {
         } else {
             crate::collect::default_local_writes(params)
         };
-        let has_installer_write = if self.fn_table.r6.generators.is_empty() {
+        let has_installer_write = if self.fn_table.r6.generators.is_empty()
+            || !self.fn_table.r6.installers.has_any_installer
+            || self.fn_table.r6.top_level_installers_tainted()
+        {
             false
         } else {
-            let source_package = self
-                .namespace
-                .as_deref()
-                .or(self.package_facts.source_package.as_deref());
-            self.fn_table.r6.installers.frame_is_tainted(
-                params,
-                body,
-                source_package,
-                source_package.is_some(),
-            )
+            let source_package = self.namespace.as_deref();
+            let in_package = source_package.is_some();
+            self.fn_table
+                .r6
+                .installers
+                .frame_is_tainted(params, body, source_package, in_package)
         };
         self.enclosing_formals.push(EnclosingFormals {
             names: params

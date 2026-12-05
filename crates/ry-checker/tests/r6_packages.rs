@@ -163,3 +163,134 @@ fn a_load_time_binding_installer_keeps_package_generators_open() {
     ]);
     assert!(codes.is_empty(), "{codes:?}");
 }
+
+#[test]
+fn a_called_sibling_own_frame_installer_does_not_silence_other_functions() {
+    // `other()` installs into its own frame and is even called at top level,
+    // yet `use_it()` still sees the closed `Counter` generator and flags RY070.
+    let other = "\
+other <- function() {
+  list2env(list(Counter = R6::R6Class(\"B\", public = list(reset = function() NULL))),
+           envir = environment())
+  invisible(Counter$new())
+}
+invisible(other())
+";
+    let codes = check_package(&[("counter.R", GENERATOR), ("use.R", USE), ("other.R", other)]);
+    assert_eq!(codes, ["RY070"]);
+}
+
+#[test]
+fn a_direct_top_level_installer_statement_keeps_generators_open() {
+    let setup = "\
+list2env(list(Counter = R6::R6Class(\"B\", public = list(reset = function() NULL))),
+         envir = topenv())
+";
+    let codes = check_package(&[("counter.R", GENERATOR), ("use.R", USE), ("zzz.R", setup)]);
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn non_callable_env_formal_or_local_does_not_disable_r6_trust() {
+    // Normal R packages routinely use `env` as a formal or local environment
+    // binding; R's function-mode lookup skips non-function bindings and
+    // function-local formals do not shadow helpers in other functions.
+    let helper = "\
+env <- new.env()
+with_env <- function(data, env = parent.frame()) {
+  local_env <- new.env()
+  list2env(list(a = 1L), envir = new.env())
+}
+";
+    let codes = check_package(&[
+        ("counter.R", GENERATOR),
+        ("use.R", USE),
+        ("helper.R", helper),
+    ]);
+    assert_eq!(codes, ["RY070"]);
+}
+
+#[test]
+fn an_s3_method_writing_caller_frame_taints_calling_function() {
+    let method = "\
+print.trigger <- function(x, ...) {
+  list2env(list(Counter = R6::R6Class(\"B\", public = list(reset = function() NULL))),
+           envir = parent.frame())
+}
+";
+    let use_it = "\
+use_it <- function() {
+  print(structure(1L, class = \"trigger\"))
+  counter <- Counter$new()
+  counter$reset()
+}
+";
+    let codes = check_package(&[
+        ("counter.R", GENERATOR),
+        ("method.R", method),
+        ("use.R", use_it),
+    ]);
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn standalone_pos_to_env_minus_one_taints_caller_frame() {
+    // Evaluated directly in `helper()`, `pos.to.env(-1)` / `as.environment(-1)`
+    // returns `helper`'s caller's frame (`parent.frame()`), so calling `helper()`
+    // inside `use_it()` taints `use_it`'s frame.
+    let helper = "\
+helper <- function() {
+  e <- pos.to.env(-1)
+  e$Counter <- R6::R6Class(\"B\", public = list(reset = function() NULL))
+}
+";
+    let use_it = "\
+use_it <- function() {
+  helper()
+  counter <- Counter$new()
+  counter$reset()
+}
+";
+    let codes = check_package(&[
+        ("counter.R", GENERATOR),
+        ("helper.R", helper),
+        ("use.R", use_it),
+    ]);
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn lazy_as_environment_minus_one_in_list2env_taints_own_frame() {
+    // Passed lazily to `list2env(..., envir = as.environment(-1))`, R forces
+    // `as.environment(-1)` inside `list2env`, which resolves to `use_it`'s own frame.
+    let use_it = "\
+use_it <- function() {
+  list2env(list(Counter = R6::R6Class(\"B\", public = list(reset = function() NULL))),
+           envir = as.environment(-1))
+  counter <- Counter$new()
+  counter$reset()
+}
+";
+    let codes = check_package(&[("counter.R", GENERATOR), ("use.R", use_it)]);
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn as_environment_package_string_keeps_generators_open() {
+    let setup = "\
+list2env(list(Counter = R6::R6Class(\"B\", public = list(reset = function() NULL))),
+         envir = as.environment(\"package:fixture\"))
+";
+    let codes = check_package(&[("counter.R", GENERATOR), ("use.R", USE), ("zzz.R", setup)]);
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn aliased_assign_keeps_generators_open() {
+    let setup = "\
+asg <- assign
+asg(\"Counter\", R6::R6Class(\"B\", public = list(reset = function() NULL)), envir = globalenv())
+";
+    let codes = check_package(&[("counter.R", GENERATOR), ("use.R", USE), ("zzz.R", setup)]);
+    assert!(codes.is_empty(), "{codes:?}");
+}

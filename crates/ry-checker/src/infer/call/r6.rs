@@ -275,6 +275,10 @@ impl Checker {
         // or in an enclosing lexical frame; code that registers methods or
         // attaches environments at run time could change dispatch.
         let inventory = &self.fn_table.r6;
+        // Skip non-generator `$new()` calls before checking installer taint.
+        if !inventory.generators.contains_key(generator) {
+            return None;
+        }
         if inventory.top_level_installers_tainted()
             || self
                 .enclosing_formals

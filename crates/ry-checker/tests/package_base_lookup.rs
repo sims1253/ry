@@ -511,3 +511,63 @@ fn return_type_pass_uses_definition_file_search_path() {
         "test-only attachment must not leak into R/ return pass: {codes:?}"
     );
 }
+
+#[test]
+fn pre_attached_package_keeps_masking_base_in_scripts_and_tests() {
+    // A package attached before a script/test starts (`ry.toml`, DESCRIPTION
+    // `Depends`, or a testthat helper) sits ahead of `package:base` in R even
+    // when the file redundantly re-calls `library(pkg_a)` (and even before
+    // that repeat call runs).
+    let stubs_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        stubs_dir.path().join("pkg_a.json"),
+        r#"{"version":"test","functions":{"date":{"params":[],"return":{"mode":"double","length":"1"}}}}"#,
+    )
+    .unwrap();
+    let user_stubs = ry_typeshed::load_stub_dir(stubs_dir.path()).unwrap();
+
+    // 1. `ry.toml` `packages` with a repeat `library(pkg_a)` both before and
+    // after the call, plus a pass-2 helper returning `date()`.
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config {
+        packages: vec!["pkg_a".to_string()],
+        ..Default::default()
+    };
+    let script = "before <- date() + 1\nlibrary(pkg_a)\nafter <- date() + 1\nh <- function() date()\nfrom_helper <- h() + 1\n";
+    let codes = check_files_with(
+        dir.path(),
+        "",
+        &config,
+        &user_stubs,
+        &[("script.R", script)],
+    );
+    assert!(
+        codes.is_empty(),
+        "ry.toml pre-attached masks base: {codes:?}"
+    );
+
+    // 2. Testthat helper pre-attaching `pkg_a` via `suppressPackageStartupMessages`.
+    let test_dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(test_dir.path().join("tests/testthat")).unwrap();
+    std::fs::write(
+        test_dir.path().join("DESCRIPTION"),
+        "Package: fixture\nVersion: 0.0.0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        test_dir.path().join("tests/testthat/helper-setup.R"),
+        "suppressPackageStartupMessages(library(pkg_a))\n",
+    )
+    .unwrap();
+    let codes = check_files_with(
+        test_dir.path(),
+        "tests/testthat",
+        &Config::default(),
+        &user_stubs,
+        &[("test-date.R", "library(pkg_a)\nx <- date() + 1\n")],
+    );
+    assert!(
+        codes.is_empty(),
+        "helper pre-attached masks base: {codes:?}"
+    );
+}

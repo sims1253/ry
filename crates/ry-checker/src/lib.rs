@@ -953,13 +953,14 @@ impl Checker {
         mut every: Vec<String>,
         mut eager: Vec<String>,
     ) -> (Vec<String>, HashSet<String>) {
-        // A package already attached before the file runs (`ry.toml`,
-        // DESCRIPTION `Depends`, testthat helpers) is not moved by a repeat
-        // `library()` call in R, so leave it out of both `attach_order` and
-        // `eager_attachments`.
+        // Keep top-level `library()` calls in `eager_attachments` so a
+        // pre-attached package still masks `base` in scripts, while omitting
+        // pre-attached packages from `attach_order` because a repeat
+        // `library()` call in R does not promote an already-attached package
+        // ahead of newer in-file attachments.
+        let eager_set = eager.iter().cloned().collect();
         eager.retain(|package| !self.package_facts.pre_attached.contains(package));
         every.retain(|package| !eager.contains(package));
-        let eager_set = eager.iter().cloned().collect();
         every.extend(eager);
         every.retain(|package| !self.package_facts.pre_attached.contains(package));
         (every, eager_set)

@@ -234,15 +234,23 @@ impl Checker {
             // Namespace code: `import(pkg)` puts every non-excluded export
             // above base from load time, whatever this file's own `library()`
             // calls have done.
-            Some(imports) => imports
-                .get(*package)
-                .is_some_and(|excluded| !excluded.contains(name)),
-            // A script: only a package this file attaches outside function
-            // bodies has a known search-path position, and eager code sees
-            // it once its `library()` has run. Packages attached before the
-            // file (DESCRIPTION, ry.toml, helpers) or only inside a function
-            // stay below base, as before #933.
-            None => self.eager_attachments.contains(*package) && !self.attachment_pending(package),
+            Some(imports) => {
+                imports.contains_key(*package) && !self.namespace_import_excludes(package, name)
+            }
+            // A script (or testthat file): pre-attached packages (`ry.toml`,
+            // DESCRIPTION `Depends`, testthat helpers) already sit ahead of
+            // `base` before the file starts; in-file top-level `library()`
+            // calls mask `base` once executed; inside function bodies, in-file
+            // attachments (including function-body `library()` calls) also sit
+            // above `base` so they preserve their `search_path` precedence over
+            // older pre-attached packages.
+            None => {
+                self.package_facts.pre_attached.contains(*package)
+                    || (self.eager_attachments.contains(*package)
+                        && !self.attachment_pending(package))
+                    || (!self.runs_eagerly()
+                        && self.attach_order.iter().any(|seen| seen == *package))
+            }
         };
         let excluded_namespace_only =
             move |package: &&str| self.excluded_namespace_import(package, name);
@@ -266,14 +274,20 @@ impl Checker {
             )
     }
 
-    /// Whether `package` is a namespace-only `import(pkg, except = ...)` that
-    /// excludes `name` (not also independently attached on the search path).
-    pub(crate) fn excluded_namespace_import(&self, package: &str, name: &str) -> bool {
+    /// Whether the file's namespace `import(package, except = ...)` statically
+    /// excludes `name`, independent of search-path attachment state.
+    fn namespace_import_excludes(&self, package: &str, name: &str) -> bool {
         self.package_facts
             .namespace_imports
             .as_ref()
             .and_then(|imports| imports.get(package))
             .is_some_and(|excluded| excluded.contains(name))
+    }
+
+    /// Whether `package` is a namespace-only `import(pkg, except = ...)` that
+    /// excludes `name` (not also independently attached on the search path).
+    pub(crate) fn excluded_namespace_import(&self, package: &str, name: &str) -> bool {
+        self.namespace_import_excludes(package, name)
             && !self.package_facts.pre_attached.contains(package)
             && !self
                 .attach_order
@@ -285,6 +299,7 @@ impl Checker {
     /// call for `package` has executed, so R has not attached it yet.
     fn attachment_pending(&self, package: &str) -> bool {
         self.runs_eagerly()
+            && !self.package_facts.pre_attached.contains(package)
             && self.eager_attachments.contains(package)
             && !self.executed_attachments.contains(package)
     }

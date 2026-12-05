@@ -414,6 +414,13 @@ pub struct Checker {
     /// `<<-` targets of a package's `R/` files, replacing
     /// `fn_table.superassigned` when the file being emitted is one of them.
     namespace_superassigned: Option<Arc<HashSet<String>>>,
+    /// Package names whose `R/` namespace binds `return`, installed by
+    /// `Project` so cross-namespace calls check the callee's own namespace
+    /// rather than the caller's (#1007).
+    return_masked_packages: Option<Arc<HashSet<String>>>,
+    /// Whether the file currently being collected attaches `return` via a
+    /// top-level `box::use(...)` call (#1007).
+    file_box_masks_return: bool,
     // Inferred return types, refined by the fixpoint loop. Same Arc-shared
     // story as `fn_table`.
     pub(crate) return_slots: Arc<ReturnSlots>,
@@ -752,6 +759,8 @@ impl Checker {
             fn_table,
             known_vars: Arc::new(HashSet::new()),
             namespace_superassigned: None,
+            return_masked_packages: None,
+            file_box_masks_return: false,
             return_slots,
             refinement_reads: std::cell::RefCell::new(None),
             uncomputed_returns: FxSet::default(),
@@ -1259,6 +1268,10 @@ impl Checker {
         superassigned: Option<Arc<HashSet<String>>>,
     ) {
         self.namespace_superassigned = superassigned;
+    }
+
+    pub(crate) fn set_return_masked_packages(&mut self, packages: Arc<HashSet<String>>) {
+        self.return_masked_packages = Some(packages);
     }
 
     /// Install runtime stubs for this checker. A matching package replaces

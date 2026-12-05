@@ -39,6 +39,9 @@ pub(crate) struct UserParam {
     pub(crate) name: String,
     pub(crate) type_: RType,
     pub(crate) required: bool,
+    /// Whether omitting this formal still errors when bare `return(...)` may
+    /// be masked by an enclosing project or namespace binding (#1007).
+    pub(crate) required_without_return: bool,
     pub(crate) defaulted: bool,
     pub(crate) defused: bool,
     /// Sibling formals whose default forces this defused argument first: a

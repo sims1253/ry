@@ -123,7 +123,9 @@ struct R6Instance {
     /// Every name `ls(obj, all.names = TRUE)` lists.
     members: Vec<String>,
     /// The nearest `initialize`'s formals; `None` when no class defines one.
-    initialize: Option<Vec<(String, bool)>>,
+    initialize: Option<Vec<(String, bool, bool)>>,
+    /// The defining package namespace of the selected `initialize`.
+    initialize_package: Option<String>,
 }
 
 /// Longest `inherit` chain followed; deeper hierarchies stay unchecked.
@@ -184,11 +186,17 @@ impl Checker {
         if let Some(formals) = &instance.initialize
             && !self.discarding
         {
+            let return_masked =
+                self.return_may_be_masked_for(instance.initialize_package.as_deref());
             let params: Vec<R6Formal<'_>> = formals
                 .iter()
-                .map(|(name, required)| R6Formal {
+                .map(|(name, required, required_without_return)| R6Formal {
                     name,
-                    required: *required,
+                    required: if return_masked {
+                        *required_without_return
+                    } else {
+                        *required
+                    },
                 })
                 .collect();
             let names: Vec<&str> = params.iter().map(|param| param.name).collect();
@@ -295,6 +303,7 @@ impl Checker {
         let mut classes = Vec::new();
         let mut members = vec![".__enclos_env__".to_string()];
         let mut initialize = None;
+        let mut initialize_package = None;
         let mut initialize_found = false;
         let mut cloneable = false;
         let mut current = Some(generator.to_string());
@@ -328,6 +337,7 @@ impl Checker {
             if !initialize_found {
                 if let Some(formals) = &definition.initialize {
                     initialize = Some(formals.clone());
+                    initialize_package = definition.source_package.clone();
                     initialize_found = true;
                 }
             }
@@ -365,6 +375,7 @@ impl Checker {
         Some(R6Instance {
             members,
             initialize,
+            initialize_package,
         })
     }
 }

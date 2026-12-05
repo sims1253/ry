@@ -444,6 +444,20 @@ impl CallFormal for UserParam {
     }
 }
 
+struct ReturnMaskedFormal<'a> {
+    name: &'a str,
+    required: bool,
+}
+
+impl CallFormal for ReturnMaskedFormal<'_> {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn required(&self) -> bool {
+        self.required
+    }
+}
+
 /// `match_arguments` over a signature's formal specs: collect the formal
 /// names once and run R's three-pass matching. Callers that need the
 /// names themselves (message text, eval-mode lookup) keep their own
@@ -831,15 +845,41 @@ impl Checker {
             .map(|parameter| parameter.name.as_str())
             .collect();
         let bindings = match_arguments(&names, args);
-        self.check_call_arity(
-            function_name,
-            &function.params,
-            origin,
-            args,
-            &bindings,
-            true,
-            call_span,
-        );
+        if self.return_may_be_masked_for(function.source_package.as_deref()) {
+            let params: Vec<ReturnMaskedFormal<'_>> = function
+                .params
+                .iter()
+                .enumerate()
+                .map(|(index, parameter)| ReturnMaskedFormal {
+                    name: &parameter.name,
+                    required: parameter.required_without_return
+                        && (origin.is_some()
+                            || self
+                                .fn_table
+                                .functions
+                                .param_agrees_without_return(function_name, index)),
+                })
+                .collect();
+            self.check_call_arity(
+                function_name,
+                &params,
+                origin,
+                args,
+                &bindings,
+                true,
+                call_span,
+            );
+        } else {
+            self.check_call_arity(
+                function_name,
+                &function.params,
+                origin,
+                args,
+                &bindings,
+                true,
+                call_span,
+            );
+        }
     }
 
     /// Shared arity reporting over one argument match: RY090 for named

@@ -577,6 +577,43 @@ impl Checker {
             || self.fn_table.functions.binds(name)
     }
 
+    /// Whether this checker's file namespace (`NAMESPACE` `importFrom` or
+    /// external bindings) may mask bare `return(...)` (#1007).
+    pub(crate) fn namespace_may_mask_return(&self) -> bool {
+        self.imported_from
+            .get("return")
+            .is_some_and(|package| package != "base")
+            || (self.external_bindings.contains("return")
+                && self.imported_from.get("return").map(String::as_str) != Some("base"))
+    }
+
+    /// Whether a project or namespace binding may mask bare `return(...)` at
+    /// run time (#1007).
+    pub(crate) fn return_may_be_masked(&self) -> bool {
+        let superassigned = self
+            .namespace_superassigned
+            .as_deref()
+            .unwrap_or(&self.fn_table.superassigned);
+        let bound_in = |set: &HashSet<String>| set.contains("return") || set.contains("`return`");
+        bound_in(&self.known_vars)
+            || bound_in(superassigned)
+            || self.fn_table.capture_writes.names.contains("return")
+            || self.fn_table.capture_writes.names.contains("`return`")
+            || self.namespace_may_mask_return()
+    }
+
+    /// Whether bare `return(...)` may be masked in the defining environment of
+    /// a callable from `source_package` (a package's `R/` namespace when
+    /// `Some`, or the current script/checker environment when `None`) (#1007).
+    pub(crate) fn return_may_be_masked_for(&self, source_package: Option<&str>) -> bool {
+        if let (Some(package), Some(masked_packages)) =
+            (source_package, &self.return_masked_packages)
+        {
+            return masked_packages.contains(package);
+        }
+        self.return_may_be_masked()
+    }
+
     /// Whether a call head selects a local or project binding instead of a
     /// package function: [`Self::call_head_bound_locally`] for a bare head
     /// under its plain or backquoted spelling. `` `f`(...) `` arrives as

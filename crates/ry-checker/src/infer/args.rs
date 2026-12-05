@@ -324,14 +324,14 @@ pub(crate) fn match_arguments(param_names: &[&str], args: &[Arg]) -> ArgumentMat
     )
 }
 
-/// [`match_argument_names`] over formals and tags as written in source:
-/// R matches a quoted tag (`` `x` = ``) or formal by its name, so both
-/// sides are unquoted once here.
+/// [`match_argument_names`] over source-spelled formals and already-decoded
+/// argument tags: R matches a quoted formal (`` `x` ``) by its semantic name,
+/// while `Arg.name` was already decoded during lowering so tags are passed
+/// through unchanged (avoiding double-unquoting a tag such as `'"x"'`).
 pub(crate) fn match_source_names<'a>(
     param_names: &[&str],
     names: impl Iterator<Item = Option<&'a str>> + Clone,
 ) -> ArgumentMatch {
-    let names = names.map(|name| name.map(semantic_argument_name));
     // Most formals are plain identifiers; borrow them as they are.
     if param_names
         .iter()
@@ -1176,17 +1176,19 @@ mod argument_matching_tests {
 
     #[test]
     fn quoted_tags_and_formals_match_by_name() {
-        let args = [argument(Some("`x`")), argument(Some("'na'"))];
-        let matched = match_arguments(&["x", "na.rm"], &args);
-        assert_eq!(matched.param_for_arg, vec![Some(0), Some(1)]);
+        // Decoded tags with literal quotes (e.g. `f('"x"' = 1)`) must not be
+        // stripped a second time to match formal `x`.
+        let literal_quotes = match_arguments(&["x"], &[argument(Some("\"x\""))]);
+        assert_eq!(literal_quotes.param_for_arg, vec![None]);
+        assert_eq!(literal_quotes.unmatched_named, vec![0]);
 
         let quoted_formal = match_arguments(&["`na.rm`"], &[argument(Some("na"))]);
         assert_eq!(quoted_formal.param_for_arg, vec![Some(0)]);
 
-        // An empty tag is a prefix of every formal, so R's psmatch binds
+        // An empty decoded tag is a prefix of every formal, so R's psmatch binds
         // it to a unique pre-dots formal. (R's parser rejects `"" = v`;
         // only constructed calls carry one.)
-        let empty = match_arguments(&["x"], &[argument(Some("\"\""))]);
+        let empty = match_arguments(&["x"], &[argument(Some(""))]);
         assert_eq!(empty.param_for_arg, vec![Some(0)]);
         assert!(empty.unmatched_named.is_empty());
     }

@@ -55,9 +55,8 @@ pub fn decode_r_quoted_name(raw: &str) -> Option<String> {
     let inner = &raw[1..raw.len() - 1];
     // R rejects Unicode escapes inside backticks, even though ordinary
     // quoted strings accept them. An escaped backslash followed by `u`
-    // may be valid, but leaving it unresolved is safer than inventing a
-    // different import binding.
-    if bytes[0] == b'`' && (inner.contains("\\u") || inner.contains("\\U")) {
+    // is valid and must not be mistaken for a Unicode escape.
+    if bytes[0] == b'`' && has_unescaped_unicode_escape(inner) {
         return None;
     }
     let decoded = unquote_r_string(raw);
@@ -65,6 +64,23 @@ pub fn decode_r_quoted_name(raw: &str) -> Option<String> {
         return None;
     }
     Some(decoded)
+}
+
+fn has_unescaped_unicode_escape(inner: &str) -> bool {
+    let bytes = inner.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            match bytes.get(i + 1) {
+                Some(b'u' | b'U') => return true,
+                Some(_) => i += 2,
+                None => break,
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
 }
 
 /// Strip the leading and trailing quote bytes from `raw`, walking back

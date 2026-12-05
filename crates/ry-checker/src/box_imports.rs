@@ -175,7 +175,7 @@ fn parse_import(argument: &Arg) -> Option<Import> {
                 continue;
             }
             let bound = match &arg.name {
-                Some(alias) => binding_name_token(alias),
+                Some(alias) => Some(alias.clone()),
                 None => original.clone(),
             };
             match (original, bound) {
@@ -192,7 +192,7 @@ fn parse_import(argument: &Arg) -> Option<Import> {
     // A selective import binds only the selected names unless the import
     // explicitly names the module/package object.
     let object_name = match &argument.name {
-        Some(alias) => Some(binding_name_token(alias)?),
+        Some(alias) => Some(alias.clone()),
         None if selection.is_none() => segments.last().cloned(),
         None => None,
     };
@@ -685,7 +685,7 @@ pub(crate) fn box_member<'a>(
         // Other attachments keep their value's ordinary `$` inference.
         _ => return None,
     };
-    let member = binding_name_token(args.first()?.name.as_deref()?)?;
+    let member = args.first()?.name.clone()?;
     Some((base, object, member))
 }
 
@@ -863,7 +863,7 @@ impl Checker {
             let Some(import) = parse_import(argument) else {
                 // A computed argument is outside the static model. box
                 // quotes it, so evaluating it here would invent RY010s.
-                if let Some(alias) = argument.name.as_deref().and_then(binding_name_token) {
+                if let Some(alias) = argument.name.clone() {
                     scope.insert(alias, RType::unknown());
                 }
                 continue;

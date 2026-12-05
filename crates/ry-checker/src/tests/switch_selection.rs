@@ -83,7 +83,7 @@ fn uncertain_switch_calls_invalidate_caller_facts_without_forcing_actuals() {
     for source in [
         "switch <- unknown; x <- 1L; out <- switch(1L, {x <- 'changed'; 'bad'+1}); after <- x+1L",
         "out <- switch('a', a=1L, ...)",
-        "out <- switch('a', `\\x61`=1L, 2L)",
+        "out <- switch('a', `\\u0061`=1L, 2L)",
         "`(` <- function(...) 2L; out <- switch((1L), 1L, FALSE)",
     ] {
         let (diagnostics, scope) = check_with_scope(source);
@@ -93,6 +93,9 @@ fn uncertain_switch_calls_invalidate_caller_facts_without_forcing_actuals() {
             "{source}: {diagnostics:?}"
         );
     }
+    let (diagnostics, scope) = check_with_scope("out <- switch('a', `\\x61`=1L, 2L)");
+    assert_eq!(scope.get("out").unwrap().mode, Mode::Integer);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
 
 #[test]

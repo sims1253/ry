@@ -312,7 +312,7 @@ fn omitted_actuals_preserve_every_position_and_name() {
         ),
         (
             "f(`a b`=, 'quoted'=)",
-            vec![(Some("`a b`"), true), (Some("'quoted'"), true)],
+            vec![(Some("a b"), true), (Some("quoted"), true)],
         ),
     ] {
         let file = parse(source);
@@ -1082,5 +1082,32 @@ fn deepest_bracket_nesting_r_accepts_parses() {
         let file = parse(&source);
         assert!(file.parse_errors.is_empty(), "{source}");
         assert!(!file.stmts.is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn dollar_and_argument_tags_decode_escapes_and_raw_strings() {
+    let call_file = parse(r#"f("a\nb" = 1, r"(a\nb)" = 2, `c\x64` = 3)"#);
+    assert!(call_file.parse_errors.is_empty());
+    let [Stmt::Expr(Expr::Call { args, .. })] = call_file.stmts.as_slice() else {
+        panic!("expected single call: {:?}", call_file.stmts);
+    };
+    assert_eq!(args[0].name.as_deref(), Some("a\nb"));
+    assert_eq!(args[1].name.as_deref(), Some(r"a\nb"));
+    assert_eq!(args[2].name.as_deref(), Some("cd"));
+
+    for (src, expected_name, expected_raw) in [
+        (r#"d$"a\nb""#, "a\nb", r#""a\nb""#),
+        (r#"d$r"(a\nb)""#, r"a\nb", r#"r"(a\nb)""#),
+        (r"d$`a\nb`", "a\nb", r"`a\nb`"),
+        (r"d$`a\\u`", r"a\u", r"`a\\u`"),
+    ] {
+        let file = parse(src);
+        assert!(file.parse_errors.is_empty(), "{src}");
+        let [Stmt::Expr(Expr::Index { args, .. })] = file.stmts.as_slice() else {
+            panic!("expected index expr for {src}: {:?}", file.stmts);
+        };
+        assert_eq!(args[0].name.as_deref(), Some(expected_name), "{src}");
+        assert_eq!(&src[args[0].span.start..args[0].span.end], expected_raw);
     }
 }

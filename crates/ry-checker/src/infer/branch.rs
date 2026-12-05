@@ -157,8 +157,14 @@ impl Checker {
         let has_else = else_.is_some();
         let then_reaches = !then_delta.unreachable;
         let else_reaches = has_else && !else_delta.unreachable;
-        let else_side_reaches = if has_else { else_reaches } else { true };
-        match (then_reaches, else_side_reaches) {
+        // A literal condition selects one arm; the unselected side does not reach.
+        let then_side_reaches = then_reaches && literal_cond != Some(false);
+        let else_side_reaches = if has_else {
+            else_reaches && literal_cond != Some(true)
+        } else {
+            literal_cond != Some(true)
+        };
+        match (then_side_reaches, else_side_reaches) {
             (true, false) => self.executed_attachments = then_executed_attachments,
             (false, true) => self.executed_attachments = else_executed_attachments,
             (true, true) => {

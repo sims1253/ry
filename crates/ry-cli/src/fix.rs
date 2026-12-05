@@ -101,8 +101,7 @@ fn write_if_unchanged(path: &Path, checked: &str, contents: &str) -> std::io::Re
     let unchanged =
         |target: &Path| Ok::<_, std::io::Error>(std::fs::read(target)? == checked.as_bytes());
     let target = std::fs::canonicalize(path)?;
-    let permissions = std::fs::metadata(&target)?.permissions();
-    if permissions.readonly() {
+    if std::fs::metadata(&target)?.permissions().readonly() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             "file is read-only",
@@ -115,6 +114,13 @@ fn write_if_unchanged(path: &Path, checked: &str, contents: &str) -> std::io::Re
     let mut staged = tempfile::NamedTempFile::new_in(directory)?;
     staged.write_all(contents.as_bytes())?;
     staged.as_file().sync_all()?;
+    let permissions = std::fs::metadata(&target)?.permissions();
+    if permissions.readonly() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "file is read-only",
+        ));
+    }
     std::fs::set_permissions(staged.path(), permissions)?;
     // An editor may have saved since the first comparison.
     if !unchanged(&target)? {

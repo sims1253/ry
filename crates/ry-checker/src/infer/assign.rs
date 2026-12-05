@@ -683,11 +683,10 @@ impl Checker {
                 let Some(operator) = replacement_operator(kind) else {
                     return true;
                 };
-                if base_t.columns.is_none()
-                    || !self.resolves_to_base_lenient(operator, scope)
-                    || ops_chooser::operator_rebound(self, operator, scope)
-                {
-                    if !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
+                let rebound = !self.resolves_to_base_lenient(operator, scope)
+                    || ops_chooser::operator_rebound(self, operator, scope);
+                if base_t.columns.is_none() || rebound {
+                    if !rebound && !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
                         for arg in args {
                             self.infer(&arg.value, scope);
                         }

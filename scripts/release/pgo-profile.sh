@@ -80,19 +80,33 @@ shell_quote_single() {
   printf "'%s'" "${1//\'/\'\\\'\'}"
 }
 
-base_flags=()
+raw_base_flags=()
 if [[ -n ${CARGO_ENCODED_RUSTFLAGS+x} ]]; then
   if [[ -n $CARGO_ENCODED_RUSTFLAGS ]]; then
-    IFS=$'\x1f' read -r -d '' -a base_flags < <(printf '%s\0' "$CARGO_ENCODED_RUSTFLAGS") || true
+    IFS=$'\x1f' read -r -d '' -a raw_base_flags < <(printf '%s\0' "$CARGO_ENCODED_RUSTFLAGS") || true
   fi
 elif [[ -n ${RUSTFLAGS:-} ]]; then
   IFS=$' \t\n' read -r -d '' -a raw_flags < <(printf '%s\0' "$RUSTFLAGS") || true
   for flag in ${raw_flags[@]+"${raw_flags[@]}"}; do
     flag="${flag#"${flag%%[![:space:]]*}"}"
     flag="${flag%"${flag##*[![:space:]]}"}"
-    [[ -n $flag ]] && base_flags+=("$flag")
+    [[ -n $flag ]] && raw_base_flags+=("$flag")
   done
 fi
+
+# Drop stale profile flags so re-running this script after eval'ing its export
+# does not pass a deleted -Cprofile-use= path into the training build.
+base_flags=()
+for flag in ${raw_base_flags[@]+"${raw_base_flags[@]}"}; do
+  if [[ $flag == -Cprofile-use=* || $flag == -Cprofile-generate=* ]]; then
+    continue
+  fi
+  if (( ${#base_flags[@]} > 0 )) && [[ ${base_flags[${#base_flags[@]}-1]} == -C && ( $flag == profile-use=* || $flag == profile-generate=* ) ]]; then
+    unset 'base_flags[${#base_flags[@]}-1]'
+    continue
+  fi
+  base_flags+=("$flag")
+done
 
 gen_flags=(${base_flags[@]+"${base_flags[@]}"} ${dist_flags[@]+"${dist_flags[@]}"} "-Cprofile-generate=$work/raw")
 CARGO_ENCODED_RUSTFLAGS="$(join_encoded_flags "${gen_flags[@]}")" CARGO_TARGET_DIR="$work/target" \
@@ -140,6 +154,8 @@ if [[ -n ${CARGO_ENCODED_RUSTFLAGS+x} || $work == *[[:space:]]* ]]; then
   out_var=CARGO_ENCODED_RUSTFLAGS
   out_val=$(join_encoded_flags "${use_flags[@]}")
 else
+  # Deliberately omit dist_flags here: with plain RUSTFLAGS, dist appends its
+  # own target flags and cargo honors both (encoded flags override plain RUSTFLAGS).
   use_flags=(${base_flags[@]+"${base_flags[@]}"} "-Cprofile-use=$work/ry.profdata")
   out_var=RUSTFLAGS
   out_val=$(IFS=' '; printf '%s' "${use_flags[*]}")
@@ -152,7 +168,7 @@ if [[ -n ${GITHUB_ENV:-} ]]; then
   else
     printf '%s=%s\n' "$out_var" "$out_val" >> "$GITHUB_ENV"
   fi
-  echo "Release build for $target exports $out_var (${use_flags[*]})"
+  echo "Release build for $target uses -Cprofile-use=$work/ry.profdata ($out_var: ${use_flags[*]})"
 else
   printf 'export %s=%s\n' "$out_var" "$(shell_quote_single "$out_val")"
 fi

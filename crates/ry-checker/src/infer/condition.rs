@@ -787,7 +787,7 @@ fn carries_zero_length_leaf(t: &RType) -> bool {
 /// opaque (what a non-NULL guard leaves on an opaque formal) or a concrete
 /// mode, or a union of them, that NULL never has. A classed opaque type
 /// (`inherits(x, "NULL")`) proves nothing.
-fn guard_excludes_null(ty: &RType) -> bool {
+pub(crate) fn guard_excludes_null(ty: &RType) -> bool {
     if ty.mode.is_unknown() {
         return ty.length.min_possible() >= 1
             || (ty.length == Length::Unknown && ty.class == ClassVector::unknown());

@@ -138,22 +138,27 @@ impl Checker {
         // union with a NULL member or a pure-`NULL` binding, the set
         // `narrow_away_from_null` admits, a binding an arm narrowed to
         // an unknown value, or one whose length bound an arm raised.
-        let guard_may_refine = narrowed_originals.iter().any(|(name, original, _)| {
-            original
-                .as_ref()
-                .is_some_and(|original| narrow_away_from_null(original).is_some())
-                || [&then_scope, &else_scope].into_iter().any(|arm| {
-                    let view = BranchGuardView::new(
-                        arm.get(name.as_str()),
-                        arm.narrowed_bindings.contains(name.as_str()),
-                        false,
-                    );
-                    view.is_unknown_narrowing()
-                        || original
-                            .as_ref()
-                            .is_some_and(|original| view.is_length_bound_narrowing(original))
-                })
-        });
+        let guard_may_refine =
+            narrowed_originals
+                .iter()
+                .any(|(name, original, original_default_parameter)| {
+                    original
+                        .as_ref()
+                        .is_some_and(|original| narrow_away_from_null(original).is_some())
+                        || [&then_scope, &else_scope].into_iter().any(|arm| {
+                            let view = BranchGuardView::new(
+                                arm.get(name.as_str()),
+                                arm.narrowed_bindings.contains(name.as_str()),
+                                arm.is_default_parameter(name.as_str()),
+                            );
+                            view.is_unknown_narrowing()
+                                || ((*original_default_parameter || view.default_parameter)
+                                    && view.is_concrete_non_null_narrowing())
+                                || original.as_ref().is_some_and(|original| {
+                                    view.is_length_bound_narrowing(original)
+                                })
+                        })
+                });
         let guard_may_refine =
             guard_may_refine && !super::ops_chooser::operator_rebound(self, "return", scope);
         let binds_return = |arm: &Scope| {
@@ -387,13 +392,13 @@ impl Checker {
             if let Some(ty) = continuation.get(name) {
                 if continuation.is_default_parameter(name) {
                     scope.insert_parameter_default(name.clone(), ty.clone());
-                    // Mirrors the journal walk's non-NULL guard mark (#970).
+                    // Mirrors the journal walk's non-NULL guard mark (#970, #1002).
                     if BranchGuardView::new(
                         Some(ty),
                         continuation.narrowed_bindings.contains(name),
                         true,
                     )
-                    .is_unknown_narrowing()
+                    .excludes_null_narrowing()
                     {
                         scope.insert_narrowed(name.clone(), ty.clone());
                     }

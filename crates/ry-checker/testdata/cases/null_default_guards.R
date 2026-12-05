@@ -390,3 +390,59 @@ f <- function(format = NULL) {
 f <- function(format = NULL) {
   switch(format, html = 1, 2)
 }
+
+## case: an early return on a negated mode test keeps a NULL default from a switch
+# no-diag
+# `is.character(NULL)` and `is.numeric(NULL)` are FALSE, so the omitted
+# call returns before reaching `switch` (#1002).
+f <- function(x = NULL) {
+  if (!is.character(x)) return()
+  switch(x, a = 1L)
+}
+g <- function(x = NULL) {
+  if (!is.numeric(x)) return()
+  switch(x, 1L, 2L)
+}
+f("a")
+g(1)
+
+## case: a stop() guard on a negated mode test keeps a NULL default from a switch
+# no-diag
+# `stop()` diverges into the continuation with `x` narrowed to the tested
+# mode, which excludes NULL (#1002).
+f <- function(x = NULL) {
+  if (!is.character(x)) stop("need character")
+  switch(x, a = 1L)
+}
+g <- function(x = NULL) {
+  if (!is.numeric(x)) stop("need numeric")
+  switch(x, 1L, 2L)
+}
+f("a")
+g(1)
+
+## case: an early return or stop on a positive mode test still reaches the NULL default
+# expect: RY001, RY001
+f <- function(x = NULL) {
+  if (is.character(x)) return()
+  switch(x, a = 1L)
+}
+g <- function(x = NULL) {
+  if (is.character(x)) stop("unexpected character")
+  switch(x, a = 1L)
+}
+f("a")
+g("a")
+
+## case: an early return or stop on negated inherits(x, "NULL") still reaches the NULL default
+# expect: RY001, RY001
+f <- function(x = NULL) {
+  if (!inherits(x, "NULL")) return()
+  switch(x, a = 1L)
+}
+g <- function(x = NULL) {
+  if (!inherits(x, "NULL")) stop("not NULL")
+  switch(x, a = 1L)
+}
+f("a")
+g("a")

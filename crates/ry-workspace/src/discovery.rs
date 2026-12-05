@@ -149,11 +149,8 @@ pub fn is_single_file_walk_admitted(
             }
             // Pruned shapes use the current package level, not the
             // innermost. Above a nested DESCRIPTION there is no package yet,
-            // so `renv/` there is kept.
-            let pruned = dir
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| is_pruned_directory_name(name, package_root.is_some()))
+            // so `renv/` there is kept (and `rv/` without a project marker).
+            let pruned = is_pruned_directory(dir, package_root.is_some())
                 || package_root
                     .as_deref()
                     .is_some_and(|root| is_excluded_package_directory(root, dir));
@@ -530,10 +527,9 @@ fn discover_recursive(
         }
         if path.is_dir() {
             // Fixed pruned-directory shapes, shared with the single-file
-            // verdict so they cannot drift (`renv` only inside a package).
-            if let Some(name) = path.file_name().and_then(|n| n.to_str())
-                && is_pruned_directory_name(name, package_root.is_some())
-            {
+            // verdict so they cannot drift (`renv` only inside a package,
+            // `rv` inside a package or beside `rproject.toml`/`rv.lock`).
+            if is_pruned_directory(&path, package_root.is_some()) {
                 skipped.record(
                     &path,
                     true,
@@ -657,13 +653,23 @@ fn rbuildignore_pattern(regex: &str) -> Option<glob::Pattern> {
     glob::Pattern::new(&glob_str).ok()
 }
 
-/// Whether the walk prunes a directory by name: hidden or generated
-/// directories, and `renv` only inside a package.
-fn is_pruned_directory_name(name: &str, in_package: bool) -> bool {
+/// Whether `dir` holds an `rv` project root marker (`rproject.toml` or `rv.lock`).
+pub(super) fn has_rv_project_marker(dir: &Path) -> bool {
+    dir.join("rproject.toml").is_file() || dir.join("rv.lock").is_file()
+}
+
+/// Whether the walk prunes a directory: hidden or generated directories,
+/// `renv` inside a package, and `rv` inside a package or beside an `rv`
+/// project marker (`rproject.toml` or `rv.lock`).
+fn is_pruned_directory(path: &Path, in_package: bool) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
     name.starts_with('.')
         || name == "target"
         || name == "node_modules"
         || (name == "renv" && in_package)
+        || (name == "rv" && (in_package || path.parent().is_some_and(has_rv_project_marker)))
         || name.ends_with(".Rcheck")
 }
 
@@ -1689,6 +1695,81 @@ mod shared_tests {
                 "verdict must keep {relative} like the walk does"
             );
         }
+    }
+
+    #[test]
+    fn rv_pruning_matches_walk_and_verdict_without_breaking_explicit_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let config = ry_config::Config::default();
+        let excludes = ry_config::Excludes::from_config(&config);
+        let limits = DiscoveryLimits::from_config(&config);
+
+        for relative in [
+            "analysis.R",
+            "rv/scripts/activate.R",
+            "rv/library/4.5/x86_64-pc-linux-gnu/pkg/R/pkg.R",
+        ] {
+            let path = root.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "x <- 1\n").unwrap();
+        }
+
+        // Without DESCRIPTION or rproject.toml/rv.lock, `rv/` is kept.
+        assert_eq!(
+            discover_r_files(root, Some(root), &config, false)
+                .files
+                .len(),
+            3
+        );
+        assert!(is_single_file_walk_admitted(
+            &root.join("rv/scripts/activate.R"),
+            root,
+            Some(root),
+            &excludes,
+            &config.include_build_ignored,
+            &limits,
+            false,
+        ));
+
+        // With `rproject.toml`, `rv/` is pruned by both the walk and the verdict,
+        // while an explicit file path still succeeds.
+        std::fs::write(root.join("rproject.toml"), "[project]\nname = \"demo\"\n").unwrap();
+        assert_eq!(
+            discover_r_files(root, Some(root), &config, false).files,
+            vec![root.join("analysis.R")]
+        );
+        assert!(!is_single_file_walk_admitted(
+            &root.join("rv/scripts/activate.R"),
+            root,
+            Some(root),
+            &excludes,
+            &config.include_build_ignored,
+            &limits,
+            false,
+        ));
+        let explicit = root.join("rv/scripts/activate.R");
+        assert_eq!(
+            discover_r_files(&explicit, Some(root), &config, false).files,
+            vec![explicit]
+        );
+
+        // Inside an R package (`DESCRIPTION` only), `rv/` is pruned too.
+        std::fs::remove_file(root.join("rproject.toml")).unwrap();
+        std::fs::write(root.join("DESCRIPTION"), "Package: demo\n").unwrap();
+        assert_eq!(
+            discover_r_files(root, Some(root), &config, false).files,
+            vec![root.join("analysis.R")]
+        );
+        assert!(!is_single_file_walk_admitted(
+            &root.join("rv/scripts/activate.R"),
+            root,
+            Some(root),
+            &excludes,
+            &config.include_build_ignored,
+            &limits,
+            false,
+        ));
     }
 }
 

@@ -1896,6 +1896,81 @@ fn uvr_library_auto_discovery_and_explain_packages() {
     );
 }
 
+/// Auto-discovery of `rv/library/<r-version>/<arch>/<codename>/` alongside
+/// `rproject.toml` resolves exports without `R_LIBS`, prunes `rv/` during
+/// project walks without breaking explicit file paths, and reports the root in
+/// `ry explain packages` (#1032).
+#[test]
+fn rv_library_auto_discovery_pruning_and_explain_packages() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(
+        tmp.path(),
+        &[
+            ("rproject.toml", b"[project]\nname = \"demo\"\n"),
+            (
+                "rv/library/4.5/x86_64-pc-linux-gnu/ubuntu-24.04/myrvpkg/DESCRIPTION",
+                b"Package: myrvpkg\nVersion: 1.2.3\n",
+            ),
+            (
+                "rv/library/4.5/x86_64-pc-linux-gnu/ubuntu-24.04/myrvpkg/NAMESPACE",
+                b"export(rv_exported_fn)\n",
+            ),
+            ("rv/scripts/activate.R", b"unbound_rv_bootstrap_name\n"),
+            ("analysis.R", b"library(myrvpkg)\nrv_exported_fn()\n"),
+        ],
+    );
+    let checked = check()
+        .env_remove("RY_NO_INSTALLED_LIBRARIES")
+        .cwd(tmp.path())
+        .args([".", "--explain-files", "--output-format", "json"])
+        .run();
+    assert!(checked.success(), "{checked:?}");
+    assert_eq!(checked.json(), json!([]), "{checked:?}");
+    assert!(
+        checked.stderr().contains("ry: package myrvpkg 1.2.3"),
+        "expected resolved package on stderr: {}",
+        checked.stderr()
+    );
+
+    // Explicit file paths inside `rv/` are still checked.
+    let explicit = check()
+        .env_remove("RY_NO_INSTALLED_LIBRARIES")
+        .cwd(tmp.path())
+        .args(["rv/scripts/activate.R", "--output-format", "json"])
+        .run();
+    assert!(
+        explicit
+            .json()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "RY010"),
+        "expected explicit rv script to be checked: {explicit:?}"
+    );
+
+    let rv_suffix = std::path::Path::new("rv").join("library");
+    let explained_json = ry!()
+        .env_remove("RY_NO_INSTALLED_LIBRARIES")
+        .cwd(tmp.path())
+        .args(["explain", "packages", ".", "--output-format", "json"])
+        .run();
+    assert!(explained_json.success(), "{explained_json:?}");
+    let parsed: serde_json::Value = serde_json::from_str(&explained_json.stdout()).unwrap();
+    let roots = parsed["library_roots"].as_array().unwrap();
+    assert!(
+        roots.iter().any(|r| r
+            .as_str()
+            .is_some_and(|s| std::path::Path::new(s).ends_with(&rv_suffix))),
+        "expected rv/library root in {parsed}"
+    );
+    let pkgs = parsed["packages"].as_array().unwrap();
+    assert!(
+        pkgs.iter()
+            .any(|p| p["name"] == "myrvpkg" && p["version"] == "1.2.3"),
+        "{parsed}"
+    );
+}
+
 /// No shipped rule is in preview yet, so `--preview` and `preview = true`
 /// must leave every output format byte-identical to a default run (#822).
 #[test]

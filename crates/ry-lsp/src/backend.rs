@@ -443,6 +443,8 @@ pub(super) fn build_watcher_registration(paths: &[PathBuf], relative: bool) -> R
         serde_json::json!({"globPattern": "**/NAMESPACE"}),
         serde_json::json!({"globPattern": "**/uvr.toml"}),
         serde_json::json!({"globPattern": "**/uvr.lock"}),
+        serde_json::json!({"globPattern": "**/rproject.toml"}),
+        serde_json::json!({"globPattern": "**/rv.lock"}),
         serde_json::json!({"globPattern": format!(
             "**/src/*.{{{}}}",
             ry_workspace::NATIVE_SOURCE_EXTENSIONS.join(",")

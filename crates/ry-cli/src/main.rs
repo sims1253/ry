@@ -212,7 +212,7 @@ enum Cmd {
     /// Start the language server over stdio.
     ///
     /// Connect from an editor that supports the Language Server Protocol (LSP)
-    /// to receive diagnostics and type hints for R files.
+    /// to receive diagnostics, type hints, hover, and quick fixes for R files.
     Server {
         /// Tracing filter for the LSP server. Passed to
         /// `tracing_subscriber`'s `EnvFilter`. Defaults to `ry=warn`.

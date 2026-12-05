@@ -1444,6 +1444,8 @@ fn utf16_transcript() {
     let hints_after_invalid_change = hints_for_line(&mut session, &main_uri, 0);
     assert_hint_at(&hints_after_invalid_change, 0, 5);
 
+    // An out-of-range line is rejected (whereas a character past a valid line's
+    // length clamps to EOL per LSP 3.17).
     let out_of_range_change_mark = session.publication_mark();
     session
         .change(
@@ -1451,8 +1453,8 @@ fn utf16_transcript() {
             3,
             json!([{
                 "range": {
-                    "start": {"line": 6, "character": 99},
-                    "end": {"line": 6, "character": 99}
+                    "start": {"line": 99, "character": 0},
+                    "end": {"line": 99, "character": 0}
                 },
                 "text": "BROKEN"
             }]),

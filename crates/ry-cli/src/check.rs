@@ -150,6 +150,10 @@ pub(crate) fn run_check(
             cfg.output_format
         )
     })?;
+    if watch && !format.is_human() {
+        crate::eprintln_safe!("ry: --watch requires the full or concise output format");
+        return Ok(ExitCode::FAILURE);
+    }
     let color_choice = color;
     let color = color.enabled(format);
     // An early exit still needs a complete machine-readable report.
@@ -329,10 +333,6 @@ pub(crate) fn run_check(
             return Ok(ExitCode::FAILURE);
         }
         return Ok(result.exit_code(state.config()));
-    }
-    if !state.format().is_human() {
-        crate::eprintln_safe!("ry: --watch requires the full or concise output format");
-        return Ok(ExitCode::FAILURE);
     }
 
     crate::eprintln_safe!(

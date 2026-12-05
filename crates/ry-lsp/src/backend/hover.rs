@@ -89,12 +89,37 @@ fn r_block(code: &str) -> String {
     format!("```r\n{code}\n```")
 }
 
+/// Wrap `code` in a CommonMark inline code span, using a backtick fence
+/// longer than any backtick run inside `code` and padding with spaces when
+/// `code` starts or ends with a backtick (or wraps non-space in spaces).
+fn inline_code(code: &str) -> String {
+    let mut max_run = 0usize;
+    let mut run = 0usize;
+    for byte in code.bytes() {
+        if byte == b'`' {
+            run += 1;
+            max_run = max_run.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    let fence = "`".repeat(max_run + 1);
+    let needs_pad = code.starts_with('`')
+        || code.ends_with('`')
+        || (code.starts_with(' ') && code.ends_with(' ') && code.bytes().any(|b| b != b' '));
+    if needs_pad {
+        format!("{fence} {code} {fence}")
+    } else {
+        format!("{fence}{code}{fence}")
+    }
+}
+
 /// The facts beyond the compact label, when there are more.
 fn details(ty: &RType) -> Option<String> {
     let compact = compact_hint(ty);
     let expanded = expanded_type(ty);
     (expanded.text != compact.text || compact.truncated).then(|| {
-        let mut details = format!("Inferred facts: `{}`", expanded.text);
+        let mut details = format!("Inferred facts: {}", inline_code(&expanded.text));
         if expanded.truncated {
             details
                 .push_str("\n\nExpanded view truncated; use `ry dump-facts` for structured facts.");
@@ -106,8 +131,9 @@ fn details(ty: &RType) -> Option<String> {
 fn read_markdown(name: &str, ty: &RType) -> String {
     if ty.mode.is_unknown() {
         return format!(
-            "{}\n\nry has no type for `{name}` here.",
-            r_block(&format!("{name}: unknown"))
+            "{}\n\nry has no type for {} here.",
+            r_block(&format!("{name}: unknown")),
+            inline_code(name)
         );
     }
     let mut markdown = r_block(&format!("{name}: {}", compact_hint(ty).text));
@@ -156,7 +182,10 @@ fn call_markdown(call: &CallFact, locate: impl Fn(&str, Span) -> String) -> Stri
             None => "Result here: unknown.".to_owned(),
         }
     } else {
-        format!("Result here: `{}`.", compact_hint(&call.result).text)
+        format!(
+            "Result here: {}.",
+            inline_code(&compact_hint(&call.result).text)
+        )
     };
     let mut markdown = format!("{}\n\n{origin}", r_block(&signature));
     if let Some(dispatch) = &call.dispatch {
@@ -165,14 +194,24 @@ fn call_markdown(call: &CallFact, locate: impl Fn(&str, Span) -> String) -> Stri
     }
     markdown.push_str("\n\n");
     markdown.push_str(&result);
+    if !call.result.mode.is_unknown()
+        && let Some(details) = details(&call.result)
+    {
+        markdown.push_str("\n\n");
+        markdown.push_str(&details);
+    }
     markdown
 }
 
 /// What S3 dispatch selects among the project's methods.
 fn dispatch_markdown(dispatch: &S3Dispatch, locate: &impl Fn(&str, Span) -> String) -> String {
     let render = |method: &S3Method| match &method.definition {
-        Some((path, span)) => format!("`{}` at `{}`", method.name, locate(path, *span)),
-        None => format!("`{}`", method.name),
+        Some((path, span)) => format!(
+            "{} at {}",
+            inline_code(&method.name),
+            inline_code(&locate(path, *span))
+        ),
+        None => inline_code(&method.name),
     };
     match dispatch {
         S3Dispatch::Method(selected) => format!("Dispatches to {}.", render(selected)),
@@ -265,5 +304,40 @@ mod tests {
             "{text}"
         );
         assert!(text.ends_with("\n- and 3 more"), "{text}");
+    }
+
+    #[test]
+    fn backticked_identifier_in_read_markdown_uses_safe_code_fence() {
+        let md = read_markdown("`my var`", &RType::unknown());
+        assert!(
+            md.contains("ry has no type for `` `my var` `` here."),
+            "{md}"
+        );
+    }
+
+    #[test]
+    fn call_markdown_includes_details_when_compact_result_is_truncated() {
+        use ry_core::types::{ColumnSchema, Length, Mode};
+        let columns: Vec<_> = (0..5)
+            .map(|i| (format!("field{i}"), RType::scalar(Mode::Integer)))
+            .collect();
+        let result =
+            RType::new(Mode::List, Length::Known(5)).with_columns(Arc::new(ColumnSchema {
+                columns,
+                complete: true,
+                locally_constructed: false,
+            }));
+        let call = CallFact {
+            name: "make_list".to_owned(),
+            callee: CalleeOrigin::Local,
+            params: Some(vec![]),
+            result,
+            opacity: None,
+            dispatch: None,
+        };
+        let md = call_markdown(&call, |_, _| String::new());
+        assert!(md.contains("Result here: `"), "{md}");
+        assert!(md.contains("Inferred facts: `"), "{md}");
+        assert!(md.contains("\"field4\""), "{md}");
     }
 }

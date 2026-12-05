@@ -59,7 +59,30 @@ pub(crate) fn byte_offset_to_position(text: &str, byte_offset: usize) -> Positio
 
 /// Map an LSP `Position` (line, UTF-16 character column) to a byte
 /// offset into the source text. The inverse of [`byte_offset_to_position`].
+/// Rejects columns past the line's end and offsets inside a UTF-16
+/// surrogate pair.
 pub(crate) fn position_to_byte_offset(text: &str, line: u32, utf16_col: u32) -> Option<usize> {
+    position_to_byte_offset_inner(text, line, utf16_col, false)
+}
+
+/// Like [`position_to_byte_offset`], but clamps `utf16_col` past the
+/// line's length to the end of that line (before its line terminator) per
+/// LSP 3.17. Out-of-range lines and mid-surrogate-pair offsets still
+/// return `None`.
+pub(crate) fn position_to_byte_offset_clamped(
+    text: &str,
+    line: u32,
+    utf16_col: u32,
+) -> Option<usize> {
+    position_to_byte_offset_inner(text, line, utf16_col, true)
+}
+
+fn position_to_byte_offset_inner(
+    text: &str,
+    line: u32,
+    utf16_col: u32,
+    clamp_eol: bool,
+) -> Option<usize> {
     let mut scan = Scan::default();
     for (byte, ch) in text.char_indices() {
         if scan.line == line {
@@ -72,10 +95,17 @@ pub(crate) fn position_to_byte_offset(text: &str, line: u32, utf16_col: u32) -> 
             if scan.utf16_col > utf16_col {
                 return None;
             }
+            let at_eol =
+                ch == '\n' || (ch == '\r' && text.as_bytes().get(byte + 1) == Some(&b'\n'));
+            if clamp_eol && at_eol {
+                return Some(byte);
+            }
         }
         scan.step(ch, byte, text);
     }
-    if scan.line == line && scan.utf16_col == utf16_col {
+    if scan.line == line
+        && (scan.utf16_col == utf16_col || (clamp_eol && utf16_col > scan.utf16_col))
+    {
         Some(text.len())
     } else {
         None

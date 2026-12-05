@@ -304,3 +304,22 @@ fn a_recovered_parse_records_nothing() {
     let clean = summary(&[("a.R", "x <- mystery(1)\n")], &[]);
     assert_eq!(clean.unstubbed.get("mystery"), Some(&1), "{clean:?}");
 }
+
+#[test]
+fn user_usemethod_generic_on_unknown_class_counts_as_s3_unknown_class() {
+    let total = summary(
+        &[(
+            "a.R",
+            "my_gen <- function(x) UseMethod(\"my_gen\")\n\
+             my_gen.foo <- function(x) 1L\n\
+             f <- function(x) my_gen(x)\n",
+        )],
+        &[],
+    );
+    assert_eq!(
+        total.reasons.get(&OpacityReason::S3UnknownClass),
+        Some(&1),
+        "{total:?}"
+    );
+    assert_eq!(total.unattributed(), 0, "{total:?}");
+}

@@ -51,6 +51,9 @@ pub(super) enum SettingsUpdate {
     Pull,
     /// Settings sent inline by the client apply to every context.
     Inline(FolderSettings),
+    /// Panic during `Work::Configure` before `rescan()`, for unit tests.
+    #[cfg(test)]
+    Panic,
 }
 
 /// What a pass sent for one display path: every destination URI, and those
@@ -202,7 +205,29 @@ impl IndexWriter {
 
     /// Apply one work item; `false` once the writer stopped.
     fn handle_checked(&mut self, work: Work) -> bool {
-        crate::server::contain("index writer work", || self.handle(work)) != Some(false)
+        let is_configure = matches!(work, Work::Configure { .. });
+        match crate::server::contain("index writer work", || self.handle(work)) {
+            Some(keep_running) => keep_running,
+            None => {
+                // If initial `Work::Configure` panicked before `rescan()`,
+                // do not leave `self.indexed` permanently false.
+                if is_configure {
+                    self.indexed = true;
+                }
+                true
+            }
+        }
+    }
+
+    fn handle_reply_checked(&mut self, reply: ClientReply) {
+        if crate::server::contain("index writer client reply", || self.handle_reply(reply))
+            .is_none()
+            && !self.indexed
+            && self.pending_pull.is_none()
+            && self.watcher_state.is_idle()
+        {
+            self.indexed = true;
+        }
     }
 
     /// Process work and async client replies until shutdown or until every
@@ -221,7 +246,7 @@ impl IndexWriter {
                 Err(crossbeam_channel::TryRecvError::Empty) => {}
             }
             if let Ok(reply) = self.replies.try_recv() {
-                crate::server::contain("index writer client reply", || self.handle_reply(reply));
+                self.handle_reply_checked(reply);
                 continue;
             }
             if let Some(deadline) = self.next_deadline() {
@@ -241,7 +266,7 @@ impl IndexWriter {
                         Err(_) => return,
                     },
                     recv(self.replies) -> msg => if let Ok(reply) = msg {
-                        crate::server::contain("index writer client reply", || self.handle_reply(reply));
+                        self.handle_reply_checked(reply);
                     },
                     default(timeout) => {
                         self.handle_timeouts(Instant::now());
@@ -258,7 +283,7 @@ impl IndexWriter {
                         Err(_) => return,
                     },
                     recv(self.replies) -> msg => if let Ok(reply) = msg {
-                        crate::server::contain("index writer client reply", || self.handle_reply(reply));
+                        self.handle_reply_checked(reply);
                     },
                 }
             }
@@ -274,9 +299,13 @@ impl IndexWriter {
         {
             self.client.cancel_pending(&pull.request_id);
             tracing::warn!("workspace/configuration pull failed: no reply within {REPLY_LIMIT:?}");
-            crate::server::contain("index writer configuration fallback", || {
+            if crate::server::contain("index writer configuration fallback", || {
                 self.finish_configure(pull.reload);
-            });
+            })
+            .is_none()
+            {
+                self.indexed = true;
+            }
         }
         if self.watcher_state.deadline().is_some_and(|d| now >= d) {
             let state = std::mem::replace(
@@ -331,6 +360,8 @@ impl IndexWriter {
                     self.apply_inline_settings(settings);
                     self.finish_configure(reload);
                 }
+                #[cfg(test)]
+                Some(SettingsUpdate::Panic) => panic!("initial configure panicked before rescan"),
                 None => {
                     let reload = self.cancel_pending_pull() || reload;
                     self.finish_configure(reload);
@@ -1633,6 +1664,51 @@ mod tests {
                 .recv_timeout(std::time::Duration::from_secs(10))
                 .is_ok(),
             "the writer stopped at the panic"
+        );
+    }
+
+    #[test]
+    fn a_panicking_initial_configure_does_not_suppress_future_publications() {
+        let (outgoing, sent) = crossbeam_channel::unbounded();
+        let backend = Backend::new(Client::new(outgoing)).unwrap();
+        let uri = Url::parse("file:///tmp/after_panic.R").unwrap();
+        let path = uri_to_path(&uri);
+        lock(&backend.state)
+            .docs
+            .open(uri.clone(), "x <- 1 + \"a\"\n".to_string(), 1);
+        backend.send(Work::Configure {
+            settings: Some(SettingsUpdate::Panic),
+            reload: false,
+        });
+        backend.send(Work::Publish(path));
+
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        let mut published = false;
+        while Instant::now() < deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let Ok(item) = sent.recv_timeout(remaining) else {
+                break;
+            };
+            if let crate::server::Outgoing::Message(lsp_server::Message::Notification(n)) = item
+                && n.method == "textDocument/publishDiagnostics"
+            {
+                let params: PublishDiagnosticsParams = serde_json::from_value(n.params).unwrap();
+                if params.uri == uri && !params.diagnostics.is_empty() {
+                    published = true;
+                    break;
+                }
+            }
+        }
+        assert!(
+            published,
+            "diagnostics were suppressed after initial Work::Configure panicked"
+        );
+        let (done, stopped) = crossbeam_channel::bounded(1);
+        backend.send(Work::Shutdown(done));
+        assert!(
+            stopped
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .is_ok()
         );
     }
 }

@@ -62,6 +62,10 @@ fn leaf() -> BoxedStrategy<RType> {
         8 => (mode(), length(), class(), value_facts())
             .prop_map(|(m, l, c, f)| RType::new(m, l).with_class(c).with_value_facts(f)),
         1 => Just(RType::unknown()),
+        1 => Just(RType::unknown().with_value_facts(ValueFacts {
+            non_function: true,
+            ..ValueFacts::default()
+        })),
     ]
     .boxed()
 }

@@ -26,14 +26,24 @@ impl Checker {
         // do, so only one the project defines keeps the result opaque. A
         // rebound operator (`` `*` <- function(a, b) identity ``) may return
         // anything.
-        if op.is_arithmetic()
-            && result.mode.is_unknown()
+        if op.is_arithmetic() {
+            self.mark_arithmetic_non_function(&mut result, op_symbol(op), scope);
+        }
+        result
+    }
+
+    pub(super) fn mark_arithmetic_non_function(
+        &self,
+        result: &mut RType,
+        symbol: &str,
+        scope: &Scope,
+    ) {
+        if result.mode.is_unknown()
             && !self.method_screens().arithmetic
-            && !ops_chooser::operator_rebound(self, op_symbol(op), scope)
+            && !ops_chooser::operator_rebound(self, symbol, scope)
         {
             result.value_facts.non_function = true;
         }
-        result
     }
 
     fn infer_binop_value(

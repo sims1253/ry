@@ -8,7 +8,11 @@ impl Checker {
     /// `class`, when nothing in the
     /// project can change which slots its instances carry or how `new()`
     /// and `@` treat them.
-    pub(super) fn s4_class_shape(&self, class: &str) -> Option<crate::definitions::S4Shape> {
+    pub(super) fn s4_class_shape(
+        &self,
+        class: &str,
+        scope: &Scope,
+    ) -> Option<crate::definitions::S4Shape> {
         let table = &self.fn_table;
         if table.may_install_bindings || table.has_escaped_slot_names || table.r6.runtime_dispatch {
             return None;
@@ -43,7 +47,11 @@ impl Checker {
         if !s4.instances_exact() {
             return None;
         }
-        s4.class_shape(class)
+        let shape = s4.class_shape(class)?;
+        if shape.bare_head && scope.has_open_search_path() {
+            return None;
+        }
+        Some(shape)
     }
 
     /// RY090 for each `new("A", name = v)` argument that names no slot of
@@ -115,7 +123,7 @@ impl Checker {
         {
             return;
         }
-        let Some(shape) = self.s4_class_shape(class) else {
+        let Some(shape) = self.s4_class_shape(class, scope) else {
             return;
         };
         if shape.slots.contains(slot) || shape.attributes.contains(slot) {

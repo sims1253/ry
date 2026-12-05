@@ -63,10 +63,8 @@ impl Checker {
                 value = rhs;
             }
             if let Expr::Call { func, args, .. } = value
-                && ident_name(func).is_some_and(|name| {
-                    strip_package(name, "methods").unwrap_or(name) == "setClass"
-                })
-                && let Some((name, class)) = literal_set_class(args)
+                && let Some(bare_set_class) = package_call_head(func, "methods", "setClass")
+                && let Some((name, class)) = literal_set_class(args, bare_set_class)
             {
                 inventory.declare_class(&name, class);
             }
@@ -115,9 +113,22 @@ fn literal_strings(value: &Expr) -> Option<Vec<String>> {
     }
 }
 
+/// Whether `func` names `expected` bare (`Some(true)`) or qualified with
+/// `package` (`Some(false)`).
+fn package_call_head(func: &Expr, package: &str, expected: &str) -> Option<bool> {
+    let name = ident_name(func)?;
+    if name == expected {
+        Some(true)
+    } else if strip_package(name, package) == Some(expected) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// The class a `setClass()` call defines and its literal slots and
 /// superclasses, or `None` when any argument keeps them open.
-fn literal_set_class(args: &[Arg]) -> Option<(String, S4Class)> {
+fn literal_set_class(args: &[Arg], bare_set_class: bool) -> Option<(String, S4Class)> {
     let matches = match_arguments(SET_CLASS_FORMALS, args);
     if !matches.unmatched_named.is_empty() || matches.param_for_arg.iter().any(Option::is_none) {
         return None;
@@ -135,16 +146,16 @@ fn literal_set_class(args: &[Arg]) -> Option<(String, S4Class)> {
     let Some(Expr::String(name, _)) = argument("Class") else {
         return None;
     };
-    let mut class = S4Class::default();
+    let mut class = S4Class {
+        bare_head: bare_set_class,
+        ..S4Class::default()
+    };
     if let Some(representation) = argument("representation") {
         let Expr::Call { func, args, .. } = representation else {
             return None;
         };
-        if !ident_name(func)
-            .is_some_and(|name| strip_package(name, "methods").unwrap_or(name) == "representation")
-        {
-            return None;
-        }
+        let bare = package_call_head(func, "methods", "representation")?;
+        class.bare_head |= bare;
         for argument in args {
             let Expr::String(value, _) = &argument.value else {
                 return None;
@@ -159,8 +170,7 @@ fn literal_set_class(args: &[Arg]) -> Option<(String, S4Class)> {
         match slots {
             Expr::String(value, _) => class.slots.push(value.clone()),
             Expr::Call { func, args, .. }
-                if is_c_call_head(func)
-                    || ident_name(func).is_some_and(|name| bare_name(name) == "list") =>
+                if is_c_call_head(func) || package_call_head(func, "base", "list").is_some() =>
             {
                 for argument in args {
                     let Expr::String(value, _) = &argument.value else {
@@ -181,12 +191,9 @@ fn literal_set_class(args: &[Arg]) -> Option<(String, S4Class)> {
         let Expr::Call { func, args, .. } = prototype else {
             return None;
         };
-        if !ident_name(func).is_some_and(|name| {
-            matches!(
-                strip_package(name, "methods").unwrap_or(name),
-                "prototype" | "list"
-            )
-        }) {
+        if let Some(bare) = package_call_head(func, "methods", "prototype") {
+            class.bare_head |= bare;
+        } else if package_call_head(func, "base", "list").is_none() {
             return None;
         }
         // An unnamed entry is the data part, whose own attributes `@` may

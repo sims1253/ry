@@ -54,6 +54,9 @@ pub(crate) struct S4Class {
     pub(crate) attributes: Vec<String>,
     /// Direct superclasses, `VIRTUAL` excluded.
     pub(crate) contains: Vec<String>,
+    /// Whether the class definition uses a bare `setClass`, `representation`,
+    /// or `prototype` head that an open search path could mask.
+    pub(crate) bare_head: bool,
 }
 
 /// What a proven class chain declares for its instances.
@@ -63,6 +66,9 @@ pub(crate) struct S4Shape {
     pub(crate) slots: FxSet<String>,
     /// Prototype attributes `@` can also read.
     pub(crate) attributes: FxSet<String>,
+    /// Whether any class in the chain used a bare `setClass`, `representation`,
+    /// or `prototype` head.
+    pub(crate) bare_head: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -212,6 +218,7 @@ impl S4Inventory {
             let class = self.classes.get(class_name)?;
             shape.slots.extend(class.slots.iter().cloned());
             shape.attributes.extend(class.attributes.iter().cloned());
+            shape.bare_head |= class.bare_head;
             pending.extend(class.contains.iter().map(String::as_str));
         }
         Some(shape)

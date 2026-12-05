@@ -401,3 +401,17 @@ fn a_registered_generic_still_lists_candidates() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn r6_new_call_records_generator_read_use_fact() {
+    let source = "\
+Gen <- R6::R6Class(\"Gen\", public = list(run = function() 1))
+x <- Gen$new()
+";
+    let facts = call_facts(source, |_| {});
+    let offset = source.find("Gen$new()").unwrap();
+    assert!(
+        matches!(facts.at(offset), Some(UseFact::Read(..))),
+        "expected Gen in Gen$new() to record a read use-fact: {facts:?}"
+    );
+}

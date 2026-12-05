@@ -162,8 +162,10 @@ impl Checker {
         }
         let base_name = semantic_argument_name(base_name);
         let member = semantic_argument_name(index_args.first()?.name.as_deref()?);
-        if member == "new" {
-            return self.infer_r6_new(base_name, args, scope, span);
+        if member == "new"
+            && let Some(result) = self.infer_r6_new(func, base_name, args, scope, span)
+        {
+            return Some(result);
         }
         self.check_r6_member_call(base_name, member, scope, span);
         None
@@ -171,12 +173,14 @@ impl Checker {
 
     fn infer_r6_new(
         &mut self,
+        func: &Expr,
         generator: &str,
         args: &[Arg],
         scope: &mut Scope,
         span: Span,
     ) -> Option<RType> {
         let instance = self.r6_instance(generator, scope)?;
+        self.infer(func, scope);
         if let Some(formals) = &instance.initialize
             && !self.discarding
         {

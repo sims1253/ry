@@ -6,7 +6,7 @@
 - [R Markdown and Quarto inputs](#r-markdown-and-quarto-inputs)
 - [Package awareness](#package-awareness)
 - [Box imports](#box-imports)
-- [uvr project libraries](#uvr-project-libraries)
+- [Project libraries (uvr, rv, renv)](#project-libraries-uvr-rv-renv)
 - [Data masking and NSE](#data-masking-and-nse)
 - [Dumping inferred types](#dumping-inferred-types)
 - [Exporting analysis facts](#exporting-analysis-facts)
@@ -284,40 +284,48 @@ write bindings, unreadable or deeply nested modules, and package metadata
 stay silent. Exported functions keep their formals; when a module imports
 names at top level, their return types stay unknown.
 
-## uvr project libraries
+## Project libraries (uvr, rv, renv)
 
 [uvr](https://github.com/nbafrank/uvr/blob/main/README.md) installs a project's
-packages in `.uvr/library/`. Provision that library with `uvr sync`, then run
-`ry` as usual:
+packages in `.uvr/library/`, [rv](https://github.com/A2-ai/rv) installs them in
+`rv/library/<r-version>/<arch>/` (or `rv/library/<r-version>/<arch>/<codename>/`
+on Linux), and `renv` uses `renv/library/`. Provision
+the project library with your tool (`uvr sync`, `rv sync`, or
+`renv::restore()`), then run `ry` as usual:
 
 ```sh
-uvr sync
+uvr sync   # or: rv sync
 ry check .
 ```
 
 When `uvr.toml` or `uvr.lock` sits at an ancestor project root and
 `.uvr/library` exists beside it, ry automatically discovers `.uvr/library` for
-both CLI checks and the language server without requiring `R_LIBS`. Additional
-libraries can be supplied through `R_LIBS`, but the project library takes
+both CLI checks and the language server without requiring `R_LIBS`. Likewise,
+when `rproject.toml` or `rv.lock` sits at an ancestor project root and
+`rv/library` exists beside it, ry automatically discovers `rv/library` (preferring
+the active R minor version when multiple R versions are installed under
+`rv/library`) and excludes `rv/` from default source discovery. Additional
+libraries can be supplied through `R_LIBS`, but project libraries take
 precedence.
 
-ry only reads static package metadata from that library; it does not evaluate
-lockfiles, run `.Rprofile`, or execute package code.
+ry only reads static package metadata (`DESCRIPTION` and `NAMESPACE`) from those
+libraries; it does not evaluate lockfiles, run `.Rprofile`, or execute R, `uvr`,
+or `rv`.
 
 An installed package is not automatically attached. ry uses its `NAMESPACE`
 exports when checked source calls `library()` or `require()`, or when a source
-package imports it. A `uvr.toml` or `uvr.lock` dependency alone adds no
-unqualified names; declare a package attached by the host with
-`packages = ["name"]` in `ry.toml`.
+package imports it. A `uvr.toml`, `uvr.lock`, `rproject.toml`, or `rv.lock`
+dependency alone adds no unqualified names; declare a package attached by the
+host with `packages = ["name"]` in `ry.toml`.
 
-ry searches a nearby `.uvr/library` or `renv/library` first, then `R_LIBS`,
-`R_LIBS_USER`, `R_LIBS_SITE`, and the active R installation's library locations;
-the first `NAMESPACE` found for a package wins. Run `ry explain packages` (or
-`ry explain packages --output-format json`) to inspect the discovered library
-roots and which library and version each referenced package resolved from;
-`ry check --explain-files` also prints resolved packages on stderr.
-`ry dump-facts --format json .` records a context hash for the library
-inventory, which helps when CLI and editor results differ.
+ry searches nearby `.uvr/library`, `rv/library`, and `renv/library` roots first,
+then `R_LIBS`, `R_LIBS_USER`, `R_LIBS_SITE`, and the active R installation's
+library locations; the first `NAMESPACE` found for a package wins. Run
+`ry explain packages` (or `ry explain packages --output-format json`) to inspect
+the discovered library roots and which library and version each referenced
+package resolved from; `ry check --explain-files` also prints resolved packages
+on stderr. `ry dump-facts --format json .` records a context hash for the
+library inventory, which helps when CLI and editor results differ.
 
 ## Data masking and NSE
 

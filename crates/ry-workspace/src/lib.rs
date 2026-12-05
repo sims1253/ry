@@ -12,7 +12,7 @@ pub use discovery::{
     is_file_eligible_with_limits, is_single_file_walk_admitted, is_source_path,
     source_extension_globs,
 };
-use discovery::{is_r_source_name, is_testthat_code_name};
+use discovery::{has_rv_project_marker, is_r_source_name, is_testthat_code_name};
 
 pub mod packages;
 mod serialized;
@@ -1335,7 +1335,8 @@ fn r_library_roots(all_paths: &[PathBuf]) -> Vec<LibraryRoot> {
             continue;
         }
         // Auto-discover `.uvr/library` when `uvr.toml` or `uvr.lock` sits at
-        // the project root (#812), and nearby `renv/library` roots.
+        // the project root (#812), `rv/library` when `rproject.toml` or
+        // `rv.lock` sits at the project root (#1032), and nearby `renv/library` roots.
         if let Some(uvr) = start.ancestors().find_map(|ancestor| {
             let has_uvr_marker =
                 ancestor.join("uvr.toml").is_file() || ancestor.join("uvr.lock").is_file();
@@ -1344,6 +1345,13 @@ fn r_library_roots(all_paths: &[PathBuf]) -> Vec<LibraryRoot> {
         }) && seen_project_libs.insert(uvr.clone())
         {
             roots.push(LibraryRoot::exact(uvr));
+        }
+        if let Some(rv) = start.ancestors().find_map(|ancestor| {
+            let lib = ancestor.join("rv/library");
+            (has_rv_project_marker(ancestor) && lib.is_dir()).then_some(lib)
+        }) && seen_project_libs.insert(rv.clone())
+        {
+            roots.push(LibraryRoot::nested(rv, 3));
         }
         if let Some(renv) = start
             .ancestors()
@@ -2277,6 +2285,98 @@ mod package_grouping_tests {
             assert_eq!(resolved.version.as_deref(), Some("0.4.2"));
             assert_eq!(resolved.library, uvr_lib);
         }
+    }
+
+    #[test]
+    fn rv_library_is_auto_discovered_when_rv_marker_is_present() {
+        let dir = tempfile::tempdir().unwrap();
+        let rv_lib = dir.path().join("rv").join("library");
+        let arch_lib = rv_lib.join("4.5").join("x86_64-pc-linux-gnu");
+        std::fs::create_dir_all(arch_lib.join("rvpkg")).unwrap();
+        std::fs::write(
+            arch_lib.join("rvpkg").join("NAMESPACE"),
+            "export(rv_fn)\n",
+        )
+        .unwrap();
+        std::fs::write(
+            arch_lib.join("rvpkg").join("DESCRIPTION"),
+            "Package: rvpkg\nVersion: 1.2.3\n",
+        )
+        .unwrap();
+        let script = dir.path().join("R").join("analysis.R");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "library(rvpkg)\nrv_fn()\n").unwrap();
+
+        // Without rproject.toml or rv.lock, `rv/library` is not picked up.
+        let roots_without_marker = r_library_roots(std::slice::from_ref(&script));
+        assert!(
+            !roots_without_marker.iter().any(|r| r.path == rv_lib),
+            "unexpected rv/library without marker"
+        );
+
+        // With `rproject.toml`, `rv/library` is discovered automatically (#1032).
+        std::fs::write(
+            dir.path().join("rproject.toml"),
+            "[project]\nname = \"demo\"\n",
+        )
+        .unwrap();
+        if std::env::var_os("RY_NO_INSTALLED_LIBRARIES").is_none() {
+            let env = resolve_environment(std::slice::from_ref(&script), &["rvpkg".to_string()]);
+            assert!(env.library_roots.contains(&rv_lib));
+            let resolved = env
+                .packages
+                .iter()
+                .find(|p| p.name == "rvpkg")
+                .expect("rvpkg resolved from rv/library");
+            assert_eq!(resolved.version.as_deref(), Some("1.2.3"));
+            assert_eq!(resolved.library, arch_lib);
+        }
+
+        // `rv.lock` alone also triggers discovery.
+        std::fs::remove_file(dir.path().join("rproject.toml")).unwrap();
+        std::fs::write(dir.path().join("rv.lock"), "r_version = \"4.5\"\n").unwrap();
+        if std::env::var_os("RY_NO_INSTALLED_LIBRARIES").is_none() {
+            let roots_with_lock = r_library_roots(std::slice::from_ref(&script));
+            assert!(roots_with_lock.iter().any(|r| r.path == rv_lib));
+        }
+    }
+
+    #[test]
+    fn rv_library_prefers_active_r_minor_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let rv_lib = dir.path().join("rv").join("library");
+        let lib_44 = rv_lib.join("4.4").join("x86_64-pc-linux-gnu");
+        let lib_45 = rv_lib.join("4.5").join("x86_64-pc-linux-gnu");
+        for (lib, version, export) in [
+            (&lib_44, "1.0.0", "old_fn"),
+            (&lib_45, "2.0.0", "new_fn"),
+        ] {
+            let pkg = lib.join("mypkg");
+            std::fs::create_dir_all(&pkg).unwrap();
+            std::fs::write(pkg.join("NAMESPACE"), format!("export({export})\n")).unwrap();
+            std::fs::write(
+                pkg.join("DESCRIPTION"),
+                format!("Package: mypkg\nVersion: {version}\n"),
+            )
+            .unwrap();
+        }
+        let roots = vec![LibraryRoot::nested(rv_lib, 3)];
+
+        let (exports_44, resolved_44) = installed_package_info("mypkg", &roots, Some("4.4"));
+        assert!(exports_44.contains("old_fn"));
+        assert!(!exports_44.contains("new_fn"));
+        assert_eq!(resolved_44.unwrap().version.as_deref(), Some("1.0.0"));
+
+        let (exports_45, resolved_45) = installed_package_info("mypkg", &roots, Some("4.5"));
+        assert!(exports_45.contains("new_fn"));
+        assert!(!exports_45.contains("old_fn"));
+        assert_eq!(resolved_45.unwrap().version.as_deref(), Some("2.0.0"));
+
+        // When host R differs from the versions installed in `rv/library`,
+        // still fall back to the project library rather than dropping it.
+        let (exports_46, resolved_46) = installed_package_info("mypkg", &roots, Some("4.6"));
+        assert!(!exports_46.is_empty());
+        assert!(resolved_46.is_some());
     }
 }
 

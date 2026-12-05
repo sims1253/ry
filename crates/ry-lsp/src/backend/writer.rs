@@ -842,6 +842,8 @@ impl IndexWriter {
                         || path.ends_with("NAMESPACE")
                         || path.ends_with("uvr.toml")
                         || path.ends_with("uvr.lock")
+                        || path.ends_with("rproject.toml")
+                        || path.ends_with("rv.lock")
                         || change.uri.to_file_path().is_ok_and(|path| {
                             path.parent().and_then(Path::file_name)
                                 == Some(std::ffi::OsStr::new("src"))

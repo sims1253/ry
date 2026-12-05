@@ -8,7 +8,9 @@
 //! write needs a generation guard.
 
 use super::*;
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use crate::server::{ClientError, REPLY_LIMIT};
+use crossbeam_channel::{Receiver, Sender, unbounded};
+use lsp_server::RequestId;
 use std::time::Instant;
 
 /// Quiet period after the last publication request before a pass runs.
@@ -55,12 +57,100 @@ pub(super) enum SettingsUpdate {
 /// that received diagnostics.
 type Published = (String, HashSet<Url>, HashSet<Url>);
 
+/// Replies to asynchronous server-initiated requests routed back from the
+/// main loop so the writer never blocks waiting on the client (#976).
+enum ClientReply {
+    SettingsPulled {
+        generation: u64,
+        result: Result<Vec<serde_json::Value>, ClientError>,
+    },
+    WatcherUnregistered {
+        generation: u64,
+        result: Result<(), ClientError>,
+    },
+    WatcherRegistered {
+        generation: u64,
+        result: Result<(), ClientError>,
+    },
+}
+
+struct PendingPull {
+    generation: u64,
+    request_id: RequestId,
+    scopes: Vec<Option<PathBuf>>,
+    reload: bool,
+    deadline: Instant,
+}
+
+enum WatcherState {
+    Idle {
+        registered: Option<Vec<PathBuf>>,
+        /// Set after a register/unregister timeout when the client may still
+        /// have applied the timed-out request. The next refresh runs an
+        /// error-tolerant unregister before registering so a slow client never
+        /// rejects a duplicate watcher id and a late unregister never leaves
+        /// watchers permanently absent.
+        uncertain: bool,
+    },
+    Unregistering {
+        generation: u64,
+        request_id: RequestId,
+        previous: Option<Vec<PathBuf>>,
+        desired: Vec<PathBuf>,
+        relative: bool,
+        tolerate_error: bool,
+        deadline: Instant,
+    },
+    Registering {
+        generation: u64,
+        request_id: RequestId,
+        pending: Vec<PathBuf>,
+        desired: Vec<PathBuf>,
+        deadline: Instant,
+    },
+}
+
+impl WatcherState {
+    fn deadline(&self) -> Option<Instant> {
+        match self {
+            WatcherState::Idle { .. } => None,
+            WatcherState::Unregistering { deadline, .. }
+            | WatcherState::Registering { deadline, .. } => Some(*deadline),
+        }
+    }
+
+    fn request_id(&self) -> Option<&RequestId> {
+        match self {
+            WatcherState::Idle { .. } => None,
+            WatcherState::Unregistering { request_id, .. }
+            | WatcherState::Registering { request_id, .. } => Some(request_id),
+        }
+    }
+
+    fn is_idle(&self) -> bool {
+        matches!(self, WatcherState::Idle { .. })
+    }
+}
+
+/// Which open paths a deferred rescan should republish once watcher
+/// registration settles.
+enum PendingRescan {
+    AllOpen,
+    Filtered(Vec<String>),
+}
+
 pub(super) struct IndexWriter {
     client: Client,
     state: Arc<Mutex<State>>,
     work: Receiver<Work>,
-    /// Custom config paths of the live watcher registration.
-    watcher_paths: Option<Vec<PathBuf>>,
+    reply_tx: Sender<ClientReply>,
+    replies: Receiver<ClientReply>,
+    next_generation: u64,
+    pending_pull: Option<PendingPull>,
+    watcher_state: WatcherState,
+    /// Set when a rescan is waiting for an in-flight watcher registration
+    /// to finish so disk reads happen after watchers are installed.
+    pending_rescan: Option<PendingRescan>,
     /// Paths requested since the last pass, and when the next pass runs.
     pending: HashSet<String>,
     deadline: Option<Instant>,
@@ -73,11 +163,20 @@ pub(super) struct IndexWriter {
 
 impl IndexWriter {
     pub(super) fn new(client: Client, state: Arc<Mutex<State>>, work: Receiver<Work>) -> Self {
+        let (reply_tx, replies) = unbounded();
         IndexWriter {
             client,
             state,
             work,
-            watcher_paths: None,
+            reply_tx,
+            replies,
+            next_generation: 0,
+            pending_pull: None,
+            watcher_state: WatcherState::Idle {
+                registered: None,
+                uncertain: false,
+            },
+            pending_rescan: None,
             pending: HashSet::new(),
             deadline: None,
             indexed: false,
@@ -85,58 +184,171 @@ impl IndexWriter {
         }
     }
 
-    /// Process work until shutdown or until every handler is gone. A due
-    /// pass runs only when no work is queued, so it never publishes a state
-    /// a queued event is about to change.
+    fn next_gen(&mut self) -> u64 {
+        self.next_generation += 1;
+        self.next_generation
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        [
+            self.deadline.filter(|_| self.indexed),
+            self.pending_pull.as_ref().map(|pull| pull.deadline),
+            self.watcher_state.deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// Apply one work item; `false` once the writer stopped.
+    fn handle_checked(&mut self, work: Work) -> bool {
+        crate::server::contain("index writer work", || self.handle(work)) != Some(false)
+    }
+
+    /// Process work and async client replies until shutdown or until every
+    /// handler is gone. A due pass runs only when no work or reply is queued,
+    /// so it never publishes a state a queued event is about to change.
     pub(super) fn run(mut self) {
         loop {
-            let work = match self.deadline.filter(|_| self.indexed) {
-                Some(deadline) => match self.work.recv_deadline(deadline) {
-                    Ok(work) => work,
-                    Err(RecvTimeoutError::Timeout) => {
-                        crate::server::contain("index writer publication pass", || {
-                            self.publish_pass();
-                        });
-                        continue;
+            match self.work.try_recv() {
+                Ok(work) => {
+                    if !self.handle_checked(work) {
+                        return;
                     }
-                    Err(RecvTimeoutError::Disconnected) => return,
-                },
-                None => match self.work.recv() {
-                    Ok(work) => work,
-                    Err(_) => return,
-                },
-            };
-            // The writer is the only consumer of `Work`: a checker or parser
-            // panic loses this item's result, not every later one.
-            let running = crate::server::contain("index writer work", || self.handle(work));
-            if running == Some(false) {
-                return;
+                    continue;
+                }
+                Err(crossbeam_channel::TryRecvError::Disconnected) => return,
+                Err(crossbeam_channel::TryRecvError::Empty) => {}
             }
+            if let Ok(reply) = self.replies.try_recv() {
+                crate::server::contain("index writer client reply", || self.handle_reply(reply));
+                continue;
+            }
+            if let Some(deadline) = self.next_deadline() {
+                let now = Instant::now();
+                if now >= deadline {
+                    self.handle_timeouts(now);
+                    continue;
+                }
+                let timeout = deadline.saturating_duration_since(now);
+                crossbeam_channel::select! {
+                    recv(self.work) -> msg => match msg {
+                        Ok(work) => {
+                            if !self.handle_checked(work) {
+                                return;
+                            }
+                        }
+                        Err(_) => return,
+                    },
+                    recv(self.replies) -> msg => if let Ok(reply) = msg {
+                        crate::server::contain("index writer client reply", || self.handle_reply(reply));
+                    },
+                    default(timeout) => {
+                        self.handle_timeouts(Instant::now());
+                    }
+                }
+            } else {
+                crossbeam_channel::select! {
+                    recv(self.work) -> msg => match msg {
+                        Ok(work) => {
+                            if !self.handle_checked(work) {
+                                return;
+                            }
+                        }
+                        Err(_) => return,
+                    },
+                    recv(self.replies) -> msg => if let Ok(reply) = msg {
+                        crate::server::contain("index writer client reply", || self.handle_reply(reply));
+                    },
+                }
+            }
+        }
+    }
+
+    fn handle_timeouts(&mut self, now: Instant) {
+        if self
+            .pending_pull
+            .as_ref()
+            .is_some_and(|pull| now >= pull.deadline)
+            && let Some(pull) = self.pending_pull.take()
+        {
+            self.client.cancel_pending(&pull.request_id);
+            tracing::warn!("workspace/configuration pull failed: no reply within {REPLY_LIMIT:?}");
+            crate::server::contain("index writer configuration fallback", || {
+                self.finish_configure(pull.reload);
+            });
+        }
+        if self.watcher_state.deadline().is_some_and(|d| now >= d) {
+            let state = std::mem::replace(
+                &mut self.watcher_state,
+                WatcherState::Idle {
+                    registered: None,
+                    uncertain: true,
+                },
+            );
+            match state {
+                WatcherState::Unregistering { request_id, .. } => {
+                    self.client.cancel_pending(&request_id);
+                    tracing::warn!(
+                        "failed to unregister workspace watcher: no reply within {REPLY_LIMIT:?}"
+                    );
+                    crate::server::contain("index writer deferred rescan", || {
+                        self.maybe_finish_rescan();
+                    });
+                }
+                WatcherState::Registering { request_id, .. } => {
+                    self.client.cancel_pending(&request_id);
+                    tracing::warn!(
+                        "failed to register workspace watcher: no reply within {REPLY_LIMIT:?}"
+                    );
+                    crate::server::contain("index writer deferred rescan", || {
+                        self.maybe_finish_rescan();
+                    });
+                }
+                WatcherState::Idle { .. } => {}
+            }
+        }
+        if self.indexed
+            && self.deadline.is_some_and(|deadline| now >= deadline)
+            && self.work.is_empty()
+            && self.replies.is_empty()
+        {
+            crate::server::contain("index writer publication pass", || {
+                self.publish_pass();
+            });
         }
     }
 
     /// Apply one item of work; false once the writer stopped.
     fn handle(&mut self, work: Work) -> bool {
         match work {
-            Work::Configure { settings, reload } => {
-                if let Some(settings) = settings {
-                    self.apply_settings(settings);
+            Work::Configure { settings, reload } => match settings {
+                Some(SettingsUpdate::Pull) => {
+                    self.start_settings_pull(reload);
                 }
-                if reload {
-                    self.reload_folder_contexts();
+                Some(SettingsUpdate::Inline(settings)) => {
+                    let reload = self.cancel_pending_pull() || reload;
+                    self.apply_inline_settings(settings);
+                    self.finish_configure(reload);
                 }
-                // Registered before the scan reads, so an edit after the
-                // read produces an event.
-                refresh_watchers(&self.client, &self.state, &mut self.watcher_paths);
-                self.rescan();
-                let open = lock(&self.state).docs.paths();
-                self.request(open);
-            }
+                None => {
+                    let reload = self.cancel_pending_pull() || reload;
+                    self.finish_configure(reload);
+                }
+            },
             Work::Folders { added, removed } => self.change_folders(added, removed),
             Work::Watched(changes) => self.watched_files(changes),
             Work::Publish(path) => self.request([path]),
             Work::Closed { uri, path, shared } => self.close(uri, path, shared),
             Work::Shutdown(done) => {
+                self.cancel_pending_pull();
+                if let Some(id) = self.watcher_state.request_id() {
+                    self.client.cancel_pending(id);
+                }
+                self.watcher_state = WatcherState::Idle {
+                    registered: None,
+                    uncertain: false,
+                };
                 let _ = done.send(());
                 return false;
             }
@@ -144,6 +356,273 @@ impl IndexWriter {
             Work::Panic => panic!("a work item panicked"),
         }
         true
+    }
+
+    fn finish_configure(&mut self, reload: bool) {
+        if reload {
+            self.reload_folder_contexts();
+        }
+        // Register before the scan reads, so an edit after the read produces
+        // an event. If registration is still in flight, defer the scan until
+        // it settles without blocking the writer loop.
+        self.refresh_watchers();
+        self.rescan_or_defer(PendingRescan::AllOpen);
+    }
+
+    fn run_rescan(&mut self, republish: PendingRescan) {
+        self.rescan();
+        let paths = match republish {
+            PendingRescan::AllOpen => lock(&self.state).docs.paths(),
+            PendingRescan::Filtered(paths) => paths,
+        };
+        self.request(paths);
+    }
+
+    fn rescan_or_defer(&mut self, republish: PendingRescan) {
+        if self.watcher_state.is_idle() {
+            self.pending_rescan = None;
+            self.run_rescan(republish);
+        } else {
+            self.pending_rescan = Some(republish);
+        }
+    }
+
+    fn maybe_finish_rescan(&mut self) {
+        if self.watcher_state.is_idle()
+            && let Some(republish) = self.pending_rescan.take()
+        {
+            self.run_rescan(republish);
+        }
+    }
+
+    fn cancel_pending_pull(&mut self) -> bool {
+        if let Some(pull) = self.pending_pull.take() {
+            self.client.cancel_pending(&pull.request_id);
+            pull.reload
+        } else {
+            false
+        }
+    }
+
+    fn handle_reply(&mut self, reply: ClientReply) {
+        match reply {
+            ClientReply::SettingsPulled { generation, result } => {
+                if self
+                    .pending_pull
+                    .as_ref()
+                    .is_none_or(|pull| pull.generation != generation)
+                {
+                    return;
+                }
+                let pull = self.pending_pull.take().expect("checked above");
+                match result {
+                    Ok(values) => {
+                        let pairs: Vec<_> = pull.scopes.into_iter().zip(values).collect();
+                        self.apply_pulled_settings(pairs);
+                    }
+                    Err(error) => {
+                        tracing::warn!("workspace/configuration pull failed: {error}");
+                    }
+                }
+                self.finish_configure(pull.reload);
+            }
+            ClientReply::WatcherUnregistered { generation, result } => {
+                let matches = matches!(
+                    self.watcher_state,
+                    WatcherState::Unregistering { generation: g, .. } if g == generation
+                );
+                if !matches {
+                    return;
+                }
+                let WatcherState::Unregistering {
+                    previous,
+                    desired,
+                    relative,
+                    tolerate_error,
+                    ..
+                } = std::mem::replace(
+                    &mut self.watcher_state,
+                    WatcherState::Idle {
+                        registered: None,
+                        uncertain: false,
+                    },
+                )
+                else {
+                    return;
+                };
+                match result {
+                    Ok(()) => {
+                        self.start_register_watchers(desired, relative);
+                        self.maybe_finish_rescan();
+                    }
+                    Err(error) if tolerate_error => {
+                        tracing::debug!(
+                            %error,
+                            "ignoring unregister error while reconciling watcher state"
+                        );
+                        self.start_register_watchers(desired, relative);
+                        self.maybe_finish_rescan();
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "failed to unregister workspace watcher");
+                        self.watcher_state = WatcherState::Idle {
+                            registered: previous,
+                            uncertain: false,
+                        };
+                        self.maybe_finish_rescan();
+                    }
+                }
+            }
+            ClientReply::WatcherRegistered { generation, result } => {
+                let matches = matches!(
+                    self.watcher_state,
+                    WatcherState::Registering { generation: g, .. } if g == generation
+                );
+                if !matches {
+                    return;
+                }
+                let WatcherState::Registering {
+                    pending, desired, ..
+                } = std::mem::replace(
+                    &mut self.watcher_state,
+                    WatcherState::Idle {
+                        registered: None,
+                        uncertain: false,
+                    },
+                )
+                else {
+                    return;
+                };
+                match result {
+                    Ok(()) => {
+                        let changed = pending != desired;
+                        self.watcher_state = WatcherState::Idle {
+                            registered: Some(pending),
+                            uncertain: false,
+                        };
+                        if changed {
+                            self.refresh_watchers();
+                        }
+                        self.maybe_finish_rescan();
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "failed to register workspace watcher");
+                        self.watcher_state = WatcherState::Idle {
+                            registered: None,
+                            uncertain: false,
+                        };
+                        self.maybe_finish_rescan();
+                    }
+                }
+            }
+        }
+    }
+
+    fn refresh_watchers(&mut self) {
+        let (desired, relative) = {
+            let state = lock(&self.state);
+            if !state.supports_did_change_watched_files {
+                return;
+            }
+            (
+                custom_config_paths(&state),
+                state.supports_relative_patterns,
+            )
+        };
+        match &mut self.watcher_state {
+            WatcherState::Unregistering {
+                desired: current,
+                relative: current_rel,
+                ..
+            } => {
+                *current = desired;
+                *current_rel = relative;
+            }
+            WatcherState::Registering {
+                desired: current, ..
+            } => {
+                *current = desired;
+            }
+            WatcherState::Idle {
+                registered,
+                uncertain,
+            } => {
+                if !*uncertain && registered.as_ref() == Some(&desired) {
+                    return;
+                }
+                let tolerate_error = *uncertain;
+                if let Some(previous) = registered.take() {
+                    self.start_unregister_watchers(Some(previous), desired, relative, false);
+                } else if tolerate_error {
+                    self.start_unregister_watchers(None, desired, relative, true);
+                } else {
+                    self.start_register_watchers(desired, relative);
+                }
+            }
+        }
+    }
+
+    fn start_unregister_watchers(
+        &mut self,
+        previous: Option<Vec<PathBuf>>,
+        desired: Vec<PathBuf>,
+        relative: bool,
+        tolerate_error: bool,
+    ) {
+        let generation = self.next_gen();
+        let reply_tx = self.reply_tx.clone();
+        let params = UnregistrationParams {
+            unregisterations: vec![Unregistration {
+                id: "ry-workspace-watcher".into(),
+                method: "workspace/didChangeWatchedFiles".into(),
+            }],
+        };
+        if let Some(request_id) = self
+            .client
+            .request_callback::<request::UnregisterCapability>(params, move |result| {
+                let _ = reply_tx.send(ClientReply::WatcherUnregistered { generation, result });
+            })
+        {
+            self.watcher_state = WatcherState::Unregistering {
+                generation,
+                request_id,
+                previous,
+                desired,
+                relative,
+                tolerate_error,
+                deadline: Instant::now() + REPLY_LIMIT,
+            };
+        } else {
+            self.watcher_state = WatcherState::Idle {
+                registered: previous,
+                uncertain: tolerate_error,
+            };
+        }
+    }
+
+    fn start_register_watchers(&mut self, desired: Vec<PathBuf>, relative: bool) {
+        let generation = self.next_gen();
+        let reply_tx = self.reply_tx.clone();
+        let params = build_watcher_registration(&desired, relative);
+        if let Some(request_id) =
+            self.client
+                .request_callback::<request::RegisterCapability>(params, move |result| {
+                    let _ = reply_tx.send(ClientReply::WatcherRegistered { generation, result });
+                })
+        {
+            self.watcher_state = WatcherState::Registering {
+                generation,
+                request_id,
+                pending: desired.clone(),
+                desired,
+                deadline: Instant::now() + REPLY_LIMIT,
+            };
+        } else {
+            self.watcher_state = WatcherState::Idle {
+                registered: None,
+                uncertain: false,
+            };
+        }
     }
 
     fn close(&mut self, uri: Url, path: String, shared: bool) {
@@ -179,54 +658,47 @@ impl IndexWriter {
         }
     }
 
-    fn apply_settings(&mut self, settings: SettingsUpdate) {
-        match settings {
-            SettingsUpdate::Pull => {
-                let Some(values) = self.pull_folder_settings() else {
-                    return;
-                };
-                let mut state = lock(&self.state);
-                let state = &mut *state;
-                for (root, value) in values {
-                    let parsed = serde_json::from_value::<FolderSettings>(value).ok();
-                    let ctx = match &root {
-                        Some(root) => state
-                            .folder_contexts
-                            .iter_mut()
-                            .find(|ctx| &ctx.root == root),
-                        None => Some(&mut state.fallback),
-                    };
-                    let Some(ctx) = ctx else { continue };
-                    if let Some(settings) = parsed {
-                        if root.is_none() {
-                            state.server_settings.global_settings = settings.clone();
-                        }
-                        ctx.folder_settings = settings;
-                    }
-                    ctx.refresh_policy();
-                }
-            }
-            SettingsUpdate::Inline(settings) => {
-                let mut state = lock(&self.state);
-                let state = &mut *state;
-                for ctx in state
+    fn apply_pulled_settings(&mut self, values: Vec<(Option<PathBuf>, serde_json::Value)>) {
+        let mut state = lock(&self.state);
+        let state = &mut *state;
+        for (root, value) in values {
+            let parsed = serde_json::from_value::<FolderSettings>(value).ok();
+            let ctx = match &root {
+                Some(root) => state
                     .folder_contexts
                     .iter_mut()
-                    .chain(std::iter::once(&mut state.fallback))
-                {
-                    ctx.folder_settings = settings.clone();
-                    ctx.refresh_policy();
+                    .find(|ctx| &ctx.root == root),
+                None => Some(&mut state.fallback),
+            };
+            let Some(ctx) = ctx else { continue };
+            if let Some(settings) = parsed {
+                if root.is_none() {
+                    state.server_settings.global_settings = settings.clone();
                 }
-                state.server_settings.global_settings = settings;
+                ctx.folder_settings = settings;
             }
+            ctx.refresh_policy();
         }
     }
 
-    /// Pull `ry` settings for each folder root, plus a last item for the
-    /// fallback context with root `None`. `None` when the request failed.
-    /// Blocks the index writer until the client replies, up to the
-    /// client's reply limit when it does not answer.
-    fn pull_folder_settings(&self) -> Option<Vec<(Option<PathBuf>, serde_json::Value)>> {
+    fn apply_inline_settings(&mut self, settings: FolderSettings) {
+        let mut state = lock(&self.state);
+        let state = &mut *state;
+        for ctx in state
+            .folder_contexts
+            .iter_mut()
+            .chain(std::iter::once(&mut state.fallback))
+        {
+            ctx.folder_settings = settings.clone();
+            ctx.refresh_policy();
+        }
+        state.server_settings.global_settings = settings;
+    }
+
+    /// Start an asynchronous `workspace/configuration` pull for each folder
+    /// root plus the fallback context, without blocking the index writer (#976).
+    fn start_settings_pull(&mut self, reload: bool) {
+        let reload = self.cancel_pending_pull() || reload;
         let scopes: Vec<(Option<PathBuf>, PathBuf)> = {
             let state = lock(&self.state);
             state
@@ -243,21 +715,26 @@ impl IndexWriter {
                 section: Some("ry".to_string()),
             })
             .collect();
-        match self
+        let generation = self.next_gen();
+        let reply_tx = self.reply_tx.clone();
+        if let Some(request_id) = self
             .client
-            .request::<request::WorkspaceConfiguration>(ConfigurationParams { items })
+            .request_callback::<request::WorkspaceConfiguration>(
+                ConfigurationParams { items },
+                move |result| {
+                    let _ = reply_tx.send(ClientReply::SettingsPulled { generation, result });
+                },
+            )
         {
-            Ok(values) => Some(
-                scopes
-                    .into_iter()
-                    .map(|(root, _)| root)
-                    .zip(values)
-                    .collect(),
-            ),
-            Err(e) => {
-                tracing::warn!("workspace/configuration pull failed: {e}");
-                None
-            }
+            self.pending_pull = Some(PendingPull {
+                generation,
+                request_id,
+                scopes: scopes.into_iter().map(|(root, _)| root).collect(),
+                reload,
+                deadline: Instant::now() + REPLY_LIMIT,
+            });
+        } else {
+            self.finish_configure(reload);
         }
     }
 
@@ -305,6 +782,7 @@ impl IndexWriter {
             }
             (to_clear, keep, state.server_settings.clone())
         };
+        let had_added = !added.is_empty();
         let added_contexts = if added.is_empty() {
             Vec::new()
         } else {
@@ -326,10 +804,15 @@ impl IndexWriter {
         }
         self.published_uris
             .retain(|path, _| !under_removed_root(path));
-        refresh_watchers(&self.client, &self.state, &mut self.watcher_paths);
-        self.rescan();
         self.clear(to_clear);
-        self.request(to_republish);
+        if had_added && self.pending_pull.is_some() {
+            // Reissue the in-flight pull so newly added folders receive the
+            // pulled settings rather than keeping pre-pull global settings.
+            self.start_settings_pull(false);
+            return;
+        }
+        self.refresh_watchers();
+        self.rescan_or_defer(PendingRescan::Filtered(to_republish));
     }
 
     /// Reload and rescan when package metadata, data, stub, or config files
@@ -710,7 +1193,7 @@ impl IndexWriter {
             // Handlers queue their work under the lock that applied the
             // document change, so an empty queue means nothing pending
             // can change what this snapshot sees.
-            if !self.work.is_empty() {
+            if !self.work.is_empty() || !self.replies.is_empty() {
                 return None;
             }
             state.diag_generation = state.diag_generation.wrapping_add(1);

@@ -100,6 +100,9 @@ impl Checker {
         else {
             return None;
         };
+        if signature.is_degraded() {
+            return Some(RType::unknown());
+        }
         let bindings = match_params(&signature.params, args);
         let bound = |param: &str| -> Option<usize> {
             bound_argument_index_matched(&signature.params, &bindings, param)

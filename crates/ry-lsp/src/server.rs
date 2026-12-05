@@ -10,7 +10,7 @@
 
 mod client;
 
-pub(crate) use client::Client;
+pub(crate) use client::{Client, ClientError, REPLY_LIMIT};
 
 use crate::backend::Backend;
 use client::Outgoing;
@@ -137,17 +137,6 @@ fn start(
         code = ExitCode::FAILURE;
     }
     Ok(code)
-}
-
-thread_local! {
-    /// Set on the thread that runs the main loop.
-    static MAIN_LOOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Whether the calling thread runs the main loop, which routes client
-/// replies and so must never wait for one.
-fn on_main_loop() -> bool {
-    MAIN_LOOP.get()
 }
 
 /// A decoded client message.
@@ -319,7 +308,6 @@ impl Server {
     /// Handle messages until `exit` or end of input, and return the exit
     /// code. End of input without `exit` is not a failure.
     fn run(&mut self, incoming: &Receiver<Incoming>) -> ExitCode {
-        MAIN_LOOP.set(true);
         for Incoming {
             message,
             has_params,

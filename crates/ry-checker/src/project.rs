@@ -86,6 +86,10 @@ pub struct Project {
     /// stubs were last rebuilt. While unset, every finding matches the
     /// audited stubs exactly, so no cross-check is needed.
     degraded_use: Arc<AtomicBool>,
+    /// Lazily-created incremental twin over `configured_stubs` alone, kept in
+    /// sync with mutations so `check_incremental` cross-checks degraded findings
+    /// incrementally instead of running a cold workspace check on every edit (#1011).
+    audit_twin: Option<Box<Project>>,
     /// Paths open in an editor. A box module at such a path that this
     /// project does not check is opaque: its disk copy may be stale.
     open_buffer_paths: HashSet<String>,
@@ -140,6 +144,10 @@ pub struct Project {
     /// served from cache. Tests assert on it.
     #[doc(hidden)]
     pub emit_count: usize,
+    /// How many files the last degraded-stub audit cross-check emitted
+    /// (`0` when no audit ran). Tests assert on it.
+    #[doc(hidden)]
+    pub audit_emit_count: usize,
 }
 
 #[derive(Clone)]
@@ -214,17 +222,6 @@ impl TableSnapshot {
     }
 }
 
-/// Replace `current` with `new` when they differ, returning whether the
-/// replacement happened.
-fn set_if_changed<T: PartialEq>(current: &mut T, new: T) -> bool {
-    if *current == new {
-        false
-    } else {
-        *current = new;
-        true
-    }
-}
-
 impl Project {
     pub fn new() -> Self {
         Self::default()
@@ -240,6 +237,9 @@ impl Project {
     ) {
         if self.declarations.records() == records.as_slice() {
             return;
+        }
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.set_declaration_records(records.clone());
         }
         self.declarations = Arc::new(DeclarationSet::new(records));
         self.declaration_findings.clear();
@@ -267,6 +267,9 @@ impl Project {
 
     /// [`add_file`](Self::add_file) for a file already in an `Arc`.
     pub fn add_file_arc(&mut self, path: String, file: Arc<SourceFile>) {
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.add_file_arc(path.clone(), Arc::clone(&file));
+        }
         self.dirty_paths.insert(path.clone());
         self.files.push((path, file));
     }
@@ -275,6 +278,9 @@ impl Project {
     /// append it when the path is new. Only that file's pass-1 cache entry is
     /// invalidated. `check_incremental` reuses every other file's collection.
     pub fn update_file(&mut self, path: String, file: Arc<SourceFile>) {
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.update_file(path.clone(), Arc::clone(&file));
+        }
         if let Some(previous) = self.collected_files.remove(&path) {
             self.invalidated_fns
                 .extend(previous.fn_table.functions.names().cloned());
@@ -304,6 +310,9 @@ impl Project {
     /// moves a file invalidates every name defined in more than one file,
     /// with its defining files. A reorder that moves nothing is a no-op.
     pub fn reorder_files(&mut self, order: &[String]) {
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.reorder_files(order);
+        }
         let rank: HashMap<&str, usize> = order
             .iter()
             .enumerate()
@@ -355,6 +364,9 @@ impl Project {
 
     /// Remove a file and its cached pass-1 collection from the project.
     pub fn remove_file(&mut self, path: &str) {
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.remove_file(path);
+        }
         self.files.retain(|(existing, _)| existing != path);
         if let Some(previous) = self.collected_files.remove(path) {
             self.invalidated_fns
@@ -373,15 +385,23 @@ impl Project {
         if self.declared_loaded == loaded {
             return;
         }
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.set_loaded(loaded.clone());
+        }
         self.declared_loaded = loaded.clone();
         self.loaded = loaded;
         self.mark_all_dirty();
     }
 
     pub fn set_bare_loaded(&mut self, loaded: HashMap<String, HashSet<String>>) {
-        if set_if_changed(&mut self.bare_loaded, loaded) {
-            self.mark_all_dirty();
+        if self.bare_loaded == loaded {
+            return;
         }
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.set_bare_loaded(loaded.clone());
+        }
+        self.bare_loaded = loaded;
+        self.mark_all_dirty();
     }
 
     fn has_box_imports(&self) -> bool {
@@ -393,6 +413,9 @@ impl Project {
     /// Record the paths open in an editor (`open_buffer_paths`).
     pub fn set_open_buffer_paths(&mut self, paths: HashSet<String>) {
         if self.open_buffer_paths != paths {
+            if let Some(audit) = self.audit_twin.as_deref_mut() {
+                audit.set_open_buffer_paths(paths.clone());
+            }
             self.open_buffer_paths = paths;
             if self.has_box_imports() {
                 self.mark_all_dirty();
@@ -474,6 +497,7 @@ impl Project {
     /// Rebuild the effective stubs and clear every cache.
     fn refresh_stubs(&mut self) {
         self.degraded_use = Arc::new(AtomicBool::new(false));
+        self.audit_twin = None;
         self.user_stubs = if self.degraded_stubs.is_empty() {
             Arc::clone(&self.configured_stubs)
         } else {
@@ -495,37 +519,62 @@ impl Project {
     /// `NAMESPACE`'s `importFrom()` directives. Per-file scoping prevents an
     /// import in one checked package from leaking into an unrelated package.
     pub fn set_external_bindings(&mut self, bindings: HashMap<String, HashSet<String>>) {
-        if set_if_changed(&mut self.external_bindings, bindings) {
-            self.mark_all_dirty();
+        if self.external_bindings == bindings {
+            return;
         }
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.set_external_bindings(bindings.clone());
+        }
+        self.external_bindings = bindings;
+        self.mark_all_dirty();
     }
 
     pub fn set_package_facts(&mut self, facts: HashMap<String, ry_workspace::PackageFacts>) {
-        if set_if_changed(&mut self.package_facts, facts) {
-            self.collected_files.clear();
-            self.mark_all_dirty();
+        if self.package_facts == facts {
+            return;
         }
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.set_package_facts(facts.clone());
+        }
+        self.package_facts = facts;
+        self.collected_files.clear();
+        self.mark_all_dirty();
     }
 
     pub fn set_imported_from(&mut self, imports: HashMap<String, HashMap<String, String>>) {
-        if set_if_changed(&mut self.imported_from, imports) {
-            self.mark_all_dirty();
+        if self.imported_from == imports {
+            return;
         }
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.set_imported_from(imports.clone());
+        }
+        self.imported_from = imports;
+        self.mark_all_dirty();
     }
 
     pub fn set_external_s3_methods(&mut self, methods: HashMap<String, HashSet<(String, String)>>) {
-        if set_if_changed(&mut self.external_s3_methods, methods) {
-            self.mark_all_dirty();
+        if self.external_s3_methods == methods {
+            return;
         }
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.set_external_s3_methods(methods.clone());
+        }
+        self.external_s3_methods = methods;
+        self.mark_all_dirty();
     }
 
     pub fn set_external_s3_method_functions(
         &mut self,
         functions: HashMap<String, HashMap<(String, String), String>>,
     ) {
-        if set_if_changed(&mut self.external_s3_method_functions, functions) {
-            self.mark_all_dirty();
+        if self.external_s3_method_functions == functions {
+            return;
         }
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.set_external_s3_method_functions(functions.clone());
+        }
+        self.external_s3_method_functions = functions;
+        self.mark_all_dirty();
     }
 
     /// Editor facts for one file (assignment-site types and per-use facts)
@@ -626,9 +675,14 @@ impl Project {
         &mut self,
         bindings: HashMap<String, HashMap<usize, HashSet<String>>>,
     ) {
-        if set_if_changed(&mut self.load_bindings, bindings) {
-            self.mark_all_dirty();
+        if self.load_bindings == bindings {
+            return;
         }
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.set_load_bindings(bindings.clone());
+        }
+        self.load_bindings = bindings;
+        self.mark_all_dirty();
     }
 
     /// Run the three-pass check from scratch and return each file's
@@ -640,10 +694,17 @@ impl Project {
         self.keep_audited_findings(diagnostics)
     }
 
+    /// Run the three-pass check for captured scope/reference/opacity facts
+    /// without cross-checking diagnostics against audited stubs (#1011).
+    pub fn check_facts(&mut self) {
+        let _ = self.check_effective();
+    }
+
     fn check_effective(&mut self) -> Vec<(String, Vec<Diagnostic>)> {
         // Discard every collection and refinement cache, so the shared path
         // below collects all files, refines everything, and emits every file.
         self.degraded_use.store(false, Ordering::Relaxed);
+        self.audit_twin = None;
         self.collected_files.clear();
         self.file_known_vars.clear();
         self.dirty_paths = self.files.iter().map(|(p, _)| p.clone()).collect();
@@ -688,12 +749,44 @@ impl Project {
         diagnostics: Vec<(String, Vec<Diagnostic>)>,
     ) -> Vec<(String, Vec<Diagnostic>)> {
         if !self.degraded_use.load(Ordering::Relaxed) {
+            self.audit_twin = None;
+            self.audit_emit_count = 0;
             return diagnostics;
         }
-        let mut audit = self.audit_twin();
+        let collect_declaration_keys = |findings: &[(String, Vec<DeclarationFinding>)]| {
+            findings
+                .iter()
+                .flat_map(|(_, findings)| findings)
+                .map(|finding| {
+                    (
+                        finding.path.clone(),
+                        finding.kind,
+                        finding.span.start,
+                        finding.span.end,
+                    )
+                })
+                .collect::<HashSet<_>>()
+        };
+        let (audited_diagnostics, audited_declarations, audit_emitted) =
+            match self.audit_twin.as_deref_mut() {
+                Some(audit) => {
+                    let diags = audit.check_incremental_effective();
+                    let decls = collect_declaration_keys(&audit.declaration_findings);
+                    (diags, decls, audit.emit_count)
+                }
+                None => {
+                    let mut audit = Box::new(self.build_audit_twin());
+                    let diags = audit.check_effective();
+                    let decls = collect_declaration_keys(&audit.declaration_findings);
+                    let emitted = audit.emit_count;
+                    self.audit_twin = Some(audit);
+                    (diags, decls, emitted)
+                }
+            };
+        self.audit_emit_count = audit_emitted;
         let mut audited: HashMap<(String, &'static str, usize, usize), crate::Confidence> =
             HashMap::new();
-        for diagnostic in audit.check_effective().into_iter().flat_map(|(_, all)| all) {
+        for diagnostic in audited_diagnostics.into_iter().flat_map(|(_, all)| all) {
             let key = (
                 diagnostic.path,
                 diagnostic.code,
@@ -703,19 +796,6 @@ impl Project {
             let confidence = audited.entry(key).or_insert(diagnostic.confidence);
             *confidence = (*confidence).max(diagnostic.confidence);
         }
-        let audited_declarations: HashSet<_> = audit
-            .declaration_findings
-            .iter()
-            .flat_map(|(_, findings)| findings)
-            .map(|finding| {
-                (
-                    finding.path.clone(),
-                    finding.kind,
-                    finding.span.start,
-                    finding.span.end,
-                )
-            })
-            .collect();
         for (_, findings) in &mut self.declaration_findings {
             findings.retain(|finding| {
                 audited_declarations.contains(&(
@@ -750,7 +830,7 @@ impl Project {
 
     /// A fresh project over this one's inputs with the configured stubs
     /// alone, as if nothing had drifted.
-    fn audit_twin(&self) -> Project {
+    fn build_audit_twin(&self) -> Project {
         Project {
             files: self.files.clone(),
             declarations: Arc::clone(&self.declarations),
@@ -1049,6 +1129,11 @@ impl Project {
         // Pass 2. Compute the scope before moving the tables into the
         // refiner, because `fn_table` records S3 generic-to-method edges.
         let mut fixpoint_scope = self.compute_fixpoint_scope();
+        let mut prev_degraded_use = if fixpoint_scope.is_none() {
+            self.degraded_use.swap(false, Ordering::Relaxed)
+        } else {
+            self.degraded_use.load(Ordering::Relaxed)
+        };
         let fn_table = std::mem::take(&mut self.fn_table);
         let return_slots = std::mem::take(&mut self.return_slots);
         let mut refiner = self.refiner(fn_table, return_slots, &box_modules);
@@ -1070,6 +1155,7 @@ impl Project {
             let attempted_counts = std::mem::take(&mut refiner.refinement_counts);
             let (table, slots, _) = self.merge_collected(self.cached_in_order());
             refiner = self.refiner(table, slots, &box_modules);
+            prev_degraded_use |= self.degraded_use.swap(false, Ordering::Relaxed);
             refiner.run_fixpoint_scoped(None);
             #[cfg(test)]
             for (name, count) in attempted_counts {
@@ -1189,6 +1275,13 @@ impl Project {
             .map(|(i, _)| i)
             .collect();
         self.emit_count = emit_indices.len();
+        // Only a full pass-2 + pass-3 run re-observes every degraded stub
+        // read. On a partial run, keep any earlier degraded mark so unchanged
+        // files still get cross-checked.
+        if prev_degraded_use && (fixpoint_scope.is_some() || emit_indices.len() < self.files.len())
+        {
+            self.degraded_use.store(true, Ordering::Relaxed);
+        }
         let capture_scopes = self.capture_scopes;
         let capture_references = self.capture_references;
         let capture_opacity = self.capture_opacity;

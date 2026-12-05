@@ -11,6 +11,19 @@ if [[ ! -f $versions ]]; then
   echo "sync_typeshed: $versions is missing" >&2
   exit 1
 fi
+# Fail fast on a malformed versions file before staging and compiling.
+python3 - "$versions" <<'PY'
+import json, pathlib, sys
+versions_path = pathlib.Path(sys.argv[1])
+try:
+    data = json.loads(versions_path.read_text(encoding="utf-8"))
+except (OSError, ValueError) as exc:
+    sys.exit(f"sync_typeshed: {versions_path} is not valid JSON: {exc}")
+if not isinstance(data, dict) or not all(
+    isinstance(k, str) and isinstance(v, str) and v for k, v in data.items()
+):
+    sys.exit(f"sync_typeshed: {versions_path} must be a JSON object of non-empty string versions")
+PY
 commit=$(git -C "$checkout" rev-parse --verify HEAD 2>/dev/null) || commit=UNAVAILABLE
 tree_state=clean
 if [[ -n $(git -C "$checkout" status --porcelain 2>/dev/null) ]]; then
@@ -40,6 +53,20 @@ EOF
 
 cargo run --manifest-path "$repo_root/Cargo.toml" -p ry-cli -- \
   typeshed validate "$staged"
+
+python3 - "$versions" "$staged" <<'PY'
+import json, pathlib, sys
+versions_path = pathlib.Path(sys.argv[1])
+staged_dir = pathlib.Path(sys.argv[2])
+data = json.loads(versions_path.read_text(encoding="utf-8"))
+missing = []
+for stub in sorted(staged_dir.glob("*/*.json")):
+    pkg = json.loads(stub.read_text(encoding="utf-8")).get("package")
+    if pkg and pkg not in data:
+        missing.append(pkg)
+if missing:
+    sys.exit(f"sync_typeshed: {versions_path} is missing staged package(s): {', '.join(missing)}")
+PY
 
 # Validation may compile ry-typeshed against the old vendor after staging.
 # Cargo checks include_str! inputs by mtime; refresh the shared embedded

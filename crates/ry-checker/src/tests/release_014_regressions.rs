@@ -34,6 +34,64 @@ f <- function() {
     );
 }
 
+/// A degraded stub carrying a `test_template` return rule must suppress RY106
+/// and yield `unknown` instead of applying the audited mode-collapse rule.
+#[test]
+fn degraded_test_template_stub_skips_ry106_and_returns_unknown() {
+    let stub: ry_typeshed::Typeshed = serde_json::from_str(
+        r#"{
+            "schema_version": "1",
+            "package": "tplpkg",
+            "version": "1.0.0",
+            "functions": {
+                "my_ifelse": {
+                    "params": [
+                        {"name": "test", "required": true},
+                        {"name": "yes", "required": true},
+                        {"name": "no", "required": true}
+                    ],
+                    "return": {"mode": "yes_or_no", "length": "test", "na": true},
+                    "return_mode": {
+                        "kind": "test_template",
+                        "test": "test",
+                        "values": ["yes", "no"]
+                    }
+                }
+            }
+        }"#,
+    )
+    .expect("valid stub");
+
+    let src = "x <- tplpkg::my_ifelse(NA, \"a\", \"b\")\ny <- x + 1L\n";
+
+    let mut audited_stubs = std::collections::BTreeMap::new();
+    audited_stubs.insert("tplpkg".to_string(), stub.clone());
+    let audited_stubs = Arc::new(audited_stubs);
+    let audited_diags = check_with(src, |c| {
+        c.set_user_stubs(Arc::clone(&audited_stubs));
+    });
+    assert!(
+        audited_diags.iter().any(|d| d.code == "RY106"),
+        "control check should emit RY106: {audited_diags:?}"
+    );
+
+    let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut degraded_stubs = std::collections::BTreeMap::new();
+    degraded_stubs.insert("tplpkg".to_string(), stub.degraded(&flag));
+    let degraded_stubs = Arc::new(degraded_stubs);
+    let degraded_diags = check_with(src, |c| {
+        c.set_user_stubs(Arc::clone(&degraded_stubs));
+    });
+    assert!(
+        degraded_diags.is_empty(),
+        "degraded test_template stub must suppress RY106 and return unknown: {degraded_diags:?}"
+    );
+    assert!(
+        flag.load(std::sync::atomic::Ordering::Relaxed),
+        "degraded mark should be recorded"
+    );
+}
+
 /// Compound non-NULL + length guards exclude NULL defaults in `switch()` (#970).
 #[test]
 fn switch_null_default_honors_length_narrowing_guards() {

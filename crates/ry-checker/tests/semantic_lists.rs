@@ -29,13 +29,22 @@ fn rscript_available() -> bool {
         .is_ok()
 }
 
-/// Run an R expression and capture stdout.
-fn r_eval(expr: &str) -> String {
+/// Run an R expression and capture `(success, stdout, stderr)`.
+fn r_eval_with_stderr(expr: &str) -> (bool, String, String) {
     let output = Command::new("Rscript")
         .args(["--vanilla", "-e", expr])
         .output()
         .expect("Rscript invocation");
-    String::from_utf8_lossy(&output.stdout).to_string()
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).to_string(),
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    )
+}
+
+/// Run an R expression and capture stdout.
+fn r_eval(expr: &str) -> String {
+    r_eval_with_stderr(expr).1
 }
 
 /// Load every name the embedded base typeshed declares: function
@@ -358,49 +367,93 @@ fn r6_class_formals_match_r_oracle() {
 }
 
 /// SET_CLASS_FORMALS is `names(formals(methods::setClass))`, in order, and
-/// INERT_SET_CLASS_FORMALS is a subset of it. The signature is the same
-/// in R 3.6.0, 4.2.0 and current R, so the test runs on any R.
+/// MODELED_SET_CLASS_FORMALS is a subset of it whose non-slot-declaring
+/// members (`sealed`, `package`) do not alter `slotNames()` in R. The
+/// signature is the same in R 3.6.0, 4.2.0 and current R, so the test runs on
+/// any R.
 #[test]
 fn set_class_formals_match_r_oracle() {
     if !rscript_available() {
         eprintln!("Rscript not on PATH; skipping oracle check");
         return;
     }
-    let output = r_eval("cat(names(formals(methods::setClass)), sep=\"\\n\")");
-    let r_formals: Vec<&str> = output.trim().lines().collect();
+    let (ok, output, stderr) = r_eval_with_stderr(
+        r#"
+cat(paste(names(formals(methods::setClass)), collapse = "\t"), "\n")
+setClass("ry_modeled_base", slots = c(a = "numeric"))
+setClass("ry_modeled_plain", slots = c(x = "numeric"), contains = "ry_modeled_base", prototype = prototype(x = 1))
+setClass("ry_modeled_sealed", slots = c(x = "numeric"), contains = "ry_modeled_base", prototype = prototype(x = 1), sealed = TRUE, package = ".GlobalEnv")
+cat(identical(slotNames("ry_modeled_plain"), slotNames("ry_modeled_sealed")), "\n")
+cat(paste(slotNames("ry_modeled_plain"), collapse = "\t"), "\n")
+"#,
+    );
+    assert!(ok, "R oracle failed: {stderr}");
+    let mut lines = output.lines();
+    let r_formals: Vec<&str> = lines
+        .next()
+        .expect("formals line")
+        .trim()
+        .split('\t')
+        .collect();
     assert_eq!(
         semantic_lists::SET_CLASS_FORMALS,
         r_formals.as_slice(),
         "SET_CLASS_FORMALS does not match formals(methods::setClass)"
     );
-    for formal in semantic_lists::INERT_SET_CLASS_FORMALS {
+    for formal in semantic_lists::MODELED_SET_CLASS_FORMALS {
         assert!(
             r_formals.contains(formal),
-            "INERT_SET_CLASS_FORMALS member `{formal}` is not a setClass formal"
+            "MODELED_SET_CLASS_FORMALS member `{formal}` is not a setClass formal"
         );
     }
+    assert_eq!(
+        lines.next().map(str::trim),
+        Some("TRUE"),
+        "sealed/package altered slotNames() in R"
+    );
+    let mut slots: Vec<&str> = lines
+        .next()
+        .expect("slots line")
+        .trim()
+        .split('\t')
+        .collect();
+    slots.sort_unstable();
+    assert_eq!(slots, ["a", "x"]);
 }
 
 /// Every S4_CLASS_DEFINERS function is a `methods` export whose first
-/// formal is the one `s4_class_definer_formal` names.
+/// formal is the one `s4_class_definer_formal` names (batched in one R call).
 #[test]
 fn s4_class_definers_match_r_oracle() {
     if !rscript_available() {
         eprintln!("Rscript not on PATH; skipping oracle check");
         return;
     }
-    for definer in semantic_lists::S4_CLASS_DEFINERS {
-        let formal = semantic_lists::s4_class_definer_formal(definer)
-            .unwrap_or_else(|| panic!("no class formal recorded for `{definer}`"));
-        let output = r_eval(&format!(
-            "cat(names(formals(methods::{definer}))[1], \"\\n\")"
-        ));
-        assert_eq!(
-            output.trim(),
-            formal,
-            "first formal of methods::{definer} is not `{formal}`"
-        );
-    }
+    let names = semantic_lists::S4_CLASS_DEFINERS
+        .iter()
+        .map(|name| format!("{name:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let (ok, output, stderr) = r_eval_with_stderr(&format!(
+        "for (nm in c({names})) cat(nm, names(formals(getExportedValue('methods', nm)))[1], '\\n', sep='\\t')"
+    ));
+    assert!(ok, "R oracle failed: {stderr}");
+    let observed: Vec<(&str, &str)> = output
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.trim().split('\t');
+            Some((parts.next()?, parts.next()?))
+        })
+        .collect();
+    let expected: Vec<(&str, &str)> = semantic_lists::S4_CLASS_DEFINERS
+        .iter()
+        .map(|&definer| {
+            let formal = semantic_lists::s4_class_definer_formal(definer)
+                .unwrap_or_else(|| panic!("no class formal recorded for `{definer}`"));
+            (definer, formal)
+        })
+        .collect();
+    assert_eq!(observed, expected);
 }
 
 /// NAME_CARRYING_CONTAINERS: each function exists in R and preserves names.

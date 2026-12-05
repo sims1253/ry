@@ -4,7 +4,9 @@
 use super::*;
 
 use crate::definitions::S4Class;
-use crate::semantic_lists::{INERT_SET_CLASS_FORMALS, SET_CLASS_FORMALS, s4_class_definer_formal};
+use crate::semantic_lists::{
+    MODELED_SET_CLASS_FORMALS, SET_CLASS_FORMALS, s4_class_definer_formal,
+};
 
 fn definer_formal(name: &str) -> Option<&'static str> {
     s4_class_definer_formal(bare_name(semantic_argument_name(name)))
@@ -50,16 +52,27 @@ impl Checker {
             inventory.note_class_definition(name.as_deref());
         }
         for statement in stmts {
+            let mut generators: Vec<&str> = Vec::new();
             let mut value = match statement {
-                Stmt::Expr(value) | Stmt::Assign { value, .. } => value,
+                Stmt::Expr(value) => value,
+                Stmt::Assign { target, value, .. } => {
+                    if let Expr::Ident { name, .. } = target {
+                        generators.push(name);
+                    }
+                    value
+                }
                 _ => continue,
             };
             while let Expr::BinOp {
-                op: BinOpKind::Assign,
+                op: BinOpKind::Assign | BinOpKind::SuperAssign,
+                lhs,
                 rhs,
                 ..
             } = value
             {
+                if let Expr::Ident { name, .. } = lhs.as_ref() {
+                    generators.push(name);
+                }
                 value = rhs;
             }
             if let Expr::Call { func, args, .. } = value
@@ -67,6 +80,9 @@ impl Checker {
                 && let Some((name, class)) = literal_set_class(args, bare_set_class)
             {
                 inventory.declare_class(&name, class);
+                for binding in generators {
+                    inventory.declare_generator(semantic_argument_name(binding), &name, &self.path);
+                }
             }
         }
     }
@@ -107,12 +123,16 @@ fn literal_strings(value: &Expr) -> Option<Vec<String>> {
 }
 
 /// Whether `func` names `expected` bare (`Some(true)`) or qualified with
-/// `package` (`Some(false)`).
+/// `package` (`Some(false)`), normalizing backticks on both the package and
+/// function name.
 fn package_call_head(func: &Expr, package: &str, expected: &str) -> Option<bool> {
     let name = ident_name(func)?;
-    if name == expected {
+    if semantic_argument_name(name) == expected {
         Some(true)
-    } else if strip_package(name, package) == Some(expected) {
+    } else if let Some((prefix, bare)) = name.rsplit_once("::")
+        && semantic_argument_name(prefix.trim_end_matches(':')) == package
+        && semantic_argument_name(bare) == expected
+    {
         Some(false)
     } else {
         None
@@ -132,7 +152,7 @@ fn literal_set_class(args: &[Arg], bare_set_class: bool) -> Option<(String, S4Cl
     };
     if SET_CLASS_FORMALS
         .iter()
-        .any(|formal| !INERT_SET_CLASS_FORMALS.contains(formal) && argument(formal).is_some())
+        .any(|formal| !MODELED_SET_CLASS_FORMALS.contains(formal) && argument(formal).is_some())
     {
         return None;
     }
@@ -144,27 +164,45 @@ fn literal_set_class(args: &[Arg], bare_set_class: bool) -> Option<(String, S4Cl
         ..S4Class::default()
     };
     if let Some(representation) = argument("representation") {
-        let Expr::Call { func, args, .. } = representation else {
-            return None;
-        };
-        let bare = package_call_head(func, "methods", "representation")?;
-        class.bare_head |= bare;
-        for argument in args {
-            let Expr::String(value, _) = &argument.value else {
-                return None;
-            };
-            match &argument.name {
-                Some(slot) => class.slots.push(slot.clone()),
-                None => class.contains.push(value.clone()),
+        match representation {
+            Expr::String(value, _) => class.contains.push(value.clone()),
+            Expr::Call { func, args, .. } => {
+                if let Some(bare) = package_call_head(func, "methods", "representation")
+                    .or_else(|| package_call_head(func, "base", "list"))
+                {
+                    class.bare_head |= bare;
+                    for argument in args {
+                        let Expr::String(value, _) = &argument.value else {
+                            return None;
+                        };
+                        match &argument.name {
+                            Some(slot) => class.slots.push(slot.clone()),
+                            None => class.contains.push(value.clone()),
+                        }
+                    }
+                } else if let Some(bare) = package_call_head(func, "base", "c")
+                    && let [only] = args.as_slice()
+                    && only.name.is_none()
+                    && let Expr::String(value, _) = &only.value
+                {
+                    // R accepts a single unnamed character string (or scalar
+                    // `c("Parent")`) as `representation` naming a superclass.
+                    class.bare_head |= bare;
+                    class.contains.push(value.clone());
+                } else {
+                    return None;
+                }
             }
+            _ => return None,
         }
     }
     if let Some(slots) = argument("slots") {
         match slots {
             Expr::String(value, _) => class.slots.push(value.clone()),
-            Expr::Call { func, args, .. }
-                if is_c_call_head(func) || package_call_head(func, "base", "list").is_some() =>
-            {
+            Expr::Call { func, args, .. } => {
+                let bare = package_call_head(func, "base", "c")
+                    .or_else(|| package_call_head(func, "base", "list"))?;
+                class.bare_head |= bare;
                 for argument in args {
                     let Expr::String(value, _) = &argument.value else {
                         return None;
@@ -184,11 +222,9 @@ fn literal_set_class(args: &[Arg], bare_set_class: bool) -> Option<(String, S4Cl
         let Expr::Call { func, args, .. } = prototype else {
             return None;
         };
-        if let Some(bare) = package_call_head(func, "methods", "prototype") {
-            class.bare_head |= bare;
-        } else if package_call_head(func, "base", "list").is_none() {
-            return None;
-        }
+        let bare = package_call_head(func, "methods", "prototype")
+            .or_else(|| package_call_head(func, "base", "list"))?;
+        class.bare_head |= bare;
         // An unnamed entry is the data part, whose own attributes `@` may
         // read (`prototype(structure(0, extra = 2))`), so it keeps the class
         // open.
@@ -197,6 +233,11 @@ fn literal_set_class(args: &[Arg], bare_set_class: bool) -> Option<(String, S4Cl
         }
     }
     if let Some(contains) = argument("contains") {
+        if let Expr::Call { func, .. } = contains
+            && let Some(bare) = package_call_head(func, "base", "c")
+        {
+            class.bare_head |= bare;
+        }
         class.contains.extend(literal_strings(contains)?);
     }
     class.contains.retain(|superclass| superclass != "VIRTUAL");

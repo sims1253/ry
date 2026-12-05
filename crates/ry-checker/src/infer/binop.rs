@@ -46,6 +46,33 @@ impl Checker {
         }
     }
 
+    /// Whether `lt <op> rt` is arithmetic on a known environment or language
+    /// value (such as a formula) whose unknown class cannot dispatch to any
+    /// `Ops` or operator method, and whose counterpart is classless.
+    fn non_numeric_value_kind_arithmetic(
+        &self,
+        op: BinOpKind,
+        lt: &RType,
+        rt: &RType,
+        scope: &Scope,
+    ) -> bool {
+        let is_non_numeric_kind = |ty: &RType| {
+            matches!(ty.mode, Mode::Environment | Mode::Language)
+                && (ty.class.is_classless() || ty.class.is_unknown())
+        };
+        let counterpart_safe = |ty: &RType| {
+            is_non_numeric_kind(ty)
+                || (!ty.mode.is_unknown() && ty.mode != Mode::Union && ty.class.is_classless())
+        };
+        (is_non_numeric_kind(lt) || is_non_numeric_kind(rt))
+            && counterpart_safe(lt)
+            && counterpart_safe(rt)
+            && !self.fn_table.may_install_bindings
+            && !self.method_screens().arithmetic
+            && !scope.has_open_search_path()
+            && !ops_chooser::operator_rebound(self, op_symbol(op), scope)
+    }
+
     fn infer_binop_value(
         &mut self,
         op: BinOpKind,
@@ -72,6 +99,24 @@ impl Checker {
         if matches!(op, BinOpKind::In) {
             scope.invalidate_ops_environment();
             return RType::new(Mode::Logical, lt.length);
+        }
+        // Base R has no arithmetic `Ops` method for environments or formulas,
+        // so `e + 1` and `fm + 1` error with "non-numeric argument to binary
+        // operator" whenever no project/imported arithmetic method, attached
+        // package, rebound operator, or classed counterpart can intercept it
+        // (#1010).
+        if op.is_arithmetic() && self.non_numeric_value_kind_arithmetic(op, &lt, &rt, scope) {
+            scope.invalidate_ops_environment();
+            self.emit(
+                Severity::Error,
+                span,
+                "RY040",
+                format!(
+                    "cannot apply arithmetic op to `{}` and `{}`",
+                    lt.mode, rt.mode
+                ),
+            );
+            return RType::unknown();
         }
         // Primitive operators dispatch through `+.foo` then the `Ops.foo`
         // group generic before the storage-mode rules below; a miss is
@@ -1181,7 +1226,47 @@ impl Checker {
                 .filter(|wanted| self.project_defines_method(|generic| generic == *wanted))
                 .collect(),
             arithmetic: self.scan_arithmetic_methods(),
+            s4_slots_allowed: self.scan_s4_slots_allowed(),
         })
+    }
+
+    pub(super) fn s4_slots_allowed(&self) -> bool {
+        self.method_screens().s4_slots_allowed
+    }
+
+    fn scan_s4_slots_allowed(&self) -> bool {
+        let table = &self.fn_table;
+        if table.may_install_bindings || table.has_escaped_slot_names || table.r6.runtime_dispatch {
+            return false;
+        }
+        // A project binding of a name the class definition, construction or
+        // slot lookup relies on, or of an `@`/`@<-` method.
+        if table.r6.uses.iter().any(|(name, uses)| {
+            (uses.bindings > 0 || uses.dynamic_writes)
+                && crate::semantic_lists::is_s4_slot_helper(name)
+        }) {
+            return false;
+        }
+        // Any mention of these may register an initializer by another name
+        // (`register <- setMethod; register("initialize", ...)`) or write an
+        // attribute that `@` then reads (`setattr(x, "name", v)`).
+        if table.r6.probed.iter().any(|name| {
+            matches!(
+                crate::semantic_lists::bare_name(name),
+                "initialize"
+                    | "setattr"
+                    | "attr<-"
+                    | "attributes<-"
+                    | "mostattributes<-"
+                    | "slot<-"
+            )
+        }) {
+            return false;
+        }
+        let s4 = table.functions.s4();
+        // A project `initialize`, `@`, or `@<-` method may accept other
+        // arguments, return any object, or intercept slot access.
+        s4.instances_exact() && !s4.defines_method(|generic| matches!(generic, "@" | "@<-"))
     }
 
     pub(super) fn project_defines_comparison_method(&self) -> bool {
@@ -1238,16 +1323,13 @@ impl Checker {
                 "Ops" | "Arith" | "+" | "-" | "*" | "/" | "^" | "%%" | "%/%"
             )
         };
-        let named = |name: &str| {
-            name.match_indices('.')
-                .any(|(dot, _)| dot + 1 < name.len() && arithmetic(&name[..dot]))
-        };
         // A dynamic `registerS3method()`/`.S3method()` call, in a load hook
         // or anywhere else, may register an arithmetic method under a
         // generic ry does not record.
         // The package's own NAMESPACE `S3method()` entries, including the
         // three-argument alias form, arrive as external methods.
         !self.fn_table.registered_s3_methods.is_empty()
+            || self.fn_table.r6.runtime_dispatch
             || self
                 .external_s3_methods
                 .iter()
@@ -1265,11 +1347,26 @@ impl Checker {
                 .fn_table
                 .functions
                 .names()
-                .any(|name| named(semantic_argument_name(name)))
+                .any(|name| is_arithmetic_method_name(semantic_argument_name(name)))
+            || self
+                .fn_table
+                .known_vars
+                .iter()
+                .chain(&self.fn_table.callable_vars)
+                .any(|name| is_arithmetic_method_name(semantic_argument_name(name)))
+            || self.fn_table.r6.uses.iter().any(|(name, uses)| {
+                (uses.bindings > 0 || uses.dynamic_writes) && is_arithmetic_method_name(name)
+            })
             // `importFrom(pkg, "Ops.tag")` or a whole-package import may
             // bind a method from another package.
-            || self.imported_from.keys().any(|name| named(name))
-            || self.external_bindings.iter().any(|name| named(name))
+            || self
+                .imported_from
+                .keys()
+                .any(|name| is_arithmetic_method_name(name))
+            || self
+                .external_bindings
+                .iter()
+                .any(|name| is_arithmetic_method_name(name))
     }
 
     fn project_defines_s3_method(&self, generic: impl Fn(&str) -> bool) -> bool {
@@ -1473,6 +1570,18 @@ pub(crate) struct LengthMethod {
     definition: Option<crate::Related>,
 }
 
+/// Whether `name` spells an S3 method for an arithmetic operator or group
+/// generic (`Ops.*`, `Arith.*`, `+.*`, ...).
+pub(crate) fn is_arithmetic_method_name(name: &str) -> bool {
+    name.match_indices('.').any(|(dot, _)| {
+        dot + 1 < name.len()
+            && matches!(
+                &name[..dot],
+                "Ops" | "Arith" | "+" | "-" | "*" | "/" | "^" | "%%" | "%/%"
+            )
+    })
+}
+
 /// Whether the project or its imports define methods that the scalar
 /// proofs depend on. Computed once per collected table.
 #[derive(Debug, Clone)]
@@ -1482,6 +1591,7 @@ pub(crate) struct MethodScreens {
     length_s3: Option<LengthMethod>,
     frame_effect: FxSet<&'static str>,
     arithmetic: bool,
+    s4_slots_allowed: bool,
 }
 
 /// Model the base `Ops.data.frame` method without losing the table's schema.

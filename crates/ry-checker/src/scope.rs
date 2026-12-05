@@ -363,6 +363,22 @@ impl Scope {
         false
     }
 
+    /// Whether `name` is a formal parameter of the current or any enclosing
+    /// function frame.
+    pub(crate) fn is_lexical_parameter(&self, name: &str) -> bool {
+        if self.is_parameter(name) {
+            return true;
+        }
+        let mut frame = self.outward_functions.as_deref();
+        while let Some(current) = frame {
+            if current.parameters.contains(name) {
+                return true;
+            }
+            frame = current.parent.as_deref();
+        }
+        false
+    }
+
     /// `None`: no enclosing candidate; `Some(None)`: an enclosing candidate
     /// whose identity is unknown; `Some(Some(span))`: an exact literal in the
     /// nearest candidate frame. A nonfunction local is skipped by R's

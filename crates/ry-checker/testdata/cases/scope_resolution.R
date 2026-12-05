@@ -297,8 +297,8 @@ x <- new("SpatExtent")
 v <- as.vector(x)
 v[["xmin"]]
 
-## case: s4 slot access and assignment are silent for any slot
-# no-diag
+## case: s4 slot access and assignment treat slot names as data and flag undeclared slot writes
+# expect: RY060
 setClass("C", representation(value = "numeric"))
 x <- new("C")
 a <- x@value

@@ -85,3 +85,39 @@ fn language_kinds_change_only_the_known_exceptions() {
     let (_, scope) = check_with_scope("c <- new.env(); v <- c(1, 2)");
     assert_eq!(scope.get("v").map(|ty| ty.mode), Some(Mode::Double));
 }
+
+#[test]
+fn environment_and_formula_arithmetic_report_ry040_when_sound() {
+    let codes = |source: &str| -> Vec<&'static str> {
+        check(source).iter().map(|d| d.code).collect::<Vec<_>>()
+    };
+    assert_eq!(codes("e <- new.env(); e + 1"), ["RY040"]);
+    assert_eq!(codes("e <- new.env(); 1 + e"), ["RY040"]);
+    assert_eq!(codes("fm <- y ~ x; fm + 1"), ["RY040"]);
+    assert_eq!(codes("fm <- y ~ x; 1 + fm"), ["RY040"]);
+    assert_eq!(codes("e <- new.env(); fm <- y ~ x; e + fm"), ["RY040"]);
+    // Soundness gates: project Ops/operator methods, open search paths,
+    // rebound operators, classed counterparts, and unknown operands stay quiet.
+    for silent in [
+        "`+.formula` <- function(a, b) 1; fm <- y ~ x; fm + 1",
+        "handler <- function(a, b) 1; Ops.formula <- handler; fm <- y ~ x; fm + 1",
+        "f <- function() { handler <- function(a, b) 1; Ops.formula <- handler; fm <- y ~ x; fm + 1 }",
+        "handler <- function(a, b) 1; assign('Ops.formula', handler); fm <- y ~ x; fm + 1",
+        "assign(paste0('Ops', '.formula'), function(a, b) 42); fm <- y ~ x; fm + 1",
+        "reg <- registerS3method; reg('Ops', 'formula', function(a, b) 1); fm <- y ~ x; fm + 1",
+        "Ops.foo <- function(e1, e2) 1; e <- new.env(); e + 1",
+        "library(notapkg); fm <- y ~ x; fm + 1",
+        "library(notapkg); e <- new.env(); e + 1",
+        "`+` <- function(a, b) 1; e <- new.env(); e + 1",
+        "e <- new.env(); e + factor('a')",
+        "f <- function(x) { e <- new.env(); e + x }",
+        "f <- function(x) { fm <- y ~ x; fm + x }",
+        "e <- new.env(); class(e) <- 'foo'; e + 1",
+    ] {
+        assert!(
+            !codes(silent).contains(&"RY040"),
+            "expected no RY040 for `{silent}`, got {:?}",
+            check(silent)
+        );
+    }
+}

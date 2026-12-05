@@ -239,3 +239,100 @@ attr(p, "extra") <- 1
 q <- p
 q@extra
 p@extra
+
+## case: setClass generator reports unknown slot arguments and tracks instances
+# expect: RY090, RY090, RY060, RY060
+Pt <- setClass("Pt", slots = c(x = "numeric"))
+Pt(x = 1)
+Pt(yy = 2)
+make <- function() Pt(yy = 2)
+pt <- Pt(x = 1)
+pt@yy
+pt2 <- Pt(x = 1)
+pt2@yy <- 2
+
+## case: setClass generator forwarding Class or partial Class tag stays silent
+# no-diag
+Pt <- setClass("Pt", slots = c(x = "numeric"))
+x <- Pt(Cl = "character")
+x@yy
+
+## case: call before generator binding stays silent
+# no-diag
+sum(yy = 2)
+sum <- setClass("Pt", slots = c(x = "numeric"))
+
+## case: call after rm() with list or named arg stays silent
+# no-diag
+sum <- setClass("Pt", slots = c(x = "numeric"))
+rm(list = base::c("sum"))
+sum(yy = 2)
+
+## case: call after rm() with named dot arg stays silent
+# no-diag
+sum <- setClass("Pt", slots = c(x = "numeric"))
+rm(ignored = sum)
+sum(yy = 2)
+
+## case: rebound or parameter-shadowed generator stays silent
+# no-diag
+Pt <- setClass("Pt", slots = c(x = "numeric"))
+Pt <- function(...) list(...)
+Pt(yy = 2)
+
+## case: parameter-shadowed generator stays silent
+# no-diag
+Pt <- setClass("Pt", slots = c(x = "numeric"))
+f <- function(Pt) Pt(yy = 2)
+
+## case: S4 slot write on missing slot reports RY060 while valid slot retains instance
+# expect: RY060, RY060
+setClass("Pt", slots = c(x = "numeric"))
+pt <- new("Pt", x = 1)
+pt@yy <- 1
+pt2 <- new("Pt", x = 1)
+pt2@x <- 2
+pt2@typo <- 3
+
+## case: S3 @<- method silences S4 slot writes
+# no-diag
+`@<-.Pt` <- function(object, name, value) object
+setClass("Pt", slots = c(x = "numeric"))
+pt <- new("Pt", x = 1)
+pt@yy <- 1
+
+## case: top-level superassigned setClass declares the class
+# expect: RY090
+A <<- setClass("Pt", slots = c(x = "numeric"))
+new("Pt", yy = 2)
+
+## case: backticked and methods::-backticked setClass heads are recognized
+# expect: RY090, RY090
+`setClass`("Pt1", slots = c(x = "numeric"))
+methods::`setClass`("Pt2", slots = c(x = "numeric"))
+new("Pt1", yy = 2)
+new("Pt2", yy = 2)
+
+## case: base::list prototype head is accepted
+# expect: RY090
+setClass("Pt", slots = c(x = "numeric"), prototype = base::list(x = 0))
+new("Pt", yy = 2)
+
+## case: scalar character representation naming a superclass is accepted
+# expect: RY090
+setClass("Base", slots = c(x = "numeric"))
+setClass("Pt", c("Base"))
+new("Pt", yy = 2)
+
+## case: assign("@x", 1) does not silence S4 slot checks
+# expect: RY060
+setClass("Pt", slots = c(x = "numeric"))
+assign("@x", 1)
+pt <- new("Pt", x = 1)
+pt@yy
+
+## case: bare list in slots stays silent under an open search path
+# no-diag
+library(notapkg)
+methods::setClass("Pt", slots = list(x = "numeric"))
+methods::new("Pt", yy = 2)

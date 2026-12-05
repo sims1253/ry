@@ -475,36 +475,46 @@ pub const R6_CLASS_FORMALS: &[&str] = &[
     "parent_env",
 ];
 
+/// Single source of truth for `(methods function, first class formal)` pairs
+/// that define or change an S4 class (#648, #1010).
+const S4_CLASS_DEFINER_FORMALS: &[(&str, &str)] = &[
+    ("setClass", "Class"),
+    ("setClassUnion", "name"),
+    ("setRefClass", "Class"),
+    ("setOldClass", "Classes"),
+    ("removeClass", "Class"),
+    ("resetClass", "Class"),
+    ("setValidity", "Class"),
+    ("setIs", "class1"),
+    ("assignClassDef", "Class"),
+];
+
+const S4_CLASS_DEFINER_NAMES: [&str; S4_CLASS_DEFINER_FORMALS.len()] = {
+    let mut names = [""; S4_CLASS_DEFINER_FORMALS.len()];
+    let mut i = 0;
+    while i < S4_CLASS_DEFINER_FORMALS.len() {
+        names[i] = S4_CLASS_DEFINER_FORMALS[i].0;
+        i += 1;
+    }
+    names
+};
+
 /// `methods` functions that define or change the class their first formal
 /// names, so a class defined once by a literal top-level `setClass()` is
 /// the only definition of it (#648). See [`s4_class_definer_formal`].
-pub const S4_CLASS_DEFINERS: &[&str] = &[
-    "setClass",
-    "setClassUnion",
-    "setRefClass",
-    "setOldClass",
-    "removeClass",
-    "resetClass",
-    "setValidity",
-    "setIs",
-    "assignClassDef",
-];
+pub const S4_CLASS_DEFINERS: &[&str] = &S4_CLASS_DEFINER_NAMES;
 
 /// The first formal of an [`S4_CLASS_DEFINERS`] function: the class it
 /// defines or changes.
 pub fn s4_class_definer_formal(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "setClass" | "setRefClass" | "removeClass" | "resetClass" | "setValidity"
-        | "assignClassDef" => "Class",
-        "setClassUnion" => "name",
-        "setOldClass" => "Classes",
-        "setIs" => "class1",
-        _ => return None,
-    })
+    S4_CLASS_DEFINER_FORMALS
+        .iter()
+        .find_map(|&(definer, formal)| (definer == name).then_some(formal))
 }
 
 /// Names whose project binding changes how a class definition,
-/// construction or `@` read behaves, which S4 slot checks rely on (#648).
+/// construction, or `@`/`@<-` access behaves, which S4 slot checks rely on
+/// (#648).
 pub const S4_SLOT_HELPERS: &[&str] = &[
     "setClass",
     "representation",
@@ -516,9 +526,12 @@ pub const S4_SLOT_HELPERS: &[&str] = &[
 ];
 
 /// Whether a project binding of `name` keeps S4 slot checks silent: one of
-/// the [`S4_SLOT_HELPERS`] or an `@` method.
+/// the [`S4_SLOT_HELPERS`], `@`, `@<-`, or an S3 `@`/`@<-` method.
 pub fn is_s4_slot_helper(name: &str) -> bool {
-    name.starts_with('@') || S4_SLOT_HELPERS.contains(&name)
+    matches!(name, "@" | "@<-")
+        || name.starts_with("@.")
+        || name.starts_with("@<-.")
+        || S4_SLOT_HELPERS.contains(&name)
 }
 
 /// `methods::setClass()`'s formals, in order.
@@ -537,12 +550,12 @@ pub const SET_CLASS_FORMALS: &[&str] = &[
     "slots",
 ];
 
-/// The [`SET_CLASS_FORMALS`] whose effect on the class the checker computes
-/// from their literal arguments (`representation`, `slots`, `contains`,
-/// `prototype`) or that cannot change it (`Class`, `sealed`, `package`). A
-/// `setClass()` call supplying only these proves its slot set; any other
-/// formal (`validity`, `where`, ...) keeps the class unchecked.
-pub const INERT_SET_CLASS_FORMALS: &[&str] = &[
+/// The [`SET_CLASS_FORMALS`] that either have their literal arguments modeled
+/// by the checker (`Class`, `representation`, `prototype`, `contains`, `slots`)
+/// or cannot alter the resulting slot set (`sealed`, `package`). A `setClass()`
+/// call supplying only these proves its slot set; any other formal (`validity`,
+/// `where`, ...) keeps the class unchecked.
+pub const MODELED_SET_CLASS_FORMALS: &[&str] = &[
     "Class",
     "representation",
     "prototype",
@@ -621,16 +634,22 @@ pub fn registry() -> Vec<SemanticList> {
             claim: "methods functions whose first formal names a class they define or change",
         },
         SemanticList {
+            name: "S4_SLOT_HELPERS",
+            items: S4_SLOT_HELPERS,
+            check: CheckKind::ROracle,
+            claim: "base and methods helper names whose project binding can change S4 class definitions, construction, or slot lookup",
+        },
+        SemanticList {
             name: "SET_CLASS_FORMALS",
             items: SET_CLASS_FORMALS,
             check: CheckKind::ROracle,
             claim: "the formals of methods::setClass, in order",
         },
         SemanticList {
-            name: "INERT_SET_CLASS_FORMALS",
-            items: INERT_SET_CLASS_FORMALS,
+            name: "MODELED_SET_CLASS_FORMALS",
+            items: MODELED_SET_CLASS_FORMALS,
             check: CheckKind::ROracle,
-            claim: "setClass formals whose effect the checker computes from their literal arguments, so a call supplying only these proves its slot set",
+            claim: "setClass formals either modeled from their literal arguments or unable to alter the slot set (sealed only blocks redefinition; package only tags origin)",
         },
         SemanticList {
             name: "R6_CLASS_FORMALS",

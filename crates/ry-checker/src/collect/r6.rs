@@ -132,15 +132,16 @@ impl R6Inventory {
         self.non_escaping = NonEscapingCache::default();
     }
 
-    /// What other files' R6 and S4 slot diagnostics depend on, for
+    /// What other files' R6 member and S4 slot diagnostics depend on, for
     /// incremental re-emission: nothing while the project has neither a
-    /// generator nor an S4 class (`s4_classes`), else the closed generators,
-    /// the probes, the names written or listed in ways that silence member
-    /// and slot checks, and the bindings of the helpers both rely on. Raw
-    /// read counts are left out.
-    pub(crate) fn fingerprint(&self, s4_classes: bool) -> R6Fingerprint {
-        if self.generators.is_empty() && !s4_classes {
-            return R6Fingerprint::default();
+    /// generator nor an S4 class, else the closed R6 generators, the probes,
+    /// the names written or listed in ways that silence member and slot checks
+    /// (including rebound S4 generators), and the bindings of the helpers both
+    /// rely on. Raw read counts are left out; S4 class definitions and
+    /// generator bindings travel in `TableSnapshot.s4_inventory`.
+    pub(crate) fn fingerprint(&self, s4: &crate::definitions::S4Inventory) -> MemberFingerprint {
+        if self.generators.is_empty() && !s4.declares_classes() {
+            return MemberFingerprint::default();
         }
         let non_escaping = self.non_escaping();
         let mut closed: Vec<(String, R6Generator)> = self
@@ -158,12 +159,23 @@ impl R6Inventory {
         let mut silenced: Vec<String> = self
             .uses
             .iter()
-            .filter(|(_, uses)| {
-                uses.modified || uses.dynamic_writes || uses.replaced || uses.introspected
+            .filter(|(name, uses)| {
+                uses.modified
+                    || uses.dynamic_writes
+                    || uses.replaced
+                    || uses.introspected
+                    || (uses.bindings != 1 && s4.generator_class(name).is_some())
             })
             .map(|(name, _)| name.clone())
             .collect();
         silenced.sort();
+        let mut write_silenced: Vec<String> = self
+            .uses
+            .iter()
+            .filter(|(_, uses)| uses.replaced || uses.dynamic_writes || uses.introspected)
+            .map(|(name, _)| name.clone())
+            .collect();
+        write_silenced.sort();
         let mut operators: Vec<String> = self
             .uses
             .iter()
@@ -175,10 +187,11 @@ impl R6Inventory {
             .map(|(name, _)| name.clone())
             .collect();
         operators.sort();
-        R6Fingerprint {
+        MemberFingerprint {
             closed,
             probed,
             silenced,
+            write_silenced,
             operators,
             runtime_dispatch: self.runtime_dispatch,
         }
@@ -256,10 +269,11 @@ fn symbol(name: &str) -> String {
 
 /// See [`R6Inventory::fingerprint`].
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct R6Fingerprint {
+pub(crate) struct MemberFingerprint {
     closed: Vec<(String, R6Generator)>,
     probed: Vec<String>,
     silenced: Vec<String>,
+    write_silenced: Vec<String>,
     operators: Vec<String>,
     runtime_dispatch: bool,
 }
@@ -502,15 +516,45 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
                 }
             }
             // `assign("G", v)` and friends bind a name spelled as a string,
-            // positionally or by name; any string argument may be it.
-            if ident_name(func).map(bare_name).is_some_and(|head| {
-                matches!(head, "assign" | "delayedAssign" | "makeActiveBinding")
-            }) {
+            // positionally or by name; `rm(G)` / `remove(list = c("G"))`
+            // removes it (including named `...` args like `rm(ignored = G)`).
+            if let Some(head) = ident_name(func).map(bare_name)
+                && matches!(
+                    head,
+                    "assign" | "delayedAssign" | "makeActiveBinding" | "rm" | "remove"
+                )
+            {
+                let is_remove = matches!(head, "rm" | "remove");
                 for argument in args {
-                    if let Expr::String(name, _) = &argument.value {
-                        let entry = uses.entry(name.clone()).or_default();
-                        entry.modified = true;
-                        entry.dynamic_writes = true;
+                    match &argument.value {
+                        Expr::String(name, _) => {
+                            let entry = uses.entry(name.clone()).or_default();
+                            entry.modified = true;
+                            entry.dynamic_writes = true;
+                        }
+                        Expr::Ident { name, .. }
+                            if is_remove
+                                && !matches!(
+                                    argument.name.as_deref().map(semantic_argument_name),
+                                    Some("pos" | "envir" | "inherits" | "list")
+                                ) =>
+                        {
+                            let entry = uses.entry(symbol(name)).or_default();
+                            entry.modified = true;
+                            entry.dynamic_writes = true;
+                        }
+                        Expr::Call {
+                            args: inner_args, ..
+                        } if is_remove => {
+                            for inner in inner_args {
+                                if let Expr::String(name, _) = &inner.value {
+                                    let entry = uses.entry(name.clone()).or_default();
+                                    entry.modified = true;
+                                    entry.dynamic_writes = true;
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }

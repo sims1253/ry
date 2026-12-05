@@ -189,15 +189,23 @@ struct TableSnapshot {
     unproven_top_level: bool,
     /// Callable bindings without return slots affect call resolution.
     callable_vars: HashSet<String>,
-    /// Generic metadata changes which method a call selects
-    /// (`signature = c("y", "x")`).
+    /// Generic metadata, S4 class definitions, and top-level S4 generators;
+    /// S4 class edits travel here rather than in `members`.
     s4_inventory: crate::definitions::S4Inventory,
     escaped_operator_names: bool,
     escaped_slot_names: bool,
     may_install_bindings: bool,
-    /// R6 generators, S4 classes and name uses decide other files' member
-    /// and slot checks.
-    r6: crate::collect::R6Fingerprint,
+    /// Dynamic S3 registration or search-path attachment (`registerS3method`,
+    /// `.S3method`, `attach`) can change arithmetic and member checks across
+    /// files even when no R6/S4 classes exist.
+    runtime_dispatch: bool,
+    /// Lexical or dynamic bindings of arithmetic S3 method names
+    /// (`Ops.formula`, `+.formula`, `assign("Ops.formula", ...)`) can silence
+    /// environment/formula arithmetic checks across files.
+    arithmetic_method_uses: bool,
+    /// R6 closed generators, shared name uses/probes, and helper bindings
+    /// that decide other files' R6 member and S4 slot checks.
+    members: crate::collect::MemberFingerprint,
     /// Another file's `<<-` widens bindings read in function bodies.
     superassigned: HashSet<String>,
 }
@@ -216,9 +224,18 @@ impl TableSnapshot {
             escaped_operator_names: table.has_escaped_operator_names,
             escaped_slot_names: table.has_escaped_slot_names,
             may_install_bindings: table.may_install_bindings,
-            r6: table.member_fingerprint(),
+            runtime_dispatch: table.r6.runtime_dispatch,
+            arithmetic_method_uses: Self::has_arithmetic_method_uses(table),
+            members: table.member_fingerprint(),
             superassigned: table.superassigned.clone(),
         }
+    }
+
+    fn has_arithmetic_method_uses(table: &FnTable) -> bool {
+        table.r6.uses.iter().any(|(name, uses)| {
+            (uses.bindings > 0 || uses.dynamic_writes)
+                && crate::infer::binop::is_arithmetic_method_name(name)
+        })
     }
 }
 
@@ -990,7 +1007,10 @@ impl Project {
             || prev.escaped_operator_names != self.fn_table.has_escaped_operator_names
             || prev.escaped_slot_names != self.fn_table.has_escaped_slot_names
             || prev.may_install_bindings != self.fn_table.may_install_bindings
-            || prev.r6 != self.fn_table.member_fingerprint()
+            || prev.runtime_dispatch != self.fn_table.r6.runtime_dispatch
+            || prev.arithmetic_method_uses
+                != TableSnapshot::has_arithmetic_method_uses(&self.fn_table)
+            || prev.members != self.fn_table.member_fingerprint()
             // A registration changes another file's method frame.
             || prev.registered_s3_methods != self.fn_table.registered_s3_methods
         {
@@ -1664,6 +1684,13 @@ mod tests {
         }
     }
 
+    fn codes(diagnostics: &[(String, Vec<Diagnostic>)]) -> Vec<String> {
+        diagnostics
+            .iter()
+            .flat_map(|(_, diagnostics)| diagnostics.iter().map(|d| d.code.to_string()))
+            .collect()
+    }
+
     /// Editing an R6 generator re-emits files that call its instances'
     /// members (#648).
     #[test]
@@ -1677,12 +1704,6 @@ mod tests {
             "use.R".into(),
             parse_file("use.R", "x <- G$new()\nx$answer()\n"),
         );
-        let codes = |diagnostics: &[(String, Vec<Diagnostic>)]| -> Vec<String> {
-            diagnostics
-                .iter()
-                .flat_map(|(_, diagnostics)| diagnostics.iter().map(|d| d.code.to_string()))
-                .collect()
-        };
         assert_eq!(codes(&project.check()), ["RY070"]);
         project.update_file(
             "gen.R".into(),
@@ -1709,12 +1730,6 @@ mod tests {
             "use.R".into(),
             parse_file("use.R", "p <- new(\"Pt\", x = 1, extra = 2)\np@extra\n"),
         );
-        let codes = |diagnostics: &[(String, Vec<Diagnostic>)]| -> Vec<String> {
-            diagnostics
-                .iter()
-                .flat_map(|(_, diagnostics)| diagnostics.iter().map(|d| d.code.to_string()))
-                .collect()
-        };
         assert_eq!(codes(&project.check()), ["RY090", "RY060"]);
         project.update_file(
             "class.R".into(),
@@ -1756,18 +1771,79 @@ mod tests {
             parse_file("use.R", "p <- new(\"Pt\")\np@extra\n"),
         );
         project.add_file("probe.R".into(), parse_file("probe.R", "\"extra\"\n"));
-        let codes = |diagnostics: &[(String, Vec<Diagnostic>)]| -> Vec<String> {
-            diagnostics
-                .iter()
-                .flat_map(|(_, diagnostics)| diagnostics.iter().map(|d| d.code.to_string()))
-                .collect()
-        };
         assert!(codes(&project.check()).is_empty());
         project.update_file(
             "probe.R".into(),
             parse_file("probe.R", "\"other\"\n").into(),
         );
         assert_eq!(codes(&assert_matches_cold(&mut project)), ["RY060"]);
+    }
+
+    #[test]
+    fn rebinding_an_s4_generator_re_emits_callers_elsewhere() {
+        let mut project = Project::new();
+        project.add_file(
+            "class.R".into(),
+            parse_file(
+                "class.R",
+                "Pt <- setClass(\"Pt\", slots = c(x = \"numeric\"))\n",
+            ),
+        );
+        project.add_file("use.R".into(), parse_file("use.R", "Pt(extra = 2)\n"));
+        project.add_file("other.R".into(), parse_file("other.R", "1L\n"));
+        assert_eq!(codes(&project.check()), ["RY090"]);
+        project.update_file(
+            "other.R".into(),
+            parse_file("other.R", "Pt <- function(...) list(...)\n").into(),
+        );
+        assert!(codes(&assert_matches_cold(&mut project)).is_empty());
+    }
+
+    #[test]
+    fn adding_register_s3_method_re_emits_formula_arithmetic_elsewhere() {
+        let mut project = Project::new();
+        project.add_file("use.R".into(), parse_file("use.R", "fm <- y ~ x\nfm + 1\n"));
+        project.add_file(
+            "reg.R".into(),
+            parse_file("reg.R", "handler <- function(e1, e2) 1\n"),
+        );
+        assert_eq!(codes(&project.check()), ["RY040"]);
+        project.update_file(
+            "reg.R".into(),
+            parse_file(
+                "reg.R",
+                "handler <- function(e1, e2) 1\nregisterS3method(\"Ops\", \"formula\", handler)\n",
+            )
+            .into(),
+        );
+        assert!(codes(&assert_matches_cold(&mut project)).is_empty());
+    }
+
+    #[test]
+    fn replacing_slot_write_with_attr_write_re_emits_s4_slot_writes_elsewhere() {
+        let mut project = Project::new();
+        project.add_file(
+            "class.R".into(),
+            parse_file("class.R", "setClass(\"Pt\", slots = c(x = \"numeric\"))\n"),
+        );
+        project.add_file(
+            "use.R".into(),
+            parse_file("use.R", "pt <- new(\"Pt\", x = 1)\npt@yy <- 2\n"),
+        );
+        project.add_file(
+            "other.R".into(),
+            parse_file("other.R", "f <- function(pt) { pt@x <- 3; pt }\n"),
+        );
+        assert_eq!(codes(&project.check()), ["RY060"]);
+        project.update_file(
+            "other.R".into(),
+            parse_file(
+                "other.R",
+                "f <- function(pt) { attr(pt, \"clear\") <- 3; pt }\n",
+            )
+            .into(),
+        );
+        assert!(codes(&assert_matches_cold(&mut project)).is_empty());
     }
 
     #[test]

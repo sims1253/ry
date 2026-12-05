@@ -91,6 +91,7 @@ pub struct NamespaceMetadata {
 /// Extract the directives relevant to static binding resolution.
 pub fn namespace_metadata(file: &SourceFile) -> NamespaceMetadata {
     let mut metadata = NamespaceMetadata::default();
+    let mut unknown_imports: BTreeSet<String> = BTreeSet::new();
     for stmt in &file.stmts {
         let Stmt::Expr(Expr::Call { func, args, .. }) = stmt else {
             continue;
@@ -159,15 +160,30 @@ pub fn namespace_metadata(file: &SourceFile) -> NamespaceMetadata {
                     }
                     _ => None,
                 };
-                if let Some(excluded) = excluded {
-                    for package in &packages {
-                        metadata
-                            .whole_imports
-                            .entry(package.clone())
-                            .and_modify(|existing| {
-                                existing.retain(|name| excluded.contains(name));
-                            })
-                            .or_insert_with(|| excluded.clone());
+                match excluded {
+                    Some(excluded) => {
+                        for package in &packages {
+                            if unknown_imports.contains(package) {
+                                continue;
+                            }
+                            metadata
+                                .whole_imports
+                                .entry(package.clone())
+                                .and_modify(|existing| {
+                                    existing.retain(|name| excluded.contains(name));
+                                })
+                                .or_insert_with(|| excluded.clone());
+                        }
+                    }
+                    // An unevaluable `except` may re-import names an earlier
+                    // or later known directive excluded, so the package's
+                    // effective exclusions are unknown: drop any recorded
+                    // entry so consumers fall back conservatively.
+                    None => {
+                        unknown_imports.extend(packages.iter().cloned());
+                        for package in &packages {
+                            metadata.whole_imports.remove(package);
+                        }
                     }
                 }
                 metadata.imported_packages.extend(packages);
@@ -303,28 +319,58 @@ pub fn attached_packages(file: &SourceFile) -> HashSet<String> {
     packages
 }
 
+/// Transparent base wrappers that unconditionally evaluate their expression
+/// argument (commonly used around `library()` in testthat helper files).
+fn is_unconditional_attach_wrapper(name: &str) -> bool {
+    matches!(
+        name,
+        "suppressPackageStartupMessages"
+            | "base::suppressPackageStartupMessages"
+            | "suppressMessages"
+            | "base::suppressMessages"
+            | "suppressWarnings"
+            | "base::suppressWarnings"
+            | "invisible"
+            | "base::invisible"
+    )
+}
+
 /// Find packages unconditionally attached at top level when `file` is sourced
-/// (excluding function bodies and conditional/loop branches).
-pub fn top_level_attached_packages(file: &SourceFile) -> HashSet<String> {
-    fn collect_unconditional(stmts: &[Stmt], packages: &mut HashSet<String>) {
+/// (excluding function bodies and conditional/loop branches, while unwrapping
+/// blocks and transparent diagnostic wrappers such as
+/// `suppressPackageStartupMessages(library(pkg))`).
+pub fn top_level_attached_packages(file: &SourceFile) -> BTreeSet<String> {
+    fn collect_expr(expr: &Expr, packages: &mut BTreeSet<String>) {
+        match expr {
+            Expr::Block { body, .. } => collect_stmts(body, packages),
+            Expr::Call { func, args, .. } => {
+                let Expr::Ident { name, .. } = func.as_ref() else {
+                    return;
+                };
+                if is_attach_call_name(name) {
+                    if let Some(package) = attached_package_name(args) {
+                        packages.insert(package.to_string());
+                    }
+                } else if is_unconditional_attach_wrapper(name) {
+                    for arg in args {
+                        collect_expr(&arg.value, packages);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    fn collect_stmts(stmts: &[Stmt], packages: &mut BTreeSet<String>) {
         for stmt in stmts {
             let expr = match stmt {
                 Stmt::Expr(expr) | Stmt::Assign { value: expr, .. } => expr,
                 _ => continue,
             };
-            match expr {
-                Expr::Block { body, .. } => collect_unconditional(body, packages),
-                Expr::Call { func, args, .. } if matches!(func.as_ref(), Expr::Ident { name, .. } if is_attach_call_name(name)) => {
-                    if let Some(package) = attached_package_name(args) {
-                        packages.insert(package.to_string());
-                    }
-                }
-                _ => {}
-            }
+            collect_expr(expr, packages);
         }
     }
-    let mut packages = HashSet::new();
-    collect_unconditional(&file.stmts, &mut packages);
+    let mut packages = BTreeSet::new();
+    collect_stmts(&file.stmts, &mut packages);
     packages
 }
 
@@ -573,6 +619,49 @@ my_library(dplyr)
         assert_eq!(
             namespace_metadata(&file).whole_imports,
             BTreeMap::from([("lubridate".to_string(), BTreeSet::from(["ymd".to_string()]))])
+        );
+
+        // An unevaluable `except` directive for a package inhibits `whole_imports`
+        // regardless of whether it appears before or after a static one.
+        let file = parser
+            .parse(
+                "NAMESPACE",
+                "import(lubridate, except = ymd)\nimport(lubridate, except = get_excluded())\nimport(dplyr, except = get_excluded())\nimport(dplyr, except = filter)\n",
+            )
+            .unwrap();
+        let metadata = namespace_metadata(&file);
+        assert!(metadata.whole_imports.is_empty());
+        assert_eq!(
+            metadata.imported_packages,
+            HashSet::from(["lubridate".to_string(), "dplyr".to_string()])
+        );
+    }
+
+    #[test]
+    fn top_level_attached_packages_unwraps_diagnostic_wrappers_only() {
+        let mut parser = ry_core::RParser::new().unwrap();
+        let file = parser
+            .parse(
+                "helper-setup.R",
+                "library(dplyr)
+suppressPackageStartupMessages(library(rlang))
+base::suppressWarnings(suppressMessages({ require(tibble) }))
+invisible(library(stringr))
+if (FALSE) library(tidyr)
+tryCatch(library(purrr), error = function(e) NULL)
+quote(library(vctrs))
+f <- function() library(lubridate)
+",
+            )
+            .unwrap();
+        assert_eq!(
+            top_level_attached_packages(&file),
+            BTreeSet::from([
+                "dplyr".to_string(),
+                "rlang".to_string(),
+                "stringr".to_string(),
+                "tibble".to_string(),
+            ])
         );
     }
 

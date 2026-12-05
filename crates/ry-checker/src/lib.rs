@@ -117,7 +117,7 @@ use ry_typeshed::{
     ReturnSlot, ReturnSpec, SchemaEffect, ScopeEffect, Typeshed, is_known_package, known_packages,
     load_base_cached, package_has_injects, package_has_s3_methods, package_stub,
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -349,8 +349,16 @@ pub(crate) struct FileSearchPath {
     pub(crate) bare_loaded: Arc<HashSet<String>>,
     pub(crate) attach_order: Vec<String>,
     pub(crate) eager_attachments: HashSet<String>,
-    pub(crate) namespace_imports: Option<BTreeMap<String, std::collections::BTreeSet<String>>>,
-    pub(crate) pre_attached: std::collections::BTreeSet<String>,
+    pub(crate) namespace_imports: Option<BTreeMap<String, BTreeSet<String>>>,
+    pub(crate) pre_attached: BTreeSet<String>,
+}
+
+/// Package attachments harvested from a single file during pass 1.
+#[derive(Debug, Default)]
+pub(crate) struct FileAttachments {
+    pub(crate) all_attached: HashSet<String>,
+    pub(crate) attach_order: Vec<String>,
+    pub(crate) eager_attachments: HashSet<String>,
 }
 
 pub struct Checker {
@@ -857,15 +865,20 @@ impl Checker {
     // diagnostics; returns all attached packages for `Project::check` to
     // union across files, plus the file's search-path order and eager
     // attachments for pass-2 return inference.
-    pub(crate) fn collect_file_fns(
-        &mut self,
-        file: &SourceFile,
-    ) -> (HashSet<String>, Vec<String>, HashSet<String>) {
+    pub(crate) fn collect_file_fns(&mut self, file: &SourceFile) -> FileAttachments {
         self.path = file.path.clone();
         self.native_path.clone_from(&file.native_path);
         self.collect_fns(&file.stmts);
-        let (all_attached, order, eager) = self.harvest_attached_packages_full(&file.stmts);
-        (all_attached, order, eager)
+        let (every, eager) = self.collect_raw_attachments(&file.stmts);
+        // `eager` is walked with `fn_bodies: false` and the same callback as
+        // `every` (`Walk::ALL`), so `every` already contains every eager entry.
+        let all_attached = every.iter().cloned().collect();
+        let (attach_order, eager_attachments) = self.order_attached_packages(every, eager);
+        FileAttachments {
+            all_attached,
+            attach_order,
+            eager_attachments,
+        }
     }
 
     /// Packages attached anywhere in `stmts` by `library(pkg)` /
@@ -890,14 +903,11 @@ impl Checker {
     /// them is a no-op in R), and the subset attached outside every function
     /// body.
     fn harvest_attached_packages(&self, stmts: &[Stmt]) -> (Vec<String>, HashSet<String>) {
-        let (_, order, eager) = self.harvest_attached_packages_full(stmts);
-        (order, eager)
+        let (every, eager) = self.collect_raw_attachments(stmts);
+        self.order_attached_packages(every, eager)
     }
 
-    fn harvest_attached_packages_full(
-        &self,
-        stmts: &[Stmt],
-    ) -> (HashSet<String>, Vec<String>, HashSet<String>) {
+    fn collect_raw_attachments(&self, stmts: &[Stmt]) -> (Vec<String>, Vec<String>) {
         use ry_core::walk::{AstNode, Descend, Walk, walk_stmts};
         use std::ops::ControlFlow;
 
@@ -935,7 +945,14 @@ impl Checker {
         );
         let mut every = Vec::new();
         collect(Walk::ALL, &mut every);
-        let all_attached: HashSet<String> = every.iter().chain(eager.iter()).cloned().collect();
+        (every, eager)
+    }
+
+    fn order_attached_packages(
+        &self,
+        mut every: Vec<String>,
+        mut eager: Vec<String>,
+    ) -> (Vec<String>, HashSet<String>) {
         // A package already attached before the file runs (`ry.toml`,
         // DESCRIPTION `Depends`, testthat helpers) is not moved by a repeat
         // `library()` call in R, so leave it out of both `attach_order` and
@@ -945,7 +962,7 @@ impl Checker {
         let eager_set = eager.iter().cloned().collect();
         every.extend(eager);
         every.retain(|package| !self.package_facts.pre_attached.contains(package));
-        (all_attached, every, eager_set)
+        (every, eager_set)
     }
 
     /// Overlay previously-refined return types onto the current return slots.

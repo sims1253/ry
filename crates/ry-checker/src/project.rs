@@ -892,7 +892,11 @@ impl Project {
                 );
                 collector
                     .set_imported_from(self.imported_from.get(path).cloned().unwrap_or_default());
-                let (loaded, attach_order, eager_attachments) = collector.collect_file_fns(file);
+                let crate::FileAttachments {
+                    all_attached: loaded,
+                    attach_order,
+                    eager_attachments,
+                } = collector.collect_file_fns(file);
                 let (fn_table, return_slots) = collector.into_tables();
                 let collected = CollectedFile {
                     fn_table,

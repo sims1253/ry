@@ -426,8 +426,7 @@ fn condition_forces_if_true(condition: &Expr, name: &str, relax: bool) -> bool {
             rhs,
             ..
         } => {
-            condition_forces_if_true(lhs, name, relax)
-                || condition_forces_if_true(rhs, name, relax)
+            condition_forces_if_true(lhs, name, relax) || condition_forces_if_true(rhs, name, relax)
         }
         _ => expression_must_force(condition, name, relax),
     }

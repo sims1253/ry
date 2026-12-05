@@ -685,16 +685,18 @@ impl Checker {
                 };
                 let rebound = !self.resolves_to_base_lenient(operator, scope)
                     || ops_chooser::operator_rebound(self, operator, scope);
-                if base_t.columns.is_none() || rebound {
+                let modelled = base_t.columns.is_some()
+                    || (base_t.mode.is_atomic() && base_t.class.is_classless());
+                if !modelled || rebound {
                     if !rebound && !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
                         for arg in args {
                             self.infer(&arg.value, scope);
                         }
                     }
-                    if base_t.columns.is_some() {
+                    if modelled {
                         // A rebound `$<-`/`[[<-`/`[<-` still binds a local copy
                         // of the dataset; record it as unknown so later reads
-                        // do not fall back to the unmodified dataset schema.
+                        // do not fall back to the unmodified global type.
                         scope.insert(base_name.clone(), RType::unknown());
                     }
                     return true;

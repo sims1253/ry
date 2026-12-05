@@ -287,7 +287,7 @@ pub const RULES: &[Rule] = &[
         name: "undefined-column",
         default_severity: Severity::Error,
         status: RuleStatus::Stable,
-        summary: "Column access on a value whose schema does not contain that column.",
+        summary: "Column access on a value whose schema does not contain that column, or a slot read (`x@name`) on a proven instance of a project S4 class whose class chain defines no such slot.",
         example_source: include_str!("rule_examples/RY060.txt"),
     },
     Rule {
@@ -303,7 +303,7 @@ pub const RULES: &[Rule] = &[
         name: "call-non-function",
         default_severity: Severity::Error,
         status: RuleStatus::Stable,
-        summary: "A call uses a non-function value after the lookup ry can resolve. Bare-name lookup skips known non-functions; outer-frame and S7 cases can still produce false positives. Value expressions such as `42()` are checked directly.",
+        summary: "A call uses a non-function value after the lookup ry can resolve, or calls an undefined member (`obj$m()`) on a proven instance of a closed project R6 class. Bare-name lookup skips known non-functions and keeps possible callable bindings in enclosing function frames. Value expressions such as `42()` are checked directly.",
         example_source: include_str!("rule_examples/RY070.txt"),
     },
     Rule {
@@ -319,7 +319,7 @@ pub const RULES: &[Rule] = &[
         name: "unknown-argument",
         default_severity: Severity::Warning,
         status: RuleStatus::Stable,
-        summary: "A named call argument does not match any formal parameter after R's exact and partial argument matching.",
+        summary: "A named call argument does not match any formal parameter after R's exact and partial argument matching, or a `new(\"A\", name = v)` argument names no slot of project S4 class `A`.",
         example_source: include_str!("rule_examples/RY090.txt"),
     },
     Rule {

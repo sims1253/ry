@@ -21,6 +21,17 @@ expect_rejected() {
   fi
 }
 
+# Empty or root --timings must fail instead of falling back to the default cache.
+for bad in "" "/"; do
+  status=0
+  "$run_sh" --local --check --timings "$bad" > "$work_dir/out" 2>&1 || status=$?
+  if ((status != 2)) || ! grep -q -- "--timings needs a non-root directory path" "$work_dir/out"; then
+    echo "FAIL: --timings '$bad' was not rejected (exit $status)" >&2
+    cat "$work_dir/out" >&2
+    exit 1
+  fi
+done
+
 # Unrelated non-empty directory.
 mkdir -p "$work_dir/foreign/reports" && echo keep > "$work_dir/foreign/reports/x.txt"
 expect_rejected "$work_dir/foreign"

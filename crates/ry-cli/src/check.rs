@@ -505,17 +505,18 @@ impl WatchState {
     fn reload(&mut self) {
         // The baseline reloads below, with watch mode's own warn-once rules.
         let spec = session_spec(&self.search_start, &self.overrides, false);
-        let loaded = ry_workspace::AnalysisSession::load(&spec, None);
+        let loaded = ry_workspace::AnalysisSession::load(&spec, Some(&self.session));
         let mut stub_warnings = Vec::new();
+        let mut stubs_retained = false;
         for problem in loaded.problems {
             match problem {
                 SessionProblem::Config(error) => {
                     return self.warn_config_broken(&error.to_string());
                 }
                 SessionProblem::Stubs(warning) => stub_warnings.push(warning),
-                // Never reported here: there is no previous session, and the
-                // baseline is skipped for `reload_baseline` below.
-                SessionProblem::StubsRetained | SessionProblem::Baseline { .. } => {}
+                SessionProblem::StubsRetained => stubs_retained = true,
+                // The baseline is skipped for `reload_baseline` below.
+                SessionProblem::Baseline { .. } => {}
             }
         }
         let mut session = loaded.session;
@@ -540,6 +541,11 @@ impl WatchState {
                 self.scoped_policy = scoped_policy(self.session.config(), &self.overrides);
                 for warning in stub_warnings {
                     crate::eprintln_safe!("ry: warning: {warning}");
+                }
+                if stubs_retained {
+                    crate::eprintln_safe!(
+                        "ry: warning: all configured typeshed directories failed to load; keeping previous stubs"
+                    );
                 }
                 self.reload_baseline();
             }
@@ -579,7 +585,7 @@ impl WatchState {
                         self.baseline_broken = false;
                     } else if !self.baseline_broken {
                         self.baseline_broken = true;
-                        if explicit {
+                        if explicit && self.session.baseline().is_some() {
                             crate::eprintln_safe!(
                                 "ry: warning: {error}; keeping the previous baseline"
                             );

@@ -128,6 +128,15 @@ supported class subset, partial records, and diagnostics. Quarto cell options (`
 ordinary comments, and strings do not create typehint contracts.
 
 Explicit CLI values override scalar settings such as `output-format`.
+
+Opt-in rules are off until selected. For example, enable the parameter-length
+audit with `--warn RY130` or `extend-select = ["RY130"]`. It reports an
+`is.null(x)` or `length(x)` guard on a parameter followed by a vectorized
+predicate on that parameter, whose length is not known to be 1, such as
+`is.null(x) || x == "text"`. Other operands of unknown length, such as a bare
+`x && y`, stay silent. Until 0.14.0 these warnings were part of RY032, which
+now reports only operands ry knows are vectors. To keep the old behavior,
+enable RY130.
 The `--error`, `--warn`, `--ignore`, and `--typeshed` lists append to the
 configuration lists. Rule filters apply errors first, then warnings, then
 ignores. For example, `ignore = ["RY010"]` still suppresses RY010 when you
@@ -239,14 +248,6 @@ RY034 and RY102, whose premises are local syntax; files with parse errors,
 bare ignores, `noqa`, and file ignores are not audited. An ignore comment
 cannot hide its own RY112 or RY113 finding; disable those rules by
 configuration instead.
-
-Enable the parameter-length audit with `--warn RY130` or
-`extend-select = ["RY130"]`. It reports an `is.null(x)` or `length(x)` guard on a
-parameter followed by a vectorized predicate on that parameter, whose length is
-not known to be 1, such as `is.null(x) || x == "text"`. Other operands of
-unknown length, such as a bare `x && y`, stay silent. Until 0.14.0 these warnings were part of RY032,
-which now reports only operands ry knows are vectors. To keep the old
-behavior, enable RY130.
 
 For dynamic workspaces, use a rule-specific inline suppression or a `globals`
 entry. ry still reports findings inside `expect_error()`, because the code

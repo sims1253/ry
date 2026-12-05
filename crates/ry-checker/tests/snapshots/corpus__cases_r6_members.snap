@@ -72,12 +72,18 @@ expression: rows
   diagnostics: []
 - case: a masked R6Class stays unchecked
   diagnostics: []
+- case: a bare R6Class is checked when only complete stubs are attached
+  diagnostics:
+    - code: RY070
+      line: 200
+      message: "`t1` has no member `walk`; `t1$walk` is NULL and cannot be called"
+      severity: error
 - case: a bare R6Class stays unchecked while an attached stub is partial
   diagnostics: []
 - case: a qualified head is checked with partial stubs attached
   diagnostics:
     - code: RY070
-      line: 209
+      line: 218
       message: "`t1` has no member `walk`; `t1$walk` is NULL and cannot be called"
       severity: error
 - case: a guarded member call is trusted to its guard
@@ -85,7 +91,7 @@ expression: rows
 - case: a quoted member spelling names the same member
   diagnostics:
     - code: RY070
-      line: 224
+      line: 233
       message: "`t1` has no member `walk`; `t1$walk` is NULL and cannot be called"
       severity: error
 - case: a mixed cloneable chain keeps clone a member

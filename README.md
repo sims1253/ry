@@ -104,7 +104,7 @@ GitLab and JUnit output and a pre-commit hook.
 Install **ry** from the
 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=scholzmx.ry-checker)
 or Positron's Open VSX gallery. The extension bundles the checker and provides
-diagnostics, inferred type hints, and suppression actions.
+diagnostics, inferred type hints, hover, quick fixes, and suppression actions.
 
 See the [VS Code / Positron guide](editors/code/README.md) for settings and the
 [editor setup instructions](docs/usage.md#editors) for Zed and other LSP clients.

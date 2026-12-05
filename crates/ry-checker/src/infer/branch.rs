@@ -122,12 +122,17 @@ impl Checker {
         mut walk: IfWalk<'_>,
     ) -> RType {
         let mut narrowed = HashSet::new();
+        let saved_executed_attachments = self.executed_attachments.clone();
         let mark = scope.begin_snapshot();
         for name in apply_narrowing_branch(scope, narrowing, NarrowingBranch::Then) {
             narrowed.insert(name.to_string());
         }
         apply_failed_namespace_branch(scope, failed_ns, NarrowingBranch::Then);
         let then_value = self.walk_journal_arm(then, literal_cond == Some(false), scope, &mut walk);
+        let then_executed_attachments = std::mem::replace(
+            &mut self.executed_attachments,
+            saved_executed_attachments.clone(),
+        );
         // Moved out, not cloned: `finish_snapshot` restores the
         // field wholesale from the mark, so the taken set is the
         // arm-final state and the restore is unaffected.
@@ -144,12 +149,26 @@ impl Checker {
             Some(arm) => self.walk_journal_arm(arm, literal_cond == Some(true), scope, &mut walk),
             None => RType::new(Mode::Null, Length::Zero),
         };
+        let else_executed_attachments =
+            std::mem::replace(&mut self.executed_attachments, saved_executed_attachments);
         let else_failed_namespaces = std::mem::take(&mut scope.failed_namespaces);
         let mut else_delta =
             scope.finish_snapshot(mark, std::mem::take(&mut self.journal_delta_cache));
         let has_else = else_.is_some();
         let then_reaches = !then_delta.unreachable;
         let else_reaches = has_else && !else_delta.unreachable;
+        let else_side_reaches = if has_else { else_reaches } else { true };
+        match (then_reaches, else_side_reaches) {
+            (true, false) => self.executed_attachments = then_executed_attachments,
+            (false, true) => self.executed_attachments = else_executed_attachments,
+            (true, true) => {
+                self.executed_attachments = then_executed_attachments
+                    .into_iter()
+                    .filter(|package| else_executed_attachments.contains(package))
+                    .collect();
+            }
+            (false, false) => {}
+        }
         let value = match (then_delta.unreachable, has_else && else_delta.unreachable) {
             (true, false) => else_value,
             (false, true) => then_value,

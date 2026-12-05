@@ -789,7 +789,8 @@ fn carries_zero_length_leaf(t: &RType) -> bool {
 /// (`inherits(x, "NULL")`) proves nothing.
 fn guard_excludes_null(ty: &RType) -> bool {
     if ty.mode.is_unknown() {
-        return *ty == RType::unknown();
+        return ty.length.min_possible() >= 1
+            || (ty.length == Length::Unknown && ty.class == ClassVector::unknown());
     }
     match ty.mode {
         Mode::Null => false,

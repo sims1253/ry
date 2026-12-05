@@ -62,6 +62,14 @@ All notable changes to ry are documented in this file.
 
 ### Changed
 
+- The vendored typeshed moves to the tagged r-typeshed v0.7.3 release
+  (`f03720f`), which completes the `R6` 2.6.1 export inventory (`R6Class`,
+  `is.R6`, `is.R6Class`) and drops `"partial": true` so `library(R6); Thing <- R6Class(...)`
+  keeps the search path closed for R6 checks (sims1253/r-typeshed#148), and
+  drops false exact `class` vectors and fixed `length` claims from
+  `stats::lm()`, `stats::aov()`, and `stats::glm()` so multi-response fits
+  (`c("mlm", "lm")`) and `Error()` strata (`c("aovlist", "listof")`) no longer
+  report RY050 (sims1253/r-typeshed#147).
 - RY032 now reports only `&&`/`||` operands that ry knows are vectors. Its
   parameter-length guess (`is.null(x) || x == "text"` on a parameter whose
   length is unknown) moves to the new opt-in rule RY130
@@ -100,6 +108,13 @@ All notable changes to ry are documented in this file.
 
 ### Fixed
 
+- The language server no longer parses `ry.toml` or `NAMESPACE` as R source
+  when opened in an editor, avoids a scheduling race when reporting panicked
+  transport threads, and `ry check --fix` refuses read-only files cleanly
+  without overwriting them on Unix or leaving read-only temp files on Windows.
+- `ry check --watch` now retains previously loaded custom stubs when all
+  configured typeshed directories fail to reload, matching the language server
+  (#933).
 - A statement-position `return(...)` or `invisible(...)` whose name a local or
   project binding masks no longer supplies its argument as the function's
   value, so `invisible <- function(x) 1L; f <- function() invisible("s");

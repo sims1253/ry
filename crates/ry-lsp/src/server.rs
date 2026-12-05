@@ -117,16 +117,24 @@ fn start(
     server.requests.wait_idle(Instant::now() + EXIT_DRAIN_LIMIT);
     server.requests.cancel_all(&client);
     client.close();
-    if written.recv_timeout(EXIT_FLUSH_LIMIT) == Err(crossbeam_channel::RecvTimeoutError::Timeout) {
+    let writer_timed_out =
+        written.recv_timeout(EXIT_FLUSH_LIMIT) == Err(crossbeam_channel::RecvTimeoutError::Timeout);
+    if writer_timed_out {
         tracing::warn!("the final output did not drain in time; it may end mid-message");
     }
     // A panicked transport thread looks like end of input or a finished
-    // flush; it is a failure.
-    for (name, thread) in [("reader", reader_thread), ("writer", writer_thread)] {
-        if thread.is_finished() && thread.join().is_err() {
-            tracing::error!("the transport {name} thread panicked");
-            code = ExitCode::FAILURE;
-        }
+    // flush; it is a failure. Once `server.run` has returned, `read_messages`
+    // has already seen `exit` or EOF/panic and returned; once `written`
+    // disconnects, `writer_thread` has likewise returned or unwound. Join
+    // directly instead of gating on `is_finished()` so a scheduling delay
+    // before thread exit cannot mask a panic.
+    if reader_thread.join().is_err() {
+        tracing::error!("the transport reader thread panicked");
+        code = ExitCode::FAILURE;
+    }
+    if !writer_timed_out && writer_thread.join().is_err() {
+        tracing::error!("the transport writer thread panicked");
+        code = ExitCode::FAILURE;
     }
     Ok(code)
 }

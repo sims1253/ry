@@ -192,11 +192,19 @@ Thing <- R6Class("Thing", public = list(a = 1))
 t1 <- Thing$new(1)
 t1$extra()
 
+## case: a bare R6Class is checked when only complete stubs are attached
+# expect: RY070
+library(R6)
+Thing <- R6Class("Thing", public = list(run = function() 1))
+t1 <- Thing$new()
+t1$walk()
+
 ## case: a bare R6Class stays unchecked while an attached stub is partial
 # no-diag
-# The partial R6 stub leaves the search path open, so another attached
-# package could export the `R6Class` a bare head names.
+# A partial attached stub (withr) leaves the search path open, so another
+# attached package could export the `R6Class` a bare head names.
 library(R6)
+library(withr)
 Thing <- R6Class("Thing", public = list(run = function() 1))
 t1 <- Thing$new()
 t1$walk()
@@ -204,6 +212,7 @@ t1$walk()
 ## case: a qualified head is checked with partial stubs attached
 # expect: RY070
 library(R6)
+library(withr)
 Thing <- R6::R6Class("Thing", public = list(run = function() 1))
 t1 <- Thing$new()
 t1$walk()

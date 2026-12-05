@@ -643,6 +643,7 @@ impl Project {
     fn check_effective(&mut self) -> Vec<(String, Vec<Diagnostic>)> {
         // Discard every collection and refinement cache, so the shared path
         // below collects all files, refines everything, and emits every file.
+        self.degraded_use.store(false, Ordering::Relaxed);
         self.collected_files.clear();
         self.file_known_vars.clear();
         self.dirty_paths = self.files.iter().map(|(p, _)| p.clone()).collect();

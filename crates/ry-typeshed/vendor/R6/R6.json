@@ -1,8 +1,7 @@
 {
   "schema_version": "2",
   "package": "R6",
-  "version": "0.0.1",
-  "partial": true,
+  "version": "0.0.2",
   "functions": {
     "R6Class": {
       "params": [
@@ -36,6 +35,119 @@
         "mode": "opaque",
         "length": "unknown"
       }
+    },
+    "is.R6": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "logical",
+        "length": "1",
+        "na": false
+      }
+    },
+    "is.R6Class": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "logical",
+        "length": "1",
+        "na": false
+      }
     }
-  }
+  },
+  "s3_methods": [
+    {
+      "generic": ".DollarNames",
+      "class": "R6",
+      "params": [
+        "x",
+        "pattern"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    {
+      "generic": "as.list",
+      "class": "R6",
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    {
+      "generic": "format",
+      "class": "R6",
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    {
+      "generic": "format",
+      "class": "R6ClassGenerator",
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    {
+      "generic": "plot",
+      "class": "R6",
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    {
+      "generic": "print",
+      "class": "R6",
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    {
+      "generic": "print",
+      "class": "R6ClassGenerator",
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    }
+  ]
 }

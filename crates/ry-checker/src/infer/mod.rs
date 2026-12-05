@@ -447,7 +447,9 @@ impl Checker {
                     } = func.as_ref()
                     {
                         let bare = crate::semantic_lists::bare_name(name);
-                        let exit_head = bare == "return" || bare == "invisible";
+                        let exit_head = (bare == "return" || bare == "invisible")
+                            && (!name.contains("::")
+                                || crate::semantic_lists::is_base_qualified(name));
                         // R selects the head first (#933). A local or
                         // project binding of the name as written (whatever
                         // it aliases) may be what R calls, but a project

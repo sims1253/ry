@@ -50,7 +50,7 @@ while (($#)); do
     --tier) [[ $# -ge 2 ]] || { echo "ecosystem: --tier requires a value" >&2; usage >&2; exit 2; }; tier="$2"; shift ;;
     --reports-out) [[ $# -ge 2 ]] || { echo "ecosystem: --reports-out requires a value" >&2; usage >&2; exit 2; }; reports_out="$2"; shift ;;
     # A trailing slash would put the sibling staging dir inside DIR.
-    --timings) [[ $# -ge 2 ]] || { echo "ecosystem: --timings requires a value" >&2; usage >&2; exit 2; }; timings_dir="${2%"${2##*[!/]}"}"; shift ;;
+    --timings) [[ $# -ge 2 ]] || { echo "ecosystem: --timings requires a value" >&2; usage >&2; exit 2; }; timings_dir="${2%"${2##*[!/]}"}"; [[ -n "$timings_dir" ]] || { echo "ecosystem: --timings needs a non-root directory path: $2" >&2; exit 2; }; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac

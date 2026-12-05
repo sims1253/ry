@@ -9,11 +9,11 @@ use super::*;
 /// non-falling, or rebinding statement (later reads see the new value, not
 /// the argument), while fall-through continues across the whole block.
 /// `relax` lets an `if` whose condition never mentions `name` count as
-/// rebinding when either branch may bind it; see [`tests_missing`]. It
-/// holds only until a statement that may read `name`: such a read forces
-/// the argument in R even where the force model cannot tell
-/// (`n <- length(x)`), and a local may carry its value into a later
-/// condition (`isnull <- is.null(x); if (isnull) x <- 1`).
+/// rebinding when either branch may bind it. It holds only until a
+/// statement that may read `name`: such a read forces the argument in R
+/// even where the force model cannot tell (`n <- length(x)`), and a local
+/// may carry its value into a later condition (`isnull <- is.null(x);
+/// if (isnull) x <- 1`, or `supplied <- !missing(x); if (supplied) x <- 1`).
 pub(super) fn block_force_flow(statements: &[Stmt], name: &str, relax: bool) -> (bool, bool, bool) {
     let mut forces = false;
     let mut rebinds = false;
@@ -43,34 +43,11 @@ pub(super) fn block_force_flow(statements: &[Stmt], name: &str, relax: bool) -> 
     (forces, falls_through, rebinds)
 }
 
-/// Whether `body` tests `missing(name)` anywhere outside nested functions,
-/// whose `missing()` asks about their own formals. A local can then carry
-/// the answer into a condition that never mentions `name`
-/// (`supplied <- !missing(x); if (supplied) x <- 1`), so a branch that binds
-/// `name` under such a condition need not be able to run with it missing.
-/// The scan is syntactic: `missing` called through an alias
-/// (`m <- missing; m(x)`) is not seen.
-pub(super) fn tests_missing(body: &[Stmt], name: &str) -> bool {
-    let policy = Walk {
-        fn_bodies: false,
-        ..Walk::ALL
-    };
-    body.iter().any(|statement| {
-        walk_stmt(statement, policy, |node, _| match node {
-            AstNode::Expr(expression) if missing_test(expression, name) == Some(true) => {
-                ControlFlow::Break(())
-            }
-            _ => ControlFlow::Continue(Descend::Into),
-        })
-        .is_break()
-    })
-}
-
 /// Whether evaluating an `if` condition or `for` iterable may read `name`:
-/// an identifier or a string spelling it (`exists("x")`), outside member
-/// names R never evaluates as variables: `$`/`@` fields (`opts$x`) and
-/// string subscripts (`opts[["x"]]`). Strings elsewhere stay conservative,
-/// so `if (mode == "x")` counts as a read.
+/// an identifier outside `$`/`@` fields (`opts$x`) and closures that shadow
+/// `name`, or a string spelling `name` passed to a frame-reading helper
+/// (`exists("x")`, `get("x")`, `mget("x")`). Plain string literals elsewhere
+/// (`label <- "x"`, `if (mode == "x")`) are data, not variable reads.
 fn may_read_formal(expression: &Expr, name: &str) -> bool {
     let name = semantic_argument_name(name);
     let policy = Walk {
@@ -78,28 +55,30 @@ fn may_read_formal(expression: &Expr, name: &str) -> bool {
         ..Walk::ALL
     };
     walk_expr(expression, policy, |node, _| match node {
-        AstNode::Expr(
-            Expr::Ident {
-                name: mentioned, ..
-            }
-            | Expr::String(mentioned, _),
-        ) if semantic_argument_name(mentioned) == name => ControlFlow::Break(()),
-        AstNode::Expr(Expr::Index {
-            base,
-            kind: IndexKind::Single | IndexKind::Double,
-            args,
-            ..
-        }) => {
-            let reads = may_read_formal(base, name)
-                || args.iter().any(|argument| {
-                    !matches!(argument.value, Expr::String(..))
-                        && may_read_formal(&argument.value, name)
-                });
-            if reads {
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(Descend::Skip)
-            }
+        AstNode::Expr(Expr::Function { params, .. })
+        | AstNode::Stmt(Stmt::FunctionDef { params, .. })
+            if params
+                .iter()
+                .any(|param| semantic_argument_name(&param.name) == name) =>
+        {
+            ControlFlow::Continue(Descend::Skip)
+        }
+        AstNode::Expr(Expr::Ident {
+            name: mentioned, ..
+        }) if semantic_argument_name(mentioned) == name => ControlFlow::Break(()),
+        AstNode::Expr(Expr::Call { func, args, .. })
+            if matches!(
+                func.as_ref(),
+                Expr::Ident { name: callee, .. }
+                    if matches!(
+                        crate::semantic_lists::bare_name(callee),
+                        "exists" | "get" | "get0" | "mget" | "assign" | "delayedAssign" | "rm" | "remove"
+                    )
+            ) && args.iter().any(|argument| {
+                matches!(&argument.value, Expr::String(mentioned, _) if semantic_argument_name(mentioned) == name)
+            }) =>
+        {
+            ControlFlow::Break(())
         }
         _ => ControlFlow::Continue(Descend::Into),
     })
@@ -107,24 +86,28 @@ fn may_read_formal(expression: &Expr, name: &str) -> bool {
 }
 
 /// Whether a loop body may bind `name` before reading it. Statements are
-/// judged strictly in order: a read first (`y <- x + 1; x <- 1`) or a bind
-/// guarded by a branch that may skip it on the first pass
-/// (`if (i > 1) x <- 1`) leaves the name unbound. A statement that need not
-/// fall through (`if (i == 1) next`, `while (cond) ...`) may end this pass
-/// and let a later pass reach a bind after it. From there on, the first
-/// statement that may read or may bind the name decides, so a read before
-/// the bind (`y <- x + 1; x <- 1`) still leaves it unbound.
+/// judged in order: a read before an unconditional bind (`y <- x + 1; x <- 1`)
+/// leaves the name unbound; a conditional bind (`if (i == 1) x <- 1`) may
+/// supply `name` for code after the loop only if no later statement in the
+/// loop body forces or reads `name` on a pass that skipped the bind. A
+/// statement that need not fall through (`if (i == 1) next`) may end this
+/// pass and let a later pass reach a bind after it.
 fn loop_body_may_bind(body: &[Stmt], name: &str) -> bool {
+    let mut conditional_bind = false;
     for (index, statement) in body.iter().enumerate() {
-        let (forces, falls_through, rebinds) = statement_force_flow(statement, name, false);
+        let (forces, falls_through, strict_rebinds) = statement_force_flow(statement, name, false);
         if forces {
             return false;
         }
-        if rebinds {
+        if strict_rebinds {
             return true;
         }
         if statement_may_read(statement, name) {
             return false;
+        }
+        let (_, _, relaxed_rebinds) = statement_force_flow(statement, name, true);
+        if relaxed_rebinds {
+            conditional_bind = true;
         }
         if !falls_through {
             for statement in &body[index..] {
@@ -142,10 +125,10 @@ fn loop_body_may_bind(body: &[Stmt], name: &str) -> bool {
                     return true;
                 }
             }
-            return false;
+            return conditional_bind;
         }
     }
-    false
+    conditional_bind
 }
 
 /// Whether running `statement` may read `name`: any expression in it other

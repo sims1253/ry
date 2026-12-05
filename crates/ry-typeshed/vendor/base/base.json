@@ -1,7 +1,7 @@
 {
   "schema_version": "2",
   "package": "base",
-  "version": "0.0.39",
+  "version": "0.0.40",
   "globals": {
     "ambient": [
       "..deparseOpts",
@@ -2780,11 +2780,8 @@
       "data_mask_source": "data",
       "return": {
         "mode": "list",
-        "length": "8",
-        "na": false,
-        "class": [
-          "aov"
-        ]
+        "length": "unknown",
+        "na": false
       }
     },
     "append": {
@@ -4395,12 +4392,8 @@
       "data_mask_source": "data",
       "return": {
         "mode": "list",
-        "length": "30",
-        "na": false,
-        "class": [
-          "glm",
-          "lm"
-        ]
+        "length": "unknown",
+        "na": false
       }
     },
     "gregexpr": {
@@ -5110,11 +5103,8 @@
       "data_mask_source": "data",
       "return": {
         "mode": "list",
-        "length": "12",
-        "na": false,
-        "class": [
-          "lm"
-        ]
+        "length": "unknown",
+        "na": false
       }
     },
     "loess": {

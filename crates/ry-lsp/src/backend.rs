@@ -366,13 +366,19 @@ impl State {
     }
 
     /// Whether the owning context disabled analysis of `doc_path`: its
-    /// folder is set to `enable: false`, or it is a report and reports are
-    /// not opted in.
+    /// folder is set to `enable: false`, it is a non-R metadata file such as
+    /// `ry.toml` or `NAMESPACE`, or it is a report and reports are not opted in.
     pub(super) fn analysis_disabled(&self, doc_path: &str) -> bool {
+        let path = Path::new(doc_path);
+        if matches!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("ry.toml" | "NAMESPACE")
+        ) {
+            return true;
+        }
         let ctx = self.context_for_path(doc_path);
         ctx.folder_settings.enable == Some(false)
-            || !ry_workspace::DiscoveryLimits::from_config(ctx.session.config())
-                .admits_report(Path::new(doc_path))
+            || !ry_workspace::DiscoveryLimits::from_config(ctx.session.config()).admits_report(path)
     }
 
     /// Whether a `disk_files` entry counts against `budget_root`'s

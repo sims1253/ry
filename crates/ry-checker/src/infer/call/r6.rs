@@ -279,7 +279,7 @@ impl Checker {
         let masked = inventory
             .uses
             .get("R6Class")
-            .is_some_and(|uses| uses.bindings > 0);
+            .is_some_and(|uses| uses.bindings > 0 || uses.dynamic_writes);
         // A project `list` would build the member lists read as literals.
         if inventory
             .uses
@@ -344,10 +344,17 @@ impl Checker {
         let generator = ClassVector::from_slice(&["R6ClassGenerator"]);
         // R tries `<generic>.default` after the class vector.
         let default = ClassVector::from_slice(&["default"]);
-        if ["$", "$<-", "[[<-", "[<-"].iter().any(|generic| {
-            self.class_may_have_method(generic, &instance, scope)
-                || self.class_may_have_method(generic, &default, scope)
-        }) || self.class_may_have_method("$", &generator, scope)
+        let project_defines_member_method = self
+            .fn_table
+            .s3_methods
+            .keys()
+            .any(|(generic, _)| matches!(generic.as_str(), "$" | "$<-" | "[[<-" | "[<-"));
+        if project_defines_member_method
+            || ["$", "$<-", "[[<-", "[<-"].iter().any(|generic| {
+                self.class_may_have_method(generic, &instance, scope)
+                    || self.class_may_have_method(generic, &default, scope)
+            })
+            || self.class_may_have_method("$", &generator, scope)
         {
             return None;
         }

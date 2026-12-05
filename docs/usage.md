@@ -56,8 +56,8 @@ color policy with `--color auto|always|never`. Automatic color respects
 ### JSON output and related locations
 
 `--output-format json` prints an array of objects with `code`, `severity`,
-`message`, `path`, `line`, `column`, `confidence`, and an optional `related`
-array. Lines and columns are 1-based; columns count Unicode scalar values.
+`message`, `path`, `line`, `column`, `confidence`, an optional `related`
+array, and an optional `fixes` array. Lines and columns are 1-based; columns count Unicode scalar values.
 `related` is omitted when empty, and `preview` (always `true`) appears only on
 findings from a [preview rule](rules.md#rule-status). Each item has a `message` and, when its span
 fits the checked source, the `path`, `line`, and `column` of the location;
@@ -501,12 +501,14 @@ whose only attribute is a literal class builds them from a flat, unnamed
 merges drop it.
 
 S4 modeling covers in-package `setClass` / `setGeneric` /
-`setMethod` and `@` slot access. S4 dispatch selects a project method only
-when the call provably reaches it: an exact full-signature match, or a
-single-dispatch generic with an exact receiver class; otherwise the result
-is unknown. Class inheritance is not modeled. R6 modeling covers `self` / `private` / `super` in method bodies, not
-field types. No expansion of dynamic `exportPattern()` directives and no
-NA tracking yet. Cross-package names without stubs resolve to opaque
+`setMethod` and `@` slot access. S4 slot checking (`new("A", ...)` and
+`x@name`) follows in-project superclass chains; S4 method dispatch selects
+a project method only when the call provably reaches it (an exact
+full-signature match, or a single-dispatch generic with an exact receiver
+class; dispatch inheritance is not modeled). R6 modeling covers `self` /
+`private` / `super` in method bodies, `Gen$new()` arity against `initialize`,
+and `obj$m()` member calls across in-project parent chains, not field types.
+No expansion of dynamic `exportPattern()` directives and no NA tracking yet. Cross-package names without stubs resolve to opaque
 values when static package metadata proves that they exist.
 
 ## Building from source

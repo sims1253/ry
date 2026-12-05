@@ -191,7 +191,15 @@ fn which(prog: &str) -> Option<std::path::PathBuf> {
 /// R errored (an environment problem reads very differently from a
 /// semantic one, and the bare boolean forced guesswork on CI).
 fn r_errors(path: &std::path::Path) -> (bool, String) {
-    let output = match Command::new("Rscript").arg("--vanilla").arg(path).output() {
+    // Force English messages so claim fixtures matching GNU R's English
+    // diagnostics pass on non-English locales while preserving UTF-8 LC_CTYPE.
+    let output = match Command::new("Rscript")
+        .env("LANGUAGE", "en")
+        .env("LC_MESSAGES", "C")
+        .arg("--vanilla")
+        .arg(path)
+        .output()
+    {
         Ok(o) => o,
         Err(e) => return (true, format!("failed to invoke Rscript: {e}")),
     };
@@ -222,6 +230,89 @@ fn fixture_packages(name: &str, src: &str) -> Vec<String> {
             pkgs.push(name.to_owned());
         }
     };
+    fn scan_exprs(exprs: &[&Expr], src: &str, add: &mut dyn FnMut(&str)) {
+        for expr in exprs {
+            let _ = ry_core::walk::walk_expr(
+                expr,
+                Walk {
+                    dollar_args: false,
+                    ..Walk::ALL
+                },
+                |node, _| -> ControlFlow<(), Descend> {
+                    scan_node(node, src, add);
+                    ControlFlow::Continue(Descend::Into)
+                },
+            );
+        }
+    }
+    fn scan_node(node: AstNode<'_>, src: &str, add: &mut dyn FnMut(&str)) {
+        match node {
+            AstNode::Stmt(ry_core::ast::Stmt::FunctionDef { params, .. })
+            | AstNode::Expr(Expr::Function { params, .. }) => {
+                let defaults: Vec<&Expr> = params
+                    .iter()
+                    .filter_map(|param| param.default.as_ref())
+                    .collect();
+                if !defaults.is_empty() {
+                    scan_exprs(&defaults, src, add);
+                }
+            }
+            _ => {}
+        }
+        if let AstNode::Expr(Expr::Ident { name, span }) = node {
+            // A backtick-quoted identifier can contain literal colons.
+            let text = &src[span.start..span.end];
+            let mut chars = text.chars();
+            let quoted_identifier = chars.next() == Some('`')
+                && loop {
+                    match chars.next() {
+                        Some('\\') => {
+                            chars.next();
+                        }
+                        Some('`') => break chars.next().is_none(),
+                        None => break false,
+                        _ => {}
+                    }
+                };
+            if !quoted_identifier && let Some((package, _)) = name.split_once("::") {
+                add(package.trim_matches(['`', '"', '\'']));
+            }
+        }
+        if let AstNode::Expr(Expr::Call { func, args, .. }) = node
+            && let Expr::Ident { name, .. } = func.as_ref()
+        {
+            let (pkg_param, accepts_bare_symbol) = match name.as_str() {
+                "library" | "require" | "base::library" | "base::require" => {
+                    (Some("package"), true)
+                }
+                "requireNamespace"
+                | "loadNamespace"
+                | "base::requireNamespace"
+                | "base::loadNamespace" => (Some("package"), false),
+                "asNamespace"
+                | "getNamespaceExports"
+                | "base::asNamespace"
+                | "base::getNamespaceExports" => (Some("ns"), false),
+                _ => (None, false),
+            };
+            let uses_custom_lib = args
+                .iter()
+                .any(|arg| arg.name.as_deref() == Some("lib.loc"));
+            if !uses_custom_lib
+                && let Some(param) = pkg_param
+                && let Some(argument) = args
+                    .iter()
+                    .find(|arg| arg.name.as_deref() == Some(param))
+                    .or_else(|| args.iter().find(|arg| arg.name.is_none()))
+            {
+                match &argument.value {
+                    Expr::String(name, _) => add(name),
+                    Expr::Ident { name, .. } if accepts_bare_symbol => add(name),
+                    _ => {}
+                }
+            }
+        }
+    }
     let _ = walk_stmts(
         &file.stmts,
         Walk {
@@ -229,59 +320,7 @@ fn fixture_packages(name: &str, src: &str) -> Vec<String> {
             ..Walk::ALL
         },
         |node, _| -> ControlFlow<(), Descend> {
-            if let AstNode::Expr(Expr::Ident { name, span }) = node {
-                // A backtick-quoted identifier can contain literal colons.
-                let text = &src[span.start..span.end];
-                let mut chars = text.chars();
-                let quoted_identifier = chars.next() == Some('`')
-                    && loop {
-                        match chars.next() {
-                            Some('\\') => {
-                                chars.next();
-                            }
-                            Some('`') => break chars.next().is_none(),
-                            None => break false,
-                            _ => {}
-                        }
-                    };
-                if !quoted_identifier && let Some((package, _)) = name.split_once("::") {
-                    add(package.trim_matches(['`', '"', '\'']));
-                }
-            }
-            if let AstNode::Expr(Expr::Call { func, args, .. }) = node
-                && let Expr::Ident { name, .. } = func.as_ref()
-            {
-                let (pkg_param, accepts_bare_symbol) = match name.as_str() {
-                    "library" | "require" | "base::library" | "base::require" => {
-                        (Some("package"), true)
-                    }
-                    "requireNamespace"
-                    | "loadNamespace"
-                    | "base::requireNamespace"
-                    | "base::loadNamespace" => (Some("package"), false),
-                    "asNamespace"
-                    | "getNamespaceExports"
-                    | "base::asNamespace"
-                    | "base::getNamespaceExports" => (Some("ns"), false),
-                    _ => (None, false),
-                };
-                let uses_custom_lib = args
-                    .iter()
-                    .any(|arg| arg.name.as_deref() == Some("lib.loc"));
-                if !uses_custom_lib
-                    && let Some(param) = pkg_param
-                    && let Some(argument) = args
-                        .iter()
-                        .find(|arg| arg.name.as_deref() == Some(param))
-                        .or_else(|| args.iter().find(|arg| arg.name.is_none()))
-                {
-                    match &argument.value {
-                        Expr::String(name, _) => add(name),
-                        Expr::Ident { name, .. } if accepts_bare_symbol => add(name),
-                        _ => {}
-                    }
-                }
-            }
+            scan_node(node, src, &mut add);
             ControlFlow::Continue(Descend::Into)
         },
     );

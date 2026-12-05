@@ -30,7 +30,7 @@ with RY117 and writes no JSON, even when only the UTF-8 filename was selected.
 Exporting a directory that includes a non-UTF-8 path also fails. Remove the
 collision or disable annotation export to obtain the older fact schemas.
 Without `--annotations`, output keeps the schema 1 layout; `--references`
-alone still selects schema 2.
+or `--opacity` selects schema 2.
 
 Within a schema version, enumerated string values are open. A ry release can
 add a new value to a field such as a type's `mode` or `length` `kind`, a
@@ -176,7 +176,8 @@ named reason.
 ry dump-facts R/ --references > facts.json
 ```
 
-`--references` selects schema 2. Without this flag, `dump-facts` emits schema 1.
+`--references` or `--opacity` selects schema 2. Without either flag (or
+`--annotations`), `dump-facts` emits schema 1.
 `dump-types` keeps its own output format. Reference capture runs alongside
 scope capture in the same project check, without changing diagnostic inference.
 
@@ -499,12 +500,12 @@ encoding of `inputs`, with sorted object keys. Inputs include:
 - canonical paths and source hashes for every analyzed file in the group;
 - a hash of the resolved workspace maps and sets supplied to the checker,
   including imports, attached packages, per-file package search order (whole
-  `import()`s and base-first flags), serialized bindings, and S3 methods;
+  `import()`s and base-first flags), serialized bindings, S3 methods, and
+  embedded stubs degraded for version drift with their installed and audited
+  releases;
 - effective built-in environment bindings for every analyzed file, including
   Shiny classification triggered by unselected `app.R`, `server.R`, or `ui.R`;
-- degraded-scope reports from workspace resolution;
-- embedded stubs degraded for version drift, with their installed and audited
-  releases (`degraded_stubs`).
+- degraded-scope reports from workspace resolution.
 
 Use the file path, source hash, and context ID together. A change to another
 file, a custom stub, or static package metadata can change a file's facts

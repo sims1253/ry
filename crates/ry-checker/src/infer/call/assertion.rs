@@ -39,7 +39,7 @@ impl Checker {
         let assertion_signature = resolution.head.signature().or_else(|| {
             (!name.contains("::")
                 && (!locally_shadows_stub || resolution.head.user_function().is_some()))
-            .then(|| ry_typeshed::load_package("rlang"))
+            .then(|| self.package_typeshed("rlang"))
             .flatten()
             .and_then(|typeshed| typeshed.functions.get(lookup_name))
         });
@@ -90,13 +90,14 @@ impl Checker {
                     target = target.join(weakening);
                 }
             }
+            let degraded = signature.is_degraded();
             let actual = &resolution.arg_types[subject_index];
             if !scope.is_default_parameter(var)
                 && standalone_check_provably_rejects(actual, &target)
             {
                 // A stub degraded for version drift (#811) keeps the
                 // assertion's control flow but does not report its target.
-                if !signature.is_degraded() {
+                if !degraded {
                     self.emit(
                         Severity::Error,
                         args[subject_index].span,
@@ -111,7 +112,11 @@ impl Checker {
             } else {
                 scope.insert(var.clone(), target);
             }
-            return Some(RType::new(Mode::Null, Length::Zero));
+            return Some(if degraded {
+                RType::unknown()
+            } else {
+                RType::new(Mode::Null, Length::Zero)
+            });
         }
         None
     }

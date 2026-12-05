@@ -601,7 +601,7 @@ fn formal_required(param: &Param, default_writes: &WriteSet, body: &[Stmt]) -> b
     param.name != "..."
         && param.default.is_none()
         && !default_writes.may_write(semantic_argument_name(&param.name))
-        && block_force_flow(body, &param.name, !tests_missing(body, &param.name)).0
+        && block_force_flow(body, &param.name, true).0
 }
 
 impl Checker {

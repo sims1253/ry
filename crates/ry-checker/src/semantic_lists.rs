@@ -49,7 +49,16 @@ pub struct SemanticList {
 /// caller's frame instead (`parent.frame()`) or evaluate code
 /// (`eval()`, `local()`) are left out. RY111 treats a function that calls
 /// one of these as reading every formal (#974).
-pub const ARGUMENT_REFLECTION: &[&str] = &["match.call", "sys.call", "environment", "mget"];
+pub const ARGUMENT_REFLECTION: &[&str] = &[
+    "match.call",
+    "sys.call",
+    "environment",
+    "mget",
+    "UseMethod",
+    "NextMethod",
+    "callNextMethod",
+    "callGeneric",
+];
 
 /// Base, methods, and rlang calls that can reach a frame's promises without naming
 /// the formal: frame and call reflection, environments whose parent is the

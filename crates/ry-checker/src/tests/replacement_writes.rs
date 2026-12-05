@@ -641,8 +641,10 @@ fn dataset_write_binds_a_local_copy_unless_the_operator_is_rebound() {
         "{iris:?}"
     );
 
-    let (_, scope) = check_with_scope("`$<-` <- function(x, name, value) x\niris$b <- 2\n");
-    assert!(scope.get("iris").is_none(), "{:?}", scope.get("iris"));
+    let (diagnostics, scope) =
+        check_with_scope("`$<-` <- function(x, name, value) x\niris$b <- 2\niris[[\"b\"]]\n");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(scope.get("iris"), Some(&RType::unknown()));
 }
 
 /// The same local copy for `[[<-` and `[<-` with a string subscript, and the
@@ -662,12 +664,16 @@ fn dataset_bracket_writes_bind_a_local_copy_unless_the_operator_is_rebound() {
             "{write}: {iris:?}"
         );
 
-        let rebound = format!("{operator} <- function(x, i, value) x\n{write}\n");
-        let (_, scope) = check_with_scope(&rebound);
-        assert!(
-            scope.get("iris").is_none(),
-            "{rebound}: {:?}",
-            scope.get("iris")
-        );
+        let rebound = format!("{operator} <- function(x, i, value) x\n{write}\niris[[\"b\"]]\n");
+        let (diagnostics, scope) = check_with_scope(&rebound);
+        assert!(diagnostics.is_empty(), "{rebound}: {diagnostics:?}");
+        assert_eq!(scope.get("iris"), Some(&RType::unknown()), "{rebound}");
     }
+
+    // Subscript expressions on an unbound atomic dataset are still inferred.
+    let (diagnostics, _) = check_with_scope("letters[1L + \"a\"] <- \"z\"\n");
+    assert!(
+        diagnostics.iter().any(|d| d.code == "RY040"),
+        "expected RY040 on invalid subscript expression: {diagnostics:?}"
+    );
 }

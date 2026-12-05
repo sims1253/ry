@@ -93,6 +93,7 @@ impl Checker {
                         span,
                         known_null_is_actionable,
                         dispatchable_null,
+                        scope.unseen_callee_argument,
                     );
                     if op.is_arithmetic() && !result.mode.is_unknown() {
                         result.class = result_class;
@@ -133,6 +134,7 @@ impl Checker {
             span,
             known_null_is_actionable,
             dispatchable_null,
+            scope.unseen_callee_argument,
         );
         if let Some(class) = fallback_class
             && !result.mode.is_unknown()
@@ -170,6 +172,7 @@ impl Checker {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn infer_primitive_binop(
         &mut self,
         op: BinOpKind,
@@ -178,6 +181,7 @@ impl Checker {
         span: Span,
         known_null_is_actionable: bool,
         dispatchable_null: bool,
+        unseen_callee_argument: bool,
     ) -> RType {
         let is_compare = is_comparison(op);
         let is_logic = matches!(
@@ -239,9 +243,16 @@ impl Checker {
         if is_logic {
             let lt_mode = lt.mode;
             let rt_mode = rt.mode;
-            if matches!(lt_mode, Mode::Character | Mode::List | Mode::Function)
-                || matches!(rt_mode, Mode::Character | Mode::List | Mode::Function)
-            {
+            // Tidyselect allows combining string column selectors with `&`/`|`
+            // (`select = "a" | "b"`, `"a" & !"b"`). Keep `&&`/`||` and
+            // non-character invalid operands checked (#969).
+            let unseen_tidyselect_char =
+                unseen_callee_argument && matches!(op, BinOpKind::And | BinOpKind::Or);
+            let bad_mode = |mode: Mode| {
+                matches!(mode, Mode::List | Mode::Function)
+                    || (!unseen_tidyselect_char && mode == Mode::Character)
+            };
+            if bad_mode(lt_mode) || bad_mode(rt_mode) {
                 self.emit(
                     Severity::Error,
                     span,

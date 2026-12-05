@@ -542,11 +542,16 @@ impl RType {
             // stay unknown, as before, so ordinary opaque joins keep
             // their type; only the bounds RY001/RY002 read are kept.
             let length = self.length.join(other.length);
+            let non_function = self.value_facts.non_function && other.value_facts.non_function;
             return RType {
                 length: if length.proven_above_one() {
                     length
                 } else {
                     Length::Unknown
+                },
+                value_facts: ValueFacts {
+                    non_function,
+                    ..ValueFacts::default()
                 },
                 ..RType::unknown()
             };

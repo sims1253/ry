@@ -683,10 +683,20 @@ impl Checker {
                 let Some(operator) = replacement_operator(kind) else {
                     return true;
                 };
-                if base_t.columns.is_none()
-                    || !self.resolves_to_base_lenient(operator, scope)
-                    || ops_chooser::operator_rebound(self, operator, scope)
-                {
+                let rebound = !self.resolves_to_base_lenient(operator, scope)
+                    || ops_chooser::operator_rebound(self, operator, scope);
+                if base_t.columns.is_none() || rebound {
+                    if !rebound && !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
+                        for arg in args {
+                            self.infer(&arg.value, scope);
+                        }
+                    }
+                    if base_t.columns.is_some() {
+                        // A rebound `$<-`/`[[<-`/`[<-` still binds a local copy
+                        // of the dataset; record it as unknown so later reads
+                        // do not fall back to the unmodified dataset schema.
+                        scope.insert(base_name.clone(), RType::unknown());
+                    }
                     return true;
                 }
                 base_t

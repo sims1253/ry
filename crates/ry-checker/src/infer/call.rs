@@ -1401,6 +1401,9 @@ impl Checker {
     fn may_rebind_out_of_flow(&self, name: &str) -> bool {
         if self.enclosing_formals.is_empty() {
             return self.fn_table.may_install_bindings
+                || self.fn_table.call_sites.contains_key("assign")
+                || self.fn_table.call_sites.contains_key("base::assign")
+                || self.fn_table.call_sites.contains_key("base:::assign")
                 || crate::semantic_lists::FRAME_REFLECTION
                     .iter()
                     .any(|reflect| self.fn_table.call_sites.contains_key(*reflect));

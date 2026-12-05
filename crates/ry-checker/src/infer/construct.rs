@@ -856,7 +856,15 @@ impl Checker {
             s
         });
 
-        let df_len = if has_open_arg {
+        let all_plain_atomic = filtered_types
+            .iter()
+            .all(|t| t.mode.is_atomic() && t.class.is_classless());
+        let df_len = if schema.is_none() && !all_plain_atomic {
+            // An unnamed non-atomic, classed, or opaque argument passes
+            // through `as.data.frame()`, which may expand to zero or many
+            // columns (#968).
+            Length::Unknown
+        } else if has_open_arg {
             Length::lower_bound(filtered_types.len())
         } else {
             Length::Known(filtered_types.len())

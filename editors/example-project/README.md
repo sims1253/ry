@@ -15,7 +15,7 @@ cargo run --locked -p ry-cli -- check editors/example-project
 ```
 
 The check exits with status 1 and reports seven files, 11 errors, and
-18 warnings. Use the binary you just built in the editor too; an older
+17 warnings. Use the binary you just built in the editor too; an older
 bundled or PATH binary may produce different findings.
 
 Open `editors/example-project` as the editor workspace. Opening the repository
@@ -107,8 +107,8 @@ To inspect messages and positions from this folder:
 
 Use default checker settings and saved files when comparing CLI and editor
 results. The language server analyzes the project, including unopened files;
-type hints and suppression actions apply to open documents. ry does not
-provide completion, hover, navigation, or rename.
+type hints, hover, quick fixes, and suppression actions apply to open
+documents. ry does not provide completion, navigation, or rename.
 
 - Open `R/warts.R`. Compare its diagnostics with the table, then close and
   reopen it. The same findings should return without duplicated diagnostics

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- Hover on identifiers and call heads shows the inferred type at each use,
+  the resolved callee (including S3 method dispatch), formals, and why an
+  opaque call result is unknown (#816).
+- Quick-fix code actions offer machine-applicable edits for unambiguous
+  RY060/RY090 typo renames and RY112/RY113 ignore cleanup, with safe fixes
+  marked preferred (#817).
+- The bundled language server now runs on `lsp-server` with plain threads
+  instead of `tower-lsp` and `tokio` (#951).
+
 ## [0.13.0] - 2026-12-01
 
 - Bundle ry 0.13.0 with project-aware inlay hints, partial-stub support,

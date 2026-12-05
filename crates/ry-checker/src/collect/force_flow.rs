@@ -14,7 +14,12 @@ use super::*;
 /// even where the force model cannot tell (`n <- length(x)`), and a local
 /// may carry its value into a later condition (`isnull <- is.null(x);
 /// if (isnull) x <- 1`, or `supplied <- !missing(x); if (supplied) x <- 1`).
-pub(super) fn block_force_flow(statements: &[Stmt], name: &str, relax: bool) -> (bool, bool, bool) {
+pub(super) fn block_force_flow(
+    statements: &[Stmt],
+    name: &str,
+    relax: bool,
+    return_masked: bool,
+) -> (bool, bool, bool) {
     let mut forces = false;
     let mut rebinds = false;
     let mut can_still_force = true;
@@ -24,7 +29,7 @@ pub(super) fn block_force_flow(statements: &[Stmt], name: &str, relax: bool) -> 
 
     for statement in statements {
         let (statement_forces, statement_falls_through, statement_rebinds) =
-            statement_force_flow(statement, name, relax);
+            statement_force_flow(statement, name, relax, return_masked);
         if can_still_force {
             if statement_forces {
                 forces = true;
@@ -92,10 +97,11 @@ fn may_read_formal(expression: &Expr, name: &str) -> bool {
 /// loop body forces or reads `name` on a pass that skipped the bind. A
 /// statement that need not fall through (`if (i == 1) next`) may end this
 /// pass and let a later pass reach a bind after it.
-fn loop_body_may_bind(body: &[Stmt], name: &str) -> bool {
+fn loop_body_may_bind(body: &[Stmt], name: &str, return_masked: bool) -> bool {
     let mut conditional_bind = false;
     for (index, statement) in body.iter().enumerate() {
-        let (forces, falls_through, strict_rebinds) = statement_force_flow(statement, name, false);
+        let (forces, falls_through, strict_rebinds) =
+            statement_force_flow(statement, name, false, return_masked);
         if forces {
             return false;
         }
@@ -105,13 +111,14 @@ fn loop_body_may_bind(body: &[Stmt], name: &str) -> bool {
         if statement_may_read(statement, name) {
             return false;
         }
-        let (_, _, relaxed_rebinds) = statement_force_flow(statement, name, true);
+        let (_, _, relaxed_rebinds) = statement_force_flow(statement, name, true, return_masked);
         if relaxed_rebinds {
             conditional_bind = true;
         }
         if !falls_through {
             for statement in &body[index..] {
-                let (forces, _, rebinds) = statement_force_flow(statement, name, false);
+                let (forces, _, rebinds) =
+                    statement_force_flow(statement, name, false, return_masked);
                 if forces {
                     return false;
                 }
@@ -309,36 +316,70 @@ fn missing_test(condition: &Expr, name: &str) -> Option<MissingCond> {
     }
 }
 
-fn statement_force_flow(statement: &Stmt, name: &str, relax: bool) -> (bool, bool, bool) {
-    ry_core::stack::grow(|| statement_force_flow_inner(statement, name, relax))
+/// Whether `params` or `body` may bind `return` in the function's own frame
+/// (including `box::use(...)` attachments inside the body).
+pub(super) fn body_may_mask_return(params: &[Param], body: &[Stmt]) -> bool {
+    params
+        .iter()
+        .any(|param| semantic_argument_name(&param.name) == "return")
+        || body
+            .iter()
+            .any(|statement| statement_binds(statement, "return"))
+        || crate::box_imports::stmts_may_attach_name(body, "return")
 }
 
-fn statement_force_flow_inner(statement: &Stmt, name: &str, relax: bool) -> (bool, bool, bool) {
+fn statement_force_flow(
+    statement: &Stmt,
+    name: &str,
+    relax: bool,
+    return_masked: bool,
+) -> (bool, bool, bool) {
+    ry_core::stack::grow(|| statement_force_flow_inner(statement, name, relax, return_masked))
+}
+
+fn statement_force_flow_inner(
+    statement: &Stmt,
+    name: &str,
+    relax: bool,
+    return_masked: bool,
+) -> (bool, bool, bool) {
     match statement {
         Stmt::Assign { value, .. } | Stmt::Expr(value) => {
-            if let Some(returned) = return_call_value(value) {
+            if let Some(returned) = return_call_value(value, return_masked) {
                 (
-                    returned.is_some_and(|value| expression_must_force(value, name, relax)),
+                    returned.is_some_and(|value| {
+                        expression_must_force(value, name, relax, return_masked)
+                    }),
                     false,
                     false,
                 )
+            } else if is_bare_return_call(value) {
+                // Bare `return(...)` when `return` may be masked (#1007):
+                // a masking function may not force its argument, while a
+                // late-bound, conditional, or non-callable binding still lets
+                // `base::return` exit.
+                let forces = expression_must_force(value, name, relax, return_masked);
+                (forces, false, !forces && statement_binds(statement, name))
             } else if is_dispatch_call(value) {
                 (false, false, false)
             } else {
-                let forces = expression_must_force(value, name, relax);
+                let forces = expression_must_force(value, name, relax, return_masked);
                 (forces, true, !forces && statement_binds(statement, name))
             }
         }
         Stmt::If {
             cond, then, else_, ..
         } => {
-            let (then_forces, then_falls, then_rebinds) = block_force_flow(then, name, relax);
+            let (then_forces, then_falls, then_rebinds) =
+                block_force_flow(then, name, relax, return_masked);
             let (else_forces, else_falls, else_rebinds) = else_
                 .as_ref()
-                .map(|statements| block_force_flow(statements, name, relax))
+                .map(|statements| block_force_flow(statements, name, relax, return_masked))
                 .unwrap_or((false, true, false));
-            let then_forces = then_forces || condition_forces_if_true(cond, name, relax);
-            let forces = expression_must_force(cond, name, relax) || (then_forces && else_forces);
+            let then_forces =
+                then_forces || condition_forces_if_true(cond, name, relax, return_masked);
+            let forces = expression_must_force(cond, name, relax, return_masked)
+                || (then_forces && else_forces);
             // A missing argument takes the `missing(name)` branch; any
             // other branch only runs with a supplied argument. A compound
             // `missing(name) && ...` guard may take its `then` branch
@@ -381,24 +422,26 @@ fn statement_force_flow_inner(statement: &Stmt, name: &str, relax: bool) -> (boo
             body,
             ..
         } => {
-            let forces = expression_must_force(iter, name, relax);
+            let forces = expression_must_force(iter, name, relax, return_masked);
             // Under `relax`, a body that may bind the name before a later
             // read is like an `if` branch that may run, unless the iterable
             // mentions the name (`seq_along(x)` reads it first).
             let rebinds = semantic_argument_name(binder) == semantic_argument_name(name)
-                || (relax && !may_read_formal(iter, name) && loop_body_may_bind(body, name));
+                || (relax
+                    && !may_read_formal(iter, name)
+                    && loop_body_may_bind(body, name, return_masked));
             (forces, true, !forces && rebinds)
         }
         // `while (FALSE)` never runs its body and always falls through.
         Stmt::While { cond, .. } => (
-            expression_must_force(cond, name, relax),
+            expression_must_force(cond, name, relax, return_masked),
             literal_truth(cond) == Some(false),
             false,
         ),
         Stmt::Return { value, .. } => (
             value
                 .as_ref()
-                .is_some_and(|value| expression_must_force(value, name, relax)),
+                .is_some_and(|value| expression_must_force(value, name, relax, return_masked)),
             false,
             false,
         ),
@@ -406,11 +449,29 @@ fn statement_force_flow_inner(statement: &Stmt, name: &str, relax: bool) -> (boo
     }
 }
 
-fn return_call_value(expression: &Expr) -> Option<Option<&Expr>> {
+fn is_bare_return_call(expression: &Expr) -> bool {
+    let Expr::Call { func, .. } = expression else {
+        return false;
+    };
+    matches!(
+        func.as_ref(),
+        Expr::Ident { name, .. }
+            if !name.contains("::") && semantic_argument_name(name) == "return"
+    )
+}
+
+fn return_call_value(expression: &Expr, return_masked: bool) -> Option<Option<&Expr>> {
     let Expr::Call { func, args, .. } = expression else {
         return None;
     };
-    if !matches!(func.as_ref(), Expr::Ident { name, .. } if name == "return") {
+    let Expr::Ident { name, .. } = func.as_ref() else {
+        return None;
+    };
+    let is_base_return =
+        strip_package(name, "base").is_some_and(|bare| semantic_argument_name(bare) == "return");
+    let is_unmasked_return =
+        !return_masked && !name.contains("::") && semantic_argument_name(name) == "return";
+    if !is_base_return && !is_unmasked_return {
         return None;
     }
     Some(args.first().map(|argument| &argument.value))
@@ -419,7 +480,12 @@ fn return_call_value(expression: &Expr) -> Option<Option<&Expr>> {
 /// Whether evaluating `condition` to `TRUE` must have forced `name`
 /// (e.g. `(missing(x) && flag) && x` cannot take its `then` branch without
 /// evaluating `x`).
-fn condition_forces_if_true(condition: &Expr, name: &str, relax: bool) -> bool {
+fn condition_forces_if_true(
+    condition: &Expr,
+    name: &str,
+    relax: bool,
+    return_masked: bool,
+) -> bool {
     match condition {
         Expr::BinOp {
             op: BinOpKind::AndAnd | BinOpKind::And,
@@ -427,17 +493,23 @@ fn condition_forces_if_true(condition: &Expr, name: &str, relax: bool) -> bool {
             rhs,
             ..
         } => {
-            condition_forces_if_true(lhs, name, relax) || condition_forces_if_true(rhs, name, relax)
+            condition_forces_if_true(lhs, name, relax, return_masked)
+                || condition_forces_if_true(rhs, name, relax, return_masked)
         }
-        _ => expression_must_force(condition, name, relax),
+        _ => expression_must_force(condition, name, relax, return_masked),
     }
 }
 
-fn expression_must_force(expression: &Expr, name: &str, relax: bool) -> bool {
-    ry_core::stack::grow(|| expression_must_force_inner(expression, name, relax))
+fn expression_must_force(expression: &Expr, name: &str, relax: bool, return_masked: bool) -> bool {
+    ry_core::stack::grow(|| expression_must_force_inner(expression, name, relax, return_masked))
 }
 
-fn expression_must_force_inner(expression: &Expr, name: &str, relax: bool) -> bool {
+fn expression_must_force_inner(
+    expression: &Expr,
+    name: &str,
+    relax: bool,
+    return_masked: bool,
+) -> bool {
     match expression {
         Expr::Ident {
             name: identifier, ..
@@ -450,45 +522,45 @@ fn expression_must_force_inner(expression: &Expr, name: &str, relax: bool) -> bo
             lhs,
             rhs,
             ..
-        } if binding_name(lhs).is_some() => expression_must_force(rhs, name, relax),
+        } if binding_name(lhs).is_some() => expression_must_force(rhs, name, relax, return_masked),
         Expr::BinOp { op, lhs, rhs, .. } => {
             let rhs_always_runs = match op {
                 BinOpKind::AndAnd => missing_test(lhs, name) == Some(MissingCond::AlwaysTrue),
                 BinOpKind::OrOr => missing_test(lhs, name) == Some(MissingCond::AlwaysFalse),
                 _ => true,
             };
-            expression_must_force(lhs, name, relax)
-                || (rhs_always_runs && expression_must_force(rhs, name, relax))
+            expression_must_force(lhs, name, relax, return_masked)
+                || (rhs_always_runs && expression_must_force(rhs, name, relax, return_masked))
         }
-        Expr::UnaryOp { expr, .. } => expression_must_force(expr, name, relax),
+        Expr::UnaryOp { expr, .. } => expression_must_force(expr, name, relax, return_masked),
         // `x$tt` and `x@tt` name a member; `tt` is never evaluated.
         Expr::Index {
             base,
             kind: IndexKind::Dollar | IndexKind::Slot,
             ..
-        } => expression_must_force(base, name, relax),
+        } => expression_must_force(base, name, relax, return_masked),
         // A missing formal passed bare to `[` is the empty subscript
         // (`x[i, j]` with `i` missing selects every row); `[[` has no
         // empty subscript and errors instead.
         Expr::Index {
             base, args, kind, ..
         } => {
-            expression_must_force(base, name, relax)
+            expression_must_force(base, name, relax, return_masked)
                 || args.iter().any(|argument| {
                     !(*kind == IndexKind::Single && matches!(argument.value, Expr::Ident { .. }))
-                        && expression_must_force(&argument.value, name, relax)
+                        && expression_must_force(&argument.value, name, relax, return_masked)
                 })
         }
-        Expr::Call { func, .. } => expression_must_force(func, name, relax),
-        Expr::Block { body, .. } => block_force_flow(body, name, relax).0,
+        Expr::Call { func, .. } => expression_must_force(func, name, relax, return_masked),
+        Expr::Block { body, .. } => block_force_flow(body, name, relax, return_masked).0,
         Expr::If {
             cond, then, else_, ..
         } => {
-            expression_must_force(cond, name, relax)
-                || (expression_must_force(then, name, relax)
-                    && else_
-                        .as_ref()
-                        .is_some_and(|else_| expression_must_force(else_, name, relax)))
+            expression_must_force(cond, name, relax, return_masked)
+                || (expression_must_force(then, name, relax, return_masked)
+                    && else_.as_ref().is_some_and(|else_| {
+                        expression_must_force(else_, name, relax, return_masked)
+                    }))
         }
         Expr::Function { .. }
         | Expr::Logical(_, _)

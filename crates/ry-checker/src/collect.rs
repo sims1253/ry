@@ -31,6 +31,7 @@ impl Checker {
     pub(crate) fn collect_fns(&mut self, stmts: &[Stmt]) {
         // Collection adds methods; recompute the screens on next use.
         self.method_screens = std::sync::OnceLock::new();
+        self.file_box_masks_return = crate::box_imports::stmts_may_attach_name(stmts, "return");
         // Project refinement has no single source file; carry escaped local
         // names and formals through the collected table as well as emission.
         if custom_operator::has_escaped_names(stmts) {
@@ -541,6 +542,10 @@ impl Checker {
         // A forced default may assign a sibling formal, which a later read
         // then sees instead of the missing argument.
         let default_writes = default_local_writes(params);
+        let local_return_masked = body_may_mask_return(params, &body)
+            || default_writes.may_write("return")
+            || self.namespace_may_mask_return()
+            || self.file_box_masks_return;
         let contract = CallContract::derive(params, &body, span);
         // We infer param types from defaults alone; params without a
         // default start as UNKNOWN (callers can refine them later).
@@ -554,7 +559,12 @@ impl Checker {
                     Some(e) => infer_literal_default(e),
                     None => RType::unknown(),
                 };
-                let required = formal_required(p, &default_writes, &body);
+                let required = formal_required(p, &default_writes, &body, local_return_masked);
+                let required_without_return = if required && !local_return_masked {
+                    formal_required(p, &default_writes, &body, true)
+                } else {
+                    required
+                };
                 let defused = parameter_is_defused(&body, &p.name, &[], &self.user_stubs)
                     || parameter_only_captured_by_defaults(
                         &body,
@@ -566,6 +576,7 @@ impl Checker {
                     name: p.name.clone(),
                     type_: t,
                     required,
+                    required_without_return,
                     defaulted: p.default.is_some(),
                     defused,
                     forcing_defaults: if defused {
@@ -609,11 +620,16 @@ impl Checker {
 
 /// Whether a call that omits `param` errors: it has no default, no forced
 /// sibling default can assign it, and every path through `body` forces it.
-fn formal_required(param: &Param, default_writes: &WriteSet, body: &[Stmt]) -> bool {
+fn formal_required(
+    param: &Param,
+    default_writes: &WriteSet,
+    body: &[Stmt],
+    return_masked: bool,
+) -> bool {
     param.name != "..."
         && param.default.is_none()
         && !default_writes.may_write(semantic_argument_name(&param.name))
-        && block_force_flow(body, &param.name, true).0
+        && block_force_flow(body, &param.name, true, return_masked).0
 }
 
 impl Checker {

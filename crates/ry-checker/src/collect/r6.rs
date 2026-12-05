@@ -18,14 +18,17 @@ pub(crate) struct R6Generator {
     /// Whether instances may carry a `clone` member: `cloneable` is absent,
     /// `TRUE`, or not a literal.
     pub(crate) cloneable: bool,
-    /// A literal `initialize` method's formals: name and whether a call that
-    /// omits it errors (the body forces it and it has no default). `None`
-    /// when this class declares no `initialize`.
-    pub(crate) initialize: Option<Vec<(String, bool)>>,
+    /// A literal `initialize` method's formals: name, whether a call that
+    /// omits it errors when `return` is unmasked, and whether it still errors
+    /// when bare `return` may be masked. `None` when this class declares no
+    /// `initialize`.
+    pub(crate) initialize: Option<Vec<(String, bool, bool)>>,
     /// `initialize` is a member, but not a function literal.
     pub(crate) opaque_initialize: bool,
     /// The head is a bare `R6Class`, which a project function could mask.
     pub(crate) bare_head: bool,
+    /// Defining package namespace, if this generator lives in a package's `R/`.
+    pub(crate) source_package: Option<String>,
 }
 
 /// How a name is used across the project, as far as R6 generators care.
@@ -303,7 +306,12 @@ impl Checker {
         let Some(bare_head) = is_r6_class_head(func) else {
             return;
         };
-        let generator = r6_generator(args, bare_head);
+        let generator = r6_generator(
+            args,
+            bare_head,
+            self.namespace_may_mask_return() || self.file_box_masks_return,
+            self.package_facts.source_package.clone(),
+        );
         let inherit = r6_inherit_target(args);
         let name = symbol(name);
         let inventory = &mut Arc::make_mut(&mut self.fn_table).r6;
@@ -628,7 +636,12 @@ fn r6_inherit_target(args: &[Arg]) -> Option<String> {
 
 /// The member set an `R6Class()` call proves, or `None` when any argument
 /// keeps it open.
-fn r6_generator(args: &[Arg], bare_head: bool) -> Option<R6Generator> {
+fn r6_generator(
+    args: &[Arg],
+    bare_head: bool,
+    namespace_masks_return: bool,
+    source_package: Option<String>,
+) -> Option<R6Generator> {
     let names: Vec<&str> = R6_CLASS_FORMALS.to_vec();
     let matches = match_arguments(&names, args);
     if !matches.unmatched_named.is_empty() || matches.param_for_arg.iter().any(Option::is_none) {
@@ -706,12 +719,26 @@ fn r6_generator(args: &[Arg], bare_head: bool) -> Option<R6Generator> {
                 match &member.value {
                     Expr::Function { params, body, .. } => {
                         let default_writes = default_local_writes(params);
+                        let local_return_masked = body_may_mask_return(params, body)
+                            || default_writes.may_write("return")
+                            || namespace_masks_return;
                         initialize = Some(
                             params
                                 .iter()
                                 .map(|param| {
-                                    let required = formal_required(param, &default_writes, body);
-                                    (param.name.clone(), required)
+                                    let required = formal_required(
+                                        param,
+                                        &default_writes,
+                                        body,
+                                        local_return_masked,
+                                    );
+                                    let required_without_return =
+                                        if required && !local_return_masked {
+                                            formal_required(param, &default_writes, body, true)
+                                        } else {
+                                            required
+                                        };
+                                    (param.name.clone(), required, required_without_return)
                                 })
                                 .collect(),
                         );
@@ -730,6 +757,7 @@ fn r6_generator(args: &[Arg], bare_head: bool) -> Option<R6Generator> {
         initialize,
         opaque_initialize,
         bare_head,
+        source_package,
     })
 }
 

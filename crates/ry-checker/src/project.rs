@@ -165,6 +165,9 @@ pub(crate) struct CollectedFile {
 struct NamespacePool {
     known_vars: HashSet<String>,
     superassigned: HashSet<String>,
+    /// Whether any `R/` file in this package binds `return` (including via
+    /// `for` binders, control tests, or `<<-`).
+    masks_return: bool,
 }
 
 /// A namespace pool shared with pass-3 emitters: (known_vars, superassigned).
@@ -200,6 +203,9 @@ struct TableSnapshot {
     r6: crate::collect::R6Fingerprint,
     /// Another file's `<<-` widens bindings read in function bodies.
     superassigned: HashSet<String>,
+    /// Another file's global-frame write (including `for` binders and control
+    /// tests) may mask bare `return(...)` (#1007).
+    capture_writes_mask_return: bool,
 }
 
 impl TableSnapshot {
@@ -218,6 +224,8 @@ impl TableSnapshot {
             may_install_bindings: table.may_install_bindings,
             r6: table.member_fingerprint(),
             superassigned: table.superassigned.clone(),
+            capture_writes_mask_return: table.capture_writes.names.contains("return")
+                || table.capture_writes.names.contains("`return`"),
         }
     }
 }
@@ -526,6 +534,7 @@ impl Project {
             audit.set_external_bindings(bindings.clone());
         }
         self.external_bindings = bindings;
+        self.collected_files.clear();
         self.mark_all_dirty();
     }
 
@@ -549,6 +558,7 @@ impl Project {
             audit.set_imported_from(imports.clone());
         }
         self.imported_from = imports;
+        self.collected_files.clear();
         self.mark_all_dirty();
     }
 
@@ -609,6 +619,14 @@ impl Project {
         // rebuilds them, instead of trusting the empty ones.
         self.has_prev_emit = false;
         let fn_table = Arc::new(std::mem::take(&mut self.fn_table));
+        let return_masked_packages: Arc<HashSet<String>> = Arc::new(
+            self.prev_tables
+                .namespaces
+                .iter()
+                .filter(|(_, pool)| pool.masks_return)
+                .map(|(package, _)| package.clone())
+                .collect(),
+        );
         let return_slots = Arc::new(std::mem::take(&mut self.return_slots));
         let loaded = Arc::new(std::mem::take(&mut self.loaded));
 
@@ -625,6 +643,7 @@ impl Project {
             |pool| pool.known_vars.clone(),
         )));
         emitter.set_namespace_superassigned(pool.map(|pool| Arc::new(pool.superassigned.clone())));
+        emitter.set_return_masked_packages(return_masked_packages);
         emitter.set_shared_loaded(Arc::clone(&loaded));
         emitter.set_bare_loaded(
             self.bare_loaded
@@ -863,6 +882,14 @@ impl Project {
                 collector.set_user_stubs(Arc::clone(&self.user_stubs));
                 collector
                     .set_package_facts(self.package_facts.get(path).cloned().unwrap_or_default());
+                collector.set_external_bindings(
+                    self.external_bindings
+                        .get(path)
+                        .cloned()
+                        .unwrap_or_default(),
+                );
+                collector
+                    .set_imported_from(self.imported_from.get(path).cloned().unwrap_or_default());
                 let loaded = collector.collect_file_fns(file);
                 let (fn_table, return_slots) = collector.into_tables();
                 let collected = CollectedFile {
@@ -1260,6 +1287,14 @@ impl Project {
                 (package.as_str(), shared)
             })
             .collect();
+        let return_masked_packages: Arc<HashSet<String>> = Arc::new(
+            tables
+                .namespaces
+                .iter()
+                .filter(|(_, pool)| pool.masks_return)
+                .map(|(package, _)| package.clone())
+                .collect(),
+        );
         let return_slots = Arc::new(std::mem::take(&mut self.return_slots));
         let loaded = Arc::new(std::mem::take(&mut self.loaded));
         let user_stubs = Arc::clone(&self.user_stubs);
@@ -1312,6 +1347,7 @@ impl Project {
                 emitter.set_namespace_superassigned(
                     namespace.map(|(_, superassigned)| Arc::clone(superassigned)),
                 );
+                emitter.set_return_masked_packages(Arc::clone(&return_masked_packages));
                 emitter.set_shared_loaded(Arc::clone(&loaded));
                 emitter.set_bare_loaded(
                     self.bare_loaded
@@ -1501,6 +1537,12 @@ impl Project {
                 pool.known_vars.extend(collected.known_vars.iter().cloned());
                 pool.superassigned
                     .extend(collected.superassigned.iter().cloned());
+                pool.masks_return |= collected.known_vars.contains("return")
+                    || collected.known_vars.contains("`return`")
+                    || collected.superassigned.contains("return")
+                    || collected.superassigned.contains("`return`")
+                    || collected.capture_writes.names.contains("return")
+                    || collected.capture_writes.names.contains("`return`");
             }
         }
         pools

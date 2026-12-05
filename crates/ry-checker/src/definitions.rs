@@ -83,6 +83,9 @@ pub(crate) struct Definitions {
     /// evaluation and collation order), and names a global non-literal or
     /// outward write may rebind.
     unstable: FxSet<String>,
+    /// `(semantic_name, param_index)` pairs where redefined literals disagree
+    /// on `required_without_return` (#1007).
+    disagreeing_without_return: FxSet<(String, usize)>,
     /// Names more than one literal binds.
     redefined: FxSet<String>,
     /// Every raw spelling's prefixes that end before a `.` (`print` for
@@ -164,6 +167,16 @@ impl Definitions {
         !self.unstable.contains(semantic_argument_name(name))
     }
 
+    /// Whether every binding of `name` agrees on `required_without_return` for
+    /// formal `index` (#1007).
+    pub(crate) fn param_agrees_without_return(&self, name: &str, index: usize) -> bool {
+        let semantic = semantic_argument_name(name);
+        !self.unstable.contains(semantic)
+            && !self
+                .disagreeing_without_return
+                .contains(&(semantic.to_string(), index))
+    }
+
     /// Whether `name` has a single contract and only one literal binds it.
     pub(crate) fn has_single_definition(&self, name: &str) -> bool {
         self.has_single_contract(name) && !self.redefined.contains(semantic_argument_name(name))
@@ -229,6 +242,17 @@ impl Definitions {
         if others.iter().any(|other| !other.formals_agree(&function)) {
             self.unstable.insert(semantic.clone());
         }
+        for other in &others {
+            if other.params.len() == function.params.len() {
+                for (index, (left, right)) in other.params.iter().zip(&function.params).enumerate()
+                {
+                    if left.required_without_return != right.required_without_return {
+                        self.disagreeing_without_return
+                            .insert((semantic.clone(), index));
+                    }
+                }
+            }
+        }
         if !others.is_empty() {
             self.redefined.insert(semantic);
         }
@@ -274,6 +298,8 @@ impl Definitions {
                 .map(|(id, function)| (id.clone(), shifted(function))),
         );
         self.unstable.extend(later.unstable.iter().cloned());
+        self.disagreeing_without_return
+            .extend(later.disagreeing_without_return.iter().cloned());
         self.redefined.extend(later.redefined.iter().cloned());
         self.s4.append(&later.s4);
     }
@@ -303,6 +329,7 @@ mod tests {
                     name: name.to_string(),
                     type_: RType::unknown(),
                     required: true,
+                    required_without_return: true,
                     defaulted: false,
                     defused: false,
                     forcing_defaults: Vec::new(),

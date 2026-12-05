@@ -212,6 +212,43 @@ fn parse_import(argument: &Arg) -> Option<Import> {
     })
 }
 
+/// Whether any `box::use(...)` call in `stmts`'s own frame (not nested
+/// function bodies) may bind `target_name` (by direct attachment, alias,
+/// wildcard `[...]`, or an unparseable/unknown selection).
+pub(crate) fn stmts_may_attach_name(stmts: &[Stmt], target_name: &str) -> bool {
+    let policy = Walk {
+        fn_bodies: false,
+        ..Walk::ALL
+    };
+    walk_stmts(stmts, policy, |node, _| {
+        let AstNode::Expr(Expr::Call { func, args, .. }) = node else {
+            return ControlFlow::Continue(Descend::Into);
+        };
+        if ident_name(func) != Some("box::use") {
+            return ControlFlow::Continue(Descend::Into);
+        }
+        let attaches = args.iter().any(|argument| {
+            let Some(import) = parse_import(argument) else {
+                return true;
+            };
+            import.wildcard
+                || import.selection_unknown
+                || import.object_name.as_deref() == Some(target_name)
+                || import.selection.as_ref().is_some_and(|selections| {
+                    selections
+                        .iter()
+                        .any(|selection| selection.bound == target_name)
+                })
+        });
+        if attaches {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(Descend::Into)
+        }
+    })
+    .is_break()
+}
+
 /// Whether `file` calls `box::use`, so it may import an edited module.
 pub(crate) fn has_box_use(file: &SourceFile) -> bool {
     if !file.source.contains("box") {
@@ -828,8 +865,14 @@ impl Checker {
                     // lexical imports. It can borrow a base signature for a
                     // replaced name, so retain formals with an unknown return.
                     nested.fn_table.functions.live_named(&name).map(|function| {
+                        let mut params = function.params.clone();
+                        if nested.return_may_be_masked() {
+                            for param in &mut params {
+                                param.required = param.required_without_return;
+                            }
+                        }
                         BoxCallable::Function(Arc::new(BoxFunction {
-                            params: function.params.clone(),
+                            params,
                             return_type: if load.imports {
                                 RType::unknown()
                             } else {

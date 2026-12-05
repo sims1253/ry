@@ -122,11 +122,11 @@ fn import_from_metadata_and_unseen_callees_leave_columns_unreported() {
 /// cannot see and which may quote them (#969).
 #[test]
 fn imported_base_named_callee_is_unseen_but_base_one_is_forced() {
-    let source = "f <- function() trace(ozone > 5)\n";
+    let source = "f <- function() tracemem(ozone)\n";
     let imported = check_with(source, |c| {
-        c.set_external_bindings(HashSet::from(["trace".to_string()]));
+        c.set_external_bindings(HashSet::from(["tracemem".to_string()]));
         c.set_imported_from(HashMap::from([(
-            "trace".to_string(),
+            "tracemem".to_string(),
             "otherpkg".to_string(),
         )]));
     });
@@ -134,14 +134,104 @@ fn imported_base_named_callee_is_unseen_but_base_one_is_forced() {
         imported.iter().all(|diagnostic| {
             diagnostic.code != "RY010" || !diagnostic.message.contains("`ozone`")
         }),
-        "an imported trace() may quote its argument: {imported:?}"
+        "an imported tracemem() may quote its argument: {imported:?}"
     );
     let base = check(source);
     assert!(
         base.iter().any(|diagnostic| {
             diagnostic.code == "RY010" && diagnostic.message.contains("`ozone`")
         }),
-        "base trace() forces its argument: {base:?}"
+        "base tracemem() forces its argument: {base:?}"
+    );
+}
+
+/// `base::trace()` substitutes a bare symbol `what` on the S4 reference-class
+/// path selected by `where` (`methods:::.dollarForEnvRefClass`), while calls
+/// without `where`, non-symbol `what` expressions, and `tracer`/`exit`/`at`
+/// are evaluated normally.
+#[test]
+fn base_trace_quotes_bare_symbol_what_and_evaluates_other_arguments() {
+    let bare_symbol = check(
+        "f <- function(obj) {\n\
+         trace(bar, tracer = quote(browser()), where = obj)\n\
+         base::trace(tracer = quote(browser()), what = bar, where = obj)\n\
+         }\n",
+    );
+    assert!(
+        bare_symbol.iter().all(|d| d.code != "RY010"),
+        "bare symbol `what` with `where` and quoted `tracer` must stay quiet: {bare_symbol:?}"
+    );
+
+    let eager_where = check(
+        "f <- function(...) {\n\
+         trace(missing_single)\n\
+         trace(missing_with_tracer, tracer = quote(browser()))\n\
+         base::trace(missing_ns, where = base::asNamespace(\"stats\"))\n\
+         base::trace(missing_env, where = base::environment())\n\
+         base::trace(missing_ns_dots, where = base::asNamespace(\"stats\"), ...)\n\
+         base::trace(missing_empty_where, where = , print = FALSE)\n\
+         }\n",
+    );
+    for name in [
+        "`missing_single`",
+        "`missing_with_tracer`",
+        "`missing_ns`",
+        "`missing_env`",
+        "`missing_ns_dots`",
+        "`missing_empty_where`",
+    ] {
+        assert!(
+            eager_where
+                .iter()
+                .any(|d| d.code == "RY010" && d.message.contains(name)),
+            "base::trace with omitted, missing, or ordinary-env `where` evaluates {name}: {eager_where:?}"
+        );
+    }
+
+    let expr_what = check(
+        "f <- function(obj) {\n\
+         trace(ozone > 5, where = obj)\n\
+         base::trace(what = (missing_paren), where = obj)\n\
+         }\n",
+    );
+    for name in ["`ozone`", "`missing_paren`"] {
+        assert!(
+            expr_what
+                .iter()
+                .any(|d| d.code == "RY010" && d.message.contains(name)),
+            "non-symbol `what` expression evaluates {name}: {expr_what:?}"
+        );
+    }
+
+    let eval_others = check(
+        "f <- function(obj) trace(bar, tracer = missing_tracer, exit = missing_exit, at = missing_at, where = obj)\n",
+    );
+    for name in ["`missing_tracer`", "`missing_exit`", "`missing_at`"] {
+        assert!(
+            eval_others
+                .iter()
+                .any(|d| d.code == "RY010" && d.message.contains(name)),
+            "base::trace evaluates {name}: {eval_others:?}"
+        );
+    }
+    assert!(
+        eval_others
+            .iter()
+            .all(|d| d.code != "RY010" || !d.message.contains("`bar`")),
+        "bare symbol `what` stays quiet alongside evaluated options: {eval_others:?}"
+    );
+
+    let shadowed = check(
+        "f <- function(handler, obj) {\n\
+         trace <- handler\n\
+         trace(missing_what, where = obj)\n\
+         }\n",
+    );
+    assert!(
+        shadowed
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`missing_what`")),
+        "a local callable binding shadows base::trace and evaluates its argument: {shadowed:?}"
     );
 }
 

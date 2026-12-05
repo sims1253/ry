@@ -1705,8 +1705,8 @@
     }
   ],
   "classification": {
-    "false_positive": 49,
-    "true_positive": 91
+    "true_positive": 91,
+    "false_positive": 49
   },
   "audit_group_counts": {
     "delayed-assign": 1,

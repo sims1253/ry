@@ -639,6 +639,60 @@ impl Checker {
             return Some(RType::unknown());
         }
 
+        // `base::trace(what, tracer, exit, at, print, signature, where, edit)`
+        // delegates to `methods:::.TraceWithMethods`, which substitutes a bare
+        // symbol `what` without evaluating it on the S4 reference-class path
+        // (`methods:::.dollarForEnvRefClass`, selected by `where`). When `where`
+        // is omitted (or missing) or is known to be an ordinary environment, GNU
+        // R evaluates `what`; non-symbol `what` expressions (including
+        // parenthesized `(x)`) and all other arguments (`tracer`, `exit`, `at`,
+        // `print`, `signature`, `where`, `edit`) are always evaluated.
+        if lookup_name == "trace" && unmasked && self.resolves_to_base(semantic_name, scope) {
+            let matched = match_arguments(
+                &[
+                    "what",
+                    "tracer",
+                    "exit",
+                    "at",
+                    "print",
+                    "signature",
+                    "where",
+                    "edit",
+                ],
+                args,
+            );
+            let what_index = matched.arg_for_param(0);
+            let where_arg = matched
+                .arg_for_param(6)
+                .map(|index| &args[index])
+                .filter(|arg| !matches!(arg.value, Expr::Missing(_)));
+            let has_forwarded_dots = args.iter().any(|arg| self.is_forwarded_dots(arg));
+            let may_select_ref_class = match where_arg {
+                Some(arg) => {
+                    !self.is_ordinary_environment_expr(&arg.value, scope)
+                        || (arg.name.as_deref().map(semantic_argument_name) != Some("where")
+                            && has_forwarded_dots)
+                }
+                None => has_forwarded_dots,
+            };
+            for (index, argument) in args.iter().enumerate() {
+                if may_select_ref_class
+                    && Some(index) == what_index
+                    && matches!(
+                        &argument.value,
+                        Expr::Ident { name, span }
+                            if !name.contains("::")
+                                && argument.span.end == span.end
+                                && self.source.get(span.start..span.end) == Some(name.as_str())
+                    )
+                {
+                    continue;
+                }
+                let _ = self.infer(&argument.value, scope);
+            }
+            return Some(RType::unknown());
+        }
+
         // NSE-symbol functions without stub eval metadata: take bare
         // symbol arguments that should NOT be resolved as variable
         // references. We return opaque without evaluating the args as
@@ -662,6 +716,32 @@ impl Checker {
             return Some(RType::unknown());
         }
         None
+    }
+
+    /// Whether `expr` is known to evaluate to a plain non-S4 environment
+    /// (not an S4 `envRefClass` or `refClassRepresentation`).
+    fn is_ordinary_environment_expr(&self, expr: &Expr, scope: &Scope) -> bool {
+        match expr {
+            Expr::Ident { name, .. } => scope
+                .get(name)
+                .is_some_and(|ty| matches!(ty.mode, Mode::Environment)),
+            Expr::Call { func, args, .. } => {
+                let Some(callee) = callee_name(func) else {
+                    return false;
+                };
+                let bare = crate::semantic_lists::bare_name(&callee);
+                let is_env_ctor = matches!(bare, "asNamespace" | "getNamespace")
+                    || (bare == "environment" && args.is_empty())
+                    || crate::semantic_lists::ENVIRONMENT_CONSTRUCTORS.contains(&bare);
+                if !is_env_ctor {
+                    return false;
+                }
+                let semantic = scope.function_alias(&callee).unwrap_or(&callee);
+                !self.call_head_binding(semantic, bare, scope).is_local()
+                    && self.resolves_to_base(semantic, scope)
+            }
+            _ => false,
+        }
     }
 
     /// The data.table signature for a bare call to a data.table function

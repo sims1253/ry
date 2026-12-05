@@ -1410,9 +1410,9 @@ fn sysdata_bindings_after_an_external_pointer_are_bound() {
 /// `useDynLib(pkg, .registration = TRUE)` binds every routine in
 /// the package's `R_registerRoutines` table into the namespace. ry does not
 /// read `src/`, so a name the package itself passes as an FFI entry point is
-/// the evidence that it is one of them — which is what lets rlang's
-/// `capture_arg = ffi_enquo` resolve, eight `R/nse-defuse.R` findings that
-/// the call-position rule alone cannot reach.
+/// the evidence that it is one of them — which lets a plain value-position
+/// read (`capture <- ffi_enquo`) resolve where the call-position rule alone
+/// cannot reach.
 #[test]
 fn registered_native_symbols_resolve_in_value_position() {
     let tmp = tempfile::tempdir().unwrap();

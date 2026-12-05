@@ -344,7 +344,7 @@ impl Checker {
         } else {
             HashSet::new()
         };
-        for (name, (then_t, else_t)) in branch_types {
+        for (&name, &(then_t, else_t)) in &branch_types {
             let original_origin = scope.binding_origin(name);
             let then_origin =
                 if narrowed.contains(name) && then_scope.narrowed_bindings.contains(name) {
@@ -405,8 +405,15 @@ impl Checker {
             }
         }
         // Also merge origin-only changes (where a branch reassigned a declared
-        // binding to an inferred value of the exact same `RType`).
-        let origin_names: Vec<String> = scope.binding_origins.keys().cloned().collect();
+        // binding to an inferred value of the exact same `RType`). Skip names
+        // already finalized by `branch_types` above so we do not re-read their
+        // post-merge origin as `original_origin`.
+        let origin_names: Vec<String> = scope
+            .binding_origins
+            .keys()
+            .filter(|name| !branch_types.contains_key(name.as_str()))
+            .cloned()
+            .collect();
         for name in origin_names {
             let original_origin = scope.binding_origin(&name);
             let then_origin =

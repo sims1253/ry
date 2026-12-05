@@ -149,24 +149,25 @@ fn call_origin_tag(origin: TypeOrigin) -> &'static str {
 fn contract_markdown(signature: &DeclaredSignature) -> Option<String> {
     let mut parts = Vec::new();
     for param in &signature.parameters {
-        if let Some(constraint) = &param.constraint
-            && let Ok(text) = constraint.canonical()
-        {
+        if let Some(constraint) = &param.constraint {
+            let text = constraint
+                .canonical()
+                .expect("selected declaration is canonical");
             parts.push(format!("{}: {text}", param.name));
         }
     }
-    let ret = signature
-        .return_constraint
-        .as_ref()
-        .and_then(|constraint| constraint.canonical().ok());
+    let ret = signature.return_constraint.as_ref().map(|constraint| {
+        constraint
+            .canonical()
+            .expect("selected declaration is canonical")
+    });
     if parts.is_empty() && ret.is_none() {
         return None;
     }
-    let summary = match (parts.is_empty(), ret) {
-        (false, Some(ret)) => format!("({}) -> {ret}", parts.join(", ")),
-        (false, None) => format!("({})", parts.join(", ")),
-        (true, Some(ret)) => format!("-> {ret}"),
-        (true, None) => return None,
+    let summary = match ret {
+        Some(ret) if parts.is_empty() => format!("-> {ret}"),
+        Some(ret) => format!("({}) -> {ret}", parts.join(", ")),
+        None => format!("({})", parts.join(", ")),
     };
     Some(format!("Declared contract: {}.", inline_code(&summary)))
 }
@@ -456,7 +457,11 @@ mod tests {
         use std::sync::mpsc;
         use std::time::Duration;
 
-        const PER_REQUEST_BUDGET: Duration = Duration::from_millis(250);
+        let per_request_budget = std::env::var("RY_HOVER_TEST_BUDGET_MS")
+            .ok()
+            .and_then(|ms| ms.parse::<u64>().ok())
+            .map(Duration::from_millis)
+            .unwrap_or(Duration::from_millis(250));
 
         struct HoverRequest {
             source: Arc<str>,
@@ -490,10 +495,10 @@ mod tests {
                     position: pos,
                 })
                 .expect("hover worker exited unexpectedly");
-            match rep_rx.recv_timeout(PER_REQUEST_BUDGET) {
+            match rep_rx.recv_timeout(per_request_budget) {
                 Ok(hovered) => hovered,
                 Err(mpsc::RecvTimeoutError::Timeout) => panic!(
-                    "hover at {path}:{}:{} timed out after {PER_REQUEST_BUDGET:?}",
+                    "hover at {path}:{}:{} timed out after {per_request_budget:?}",
                     pos.line + 1,
                     pos.character,
                 ),
@@ -615,9 +620,50 @@ mod tests {
             spans.sort_by_key(|s| (s.start, s.end));
             spans.dedup();
 
+            let mut line_starts = vec![0usize];
+            for (idx, b) in source.bytes().enumerate() {
+                if b == b'\n' {
+                    line_starts.push(idx + 1);
+                }
+            }
+            let offset_to_pos = |offset: usize| -> Position {
+                let offset = offset.min(source.len());
+                let line = line_starts
+                    .partition_point(|&start| start <= offset)
+                    .saturating_sub(1);
+                let line_start = line_starts[line];
+                let character = source[line_start..offset]
+                    .chars()
+                    .map(|c| c.len_utf16() as u32)
+                    .sum();
+                Position {
+                    line: line as u32,
+                    character,
+                }
+            };
+            let pos_to_offset = |line: u32, character: u32| -> Option<usize> {
+                let line_idx = line as usize;
+                let &line_start = line_starts.get(line_idx)?;
+                let line_end = line_starts
+                    .get(line_idx + 1)
+                    .map_or(source.len(), |&next| next.saturating_sub(1));
+                let slice = &source[line_start..line_end];
+                let mut utf16 = 0u32;
+                for (rel, ch) in slice.char_indices() {
+                    if utf16 == character {
+                        return Some(line_start + rel);
+                    }
+                    utf16 += ch.len_utf16() as u32;
+                    if utf16 > character {
+                        return None;
+                    }
+                }
+                (utf16 == character).then_some(line_end)
+            };
+
             let mut checked = 0usize;
             for span in spans {
-                let pos = byte_offset_to_position(source, span.start);
+                let pos = offset_to_pos(span.start);
                 let hovered = run_hover(&source_arc, &uses, path, pos);
                 if let Some(hover) = hovered {
                     match &hover.contents {
@@ -634,16 +680,10 @@ mod tests {
                     let range = hover
                         .range
                         .unwrap_or_else(|| panic!("missing hover range at {path}"));
-                    let start_byte =
-                        position_to_byte_offset(source, range.start.line, range.start.character)
-                            .unwrap_or_else(|| {
-                                panic!("out-of-range hover start {range:?} in {path}")
-                            });
-                    let end_byte =
-                        position_to_byte_offset(source, range.end.line, range.end.character)
-                            .unwrap_or_else(|| {
-                                panic!("out-of-range hover end {range:?} in {path}")
-                            });
+                    let start_byte = pos_to_offset(range.start.line, range.start.character)
+                        .unwrap_or_else(|| panic!("out-of-range hover start {range:?} in {path}"));
+                    let end_byte = pos_to_offset(range.end.line, range.end.character)
+                        .unwrap_or_else(|| panic!("out-of-range hover end {range:?} in {path}"));
                     assert!(
                         start_byte <= end_byte && end_byte <= source.len(),
                         "invalid hover byte range {start_byte}..{end_byte} (len {}) in {path}",
@@ -660,6 +700,8 @@ mod tests {
             (checked, source_arc, uses)
         };
 
+        // Cross-crate corpus dependency: walks every `.R`/`.r` fixture under
+        // `crates/ry-checker/testdata` (if that directory moves, update here).
         let corpus_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ry-checker/testdata");
         let mut files = Vec::new();
         collect_r_files(&corpus_dir, &mut files);

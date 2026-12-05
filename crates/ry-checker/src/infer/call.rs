@@ -69,6 +69,10 @@ impl Checker {
         let result = match kind {
             Some(kind_result) => {
                 if self.capturing_uses() {
+                    // `infer_call_inner` may have recorded `Stub` from the
+                    // typeshed signature for this head; the base-value kind
+                    // replaces that result with ry's own construction, so
+                    // explicitly overwrite the origin back to `Inferred`.
                     self.record_call_origin(span, crate::use_facts::TypeOrigin::Inferred);
                 }
                 kind_result

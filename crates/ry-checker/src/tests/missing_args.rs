@@ -178,3 +178,53 @@ fn forwarding_retains_explicit_named_holes_and_other_argument_checks() {
         "{diagnostics:?}"
     );
 }
+
+#[test]
+fn compound_missing_guard_suppresses_false_positive_ry091() {
+    for source in [
+        // KernSmooth::locpoly-style reproduction (#1030)
+        "f <- function(x, range.x, binned = FALSE) { if (missing(range.x) && !binned) { range.x <- range(x) }; range.x }; f(1:10)",
+        // Reversed conjunct order
+        "f <- function(x, range.x, binned = FALSE) { if (!binned && missing(range.x)) { range.x <- range(x) }; range.x }; f(1:10)",
+        // Nested && chains and parenthesized subexpressions
+        "f <- function(x, range.x, a = TRUE, binned = FALSE) { if (a && (missing(range.x) && !binned)) { range.x <- range(x) }; range.x }; f(1:10)",
+        "f <- function(x, range.x, a = TRUE, binned = FALSE) { if ((a && missing(range.x)) && !binned) { range.x <- range(x) }; range.x }; f(1:10)",
+        // Early return in the then branch
+        "f <- function(x, range.x, binned = FALSE) { if (missing(range.x) && !binned) { return(0) }; range.x }; f(1:10)",
+        // Preceding compound missing guard that does not bind
+        "f <- function(x, range.x, binned = FALSE) { if (missing(range.x) && binned) stop('need range.x'); if (missing(range.x) && !binned) { range.x <- range(x) }; range.x }; f(1:10)",
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            diagnostics.iter().all(|d| d.code != "RY091"),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn compound_missing_guard_negative_controls_still_emit_ry091() {
+    for source in [
+        // Guard does not initialize or exit
+        "f <- function(x, range.x, binned = FALSE) { if (missing(range.x) && !binned) { message('missing') }; range.x }; f(1:10)",
+        // Negated missing() in conjunction cannot take the then branch when omitted
+        "f <- function(x, range.x, binned = FALSE) { if (!missing(range.x) && !binned) { range.x <- range(x) }; range.x }; f(1:10)",
+        "f <- function(x, range.x, binned = FALSE) { if (!binned && !missing(range.x)) { range.x <- range(x) }; range.x }; f(1:10)",
+        // Negated missing() guarding an early return cannot exit when omitted
+        "f <- function(x, range.x, binned = FALSE) { if (!missing(range.x) && !binned) { return(0) }; range.x }; f(1:10)",
+        "f <- function(x, range.x) { if (!missing(range.x)) { return(0) }; range.x }; f(1:10)",
+        // Sibling conjunct forces the omitted formal
+        "f <- function(x, range.x) { if (missing(range.x) && is.null(range.x)) { range.x <- range(x) }; range.x }; f(1:10)",
+        "f <- function(x, range.x) { if (is.null(range.x) && missing(range.x)) { range.x <- range(x) }; range.x }; f(1:10)",
+        "f <- function(x, range.x) { if (missing(range.x) && range.x) { return(0) }; range.x }; f(1:10)",
+        "f <- function(x, range.x, flag = TRUE) { if ((missing(range.x) && flag) && range.x) { return(0) }; range.x }; f(1:10)",
+        // Literal FALSE conjunct makes the then branch unreachable
+        "f <- function(x, range.x) { if (missing(range.x) && FALSE) { range.x <- range(x) }; range.x }; f(1:10)",
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            diagnostics.iter().any(|d| d.code == "RY091"),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}

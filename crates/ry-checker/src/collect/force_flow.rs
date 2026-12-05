@@ -225,45 +225,86 @@ pub(super) fn is_dispatch_call(expression: &Expr) -> bool {
             if matches!(bare_name(semantic_argument_name(name)), "UseMethod" | "standardGeneric")))
 }
 
-/// `Some(true)` for `missing(name)`, `Some(false)` for `!missing(name)`.
-/// With `name` missing, a disjunction is TRUE once one disjunct is
-/// (`missing(x) || is.null(x)`) and a conjunction is FALSE once one
-/// conjunct is (`!missing(x) && ...`), provided nothing evaluated alongside
-/// that test can touch the missing argument: `||`/`&&` skip their rhs, but
-/// their lhs and both sides of `|`/`&` always run, and `is.null(x)` there
-/// errors. Such an operand must itself be a missingness test or not
-/// mention `name` (`missing(xlim) | missing(ylim)`).
-fn missing_test(condition: &Expr, name: &str) -> Option<bool> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MissingCond {
+    /// Guaranteed `TRUE` when `name` is missing (`missing(x)`, `missing(x) || is.null(x)`).
+    AlwaysTrue,
+    /// Guaranteed `FALSE` when `name` is missing (`!missing(x)`, `!missing(x) && ...`).
+    AlwaysFalse,
+    /// A positive `missing(name)` conjunction whose sibling operands do not
+    /// mention `name` (`missing(x) && !binned`, `!binned && missing(x)`):
+    /// evaluates without forcing `name` and can take the `then` branch.
+    MayTakeThen,
+}
+
+/// Evaluate `condition` with `name` missing, provided nothing evaluated
+/// alongside the missingness test can touch the missing argument: `||`/`&&`
+/// skip their rhs when short-circuiting, but their lhs and both sides of
+/// `|`/`&` always run, and `is.null(x)` there errors. Such an operand must
+/// itself be a missingness test or not mention `name`
+/// (`missing(xlim) | missing(ylim)`).
+fn missing_test(condition: &Expr, name: &str) -> Option<MissingCond> {
     match condition {
         Expr::UnaryOp {
             op: UnaryOpKind::Not,
             expr,
             ..
-        } => missing_test(expr, name).map(|missing| !missing),
+        } => match missing_test(expr, name)? {
+            MissingCond::AlwaysTrue => Some(MissingCond::AlwaysFalse),
+            MissingCond::AlwaysFalse => Some(MissingCond::AlwaysTrue),
+            MissingCond::MayTakeThen => None,
+        },
         Expr::BinOp { op, lhs, rhs, .. } => {
             let decided = match op {
-                BinOpKind::OrOr | BinOpKind::Or => true,
-                BinOpKind::AndAnd | BinOpKind::And => false,
+                BinOpKind::OrOr | BinOpKind::Or => MissingCond::AlwaysTrue,
+                BinOpKind::AndAnd | BinOpKind::And => MissingCond::AlwaysFalse,
                 _ => return None,
             };
             let short_circuits = matches!(op, BinOpKind::OrOr | BinOpKind::AndAnd);
             let (left, right) = (missing_test(lhs, name), missing_test(rhs, name));
-            let safe = |test: Option<bool>, operand: &Expr| {
+            let safe = |test: Option<MissingCond>, operand: &Expr| {
                 test.is_some() || !expr_mentions(operand, name)
             };
-            ((left == Some(decided) && (short_circuits || safe(right, rhs)))
-                || (right == Some(decided) && safe(left, lhs)))
-            .then_some(decided)
+            if (left == Some(decided) && (short_circuits || safe(right, rhs)))
+                || (right == Some(decided) && safe(left, lhs))
+            {
+                return Some(decided);
+            }
+            if short_circuits && decided == MissingCond::AlwaysFalse {
+                let positive = |test: Option<MissingCond>| {
+                    matches!(
+                        test,
+                        Some(MissingCond::AlwaysTrue | MissingCond::MayTakeThen)
+                    )
+                };
+                if left == Some(MissingCond::AlwaysTrue) && right == Some(MissingCond::AlwaysTrue) {
+                    return Some(MissingCond::AlwaysTrue);
+                }
+                if (positive(left) && safe(right, rhs)) || (positive(right) && safe(left, lhs)) {
+                    return Some(MissingCond::MayTakeThen);
+                }
+            }
+            None
         }
         Expr::Call { func, args, .. } => {
             let [argument] = args.as_slice() else {
                 return None;
             };
             (matches!(func.as_ref(), Expr::Ident { name: callee, .. } if bare_name(callee) == "missing")
-                && matches!(&argument.value, Expr::Ident { name: probed, .. } if probed == name))
-            .then_some(true)
+                && matches!(
+                    &argument.value,
+                    Expr::Ident { name: probed, .. }
+                        if semantic_argument_name(probed) == semantic_argument_name(name)
+                ))
+            .then_some(MissingCond::AlwaysTrue)
         }
-        _ => None,
+        _ => literal_truth(condition).map(|truth| {
+            if truth {
+                MissingCond::AlwaysTrue
+            } else {
+                MissingCond::AlwaysFalse
+            }
+        }),
     }
 }
 
@@ -295,23 +336,36 @@ fn statement_force_flow_inner(statement: &Stmt, name: &str, relax: bool) -> (boo
                 .as_ref()
                 .map(|statements| block_force_flow(statements, name, relax))
                 .unwrap_or((false, true, false));
+            let then_forces = then_forces || condition_forces_if_true(cond, name, relax);
             let forces = expression_must_force(cond, name, relax) || (then_forces && else_forces);
             // A missing argument takes the `missing(name)` branch; any
-            // other branch only runs with a supplied argument. Under
-            // `relax`, a condition that never mentions the name lets either
-            // branch run, and one that binds it may give a later read a value
-            // (`if (init) x <- 1; x + 1` with `x` missing and `init` TRUE), so
-            // that read no longer proves the argument is required. A
-            // condition that does mention it (`if (is.null(x)) x <- 0`) reads
-            // the missing argument first.
+            // other branch only runs with a supplied argument. A compound
+            // `missing(name) && ...` guard may take its `then` branch
+            // without forcing `name`, so a bind there may supply a later
+            // read. Under `relax`, a condition that never mentions the
+            // name lets either branch run, and one that binds it may give
+            // a later read a value (`if (init) x <- 1; x + 1` with `x`
+            // missing and `init` TRUE), so that read no longer proves the
+            // argument is required. A condition that does mention it
+            // (`if (is.null(x)) x <- 0`) reads the missing argument first.
             // A literal condition runs only its own branch.
-            let rebinds = match missing_test(cond, name).or_else(|| literal_truth(cond)) {
-                Some(true) => then_rebinds,
-                Some(false) => else_rebinds,
+            let branch = missing_test(cond, name);
+            let then_no_early_escape = then_forces || then_falls;
+            let else_no_early_escape = else_forces || else_falls;
+            let falls_through = match branch {
+                Some(MissingCond::AlwaysTrue) => then_no_early_escape,
+                Some(MissingCond::AlwaysFalse) => else_no_early_escape,
+                Some(MissingCond::MayTakeThen) | None => {
+                    then_no_early_escape && else_no_early_escape
+                }
+            };
+            let rebinds = match branch {
+                Some(MissingCond::AlwaysTrue | MissingCond::MayTakeThen) => then_rebinds,
+                Some(MissingCond::AlwaysFalse) => else_rebinds,
                 None if relax && !may_read_formal(cond, name) => then_rebinds || else_rebinds,
                 None => then_rebinds && else_rebinds,
             };
-            (forces, then_falls && else_falls, !forces && rebinds)
+            (forces, falls_through, !forces && rebinds)
         }
         // A `for` loop always falls through for force-flow purposes: an
         // empty iterable never runs the body, so a name forced only
@@ -361,6 +415,24 @@ fn return_call_value(expression: &Expr) -> Option<Option<&Expr>> {
     Some(args.first().map(|argument| &argument.value))
 }
 
+/// Whether evaluating `condition` to `TRUE` must have forced `name`
+/// (e.g. `(missing(x) && flag) && x` cannot take its `then` branch without
+/// evaluating `x`).
+fn condition_forces_if_true(condition: &Expr, name: &str, relax: bool) -> bool {
+    match condition {
+        Expr::BinOp {
+            op: BinOpKind::AndAnd | BinOpKind::And,
+            lhs,
+            rhs,
+            ..
+        } => {
+            condition_forces_if_true(lhs, name, relax)
+                || condition_forces_if_true(rhs, name, relax)
+        }
+        _ => expression_must_force(condition, name, relax),
+    }
+}
+
 fn expression_must_force(expression: &Expr, name: &str, relax: bool) -> bool {
     ry_core::stack::grow(|| expression_must_force_inner(expression, name, relax))
 }
@@ -380,9 +452,13 @@ fn expression_must_force_inner(expression: &Expr, name: &str, relax: bool) -> bo
             ..
         } if binding_name(lhs).is_some() => expression_must_force(rhs, name, relax),
         Expr::BinOp { op, lhs, rhs, .. } => {
+            let rhs_always_runs = match op {
+                BinOpKind::AndAnd => missing_test(lhs, name) == Some(MissingCond::AlwaysTrue),
+                BinOpKind::OrOr => missing_test(lhs, name) == Some(MissingCond::AlwaysFalse),
+                _ => true,
+            };
             expression_must_force(lhs, name, relax)
-                || (!matches!(op, BinOpKind::AndAnd | BinOpKind::OrOr)
-                    && expression_must_force(rhs, name, relax))
+                || (rhs_always_runs && expression_must_force(rhs, name, relax))
         }
         Expr::UnaryOp { expr, .. } => expression_must_force(expr, name, relax),
         // `x$tt` and `x@tt` name a member; `tt` is never evaluated.

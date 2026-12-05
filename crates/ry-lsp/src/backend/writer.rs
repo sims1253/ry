@@ -1705,8 +1705,10 @@ mod tests {
         );
         let (done, stopped) = crossbeam_channel::bounded(1);
         backend.send(Work::Shutdown(done));
-        assert!(stopped
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .is_ok());
+        assert!(
+            stopped
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .is_ok()
+        );
     }
 }

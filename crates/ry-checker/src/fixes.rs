@@ -157,10 +157,7 @@ pub(crate) fn rename(
             .next()
             .filter(|c| matches!(c, '"' | '\'' | '`'))?;
         let inner = text.strip_prefix(quote)?.strip_suffix(quote)?;
-        if inner != old
-            || new.contains(quote)
-            || new.contains(['\\', '\r', '\0'])
-            || new.is_empty()
+        if inner != old || new.contains(quote) || new.contains(['\\', '\r', '\0']) || new.is_empty()
         {
             return None;
         }

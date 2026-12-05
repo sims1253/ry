@@ -176,19 +176,8 @@ impl Checker {
                 .frame_writes
                 .iter()
                 .any(|writes| writes.may_write(semantic))
-            && {
-                [
-                    semantic.to_string(),
-                    format!("`{semantic}`"),
-                    format!("'{semantic}'"),
-                    format!("\"{semantic}\""),
-                ]
-                .iter()
-                .filter(|spelling| spelling.as_str() != lookup_name)
-                .all(|spelling| {
-                    scope.get(spelling).is_none() && !scope.is_lexical_function(spelling)
-                })
-            };
+            && !has_alternate_spelling(scope, lookup_name)
+            && !self.has_shadowing_enclosing_formal(scope, lookup_name);
         // An alias retains the function it was bound to, not its target
         // name's current binding, so only an unrewritten head qualifies.
         let bound_definition = function
@@ -261,18 +250,30 @@ impl Checker {
 
     /// The literal a call head currently names: the exact lexical
     /// definition, else the single collected global literal that no write
-    /// may have rebound.
-    pub(super) fn declaration_helper(&self, name: &str, scope: &Scope) -> Option<&UserFn> {
-        if let Some(span) = scope.lexical_definition(name) {
+    /// may have rebound and that is already bound when the call runs.
+    pub(super) fn declaration_helper(
+        &self,
+        name: &str,
+        scope: &Scope,
+        call_span: Span,
+    ) -> Option<&UserFn> {
+        if self.has_undecoded_formal(scope) {
+            return None;
+        }
+        let semantic = semantic_argument_name(name);
+        if let Some(span) = scope.lexical_definition(semantic) {
             return self
                 .fn_table
                 .functions
                 .get(&FunctionId::new(&self.path, span));
         }
-        if scope.get(name).is_some() {
+        if scope.get(semantic).is_some()
+            || scope.is_lexical_function(semantic)
+            || has_alternate_spelling(scope, semantic)
+        {
             return None;
         }
-        let definitions = self.fn_table.capture_literal_bindings.get(name)?;
+        let definitions = self.fn_table.capture_literal_bindings.get(semantic)?;
         let mut definitions = definitions.iter();
         let key = definitions.next()?;
         if definitions.next().is_some() {
@@ -282,31 +283,49 @@ impl Checker {
             return None;
         }
         let (path, start, end) = key;
-        self.fn_table.functions.get(&FunctionId::new(
-            path,
-            Span {
-                start: *start,
-                end: *end,
-                ..Span::default()
-            },
-        ))
+        self.fn_table
+            .functions
+            .get(&FunctionId::new(
+                path,
+                Span {
+                    start: *start,
+                    end: *end,
+                    ..Span::default()
+                },
+            ))
+            .filter(|function| self.definition_reaches_call(function, call_span))
     }
 
     /// Whether `function` is already bound when the call at `call_span`
-    /// runs: a call inside a function body runs later, a definition in
-    /// another file is sourced first, and a same-file top-level call needs
-    /// the definition before it.
+    /// runs: a definition in another file is sourced first, a same-file
+    /// call after the definition sees it already bound, and a call inside
+    /// an earlier function body sees it only when no effectful top-level
+    /// statement can invoke that function before the definition runs.
     fn definition_reaches_call(&self, function: &UserFn, call_span: Span) -> bool {
-        !self.enclosing_formals.is_empty()
-            || function.source_path != self.path
-            || function.definition_span.start < call_span.start
+        if function.source_path != self.path || function.definition_span.start < call_span.start {
+            return true;
+        }
+        let Some(outer) = self.enclosing_formals.first() else {
+            return false;
+        };
+        let outer_start = outer.function_span.start;
+        let def_start = function.definition_span.start;
+        !self
+            .fn_table
+            .opaque_top_level_spans
+            .get(&self.path)
+            .is_some_and(|spans| {
+                spans
+                    .iter()
+                    .any(|&(start, end)| end > outer_start && start < def_start)
+            })
     }
 
     /// Per actual, whether it binds a formal (`...` included) the called
     /// definition can never force. Only a direct, unaliased call to one
     /// exact literal qualifies, and forwarded `...` leaves the positional
-    /// binding unknown. A top-level call before the definition in the same
-    /// file reaches whatever the name named then.
+    /// binding unknown. A call before the definition in the same file
+    /// reaches whatever the name named then.
     fn unforced_arguments(
         &self,
         name: &str,
@@ -328,18 +347,20 @@ impl Checker {
         {
             return Vec::new();
         }
-        let Some(function) = self.declaration_helper(name, scope).filter(|function| {
-            function.params.iter().any(|parameter| parameter.unforced)
-                && !function
-                    .params
-                    .iter()
-                    .any(|parameter| undecoded_spelling(&parameter.name))
-                && self.definition_reaches_call(function, call_span)
-                && !self
-                    .fn_table
-                    .was_rebound_after_capture(&function.source_path, function.definition_span)
-                && self.runs_only_stub_code(function)
-        }) else {
+        let Some(function) = self
+            .declaration_helper(name, scope, call_span)
+            .filter(|function| {
+                function.params.iter().any(|parameter| parameter.unforced)
+                    && !function
+                        .params
+                        .iter()
+                        .any(|parameter| undecoded_spelling(&parameter.name))
+                    && !self
+                        .fn_table
+                        .was_rebound_after_capture(&function.source_path, function.definition_span)
+                    && self.runs_only_stub_code(function)
+            })
+        else {
             return Vec::new();
         };
         let names: Vec<&str> = function
@@ -361,35 +382,157 @@ impl Checker {
 
     /// Whether evaluating `function` runs no project code, which could reach
     /// its caller's frame (`get("x", envir = parent.frame())`). Every call
-    /// head must name a typeshed function the project does not bind, no
-    /// project function may be passed by value or by name, and no call or
-    /// operator may dispatch while the project defines methods.
+    /// head must name a typeshed function that neither the project nor any
+    /// local/enclosing binding of `function` shadows, no project function
+    /// may be passed by value or by name, and no call or operator may
+    /// dispatch while the project defines methods.
     fn runs_only_stub_code(&self, function: &UserFn) -> bool {
-        let project_function = |name: &str| self.fn_table.functions.binds(name);
+        let mut enclosing_bindings = crate::collect::WriteSet::default();
+        if function.source_path == self.path {
+            for frame in &self.enclosing_formals {
+                if frame.function_span.start <= function.definition_span.start
+                    && function.definition_span.end <= frame.function_span.end
+                {
+                    for name in &frame.names {
+                        if undecoded_spelling(name) {
+                            enclosing_bindings.opaque = true;
+                        } else {
+                            enclosing_bindings
+                                .names
+                                .insert(semantic_argument_name(name).to_string());
+                        }
+                    }
+                    enclosing_bindings.extend(frame.body_writes.clone());
+                    enclosing_bindings.extend(frame.untracked_writes.clone());
+                }
+            }
+        }
         let mut dispatches = false;
+        let closed = self.check_stub_frame(
+            &function.source_params,
+            &function.body,
+            &enclosing_bindings,
+            &mut dispatches,
+        );
+        closed && !(dispatches && self.project_defines_methods())
+    }
+
+    /// Recursively check one function frame (its defaults and body) under its
+    /// lexical bindings, descending into nested functions with their own
+    /// parameter defaults and local writes.
+    fn check_stub_frame(
+        &self,
+        params: &[Param],
+        body: &[Stmt],
+        outer_bindings: &crate::collect::WriteSet,
+        dispatches: &mut bool,
+    ) -> bool {
+        let mut bindings = outer_bindings.clone();
+        record_param_bindings(params, &mut bindings);
+        bindings.extend(crate::collect::frame_writes(params, body));
+        let project_function = |name: &str| self.fn_table.functions.binds(name);
+        // The parser unwraps braced function/control bodies and parentheses,
+        // so any explicit binding of `{` or `(` in lexical or project scope
+        // can intercept evaluation even when no `Expr::Block` node remains.
+        if ["{", "("].iter().any(|sym| {
+            bindings.may_write(sym)
+                || project_function(sym)
+                || self.fn_table.known_vars.contains(*sym)
+        }) {
+            return false;
+        }
+        let is_shadowed = |sym: &str| {
+            self.fn_table.may_install_bindings
+                || bindings.may_write(sym)
+                || project_function(sym)
+                || self.fn_table.known_vars.contains(sym)
+        };
+        let ns_op_shadowed = |name: &str| {
+            if name.contains(":::") {
+                is_shadowed(":::")
+            } else if name.contains("::") {
+                is_shadowed("::")
+            } else {
+                false
+            }
+        };
+        let policy = Walk {
+            fn_bodies: false,
+            ..Walk::ALL
+        };
         let mut visit = |node: AstNode<'_>, _| {
             let closed = match node {
-                AstNode::Expr(Expr::Call { func, .. }) => {
-                    dispatches = true;
-                    match func.as_ref() {
+                AstNode::Expr(Expr::Function { params, body, .. })
+                | AstNode::Stmt(Stmt::FunctionDef { params, body, .. }) => {
+                    !is_shadowed("function")
+                        && self.check_stub_frame(params, body, &bindings, dispatches)
+                }
+                AstNode::Expr(Expr::Call { func, args, .. }) => {
+                    *dispatches = true;
+                    let head_ok = match func.as_ref() {
                         Expr::Ident { name, .. } => {
                             let name = semantic_argument_name(name);
-                            !project_function(name)
+                            !is_shadowed(name)
+                                && !ns_op_shadowed(name)
                                 && !project_function(&format!("{name}<-"))
-                                && !self.fn_table.known_vars.contains(name)
                                 && self.resolve_typeshed_sig(name).is_some()
                         }
                         _ => false,
-                    }
+                    };
+                    // A stub call (e.g. `lapply(1L, cb)`) may invoke a bound
+                    // value passed in its arguments.
+                    let args_pass_binding = args.iter().any(|arg| {
+                        walk_expr(&arg.value, policy, |inner, _| match inner {
+                            AstNode::Expr(Expr::Ident { name, .. }) => {
+                                let name = semantic_argument_name(name);
+                                if bindings.may_write(name)
+                                    || self.fn_table.known_vars.contains(name)
+                                {
+                                    ControlFlow::Break(())
+                                } else {
+                                    ControlFlow::Continue(Descend::Into)
+                                }
+                            }
+                            _ => ControlFlow::Continue(Descend::Into),
+                        })
+                        .is_break()
+                    });
+                    head_ok && !args_pass_binding
                 }
                 AstNode::Expr(Expr::Ident { name, .. }) => {
-                    !project_function(semantic_argument_name(name))
+                    let name = semantic_argument_name(name);
+                    !project_function(name) && !ns_op_shadowed(name)
                 }
                 AstNode::Expr(Expr::String(text, _)) => !project_function(text),
-                AstNode::Expr(Expr::BinOp { .. } | Expr::UnaryOp { .. } | Expr::Index { .. }) => {
-                    dispatches = true;
-                    true
+                AstNode::Expr(Expr::BinOp { op, .. }) => {
+                    *dispatches = true;
+                    !is_shadowed(op_symbol(*op))
                 }
+                AstNode::Expr(Expr::UnaryOp { op, .. }) => {
+                    *dispatches = true;
+                    !is_shadowed(op.symbol())
+                }
+                AstNode::Expr(Expr::Index { kind, .. }) => {
+                    *dispatches = true;
+                    let sym = match kind {
+                        IndexKind::Single => "[",
+                        IndexKind::Double => "[[",
+                        IndexKind::Dollar => "$",
+                        IndexKind::Slot => "@",
+                    };
+                    let setter = format!("{sym}<-");
+                    !is_shadowed(sym) && !is_shadowed(&setter)
+                }
+                AstNode::Expr(Expr::Block { .. }) => !is_shadowed("{"),
+                AstNode::Stmt(Stmt::Assign { .. }) => !is_shadowed("<-") && !is_shadowed("="),
+                AstNode::Stmt(Stmt::If { .. }) | AstNode::Expr(Expr::If { .. }) => {
+                    !is_shadowed("if")
+                }
+                AstNode::Stmt(Stmt::For { .. }) => !is_shadowed("for"),
+                AstNode::Stmt(Stmt::While { .. }) => {
+                    !is_shadowed("while") && !is_shadowed("repeat")
+                }
+                AstNode::Stmt(Stmt::Return { .. }) => !is_shadowed("return"),
                 _ => true,
             };
             if closed {
@@ -398,13 +541,43 @@ impl Checker {
                 ControlFlow::Break(())
             }
         };
-        let closed = function
-            .source_params
+        params
             .iter()
             .filter_map(|parameter| parameter.default.as_ref())
-            .all(|default| walk_expr(default, Walk::ALL, &mut visit).is_continue())
-            && walk_stmts(&function.body, Walk::ALL, &mut visit).is_continue();
-        closed && !(dispatches && self.project_defines_methods())
+            .all(|default| walk_expr(default, policy, &mut visit).is_continue())
+            && walk_stmts(body, policy, &mut visit).is_continue()
+    }
+
+    /// Whether any formal in the current or an enclosing frame uses an
+    /// undecoded escape or raw-string spelling.
+    fn has_undecoded_formal(&self, scope: &Scope) -> bool {
+        scope
+            .parameter_bindings
+            .iter()
+            .any(|formal| undecoded_spelling(formal))
+            || self
+                .enclosing_formals
+                .iter()
+                .any(|frame| frame.names.iter().any(|formal| undecoded_spelling(formal)))
+    }
+
+    /// Whether a formal in the current or an enclosing frame has an undecoded
+    /// spelling or binds the same R identifier as `lookup_name` under a
+    /// different spelling.
+    fn has_shadowing_enclosing_formal(&self, scope: &Scope, lookup_name: &str) -> bool {
+        let semantic = semantic_argument_name(lookup_name);
+        let shadows = |formal: &str| {
+            undecoded_spelling(formal)
+                || (formal != lookup_name && semantic_argument_name(formal) == semantic)
+        };
+        scope
+            .parameter_bindings
+            .iter()
+            .any(|formal| shadows(formal))
+            || self
+                .enclosing_formals
+                .iter()
+                .any(|frame| frame.names.iter().any(|formal| shadows(formal)))
     }
 
     /// Whether any project function is named like a method of a typeshed or
@@ -457,9 +630,11 @@ impl Checker {
         } else {
             local_definition
         };
+        let shadowed_formal = self.has_shadowing_enclosing_formal(scope, lookup_name);
         let exact = exact_definition
             .filter(|definition| {
                 !possible_default_shadow
+                    && !(from_outward && shadowed_formal)
                     && (!from_outward
                         || !self
                             .fn_table
@@ -483,7 +658,11 @@ impl Checker {
         // cross-file/deferred lookup) or has the identical source span.
         user_function
             .filter(|function| {
-                if possible_default_shadow || local_is_nonfunction || outward.is_some() {
+                if possible_default_shadow
+                    || shadowed_formal
+                    || local_is_nonfunction
+                    || outward.is_some()
+                {
                     false
                 } else if local_binding.is_some() {
                     function.source_path == self.path
@@ -620,6 +799,39 @@ pub(super) enum CallHeadFunctionEvidence {
     Suppress,
     Uncertain,
     Diagnose,
+}
+
+/// Whether `scope` binds another spelling (bare, backticked, or quoted) of
+/// `name`'s semantic identifier, which R resolves to the same symbol.
+fn has_alternate_spelling(scope: &Scope, name: &str) -> bool {
+    let semantic = semantic_argument_name(name);
+    [
+        semantic.to_string(),
+        format!("`{semantic}`"),
+        format!("'{semantic}'"),
+        format!("\"{semantic}\""),
+    ]
+    .iter()
+    .filter(|spelling| spelling.as_str() != name)
+    .any(|spelling| {
+        scope.get(spelling).is_some()
+            || scope.is_lexical_function(spelling)
+            || scope.lexical_definition(spelling).is_some()
+    })
+}
+
+/// Record parameter names into a `WriteSet`, marking it opaque if any
+/// formal uses an undecoded escape or raw-string spelling.
+fn record_param_bindings(params: &[Param], writes: &mut crate::collect::WriteSet) {
+    for parameter in params {
+        if undecoded_spelling(&parameter.name) {
+            writes.opaque = true;
+        } else {
+            writes
+                .names
+                .insert(semantic_argument_name(&parameter.name).to_string());
+        }
+    }
 }
 
 /// Whether R may decode `name` to another spelling: an escape (`` `\x78` ``)

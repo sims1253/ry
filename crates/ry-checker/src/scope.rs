@@ -588,6 +588,10 @@ impl Scope {
     pub(crate) fn insert_parameter(&mut self, name: impl Into<String>, t: RType) {
         let name = name.into();
         self.insert(name.clone(), t);
+        let semantic = semantic_argument_name(&name);
+        if semantic != name {
+            self.forget_lexical_definition(semantic);
+        }
         self.journal_marker(&name, scope_journal::MarkerKind::Parameter);
         self.parameter_bindings.insert(name);
     }
@@ -613,6 +617,10 @@ impl Scope {
         // A parameter default may install a different function value even
         // when the lexical-callable marker is deliberately retained.
         self.lexical_definitions.remove(&name);
+        let semantic = semantic_argument_name(&name);
+        if semantic != name {
+            self.forget_lexical_definition(semantic);
+        }
         let previous = self.bindings.insert(name.clone(), t);
         self.finish_binding_change(journal, previous);
         self.parameter_bindings.insert(name.clone());

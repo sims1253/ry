@@ -107,8 +107,22 @@ impl Checker {
                 .registered_s3_methods
                 .extend(registered);
         }
-        if function_outward_writes(&[], stmts).opaque {
-            Arc::make_mut(&mut self.fn_table).unproven_top_level = true;
+        let opaque_spans: Vec<(usize, usize)> = stmts
+            .iter()
+            .filter(|stmt| function_outward_writes(&[], std::slice::from_ref(stmt)).opaque)
+            .map(|stmt| {
+                let span = crate::infer::vacuous::stmt_span(stmt);
+                (span.start, span.end)
+            })
+            .collect();
+        if !opaque_spans.is_empty() {
+            let table = Arc::make_mut(&mut self.fn_table);
+            table.unproven_top_level = true;
+            table
+                .opaque_top_level_spans
+                .entry(self.path.clone())
+                .or_default()
+                .extend(opaque_spans);
         }
         let superassigned = index::superassignment_writes(&[], stmts).names;
         if !superassigned.is_empty() {

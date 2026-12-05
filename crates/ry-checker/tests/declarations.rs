@@ -2761,3 +2761,22 @@ fn project_definitions_named_like_qualified_heads_keep_their_writes() {
         assert!(!codes.contains(&"RY040"), "{name}: {codes:?}");
     }
 }
+
+/// A backticked or escaped formal hides an adopted same-file declaration
+/// (whether defined before or after the wrapper).
+#[test]
+fn quoted_or_escaped_formal_hides_adopted_declaration_contract() {
+    for source in [
+        "invoke <- function(`paste`) paste(\"a\")\ninvoke(base::paste)\npaste <- function(x) {\n  #| x integer\n  x\n}\n",
+        "paste <- function(x) {\n  #| x integer\n  x\n}\ninvoke <- function(`paste`) paste(\"a\")\ninvoke(base::paste)\n",
+        "invoke <- function(`pa\\x73te`) paste(\"a\")\ninvoke(base::paste)\npaste <- function(x) {\n  #| x integer\n  x\n}\n",
+    ] {
+        let (_, mut checker) = check_adopted("quoted-formal-hides-decl.R", source);
+        let codes = checker
+            .take_diagnostics()
+            .into_iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>();
+        assert!(!codes.contains(&"RY114"), "{source}: {codes:?}");
+    }
+}

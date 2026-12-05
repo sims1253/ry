@@ -49,8 +49,8 @@ while (($#)); do
     --ledger) [[ $# -ge 2 ]] || { echo "ecosystem: --ledger requires a value" >&2; usage >&2; exit 2; }; audit_corpus="$2"; shift ;;
     --tier) [[ $# -ge 2 ]] || { echo "ecosystem: --tier requires a value" >&2; usage >&2; exit 2; }; tier="$2"; shift ;;
     --reports-out) [[ $# -ge 2 ]] || { echo "ecosystem: --reports-out requires a value" >&2; usage >&2; exit 2; }; reports_out="$2"; shift ;;
-    # A trailing slash would put the sibling staging dir inside DIR.
-    --timings) [[ $# -ge 2 ]] || { echo "ecosystem: --timings requires a value" >&2; usage >&2; exit 2; }; timings_dir="${2%"${2##*[!/]}"}"; [[ -n "$timings_dir" ]] || { echo "ecosystem: --timings needs a non-root directory path: $2" >&2; exit 2; }; shift ;;
+    # A trailing slash would put the sibling staging dir inside DIR; `.` and `..` cannot be renamed.
+    --timings) [[ $# -ge 2 ]] || { echo "ecosystem: --timings requires a value" >&2; usage >&2; exit 2; }; timings_dir="${2%"${2##*[!/]}"}"; [[ -n "$timings_dir" && "$(basename -- "$timings_dir")" != "." && "$(basename -- "$timings_dir")" != ".." ]] || { echo "ecosystem: --timings needs a non-root directory path: $2" >&2; exit 2; }; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -145,9 +145,9 @@ fi
 # The artifact is replaced whole, so D must be new, empty, or an earlier
 # artifact: a regular timings.tsv that starts with its `# ry:` line.
 if [[ -e "$timings_dir" || -L "$timings_dir" ]] &&
-  { [[ -L "$timings_dir" || ! -d "$timings_dir" || ! -r "$timings_dir" ]] ||
+  { [[ -L "$timings_dir" || ! -d "$timings_dir" || ! -r "$timings_dir" || ! -x "$timings_dir" ]] ||
     { [[ -n "$(ls -A "$timings_dir")" ]] &&
-      { [[ -L "$timings_dir/timings.tsv" || ! -f "$timings_dir/timings.tsv" ]] ||
+      { [[ -L "$timings_dir/timings.tsv" || ! -f "$timings_dir/timings.tsv" || ! -r "$timings_dir/timings.tsv" ]] ||
         [[ "$(head -c 6 "$timings_dir/timings.tsv")" != "# ry: " ]]; }; }; }; then
   echo "ecosystem: --timings needs a new directory or an earlier timing artifact: $timings_dir" >&2
   exit 2

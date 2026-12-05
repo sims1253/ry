@@ -35,6 +35,10 @@ fn run() -> Result<bool, String> {
     let mut args = std::env::args_os().skip(1);
     while let Some(flag) = args.next() {
         let slot = match flag.to_str() {
+            Some("-h" | "--help") => {
+                println!("{USAGE}");
+                return Ok(false);
+            }
             Some("--facts") => &mut facts,
             Some("--observed") => &mut observed,
             Some("--root") => &mut root,

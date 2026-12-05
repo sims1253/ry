@@ -62,6 +62,19 @@ fn unsound_conflict_exits_one() {
 }
 
 #[test]
+fn help_exits_zero() {
+    for flag in ["-h", "--help"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_ry-observation-compare"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{flag}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains("usage: ry-observation-compare"), "{stdout}");
+    }
+}
+
+#[test]
 fn invalid_input_exits_two() {
     for args in [
         &["--facts", "missing.json"][..],

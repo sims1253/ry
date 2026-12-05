@@ -21,8 +21,8 @@ expect_rejected() {
   fi
 }
 
-# Empty or root --timings must fail instead of falling back to the default cache.
-for bad in "" "/"; do
+# Empty, root, or dot --timings must fail instead of falling back or failing in mv.
+for bad in "" "/" "." "./" ".." "$work_dir/."; do
   status=0
   "$run_sh" --local --check --timings "$bad" > "$work_dir/out" 2>&1 || status=$?
   if ((status != 2)) || ! grep -q -- "--timings needs a non-root directory path" "$work_dir/out"; then
@@ -42,6 +42,18 @@ expect_rejected "$work_dir/header"
 mkdir -p "$work_dir/linked" && printf '# ry: x\n' > "$work_dir/real.tsv"
 ln -s "$work_dir/real.tsv" "$work_dir/linked/timings.tsv"
 expect_rejected "$work_dir/linked"
+# Unreadable timings.tsv must exit 2 cleanly without invoking head.
+if (( EUID != 0 )); then
+  mkdir -p "$work_dir/unreadable" && printf '# ry: x\n' > "$work_dir/unreadable/timings.tsv"
+  chmod 000 "$work_dir/unreadable/timings.tsv"
+  expect_rejected "$work_dir/unreadable"
+  if grep -qi "permission denied" "$work_dir/out"; then
+    echo "FAIL: unreadable timings.tsv leaked head Permission denied" >&2
+    cat "$work_dir/out" >&2
+    exit 1
+  fi
+  chmod 600 "$work_dir/unreadable/timings.tsv"
+fi
 
 # A genuine artifact is replaced whole, with no staging leftovers.
 artifact="$work_dir/artifact"

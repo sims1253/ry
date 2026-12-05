@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Component, Path, Prefix, PrefixComponent};
 
 use crate::observed::normalize_path;
 
@@ -403,7 +403,7 @@ pub fn compare(facts: &Facts, profile: Profile, root: &Path) -> Result<Report, S
         let profile_file = observed.get(&path).copied();
         let stale = profile_file.is_some_and(|p| p.source_hash != file.source_hash);
         let mut scopes: BTreeMap<ScopeKey, &ProfileScope> = BTreeMap::new();
-        if let Some(profile_file) = profile_file {
+        if let Some(profile_file) = profile_file.filter(|_| !stale) {
             for scope in profile_file
                 .scopes
                 .iter()
@@ -621,7 +621,8 @@ fn fit(ty: &FactType, observation: &Observation) -> Fit {
     let mode = match (ty.mode, &ty.members) {
         (Mode::Opaque, _) | (Mode::Union, Members::Unknown) => false,
         // The matching alternative carries its own length and class, so it
-        // alone decides precision; the union wrapper only rules values out.
+        // alone decides precision unless the union also contains an opaque
+        // member (which leaves room to tighten even when a concrete member matches).
         (Mode::Union, Members::Known { types }) => {
             let mut best = None;
             for member in types {
@@ -629,8 +630,11 @@ fn fit(ty: &FactType, observation: &Observation) -> Fit {
                     best = Some(best.unwrap_or(false) | precise);
                 }
             }
+            let has_opaque = types.iter().any(contains_opaque);
             return match best {
-                Some(precise) => Fit::Member { precise },
+                Some(precise) => Fit::Member {
+                    precise: precise && !has_opaque,
+                },
                 None => Fit::Misfit(format!(
                     "observed {} fits no union member",
                     describe(observation)
@@ -641,6 +645,14 @@ fn fit(ty: &FactType, observation: &Observation) -> Fit {
     };
     Fit::Member {
         precise: mode && length && class,
+    }
+}
+
+fn contains_opaque(ty: &FactType) -> bool {
+    match (ty.mode, &ty.members) {
+        (Mode::Opaque, _) | (Mode::Union, Members::Unknown) => true,
+        (Mode::Union, Members::Known { types }) => types.iter().any(contains_opaque),
+        _ => false,
     }
 }
 
@@ -665,13 +677,53 @@ fn unrecognized(ty: &FactType) -> Option<&'static str> {
     }
 }
 
-/// The join key for a file: root-relative below `root`, absolute outside it.
+/// The join key for a file: root-relative below `root`, normalized absolute outside it.
 fn join_path(path: &str, root: &Path) -> String {
-    if Path::new(path).is_absolute() && !Path::new(path).starts_with(root) {
-        path.to_string()
-    } else {
-        normalize_path(path, root)
+    let raw = Path::new(path);
+    if !raw.is_absolute() {
+        return normalize_path(raw, root);
     }
+    let (prefix, has_root, parts) = normalize_components(raw);
+    let (root_prefix, root_has_root, root_parts) = normalize_components(root);
+    if prefix == root_prefix && has_root == root_has_root && parts.starts_with(&root_parts) {
+        return parts[root_parts.len()..].join("/");
+    }
+    match (prefix.map(format_prefix), has_root) {
+        (Some(prefix), true) => format!("{prefix}/{}", parts.join("/")),
+        (Some(prefix), false) => format!("{prefix}{}", parts.join("/")),
+        (None, true) => format!("/{}", parts.join("/")),
+        (None, false) => parts.join("/"),
+    }
+}
+
+fn format_prefix(prefix: PrefixComponent<'_>) -> String {
+    match prefix.kind() {
+        Prefix::Disk(drive) => format!("{}:", drive.to_ascii_uppercase() as char),
+        Prefix::VerbatimDisk(drive) => format!("//?/{}:", drive.to_ascii_uppercase() as char),
+        _ => prefix.as_os_str().to_string_lossy().replace('\\', "/"),
+    }
+}
+
+fn normalize_components(path: &Path) -> (Option<PrefixComponent<'_>>, bool, Vec<String>) {
+    let mut prefix = None;
+    let mut has_root = false;
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(p) => prefix = Some(p),
+            Component::RootDir => has_root = true,
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if parts.last().is_some_and(|part| part != "..") {
+                    parts.pop();
+                } else if !has_root {
+                    parts.push("..".to_string());
+                }
+            }
+            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+        }
+    }
+    (prefix, has_root, parts)
 }
 
 /// The R symbol a backtick-delimited spelling names.
@@ -914,6 +966,29 @@ mod tests {
     }
 
     #[test]
+    fn union_with_concrete_and_opaque_member_is_opportunity() {
+        let mut union = ty("union", json!({"kind": "unknown"}));
+        union["members"] = json!({"kind": "known", "types": [
+            scalar("integer"),
+            ty("opaque", json!({"kind": "unknown"}))
+        ]});
+        assert_eq!(
+            verdict(union, vec![obs("integer", 1)]).0,
+            Verdict::Opportunity
+        );
+
+        let mut sized_opaque = ty("union", json!({"kind": "unknown"}));
+        sized_opaque["members"] = json!({"kind": "known", "types": [
+            scalar("integer"),
+            ty("opaque", json!({"kind": "known", "value": 2}))
+        ]});
+        assert_eq!(
+            verdict(sized_opaque, vec![obs("integer", 1)]).0,
+            Verdict::Opportunity
+        );
+    }
+
+    #[test]
     fn unrecognized_members_or_fact_side_other_mode_are_incomparable() {
         let mut odd = scalar("integer");
         odd["members"] = json!({"kind": "tuple"});
@@ -1094,14 +1169,42 @@ mod tests {
 
     #[test]
     fn absolute_paths_outside_the_root_keep_their_identity() {
+        let (root, outside, outside_unnorm, escaped, expected) = if cfg!(windows) {
+            (
+                Path::new("C:/project"),
+                "C:/outside/a.R",
+                "C:/outside/./sub/../a.R",
+                "c:/project/../outside/a.R",
+                "C:/outside/a.R",
+            )
+        } else {
+            (
+                Path::new("/project"),
+                "/outside/a.R",
+                "/outside/./sub/../a.R",
+                "/project/../outside/a.R",
+                "/outside/a.R",
+            )
+        };
         let report = compare(
-            &facts_with("/outside/a.R", "sha256:1"),
+            &facts_with(outside, "sha256:1"),
             profile_with("outside/a.R", "sha256:1", 5),
-            Path::new("/project"),
+            root,
         )
         .unwrap();
         assert_eq!(report.summary.unobserved, 2);
         assert_eq!(report.unmatched_files.len(), 2);
+
+        // Absolute paths outside root still normalize `.` and `..` so both sides join.
+        let normalized = compare(
+            &facts_with(outside_unnorm, "sha256:1"),
+            profile_with(escaped, "sha256:1", 5),
+            root,
+        )
+        .unwrap();
+        assert_eq!(normalized.summary.agree, 1);
+        assert_eq!(normalized.bindings[0].path, expected);
+        assert_eq!(normalized.unmatched_files, ["elsewhere.R"]);
     }
 
     #[test]
@@ -1143,6 +1246,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(report.summary.incomparable, 2);
+        assert_eq!(report.unmatched_scopes.len(), 1);
     }
 
     #[test]

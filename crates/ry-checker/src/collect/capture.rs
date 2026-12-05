@@ -444,10 +444,7 @@ fn capture_signature_arguments(signature: &FunctionSig, args: &[Arg], captured: 
         return;
     }
     let params: Vec<_> = signature.params.iter().map(|p| p.name.as_str()).collect();
-    let names: Vec<_> = args
-        .iter()
-        .map(|a| a.name.as_deref().map(semantic_argument_name))
-        .collect();
+    let names: Vec<_> = args.iter().map(|a| a.name.as_deref()).collect();
     // A forwarded dots expression expands to zero or more actuals, not one
     // concrete positional slot. Match only explicit actuals here; the proof
     // below separately limits which bindings survive the unknown expansion.

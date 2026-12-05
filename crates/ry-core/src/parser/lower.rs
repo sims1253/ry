@@ -419,7 +419,7 @@ impl RParser {
         let span = self.span(n);
         let name = n
             .child_by_field_name("name")
-            .and_then(|node| text(node, src));
+            .and_then(|node| text(node, src).map(decode_name_token));
         let value = match n.child_by_field_name("value") {
             Some(node) => self.lower_expr(node, src).unwrap_or(Expr::Unknown(span)),
             None => Expr::Missing(span),
@@ -502,7 +502,8 @@ impl RParser {
         // semantics differ. Preserve the operator for inference and walks.
         let base = self.lower_expr(n.child_by_field_name("lhs")?, src)?;
         let rhs = n.child_by_field_name("rhs")?;
-        let name = text(rhs, src).unwrap_or_default();
+        let rhs_span = self.span(rhs);
+        let name = text(rhs, src).map(decode_name_token).unwrap_or_default();
         let span = self.span(n);
         Some(Expr::Index {
             base: Box::new(base),
@@ -512,8 +513,11 @@ impl RParser {
             },
             args: vec![Arg {
                 name: Some(name.clone()),
-                value: Expr::Ident { name, span },
-                span,
+                value: Expr::Ident {
+                    name,
+                    span: rhs_span,
+                },
+                span: rhs_span,
             }],
             span,
         })
@@ -548,7 +552,7 @@ impl RParser {
             Some(t) => t,
             None => return Some(Expr::Unknown(span)),
         };
-        let pkg = namespace_component(pkg, lhs.kind());
+        let pkg = decode_name_token(pkg);
         let rhs = match n.child_by_field_name("rhs") {
             Some(rhs) => rhs,
             None => {
@@ -563,7 +567,7 @@ impl RParser {
         // Decode each syntactically quoted component exactly once. In
         // particular, a string whose *value* resembles raw-string syntax is
         // still that literal value, not a second string to unquote.
-        let name = namespace_component(raw, rhs.kind());
+        let name = decode_name_token(raw);
         // Detect the operator (`::` vs `:::`) by scanning the node's
         // anonymous children. We preserve it so the checker can tell
         // exported (`::`) from internal (`:::`) references if needed,
@@ -673,9 +677,14 @@ fn binary_expression(
     })
 }
 
-fn namespace_component(raw: String, kind: &str) -> String {
-    if kind == "string" || (raw.starts_with('`') && raw.ends_with('`') && raw.len() >= 2) {
+fn decode_name_token(raw: String) -> String {
+    let is_raw_string = raw
+        .strip_prefix(['r', 'R'])
+        .is_some_and(|rest| rest.starts_with(['"', '\'']));
+    if is_raw_string || (raw.len() >= 2 && (raw.starts_with('"') || raw.starts_with('\''))) {
         unquote_r_string(&raw)
+    } else if raw.starts_with('`') && raw.ends_with('`') && raw.len() >= 2 {
+        decode_r_quoted_name(&raw).unwrap_or(raw)
     } else {
         raw
     }

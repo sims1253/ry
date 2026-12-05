@@ -376,7 +376,7 @@ pub(crate) fn build_named_schema(arg_types: &[RType], args: &[Arg]) -> Option<Co
     for (i, a) in args.iter().enumerate() {
         let ty = arg_types.get(i).cloned().unwrap_or(RType::unknown());
         let name = match a.name.as_deref() {
-            Some(n) if !n.is_empty() => semantic_argument_name(n).to_owned(),
+            Some(n) if !n.is_empty() => n.to_owned(),
             _ => {
                 // R auto-generates `[[1]]`, `[[2]], ... for unnamed list
                 // elements. We count only unnamed slots (named args do
@@ -395,21 +395,6 @@ pub(crate) fn build_named_schema(arg_types: &[RType], args: &[Arg]) -> Option<Co
         complete: true,
         locally_constructed: false,
     })
-}
-
-/// `data.frame()` passes each unnamed argument through `as.data.frame()`.
-/// A vector becomes one column named after the expression, but a data frame,
-/// matrix (ry tracks no `dim`), or classed object brings its own columns. ry
-/// cannot tell these apart, so any unnamed argument leaves the schema unknown
-/// and a fabricated name can never justify RY060 (#968).
-pub(crate) fn build_data_frame_schema(arg_types: &[RType], args: &[Arg]) -> Option<ColumnSchema> {
-    if args
-        .iter()
-        .any(|arg| arg.name.as_deref().is_none_or(str::is_empty))
-    {
-        return None;
-    }
-    build_named_schema(arg_types, args)
 }
 
 pub(crate) fn semantic_argument_name(name: &str) -> &str {

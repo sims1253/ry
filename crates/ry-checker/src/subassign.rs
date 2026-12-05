@@ -3,12 +3,10 @@
 use super::*;
 
 /// The element a `$` access names: `d$`b c`` names `b c`, like `d[["b c"]]`.
-/// The parser keeps the source spelling, so every `$` consumer goes through
-/// here.
+/// The parser decodes `$` tags during lowering, so `args[0].name` already
+/// holds the semantic column name.
 pub(crate) fn dollar_argument_name(args: &[Arg]) -> Option<&str> {
-    args.first()
-        .and_then(|arg| arg.name.as_deref())
-        .map(crate::infer::semantic_argument_name)
+    args.first().and_then(|arg| arg.name.as_deref())
 }
 
 pub(crate) fn assigned_column_name(kind: IndexKind, args: &[Arg]) -> Option<&str> {

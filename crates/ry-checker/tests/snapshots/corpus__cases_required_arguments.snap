@@ -106,7 +106,7 @@ expression: rows
   diagnostics:
     - code: RY090
       line: 221
-      message: "unknown argument `\"valeu\"` to `f`"
+      message: "unknown argument `valeu` to `f`; did you mean `value`?"
       severity: warning
     - code: RY091
       line: 221

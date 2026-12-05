@@ -75,19 +75,12 @@ impl Checker {
 /// The class names a class-defining call names by `formal`, or `None` when
 /// any of them is computed.
 fn defined_classes(args: &[Arg], formal: &str) -> Option<Vec<String>> {
-    let named = |argument: &&Arg| {
-        argument
-            .name
-            .as_deref()
-            .map(semantic_argument_name)
-            .is_some_and(|name| name == formal)
-    };
+    let named = |argument: &&Arg| argument.name.as_deref().is_some_and(|name| name == formal);
     // A partial tag may name the formal too.
     let partial = args.iter().any(|argument| {
         argument
             .name
             .as_deref()
-            .map(semantic_argument_name)
             .is_some_and(|name| name != formal && formal.starts_with(name))
     });
     let argument = match args.iter().find(named) {
@@ -161,7 +154,7 @@ fn literal_set_class(args: &[Arg], bare_set_class: bool) -> Option<(String, S4Cl
                 return None;
             };
             match &argument.name {
-                Some(slot) => class.slots.push(semantic_argument_name(slot).to_string()),
+                Some(slot) => class.slots.push(slot.clone()),
                 None => class.contains.push(value.clone()),
             }
         }
@@ -177,7 +170,7 @@ fn literal_set_class(args: &[Arg], bare_set_class: bool) -> Option<(String, S4Cl
                         return None;
                     };
                     class.slots.push(match &argument.name {
-                        Some(slot) => semantic_argument_name(slot).to_string(),
+                        Some(slot) => slot.clone(),
                         None => value.clone(),
                     });
                 }
@@ -200,9 +193,7 @@ fn literal_set_class(args: &[Arg], bare_set_class: bool) -> Option<(String, S4Cl
         // read (`prototype(structure(0, extra = 2))`), so it keeps the class
         // open.
         for argument in args {
-            class
-                .attributes
-                .push(semantic_argument_name(argument.name.as_deref()?).to_string());
+            class.attributes.push(argument.name.as_deref()?.to_string());
         }
     }
     if let Some(contains) = argument("contains") {

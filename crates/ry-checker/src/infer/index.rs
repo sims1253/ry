@@ -308,12 +308,8 @@ impl Checker {
                                 return t;
                             }
                             // The name token, in its source spelling (which
-                            // may be quoted), ends the `$` expression.
-                            let token = args[0]
-                                .name
-                                .as_deref()
-                                .and_then(|raw| span.end.checked_sub(raw.len()))
-                                .map(|start| start..span.end);
+                            // may be quoted), is recorded on `args[0].span`.
+                            let token = Some(args[0].span.start..args[0].span.end);
                             self.emit_undefined_column(name, schema, span, token);
                             // Fall through to the conservative default so
                             // downstream code still has *a* type to work

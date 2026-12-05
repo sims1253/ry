@@ -555,10 +555,7 @@ impl Checker {
             let argument = call
                 .arguments
                 .iter()
-                .find(|(name, _)| {
-                    name.as_deref().map(semantic_argument_name)
-                        == Some(semantic_argument_name(parameter))
-                })
+                .find(|(name, _)| name.as_deref() == Some(semantic_argument_name(parameter)))
                 .or_else(|| {
                     call.arguments
                         .iter()

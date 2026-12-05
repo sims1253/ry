@@ -6,7 +6,7 @@ use std::ops::ControlFlow;
 use std::path::Path;
 
 use ry_core::ast::{Expr, InputIssue, Stmt};
-use ry_core::parser::{decode_r_quoted_name, unquote_r_string};
+use ry_core::parser::unquote_r_string;
 use ry_core::walk::{AstNode, Descend, Walk, walk_stmts};
 use ry_core::{ParseError, RParser, SourceFile, Span, Tree};
 
@@ -421,20 +421,12 @@ fn r_options(
             }
             return Err(HeaderError::Unsupported);
         };
-        let raw =
-            name.len() > 1 && name.starts_with(['r', 'R']) && name[1..].starts_with(['"', '\'']);
-        let key = if raw {
-            unquote_r_string(name)
-        } else if is_quoted(name) {
-            decode_r_quoted_name(name).ok_or(HeaderError::Unsupported)?
-        } else {
-            name.clone()
-        };
+        let key = name.as_str();
         let value = match arg.value {
             Expr::Logical(value, _) => Some(value),
             _ => None,
         };
-        if let Some(value) = execution_option(&key, value).map_err(|()| HeaderError::Unsupported)?
+        if let Some(value) = execution_option(key, value).map_err(|()| HeaderError::Unsupported)?
             && eval.replace(value).is_some()
         {
             return Err(HeaderError::Unsupported);

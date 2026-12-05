@@ -75,7 +75,7 @@ fn may_read_formal(expression: &Expr, name: &str) -> bool {
                         "exists" | "get" | "get0" | "mget" | "assign" | "delayedAssign" | "rm" | "remove"
                     )
             ) && args.iter().any(|argument| {
-                matches!(&argument.value, Expr::String(mentioned, _) if semantic_argument_name(mentioned) == name)
+                matches!(&argument.value, Expr::String(mentioned, _) if mentioned == name)
             }) =>
         {
             ControlFlow::Break(())
@@ -204,9 +204,10 @@ fn installs_in_frame<'a>(node: AstNode<'a>) -> Option<&'a str> {
         _ => return None,
     };
     let elsewhere = args.iter().any(|argument| {
-        argument.name.as_deref().is_some_and(|tag| {
-            matches!(semantic_argument_name(tag), "pos" | "envir" | "assign.env")
-        })
+        matches!(
+            argument.name.as_deref(),
+            Some("pos" | "envir" | "assign.env")
+        )
     }) || args
         .iter()
         .filter(|argument| argument.name.is_none())

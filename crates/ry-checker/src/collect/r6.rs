@@ -409,13 +409,16 @@ fn note_r6_probes(
         } => args
             .first()
             .and_then(|argument| argument.name.as_deref())
-            .map(symbol),
+            .map(str::to_string),
         _ => None,
     };
     match expression {
         // A symbol can name a member too: `has_method(obj, reset)` may
         // probe with `deparse(substitute(method))`.
-        Expr::String(value, _) | Expr::Ident { name: value, .. } => {
+        Expr::String(value, _) => {
+            probed.insert(value.clone());
+        }
+        Expr::Ident { name: value, .. } => {
             probed.insert(symbol(value));
         }
         Expr::Call { func, .. } => {
@@ -567,7 +570,7 @@ fn dollar_on_name(expression: &Expr) -> Option<(String, String)> {
         return None;
     };
     let member = args.first()?.name.as_deref()?;
-    Some((symbol(name), symbol(member)))
+    Some((symbol(name), member.to_string()))
 }
 
 /// An assignment target: a plain name is a binding; a subscript write
@@ -575,8 +578,11 @@ fn dollar_on_name(expression: &Expr) -> Option<(String, String)> {
 /// function (`class(G) <- v`) also may replace it with any value.
 fn note_r6_target(target: &Expr, uses: &mut FxMap<String, R6NameUses>) {
     match target {
-        Expr::Ident { name, .. } | Expr::String(name, _) => {
+        Expr::Ident { name, .. } => {
             uses.entry(symbol(name)).or_default().bindings += 1;
+        }
+        Expr::String(name, _) => {
+            uses.entry(name.clone()).or_default().bindings += 1;
         }
         _ => note_r6_modified(target, uses, false),
     }
@@ -691,7 +697,7 @@ fn r6_generator(args: &[Arg], bare_head: bool) -> Option<R6Generator> {
             return None;
         }
         for member in args {
-            let name = symbol(member.name.as_deref()?);
+            let name = member.name.as_deref()?.to_string();
             // An escape spells a name differently from its uses.
             if name.contains('\\') {
                 return None;

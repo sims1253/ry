@@ -771,3 +771,95 @@ fn shutdown_with_params_is_refused_without_shutting_down() {
     }
     harness::join_session(session, server);
 }
+
+/// #976: an unanswered `workspace/configuration` pull must not block the index
+/// writer from publishing edits or answering `shutdown` before `exit`.
+#[test]
+fn unanswered_configuration_pull_does_not_block_edits_or_shutdown() {
+    let fixture = FixtureProject::empty().unwrap();
+    fixture.write_file("main.R", "x <- 1L\n").unwrap();
+    let main_uri = file_uri(&fixture.path("main.R"));
+
+    let (mut session, server) = spawn_session(
+        &[fixture.root()],
+        json!({"workspace": {"configuration": true}}),
+        None,
+    );
+    session
+        .respond_to_request("workspace/configuration", json!([{}, {}]))
+        .unwrap();
+
+    let opened = open_published(&mut session, &main_uri, 1, "x <- 1L\n");
+    assert!(diagnostic_codes(&opened).is_empty(), "{opened}");
+
+    let req_mark = session.publication_mark();
+    session
+        .notify(
+            "workspace/didChangeConfiguration",
+            json!({"settings": Value::Null}),
+        )
+        .unwrap();
+    session
+        .server_request_after(req_mark, "workspace/configuration")
+        .unwrap();
+
+    // Leave the follow-up `workspace/configuration` pull unanswered: edits and
+    // `shutdown` (without `exit`) must still complete well under the 10s reply
+    // timeout.
+    let started = std::time::Instant::now();
+    let changed = harness::change_published(&mut session, &main_uri, 2, "x <- 1L + \"a\"\n");
+    assert!(
+        diagnostic_codes(&changed).contains(&"RY040".to_string()),
+        "edits must still publish while a configuration pull is unanswered: {changed}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "edit publication stalled for {:?} behind an unanswered pull",
+        started.elapsed()
+    );
+
+    let shutdown = session.start_request_without_params("shutdown").unwrap();
+    let response = session.response("shutdown", shutdown);
+    assert!(
+        response.as_ref().is_ok_and(Value::is_null),
+        "shutdown must answer without waiting for exit or timeout; got {response:?}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "shutdown stalled for {:?} behind an unanswered pull",
+        started.elapsed()
+    );
+    session.notify("exit", Value::Null).unwrap();
+    let code = harness::join_server(server, std::time::Duration::from_secs(3));
+    assert_eq!(code, std::process::ExitCode::SUCCESS);
+}
+
+/// #976: an unanswered `client/registerCapability` request must not block
+/// `shutdown` from answering immediately.
+#[test]
+fn unanswered_watcher_registration_does_not_block_shutdown() {
+    let fixture = FixtureProject::empty().unwrap();
+    fixture.write_file("main.R", "x <- 1L\n").unwrap();
+
+    let (mut session, server) =
+        spawn_session(&[fixture.root()], harness::watching_capabilities(), None);
+    session
+        .server_request_after(0, "client/registerCapability")
+        .unwrap();
+
+    let started = std::time::Instant::now();
+    let shutdown = session.start_request_without_params("shutdown").unwrap();
+    let response = session.response("shutdown", shutdown);
+    assert!(
+        response.as_ref().is_ok_and(Value::is_null),
+        "shutdown must answer promptly while watcher registration is unanswered; got {response:?}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "shutdown stalled for {:?} behind an unanswered watcher registration",
+        started.elapsed()
+    );
+    session.notify("exit", Value::Null).unwrap();
+    let code = harness::join_server(server, std::time::Duration::from_secs(3));
+    assert_eq!(code, std::process::ExitCode::SUCCESS);
+}

@@ -2644,3 +2644,77 @@ fn destructuring_operator_from_another_file_binds_pattern_names() {
     let after = user_codes(project.check_incremental());
     assert!(after.contains(&"RY001"), "{after:?}");
 }
+
+/// #1011: once a project touches a degraded (major-version-drifted) stub,
+/// incremental edits must also cross-check the audited twin incrementally
+/// rather than falling back to a full workspace check on every edit.
+#[test]
+fn degraded_stub_incremental_audit_emits_only_affected_files() {
+    let make_cold = |files: &[(&str, &str)]| {
+        let mut cold = Project::new();
+        cold.set_degraded_stubs(std::collections::BTreeSet::from(["dplyr".to_string()]));
+        for (path, source) in files {
+            cold.add_file((*path).to_string(), parse(path, source));
+        }
+        cold.check()
+    };
+
+    let mut sources = vec![
+        ("drift.R", "x <- dplyr::n()\ny <- x + \"a\"\n"),
+        ("a.R", "fa <- function() 1L + \"z\"\n"),
+        ("b.R", "fb <- function() 2L\n"),
+        ("leaf.R", "leaf <- function() 3L\nz <- leaf() + 1L\n"),
+    ];
+
+    let mut project = Project::new();
+    project.set_degraded_stubs(std::collections::BTreeSet::from(["dplyr".to_string()]));
+    for (path, source) in &sources {
+        project.add_file((*path).to_string(), parse(path, source));
+    }
+
+    let first = project.check_incremental();
+    assert_eq!(first, make_cold(&sources));
+    // Degraded `dplyr::n()` returns `unknown`, so `x + "a"` stays silent.
+    assert!(
+        first
+            .iter()
+            .filter(|(p, _)| p == "drift.R")
+            .all(|(_, diags)| diags.is_empty()),
+        "degraded dplyr::n() should stay silent: {first:?}"
+    );
+    assert_eq!(project.emit_count, 4);
+    assert_eq!(project.audit_emit_count, 4);
+
+    // Editing one unrelated leaf file must re-emit only that file in both the
+    // degraded project and its audited twin.
+    sources[3].1 = "leaf <- function() \"oops\"\nz <- leaf() + 1L\n";
+    project.update_file(
+        "leaf.R".to_string(),
+        Arc::new(parse("leaf.R", sources[3].1)),
+    );
+    let second = project.check_incremental();
+    assert_eq!(second, make_cold(&sources));
+    assert!(
+        second
+            .iter()
+            .filter(|(p, _)| p == "leaf.R")
+            .flat_map(|(_, diags)| diags)
+            .any(|d| d.code == "RY040"),
+        "expected RY040 in edited leaf.R: {second:?}"
+    );
+    assert_eq!(project.emit_count, 1);
+    assert_eq!(project.audit_emit_count, 1);
+
+    // Removing the last degraded call and triggering a full incremental re-emit
+    // (e.g. via a loaded-package change) clears `degraded_use` and drops the
+    // audit twin.
+    sources[0].1 = "library(stats)\nx <- 1L\ny <- x + 1L\n";
+    project.update_file(
+        "drift.R".to_string(),
+        Arc::new(parse("drift.R", sources[0].1)),
+    );
+    let third = project.check_incremental();
+    assert_eq!(project.emit_count, 4);
+    assert_eq!(project.audit_emit_count, 0);
+    assert_eq!(third, make_cold(&sources));
+}

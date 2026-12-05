@@ -98,7 +98,7 @@ pub(crate) fn check_project_with_facts_capture(
     if options.opacity {
         project.enable_opacity_capture();
     }
-    project.check();
+    project.check_facts();
     CapturedFacts {
         scopes: project.take_scope_records(),
         references: project.take_reference_facts(),

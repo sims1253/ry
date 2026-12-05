@@ -88,6 +88,19 @@ exit "$VALIDATION_STATUS"
         self.assert_old_snapshot()
         self.assert_no_staging_directory()
 
+    def test_malformed_or_incomplete_audited_versions_fail_before_install(self):
+        for payload, needle in [
+            ("not json", "not valid JSON"),
+            ('{"other": "1.0.0"}\n', "is missing staged package(s): base"),
+            ('{"base": ""}\n', "non-empty string version"),
+        ]:
+            (self.checkout / "upstream-versions.json").write_text(payload)
+            result = self.run_sync(0)
+            self.assertNotEqual(result.returncode, 0, payload)
+            self.assertIn(needle, result.stderr)
+            self.assert_old_snapshot()
+            self.assert_no_staging_directory()
+
     @unittest.skipUnless(shutil.which("cargo"), "requires Cargo")
     def test_next_cargo_build_embeds_the_installed_snapshot(self):
         # The validator builds after staging, while the original vendor files

@@ -434,38 +434,9 @@ impl State {
     }
 }
 
-/// Register the workspace watchers for the current folder settings,
-/// replacing an earlier registration whose custom config paths changed.
-/// `registered` holds the custom paths of the live registration.
-///
-/// Runs on the index writer and blocks it for each client round trip, up
-/// to the client's reply limit per call when the client does not answer.
-fn refresh_watchers(client: &Client, state: &Mutex<State>, registered: &mut Option<Vec<PathBuf>>) {
-    let (paths, relative) = {
-        let state = lock(state);
-        if !state.supports_did_change_watched_files {
-            return;
-        }
-        (
-            custom_config_paths(&state),
-            state.supports_relative_patterns,
-        )
-    };
-    if registered.as_ref() == Some(&paths) {
-        return;
-    }
-    if registered.is_some() {
-        if let Err(error) = client.request::<request::UnregisterCapability>(UnregistrationParams {
-            unregisterations: vec![Unregistration {
-                id: "ry-workspace-watcher".into(),
-                method: "workspace/didChangeWatchedFiles".into(),
-            }],
-        }) {
-            tracing::warn!(%error, "failed to unregister workspace watcher");
-            return;
-        }
-        *registered = None;
-    }
+/// Build the `client/registerCapability` parameters watching standard R
+/// workspace metadata/source files plus any configured custom `paths`.
+pub(super) fn build_watcher_registration(paths: &[PathBuf], relative: bool) -> RegistrationParams {
     let mut watchers = vec![
         serde_json::json!({"globPattern": "**/ry.toml"}),
         serde_json::json!({"globPattern": "**/DESCRIPTION"}),
@@ -484,7 +455,7 @@ fn refresh_watchers(client: &Client, state: &Mutex<State>, registered: &mut Opti
             ry_workspace::source_extension_globs().collect::<Vec<_>>().join(",")
         )}),
     ];
-    for path in &paths {
+    for path in paths {
         let pattern =
             if relative {
                 path.parent()
@@ -515,11 +486,8 @@ fn refresh_watchers(client: &Client, state: &Mutex<State>, registered: &mut Opti
         method: "workspace/didChangeWatchedFiles".into(),
         register_options: Some(serde_json::json!({"watchers": watchers})),
     };
-    match client.request::<request::RegisterCapability>(RegistrationParams {
+    RegistrationParams {
         registrations: vec![registration],
-    }) {
-        Ok(()) => *registered = Some(paths),
-        Err(error) => tracing::warn!(%error, "failed to register workspace watcher"),
     }
 }
 

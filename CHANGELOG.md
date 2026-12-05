@@ -108,6 +108,13 @@ All notable changes to ry are documented in this file.
 
 ### Fixed
 
+- Incremental checks in the language server now keep a warm audited twin
+  project when checking workspaces with major-version-drifted embedded stubs
+  instead of running a full cold workspace check on every edit (#1011).
+- The language server's index writer now dispatches `workspace/configuration`,
+  `client/registerCapability`, and `client/unregisterCapability` requests
+  asynchronously so an unresponsive client no longer stalls document edits or
+  `shutdown` for up to 10 seconds (#976).
 - The language server no longer parses `ry.toml` or `NAMESPACE` as R source
   when opened in an editor, avoids a scheduling race when reporting panicked
   transport threads, and `ry check --fix` refuses read-only files cleanly

@@ -1,7 +1,7 @@
 //! The server's handle on the client: notifications, responses, and
 //! server-initiated requests whose replies the main loop routes back.
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
+use crossbeam_channel::Sender;
 use lsp_server::{Message, Notification, Request, RequestId, Response, ResponseError};
 use lsp_types::{Diagnostic, MessageType, Url};
 use std::collections::HashMap;
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// How long a server-initiated request waits for the client's reply.
-const REPLY_LIMIT: Duration = Duration::from_secs(10);
+pub(crate) const REPLY_LIMIT: Duration = Duration::from_secs(10);
 
 /// What the transport's writer thread receives.
 pub(crate) enum Outgoing {
@@ -26,11 +26,13 @@ pub(crate) struct Client {
     inner: Arc<Inner>,
 }
 
+type ReplyCallback = Box<dyn FnOnce(Result<Response, ClientError>) + Send>;
+
 struct Inner {
     outgoing: Sender<Outgoing>,
     /// Replies awaited by server-initiated requests. `None` once the
     /// connection closed, so later requests fail instead of waiting.
-    pending: Mutex<Option<HashMap<RequestId, Sender<Response>>>>,
+    pending: Mutex<Option<HashMap<RequestId, ReplyCallback>>>,
     next_id: AtomicI32,
 }
 
@@ -39,8 +41,6 @@ struct Inner {
 pub(crate) enum ClientError {
     /// The connection closed before the client replied.
     Closed,
-    /// The client did not reply within this limit.
-    TimedOut(Duration),
     /// The client answered with an error.
     Response(ResponseError),
     /// The client's result does not have the expected shape.
@@ -51,7 +51,6 @@ impl std::fmt::Display for ClientError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ClientError::Closed => f.write_str("connection closed before the client replied"),
-            ClientError::TimedOut(limit) => write!(f, "no reply within {limit:?}"),
             ClientError::Response(error) => write!(f, "{} (code {})", error.message, error.code),
             ClientError::Decode(error) => write!(f, "malformed reply: {error}"),
         }
@@ -86,93 +85,80 @@ impl Client {
         self.send(response);
     }
 
-    /// Send a request and block until the client replies, for at most
-    /// [`REPLY_LIMIT`]. Callers fall back to what they had.
-    ///
-    /// Only the main loop routes replies, so a call from the main loop
-    /// (`initialize`, notification handlers) could never see its reply and
-    /// would always wait out the limit. Call it from a request worker or
-    /// the index writer.
-    pub(crate) fn request<R: lsp_types::request::Request>(
+    /// Send a request and invoke `on_reply` on the main loop once the client
+    /// answers (or when the connection closes), without blocking the caller.
+    /// Returns the `RequestId` so the caller can drop a superseded or
+    /// timed-out waiter via [`Self::cancel_pending`].
+    pub(crate) fn request_callback<R: lsp_types::request::Request>(
         &self,
         params: R::Params,
-    ) -> Result<R::Result, ClientError> {
-        self.request_within::<R>(params, REPLY_LIMIT)
-    }
-
-    fn request_within<R: lsp_types::request::Request>(
-        &self,
-        params: R::Params,
-        limit: Duration,
-    ) -> Result<R::Result, ClientError> {
-        debug_assert!(
-            !super::on_main_loop(),
-            "a request from the main loop can never see its reply"
-        );
-        let (id, reply) = self
-            .send_request::<R>(params, true)
-            .ok_or(ClientError::Closed)?;
-        let response = match reply.recv_timeout(limit) {
-            Ok(response) => response,
-            Err(RecvTimeoutError::Disconnected) => return Err(ClientError::Closed),
-            Err(RecvTimeoutError::Timeout) => {
-                // A late reply is then dropped as unknown.
-                if let Some(pending) = self.pending().as_mut() {
-                    pending.remove(&id);
+        on_reply: impl FnOnce(Result<R::Result, ClientError>) + Send + 'static,
+    ) -> Option<RequestId> {
+        let id = RequestId::from(self.inner.next_id.fetch_add(1, Ordering::Relaxed));
+        let callback: ReplyCallback = Box::new(move |outcome: Result<Response, ClientError>| {
+            let parsed = outcome.and_then(|response| match response.response_result {
+                Ok(value) => serde_json::from_value(value).map_err(ClientError::Decode),
+                Err(error) => Err(ClientError::Response(error)),
+            });
+            on_reply(parsed);
+        });
+        let inserted = {
+            let mut pending = self.pending();
+            match pending.as_mut() {
+                Some(map) => {
+                    map.insert(id.clone(), callback);
+                    true
                 }
-                return Err(ClientError::TimedOut(limit));
+                None => false,
             }
         };
-        match response.response_result {
-            Ok(value) => serde_json::from_value(value).map_err(ClientError::Decode),
-            Err(error) => Err(ClientError::Response(error)),
+        if !inserted {
+            return None;
         }
-    }
-
-    /// Send a request without waiting for, or keeping, its reply.
-    pub(crate) fn request_detached<R: lsp_types::request::Request>(&self, params: R::Params) {
-        self.send_request::<R>(params, false);
-    }
-
-    fn send_request<R: lsp_types::request::Request>(
-        &self,
-        params: R::Params,
-        await_reply: bool,
-    ) -> Option<(RequestId, Receiver<Response>)> {
-        let id = RequestId::from(self.inner.next_id.fetch_add(1, Ordering::Relaxed));
-        let reply = if await_reply {
-            let (sender, receiver) = bounded(1);
-            self.pending().as_mut()?.insert(id.clone(), sender);
-            Some((id.clone(), receiver))
-        } else {
-            None
-        };
         if !self.send(Request::new(id.clone(), R::METHOD.to_owned(), params)) {
-            // No reply can come; fail now instead of at the time limit.
             if let Some(pending) = self.pending().as_mut() {
                 pending.remove(&id);
             }
             return None;
         }
-        reply
+        Some(id)
+    }
+
+    /// Drop an unanswered request waiter (on timeout, superseding, or shutdown).
+    /// Any late reply from the client is then ignored cleanly.
+    pub(crate) fn cancel_pending(&self, id: &RequestId) {
+        if let Some(pending) = self.pending().as_mut() {
+            pending.remove(id);
+        }
+    }
+
+    /// Send a request without waiting for, or keeping, its reply.
+    pub(crate) fn request_detached<R: lsp_types::request::Request>(&self, params: R::Params) {
+        let id = RequestId::from(self.inner.next_id.fetch_add(1, Ordering::Relaxed));
+        self.send(Request::new(id, R::METHOD.to_owned(), params));
     }
 
     /// Route the client's reply to the request awaiting it. Replies to
     /// detached or unknown requests are dropped.
     pub(super) fn complete(&self, response: Response) {
-        let waiter = self
+        let callback = self
             .pending()
             .as_mut()
             .and_then(|pending| pending.remove(&response.id));
-        if let Some(waiter) = waiter {
-            let _ = waiter.send(response);
+        if let Some(callback) = callback {
+            callback(Ok(response));
         }
     }
 
     /// Fail every awaited request, now and later: no reply arrives once
     /// the input stopped.
     pub(super) fn stop_replies(&self) {
-        self.pending().take();
+        let pending = self.pending().take();
+        if let Some(pending) = pending {
+            for (_, callback) in pending {
+                callback(Err(ClientError::Closed));
+            }
+        }
     }
 
     /// Stop the writer after what is queued.
@@ -180,7 +166,7 @@ impl Client {
         let _ = self.inner.outgoing.send(Outgoing::Close);
     }
 
-    fn pending(&self) -> std::sync::MutexGuard<'_, Option<HashMap<RequestId, Sender<Response>>>> {
+    fn pending(&self) -> std::sync::MutexGuard<'_, Option<HashMap<RequestId, ReplyCallback>>> {
         self.inner
             .pending
             .lock()
@@ -214,27 +200,59 @@ impl Client {
 mod tests {
     use super::*;
     use lsp_types::request::WorkspaceConfiguration;
+    use std::sync::atomic::AtomicBool;
 
     #[test]
-    fn an_unanswered_request_times_out_and_forgets_its_reply() {
+    fn cancelling_a_pending_request_forgets_its_late_reply() {
         let (outgoing, sent) = crossbeam_channel::unbounded();
         let client = Client::new(outgoing);
-        let result = client.request_within::<WorkspaceConfiguration>(
-            lsp_types::ConfigurationParams { items: Vec::new() },
-            Duration::from_millis(10),
-        );
-        assert!(
-            matches!(result, Err(ClientError::TimedOut(_))),
-            "{result:?}"
-        );
+        let called = Arc::new(AtomicBool::new(false));
+        let called_clone = Arc::clone(&called);
+        let id = client
+            .request_callback::<WorkspaceConfiguration>(
+                lsp_types::ConfigurationParams { items: Vec::new() },
+                move |_| {
+                    called_clone.store(true, Ordering::SeqCst);
+                },
+            )
+            .expect("request queued");
+        client.cancel_pending(&id);
         assert!(client.pending().as_ref().is_some_and(HashMap::is_empty));
         let Ok(Outgoing::Message(Message::Request(request))) = sent.try_recv() else {
             panic!("the request was not sent");
         };
-        // The late reply is dropped instead of reaching a waiter.
+        assert_eq!(request.id, id);
+        // The late reply is dropped instead of reaching the cancelled waiter.
         client.complete(Response::new_ok(
             request.id,
             Vec::<serde_json::Value>::new(),
         ));
+        assert!(!called.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn stop_replies_notifies_pending_callbacks_with_closed() {
+        let (outgoing, _sent) = crossbeam_channel::unbounded();
+        let client = Client::new(outgoing);
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        client
+            .request_callback::<WorkspaceConfiguration>(
+                lsp_types::ConfigurationParams { items: Vec::new() },
+                move |result| {
+                    let _ = tx.send(matches!(result, Err(ClientError::Closed)));
+                },
+            )
+            .expect("request queued");
+        client.stop_replies();
+        assert_eq!(rx.try_recv().ok(), Some(true));
+        // Requests started after stop_replies fail immediately.
+        assert!(
+            client
+                .request_callback::<WorkspaceConfiguration>(
+                    lsp_types::ConfigurationParams { items: Vec::new() },
+                    |_| {},
+                )
+                .is_none()
+        );
     }
 }

@@ -124,6 +124,9 @@ impl Checker {
         let branch_mode = shared_branch_mode(&value_types);
         let result = self.apply_sig(signature, arg_types, args);
 
+        if signature.is_degraded() {
+            return Some(RType::unknown());
+        }
         let site = TestTemplateSite {
             lookup_name,
             definite_collapse,

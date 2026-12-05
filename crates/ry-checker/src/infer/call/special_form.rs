@@ -796,7 +796,15 @@ impl Checker {
         } else {
             bare
         };
-        if bare != "assign" || !self.resolves_to_base_lenient(base_query, scope) {
+        if bare != "assign"
+            || (semantic_name.contains("::")
+                && self.literal_bindings_may_be_shadowed(
+                    ["::", "`::`", ":::", "`:::`"],
+                    &HashSet::new(),
+                    scope,
+                ))
+            || !self.resolves_to_base_lenient(base_query, scope)
+        {
             return None;
         }
         let matched = match_arguments(

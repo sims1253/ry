@@ -855,3 +855,48 @@ fn local_assign_call_accepts_base_qualified_and_rejects_otherpkg() {
         "importFrom(otherpkg, assign) must not bind local `x`: {imported_diags:?}"
     );
 }
+
+#[test]
+fn pr_1051_coderabbit_followups() {
+    // 1. Computed `sys.call(frame)` selector stays conservatively reflected (no false RY111).
+    let diags = check(
+        "helper <- function(na.rm = FALSE) na.rm\nouter <- function(na.rm = FALSE) {\n  frame <- sys.nframe()\n  captured <- sys.call(frame)\n  helper(na.rm = TRUE)\n  captured\n}\n",
+    );
+    assert!(
+        !diags.iter().any(|d| d.code == "RY111"),
+        "computed sys.call(frame) reflects own args: {diags:?}"
+    );
+
+    // 3. Locally masked `::` prevents `base::assign(...)` from binding `x`.
+    let diags = check(
+        "x <- 1L\n`::` <- function(pkg, name) function(...) NULL\nbase::assign(\"x\", \"hello\")\nx + 1L\n",
+    );
+    assert!(
+        !diags.iter().any(|d| d.code == "RY040"),
+        "masked `::` must not model base::assign: {diags:?}"
+    );
+
+    // 4. Guard-proven non-function parameter (`message = NULL` inside `is.null(message)`)
+    // is skipped by R's function-mode lookup, so `base::message` runs and RY001 fires.
+    let diags = check(
+        "f <- function(message = NULL) {\n  if (is.null(message)) message(\"bad\")\n  if (is.na(message)) 1 else 2\n}\nf()\n",
+    );
+    assert!(
+        diags.iter().any(|d| d.code == "RY001"),
+        "guard-proven NULL parameter must not count as opaque callback: {diags:?}"
+    );
+
+    // 5. Masked `invisible` in block-value position preserves masking return type.
+    let diags = check("invisible <- function(x) \"s\"\ny <- {\n  invisible(1L)\n}\ny + 1L\n");
+    assert!(
+        diags.iter().any(|d| d.code == "RY040"),
+        "masked block-tail invisible must preserve Character return type: {diags:?}"
+    );
+
+    // 6. Masked `invisible` in block-value position preserves unforced arguments.
+    let diags = check("invisible <- function(x) 1L\ny <- {\n  invisible(\"oops\" + 1L)\n}\n");
+    assert!(
+        !diags.iter().any(|d| d.code == "RY040"),
+        "masked block-tail invisible must preserve unforced argument suppression: {diags:?}"
+    );
+}

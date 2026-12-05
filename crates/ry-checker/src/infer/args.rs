@@ -232,9 +232,21 @@ fn reflects_own_arguments(func: &Expr, args: &[Arg]) -> bool {
             .arg_for_param(0)
             .map(|index| &call_args[index].value)
             .filter(|expr| !matches!(expr, Expr::Missing(_)))
-            .is_none_or(|expr| {
-                matches!(expr, Expr::Integer(0, _))
-                    || matches!(expr, Expr::Double(v, _) if *v == 0.0)
+            .is_none_or(|expr| match expr {
+                Expr::Integer(v, _) => *v == 0,
+                Expr::Double(v, _) => *v == 0.0,
+                Expr::UnaryOp {
+                    op: UnaryOpKind::Neg,
+                    expr,
+                    ..
+                } if matches!(expr.as_ref(), Expr::Integer(v, _) if *v > 0)
+                    || matches!(expr.as_ref(), Expr::Double(v, _) if *v > 0.0) =>
+                {
+                    false
+                }
+                // Computed selectors (e.g. `frame <- sys.nframe(); sys.call(frame)`)
+                // may target the current frame; keep them conservatively reflected.
+                _ => true,
             })
     };
     let current_call_expr = |expr: &Expr| {

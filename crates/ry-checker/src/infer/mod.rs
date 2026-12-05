@@ -897,6 +897,13 @@ impl Checker {
         let imported_non_base = !name.contains("::") && self.namespace_may_mask_base(bare);
         let masked = self.call_head_binding(name, bare, scope).is_local() || imported_non_base;
         if masked {
+            // In expression/block-value position (`y <- { invisible(...) }`),
+            // let a locally masked `invisible` fall through to ordinary call
+            // inference so the masking function's return type and
+            // unforced-argument behavior are preserved.
+            if bare == "invisible" && !handle_return && !imported_non_base {
+                return None;
+            }
             for argument in args {
                 self.infer(&argument.value, scope);
             }

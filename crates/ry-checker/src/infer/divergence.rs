@@ -350,7 +350,7 @@ impl Checker {
             return false;
         };
         if let Callee::Bare(decoded) = parsed.callee
-            && scope_has_decoded_parameter(scope, parsed.raw_name, decoded)
+            && scope_has_decoded_callable_parameter(scope, parsed.raw_name, decoded)
         {
             return true;
         }
@@ -509,16 +509,19 @@ fn scope_has_decoded_binding(scope: &Scope, raw: &str, decoded: &str) -> bool {
         || (decoded == raw && scope.get(&format!("`{decoded}`")).is_some())
 }
 
-fn scope_has_decoded_parameter(scope: &Scope, raw: &str, decoded: &str) -> bool {
+fn scope_has_decoded_callable_parameter(scope: &Scope, raw: &str, decoded: &str) -> bool {
     let local_fn = scope.lexical_definition(raw).is_some()
         || (decoded != raw && scope.lexical_definition(decoded).is_some())
         || (decoded == raw && scope.lexical_definition(&format!("`{decoded}`")).is_some());
     if local_fn {
         return false;
     }
-    scope.is_parameter(raw)
-        || (decoded != raw && scope.is_parameter(decoded))
-        || (decoded == raw && scope.is_parameter(&format!("`{decoded}`")))
+    let is_callable_param = |name: &str| {
+        scope.is_parameter(name) && scope.get(name).is_none_or(|ty| ty.mode.may_be_function())
+    };
+    is_callable_param(raw)
+        || (decoded != raw && is_callable_param(decoded))
+        || (decoded == raw && is_callable_param(&format!("`{decoded}`")))
 }
 
 /// Whether a divergence query treats a source-level `return(...)` call

@@ -38,6 +38,9 @@ pub(crate) struct R6NameUses {
     pub(crate) bindings: u32,
     /// Every read of the name.
     pub(crate) reads: u32,
+    /// Reads in direct call-head position (`name(...)`). A function with
+    /// `reads > call_reads` was referenced as a value (escaped).
+    pub(crate) call_reads: u32,
     /// Reads that cannot change a generator: `G$new(...)` and `G$classname`.
     /// `inherit = G` is accounted for separately in [`R6Inventory::closed`]
     /// only when the inheriting subclass is itself closed.
@@ -96,6 +99,8 @@ pub(crate) struct R6Inventory {
     /// time (`registerS3method()`, `setHook()`, `attach()`), so `$` dispatch
     /// and the meaning of `list` are not fixed by its source.
     pub(crate) runtime_dispatch: bool,
+    /// Target-frame summary of binding installers across the project (#978).
+    pub(crate) installers: InstallerInventory,
     non_escaping: NonEscapingCache,
 }
 
@@ -124,6 +129,7 @@ impl R6Inventory {
             let entry = self.uses.entry(name.clone()).or_default();
             entry.bindings += uses.bindings;
             entry.reads += uses.reads;
+            entry.call_reads += uses.call_reads;
             entry.inert_reads += uses.inert_reads;
             entry.modified |= uses.modified;
             entry.dynamic_writes |= uses.dynamic_writes;
@@ -131,6 +137,7 @@ impl R6Inventory {
             entry.introspected |= uses.introspected;
         }
         self.runtime_dispatch |= other.runtime_dispatch;
+        self.installers.extend(&other.installers);
         self.probed.extend(other.probed.iter().cloned());
         self.non_escaping = NonEscapingCache::default();
     }
@@ -185,6 +192,7 @@ impl R6Inventory {
             .filter(|(name, uses)| {
                 (uses.bindings > 0 || uses.dynamic_writes)
                     && (matches!(name.as_str(), "$" | "$<-" | "[[<-" | "[<-" | "R6Class")
+                        || INSTALLER_TARGET_HELPERS.contains(&name.as_str())
                         || crate::semantic_lists::is_s4_slot_helper(name))
             })
             .map(|(name, _)| name.clone())
@@ -197,7 +205,23 @@ impl R6Inventory {
             write_silenced,
             operators,
             runtime_dispatch: self.runtime_dispatch,
+            installers: self.installers.fingerprint(&self.uses),
         }
+    }
+
+    /// Whether any binding installer can reach the top-level / namespace frame
+    /// at load time, has an unknown target, escapes as a `parent.frame()`
+    /// helper, or runs in a project that masks environment-target helpers.
+    pub(crate) fn top_level_installers_tainted(&self) -> bool {
+        if self.installers.top_level_tainted(&self.uses) {
+            return true;
+        }
+        self.installers.has_any_installer
+            && INSTALLER_TARGET_HELPERS.iter().any(|helper| {
+                self.uses
+                    .get(*helper)
+                    .is_some_and(|uses| uses.bindings > 0 || uses.dynamic_writes)
+            })
     }
 
     /// A generator whose instances are exactly what its literal says: bound
@@ -279,6 +303,7 @@ pub(crate) struct MemberFingerprint {
     write_silenced: Vec<String>,
     operators: Vec<String>,
     runtime_dispatch: bool,
+    installers: InstallerFingerprint,
 }
 
 /// Whether `func` names R6's class constructor.
@@ -414,6 +439,16 @@ impl Checker {
             ..R6Inventory::default()
         });
     }
+
+    /// Collect binding-installer target-frame facts for R6 generator trust (#978).
+    pub(super) fn collect_r6_installers(&mut self, stmts: &[Stmt]) {
+        let installers =
+            collect_file_installers(stmts, self.package_facts.source_package.as_deref());
+        Arc::make_mut(&mut self.fn_table)
+            .r6
+            .installers
+            .extend(&installers);
+    }
 }
 
 /// String literals, and per member name how often `$name` is accessed and
@@ -493,6 +528,9 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
             }
         }
         Expr::Call { func, args, .. } => {
+            if let Expr::Ident { name, .. } = func.as_ref() {
+                uses.entry(symbol(name)).or_default().call_reads += 1;
+            }
             // `G$new(...)` constructs; `G$new` as a value exposes the
             // generator through the closure's environment.
             if let Some((name, member)) = dollar_on_name(func)

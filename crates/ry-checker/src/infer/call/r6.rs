@@ -271,11 +271,17 @@ impl Checker {
     /// link may differ at run time.
     fn r6_instance(&self, generator: &str, scope: &Scope) -> Option<R6Instance> {
         // Code that installs bindings by computed name could rebind the
-        // generator, `list`, `R6Class`, or a `$` method, in any frame; code
-        // that registers methods or attaches environments at run time could
-        // change dispatch.
+        // generator, `list`, `R6Class`, or a `$` method in the top-level frame
+        // or in an enclosing lexical frame; code that registers methods or
+        // attaches environments at run time could change dispatch.
         let inventory = &self.fn_table.r6;
-        if self.fn_table.may_install_bindings || inventory.runtime_dispatch {
+        if inventory.top_level_installers_tainted()
+            || self
+                .enclosing_formals
+                .iter()
+                .any(|frame| frame.has_installer_write)
+            || inventory.runtime_dispatch
+        {
             return None;
         }
         // A project binding of an operator R6 relies on replaces it.

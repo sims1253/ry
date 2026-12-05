@@ -8,6 +8,7 @@ use std::ops::ControlFlow;
 
 mod capture;
 mod force_flow;
+mod installers;
 mod parameter_use;
 mod r6;
 mod registration;
@@ -17,6 +18,8 @@ mod writes;
 use capture::*;
 pub(crate) use capture::{captured_arguments, formals_read_by, probes_promise};
 use force_flow::*;
+use installers::*;
+pub(crate) use installers::{INSTALLER_TARGET_HELPERS, InstallerFingerprint, InstallerInventory};
 pub(crate) use parameter_use::parameter_is_defused;
 use parameter_use::*;
 pub(crate) use r6::{MemberFingerprint, R6Inventory};
@@ -98,6 +101,7 @@ impl Checker {
         self.collect_capture_writes(stmts);
         self.collect_r6_generators(stmts);
         self.collect_r6_name_uses(stmts);
+        self.collect_r6_installers(stmts);
         self.collect_s4_classes(stmts);
         let mut registered = FxSet::default();
         s3_registrations(stmts, &mut registered);

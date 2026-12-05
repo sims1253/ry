@@ -319,6 +319,8 @@ pub(crate) struct EnclosingFormals {
     /// Names this frame may bind outside the body's statement flow: a
     /// forced default, an installer, or a frame-reflective call (#972).
     pub(crate) untracked_writes: collect::WriteSet,
+    /// Whether a binding installer can reach this function's frame (#978).
+    pub(crate) has_installer_write: bool,
 }
 
 /// Which condition an assertion wrapper proves about its probe

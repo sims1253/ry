@@ -357,7 +357,7 @@ pub(super) fn named_or_first_positional<'a>(args: &'a [Arg], formal: &str) -> Op
         .or_else(|| args.iter().find(|argument| argument.name.is_none()))
 }
 
-fn collect_callable_binding_write(func: &Expr, args: &[Arg], writes: &mut WriteSet) {
+pub(super) fn collect_callable_binding_write(func: &Expr, args: &[Arg], writes: &mut WriteSet) {
     let Expr::Ident { name, .. } = func else {
         return;
     };

@@ -150,3 +150,27 @@ expression: rows
   diagnostics: []
 - case: an alias in the chain may replace the shared initialize
   diagnostics: []
+- case: "top-level helper installing into parent.frame stays silent (#978)"
+  diagnostics: []
+- case: "function-local installer shadowing top-level generator stays silent (#978)"
+  diagnostics: []
+- case: "nested closure inside a function with local installer stays silent (#978)"
+  diagnostics: []
+- case: "installer into a fresh new.env() does not silence R6 checks (#978)"
+  diagnostics:
+    - code: RY070
+      line: 486
+      message: "`x` has no member `walk`; `x$walk` is NULL and cannot be called"
+      severity: error
+- case: "function-local installer in an unrelated function does not silence other functions (#978)"
+  diagnostics:
+    - code: RY070
+      line: 496
+      message: "`x` has no member `walk`; `x$walk` is NULL and cannot be called"
+      severity: error
+- case: "helper installing into parent.frame called by a function silences that function (#978)"
+  diagnostics: []
+- case: "eval(parse(text = ...)) keeps R6 checks conservatively silent (#978)"
+  diagnostics: []
+- case: "transitive load-time topenv installer with call cycle stays silent (#978)"
+  diagnostics: []

@@ -38,6 +38,9 @@ pub(crate) struct R6NameUses {
     pub(crate) bindings: u32,
     /// Every read of the name.
     pub(crate) reads: u32,
+    /// Reads in direct call-head position (`name(...)`). A function with
+    /// `reads > call_reads` was referenced as a value (escaped).
+    pub(crate) call_reads: u32,
     /// Reads that cannot change a generator: `G$new(...)` and `G$classname`.
     /// `inherit = G` is accounted for separately in [`R6Inventory::closed`]
     /// only when the inheriting subclass is itself closed.
@@ -75,6 +78,23 @@ impl PartialEq for NonEscapingCache {
     }
 }
 
+/// Lazily computed result of [`InstallerInventory::top_level_tainted`],
+/// derived from `installers` and `uses`. Reset whenever the inventory changes.
+#[derive(Debug, Default)]
+struct TopLevelTaintedCache(std::sync::OnceLock<bool>);
+
+impl Clone for TopLevelTaintedCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for TopLevelTaintedCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 /// The project's R6 generators and the uses of every name.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct R6Inventory {
@@ -96,7 +116,10 @@ pub(crate) struct R6Inventory {
     /// time (`registerS3method()`, `setHook()`, `attach()`), so `$` dispatch
     /// and the meaning of `list` are not fixed by its source.
     pub(crate) runtime_dispatch: bool,
+    /// Target-frame summary of binding installers across the project (#978).
+    pub(crate) installers: InstallerInventory,
     non_escaping: NonEscapingCache,
+    top_level_tainted: TopLevelTaintedCache,
 }
 
 impl R6Inventory {
@@ -124,6 +147,7 @@ impl R6Inventory {
             let entry = self.uses.entry(name.clone()).or_default();
             entry.bindings += uses.bindings;
             entry.reads += uses.reads;
+            entry.call_reads += uses.call_reads;
             entry.inert_reads += uses.inert_reads;
             entry.modified |= uses.modified;
             entry.dynamic_writes |= uses.dynamic_writes;
@@ -131,8 +155,10 @@ impl R6Inventory {
             entry.introspected |= uses.introspected;
         }
         self.runtime_dispatch |= other.runtime_dispatch;
+        self.installers.extend(&other.installers);
         self.probed.extend(other.probed.iter().cloned());
         self.non_escaping = NonEscapingCache::default();
+        self.top_level_tainted = TopLevelTaintedCache::default();
     }
 
     /// What other files' R6 member and S4 slot diagnostics depend on, for
@@ -197,7 +223,20 @@ impl R6Inventory {
             write_silenced,
             operators,
             runtime_dispatch: self.runtime_dispatch,
+            installers: self.installers.fingerprint(&self.uses),
         }
+    }
+
+    /// Whether any binding installer can reach the top-level / namespace frame
+    /// at load time, has an unknown target, escapes as a `parent.frame()`
+    /// helper, or relies on a bare environment/quote helper masked by a
+    /// potentially callable top-level or dynamic binding. Memoized per merged
+    /// inventory and invalidated whenever the inventory changes.
+    pub(crate) fn top_level_installers_tainted(&self) -> bool {
+        *self
+            .top_level_tainted
+            .0
+            .get_or_init(|| self.installers.top_level_tainted(&self.uses))
     }
 
     /// A generator whose instances are exactly what its literal says: bound
@@ -279,6 +318,7 @@ pub(crate) struct MemberFingerprint {
     write_silenced: Vec<String>,
     operators: Vec<String>,
     runtime_dispatch: bool,
+    installers: InstallerFingerprint,
 }
 
 /// Whether `func` names R6's class constructor.
@@ -414,6 +454,15 @@ impl Checker {
             ..R6Inventory::default()
         });
     }
+
+    /// Collect binding-installer target-frame facts for R6 generator trust (#978).
+    pub(super) fn collect_r6_installers(&mut self, stmts: &[Stmt]) {
+        let installers =
+            collect_file_installers(stmts, self.package_facts.source_package.as_deref());
+        let inventory = &mut Arc::make_mut(&mut self.fn_table).r6;
+        inventory.installers.extend(&installers);
+        inventory.top_level_tainted = TopLevelTaintedCache::default();
+    }
 }
 
 /// String literals, and per member name how often `$name` is accessed and
@@ -493,6 +542,9 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
             }
         }
         Expr::Call { func, args, .. } => {
+            if let Expr::Ident { name, .. } = func.as_ref() {
+                uses.entry(symbol(name)).or_default().call_reads += 1;
+            }
             // `G$new(...)` constructs; `G$new` as a value exposes the
             // generator through the closure's environment.
             if let Some((name, member)) = dollar_on_name(func)

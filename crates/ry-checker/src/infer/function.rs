@@ -338,20 +338,21 @@ impl Checker {
         // default-marker binding so narrowing treats it as
         // caller-replaceable.
         let mut param_types: Vec<RType> = Vec::with_capacity(params.len());
-        let return_type = self.walk_literal_returns(body, captured_scope, depth, |scope| {
-            for p in params {
-                let t = match &p.default {
-                    Some(e) => infer_literal_default(e),
-                    None => RType::unknown(),
-                };
-                if p.default.is_some() {
-                    scope.insert_parameter_default(p.name.clone(), t.clone());
-                } else {
-                    scope.insert_parameter(p.name.clone(), t.clone());
+        let return_type =
+            self.walk_literal_returns(params, body, captured_scope, depth, |scope| {
+                for p in params {
+                    let t = match &p.default {
+                        Some(e) => infer_literal_default(e),
+                        None => RType::unknown(),
+                    };
+                    if p.default.is_some() {
+                        scope.insert_parameter_default(p.name.clone(), t.clone());
+                    } else {
+                        scope.insert_parameter(p.name.clone(), t.clone());
+                    }
+                    param_types.push(t);
                 }
-                param_types.push(t);
-            }
-        })?;
+            })?;
         Some(Arc::new(FunctionSignature {
             params: param_types,
             return_type: Box::new(return_type),
@@ -369,6 +370,7 @@ impl Checker {
     /// it never emits diagnostics (those come from the pass-3 walks).
     pub(crate) fn walk_literal_returns(
         &mut self,
+        params: &[Param],
         body: &[Stmt],
         captured_scope: &Scope,
         depth: usize,
@@ -386,7 +388,14 @@ impl Checker {
         let mut returns: Vec<RType> = Vec::new();
         let prev_depth = std::mem::replace(&mut self.closure_depth, depth + 1);
         let saved_executed_attachments = self.executed_attachments.clone();
+        let frame_tainted = self.frame_has_installer_write(params, body);
+        if frame_tainted {
+            self.installer_tainted_frames += 1;
+        }
         self.walk_body_returns(body, &mut scope, &mut returns, depth + 1);
+        if frame_tainted {
+            self.installer_tainted_frames -= 1;
+        }
         self.executed_attachments = saved_executed_attachments;
         self.closure_depth = prev_depth;
         self.discarding = prev_discarding;
@@ -606,6 +615,21 @@ impl Checker {
         })
     }
 
+    pub(crate) fn frame_has_installer_write(&self, params: &[Param], body: &[Stmt]) -> bool {
+        if self.fn_table.r6.generators.is_empty()
+            || !self.fn_table.r6.installers.has_any_installer
+            || self.fn_table.r6.top_level_installers_tainted()
+        {
+            return false;
+        }
+        let source_package = self.namespace.as_deref();
+        let in_package = source_package.is_some();
+        self.fn_table
+            .r6
+            .installers
+            .frame_is_tainted(params, body, source_package, in_package)
+    }
+
     pub(super) fn push_enclosing_formals(
         &mut self,
         params: &[Param],
@@ -617,6 +641,7 @@ impl Checker {
         } else {
             crate::collect::default_local_writes(params)
         };
+        let has_installer_write = self.frame_has_installer_write(params, body);
         self.enclosing_formals.push(EnclosingFormals {
             names: params
                 .iter()
@@ -632,6 +657,7 @@ impl Checker {
             authored_defaults: FxMap::default(),
             body_writes: crate::collect::WriteSet::default(),
             untracked_writes: crate::collect::untracked_frame_writes(params, body),
+            has_installer_write,
         });
     }
 }

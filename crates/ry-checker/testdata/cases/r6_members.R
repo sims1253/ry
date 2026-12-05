@@ -443,3 +443,83 @@ x$answer()
 A <- B <- R6::R6Class(public = list(initialize = function(value) value + 1))
 B$set("public", "initialize", function(extra) extra, overwrite = TRUE)
 A$new(extra = 1)
+
+## case: top-level helper installing into parent.frame stays silent (#978)
+# no-diag
+G <- R6::R6Class("A")
+configure <- function() {
+  list2env(list(G = R6::R6Class(public = list(answer = function() 42L))),
+           parent.frame())
+}
+invisible(configure())
+x <- G$new()
+stopifnot(x$answer() == 42L)
+
+## case: function-local installer shadowing top-level generator stays silent (#978)
+# no-diag
+G <- R6::R6Class("A", public = list(initialize = function(value) value + 1))
+f <- function() {
+  list2env(list(G = R6::R6Class("B", public = list(
+    initialize = function(extra) extra + 1
+  ))), envir = environment())
+  invisible(G$new(extra = 1))
+}
+f()
+
+## case: nested closure inside a function with local installer stays silent (#978)
+# no-diag
+G <- R6::R6Class("A", public = list(initialize = function(value) value + 1))
+f <- function() {
+  list2env(list(G = R6::R6Class("B", public = list(
+    initialize = function(extra) extra + 1
+  ))), envir = environment())
+  inner <- function() invisible(G$new(extra = 1))
+  inner()
+}
+f()
+
+## case: installer into a fresh new.env() does not silence R6 checks (#978)
+# expect: RY070
+G <- R6::R6Class("A", public = list(run = function() 1L))
+cache <- list2env(list(a = 1L), envir = new.env())
+x <- G$new()
+x$walk()
+
+## case: function-local installer in an unrelated function does not silence other functions (#978)
+# expect: RY070
+G <- R6::R6Class("A", public = list(run = function() 1L))
+other <- function() {
+  list2env(list(k = 1L), envir = environment())
+}
+use_it <- function() {
+  x <- G$new()
+  x$walk()
+}
+
+## case: helper installing into parent.frame called by a function silences that function (#978)
+# no-diag
+G <- R6::R6Class("A", public = list(initialize = function(value) value + 1))
+install <- function(vals) list2env(vals, parent.frame())
+f <- function() {
+  install(list(G = R6::R6Class("B", public = list(initialize = function(extra) extra + 1))))
+  invisible(G$new(extra = 1))
+}
+
+## case: eval(parse(text = ...)) keeps R6 checks conservatively silent (#978)
+# no-diag
+G <- R6::R6Class("A", public = list(run = function() 1L))
+dynamic_setup <- function(code) eval(parse(text = code))
+x <- G$new()
+x$walk()
+
+## case: transitive load-time topenv installer with call cycle stays silent (#978)
+# no-diag
+G <- R6::R6Class("A")
+a <- function(n) if (n > 0L) b(n - 1L) else NULL
+b <- function(n) {
+  if (n > 0L) a(n - 1L)
+  list2env(list(G = R6::R6Class(public = list(answer = function() 42L))), envir = topenv())
+}
+invisible(a(1L))
+x <- G$new()
+x$answer()

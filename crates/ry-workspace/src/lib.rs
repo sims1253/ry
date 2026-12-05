@@ -2293,11 +2293,7 @@ mod package_grouping_tests {
         let rv_lib = dir.path().join("rv").join("library");
         let arch_lib = rv_lib.join("4.5").join("x86_64-pc-linux-gnu");
         std::fs::create_dir_all(arch_lib.join("rvpkg")).unwrap();
-        std::fs::write(
-            arch_lib.join("rvpkg").join("NAMESPACE"),
-            "export(rv_fn)\n",
-        )
-        .unwrap();
+        std::fs::write(arch_lib.join("rvpkg").join("NAMESPACE"), "export(rv_fn)\n").unwrap();
         std::fs::write(
             arch_lib.join("rvpkg").join("DESCRIPTION"),
             "Package: rvpkg\nVersion: 1.2.3\n",
@@ -2308,11 +2304,14 @@ mod package_grouping_tests {
         std::fs::write(&script, "library(rvpkg)\nrv_fn()\n").unwrap();
 
         // Without rproject.toml or rv.lock, `rv/library` is not picked up.
-        let roots_without_marker = r_library_roots(std::slice::from_ref(&script));
-        assert!(
-            !roots_without_marker.iter().any(|r| r.path == rv_lib),
-            "unexpected rv/library without marker"
-        );
+        // Skipped in hermetic mode, where `r_library_roots` returns no roots.
+        if std::env::var_os("RY_NO_INSTALLED_LIBRARIES").is_none() {
+            let roots_without_marker = r_library_roots(std::slice::from_ref(&script));
+            assert!(
+                !roots_without_marker.iter().any(|r| r.path == rv_lib),
+                "unexpected rv/library without marker"
+            );
+        }
 
         // With `rproject.toml`, `rv/library` is discovered automatically (#1032).
         std::fs::write(
@@ -2347,10 +2346,7 @@ mod package_grouping_tests {
         let rv_lib = dir.path().join("rv").join("library");
         let lib_44 = rv_lib.join("4.4").join("x86_64-pc-linux-gnu");
         let lib_45 = rv_lib.join("4.5").join("x86_64-pc-linux-gnu");
-        for (lib, version, export) in [
-            (&lib_44, "1.0.0", "old_fn"),
-            (&lib_45, "2.0.0", "new_fn"),
-        ] {
+        for (lib, version, export) in [(&lib_44, "1.0.0", "old_fn"), (&lib_45, "2.0.0", "new_fn")] {
             let pkg = lib.join("mypkg");
             std::fs::create_dir_all(&pkg).unwrap();
             std::fs::write(pkg.join("NAMESPACE"), format!("export({export})\n")).unwrap();

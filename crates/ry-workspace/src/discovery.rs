@@ -1717,7 +1717,9 @@ mod shared_tests {
 
         // Without DESCRIPTION or rproject.toml/rv.lock, `rv/` is kept.
         assert_eq!(
-            discover_r_files(root, Some(root), &config, false).files.len(),
+            discover_r_files(root, Some(root), &config, false)
+                .files
+                .len(),
             3
         );
         assert!(is_single_file_walk_admitted(

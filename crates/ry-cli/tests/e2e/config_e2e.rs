@@ -1958,9 +1958,9 @@ fn rv_library_auto_discovery_pruning_and_explain_packages() {
     let parsed: serde_json::Value = serde_json::from_str(&explained_json.stdout()).unwrap();
     let roots = parsed["library_roots"].as_array().unwrap();
     assert!(
-        roots
-            .iter()
-            .any(|r| r.as_str().is_some_and(|s| std::path::Path::new(s).ends_with(&rv_suffix))),
+        roots.iter().any(|r| r
+            .as_str()
+            .is_some_and(|s| std::path::Path::new(s).ends_with(&rv_suffix))),
         "expected rv/library root in {parsed}"
     );
     let pkgs = parsed["packages"].as_array().unwrap();

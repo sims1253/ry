@@ -528,6 +528,10 @@ pub struct Checker {
     // Lexical function context used by call-site rules such as RY096.
     // A stack is required because nested functions replace, rather than
     // inherit, the set of formals relevant to `hasArg()`.
+    /// Count of active return-walk / callback frames whose own evaluation
+    /// environment is tainted by a binding installer (used by `r6_instance`
+    /// where `enclosing_formals` is intentionally not pushed).
+    installer_tainted_frames: usize,
     enclosing_formals: Vec<EnclosingFormals>,
     // Per enclosing function frame, from before its defaults run: names its
     // own code (body or defaults) may bind at any time.
@@ -815,6 +819,7 @@ impl Checker {
             load_bindings: HashMap::new(),
             deferred_captures: Vec::new(),
             superassigned_captures: Vec::new(),
+            installer_tainted_frames: 0,
             enclosing_formals: Vec::new(),
             frame_writes: Vec::new(),
             loop_frames: Vec::new(),

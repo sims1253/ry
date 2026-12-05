@@ -280,6 +280,7 @@ impl Checker {
             return None;
         }
         if inventory.top_level_installers_tainted()
+            || self.installer_tainted_frames > 0
             || self
                 .enclosing_formals
                 .iter()

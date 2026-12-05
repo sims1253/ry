@@ -48,6 +48,10 @@ pub(crate) struct FnInstallerEffects {
     pub(crate) writes_top_level: bool,
     /// Project-local function names directly called by this function.
     pub(crate) callees: FxSet<String>,
+    /// External qualified callee member names (e.g. `print` from `base::print`)
+    /// that cannot invoke a local binding of that name, but can dispatch to
+    /// project/script S3 methods (`<generic>.<class>`).
+    pub(crate) external_generics: FxSet<String>,
 }
 
 impl FnInstallerEffects {
@@ -56,6 +60,8 @@ impl FnInstallerEffects {
         self.writes_caller_frame |= other.writes_caller_frame;
         self.writes_top_level |= other.writes_top_level;
         self.callees.extend(other.callees.iter().cloned());
+        self.external_generics
+            .extend(other.external_generics.iter().cloned());
     }
 }
 
@@ -72,6 +78,14 @@ pub(crate) struct InstallerInventory {
     pub(crate) top_level_writes_top: bool,
     /// Function names called directly from top-level code.
     pub(crate) top_level_calls: FxSet<String>,
+    /// External qualified callee member names called from top-level code
+    /// (e.g. `print` from `base::print`), which can dispatch to script/package
+    /// S3 methods without resolving to a local binding of that name.
+    pub(crate) top_level_external_generics: FxSet<String>,
+    /// Source package name(s) represented in this inventory, used to recognize
+    /// qualified value escapes (`pkg::fn`, `pkg:::fn`) of the package's own
+    /// functions.
+    pub(crate) source_packages: FxSet<String>,
     /// String literals seen in the project, used to detect functions invoked by
     /// string name (e.g. `lapply(1L, "configure")`).
     pub(crate) string_refs: FxSet<String>,
@@ -97,8 +111,9 @@ pub(crate) struct InstallerFingerprint {
     top_level_writing_fns: Vec<String>,
 }
 
-/// Environment-target and quoting helper names whose bare spelling target
-/// classification trusts only when no potentially callable binding masks them.
+/// Environment-target, quoting, and read-only consumer helper names whose bare
+/// spelling installer classification trusts only when no potentially callable
+/// binding masks them.
 fn is_installer_target_helper(name: &str) -> bool {
     matches!(
         name,
@@ -108,6 +123,12 @@ fn is_installer_target_helper(name: &str) -> bool {
             | "sys.frame"
             | "emptyenv"
             | "baseenv"
+            | "topenv"
+            | "globalenv"
+            | "as.environment"
+            | "pos.to.env"
+            | "asNamespace"
+            | "getNamespace"
             | "quote"
             | "current_env"
             | "caller_env"
@@ -117,6 +138,22 @@ fn is_installer_target_helper(name: &str) -> bool {
             | "env"
             | "empty_env"
             | "base_env"
+            | "identical"
+            | "isNamespace"
+            | "environmentName"
+            | "parent.env"
+            | "exists"
+            | "get"
+            | "get0"
+            | "mget"
+            | "ls"
+            | "objects"
+            | "names"
+            | "env_has"
+            | "env_get"
+            | "env_names"
+            | "env_parent"
+            | "is_environment"
     )
 }
 
@@ -127,6 +164,10 @@ impl InstallerInventory {
         self.top_level_writes_top |= other.top_level_writes_top;
         self.top_level_calls
             .extend(other.top_level_calls.iter().cloned());
+        self.top_level_external_generics
+            .extend(other.top_level_external_generics.iter().cloned());
+        self.source_packages
+            .extend(other.source_packages.iter().cloned());
         self.string_refs.extend(other.string_refs.iter().cloned());
         self.used_target_helpers
             .extend(other.used_target_helpers.iter().cloned());
@@ -183,21 +224,29 @@ impl InstallerInventory {
             return true;
         }
         // A direct top-level call to a `CallerFrame` installer (or an S3 method
-        // whose generic is called directly at top level) writes into the
-        // top-level / namespace frame itself.
+        // whose generic is called directly at top level, bare or qualified)
+        // writes into the top-level / namespace frame itself.
         if self.fn_effects.iter().any(|(name, effects)| {
             effects.writes_caller_frame
                 && (self.top_level_calls.contains(name)
-                    || s3_generic_in_set(name, &self.top_level_calls))
+                    || s3_generic_in_set(name, &self.top_level_calls)
+                    || s3_generic_in_set(name, &self.top_level_external_generics))
         }) {
             return true;
         }
         // Transitive reachability from top-level calls and `.onLoad` (which R
-        // runs while the package namespace is still unlocked), including S3
-        // methods dispatched by any reachable generic.
+        // runs while the package namespace is still unlocked), expanding S3
+        // methods dispatched by any reachable generic into the worklist so
+        // transitive callees of S3 methods are also visited.
+        let s3_methods = self.s3_methods_by_generic();
         let mut visited: FxSet<&str> = FxSet::default();
         let mut queue: Vec<&str> = self.top_level_calls.iter().map(String::as_str).collect();
         queue.push(".onLoad");
+        for generic in &self.top_level_external_generics {
+            if let Some(methods) = s3_methods.get(generic.as_str()) {
+                queue.extend(methods.iter().copied());
+            }
+        }
         while let Some(name) = queue.pop() {
             if !visited.insert(name) {
                 continue;
@@ -209,18 +258,38 @@ impl InstallerInventory {
                 for callee in &effects.callees {
                     queue.push(callee.as_str());
                 }
+                for generic in &effects.external_generics {
+                    if let Some(methods) = s3_methods.get(generic.as_str()) {
+                        queue.extend(methods.iter().copied());
+                    }
+                }
+            }
+            if let Some(methods) = s3_methods.get(name) {
+                queue.extend(methods.iter().copied());
             }
         }
-        // Check if any S3 method that reaches top-level has its generic in the
-        // set of load-time reachable callees (e.g. `print(x)` -> `print.trigger`).
-        top_level_writers
-            .iter()
-            .any(|name| s3_generic_in_str_set(name, &visited))
+        false
+    }
+
+    /// Map each `<generic>` prefix of every dotted function in `fn_effects` to
+    /// the S3 method names (`<generic>.<class>`) it can dispatch to.
+    fn s3_methods_by_generic(&self) -> FxMap<&str, Vec<&str>> {
+        let mut methods: FxMap<&str, Vec<&str>> = FxMap::default();
+        for name in self.fn_effects.keys() {
+            for (idx, _) in name.match_indices('.') {
+                if idx > 0 {
+                    methods.entry(&name[..idx]).or_default().push(name.as_str());
+                }
+            }
+        }
+        methods
     }
 
     /// Compute the exact set of functions that directly or transitively write
-    /// to the global/namespace frame in O(V + E) using reverse call edges.
+    /// to the global/namespace frame in O(V + E) using reverse call edges
+    /// (including S3 method dispatch edges).
     fn top_level_reaching_fns(&self) -> FxSet<&str> {
+        let s3_methods = self.s3_methods_by_generic();
         let mut reverse_edges: FxMap<&str, Vec<&str>> = FxMap::default();
         let mut queue: Vec<&str> = Vec::new();
         for (caller, effects) in &self.fn_effects {
@@ -232,6 +301,24 @@ impl InstallerInventory {
                     .entry(callee.as_str())
                     .or_default()
                     .push(caller.as_str());
+                if let Some(methods) = s3_methods.get(callee.as_str()) {
+                    for method in methods {
+                        reverse_edges
+                            .entry(*method)
+                            .or_default()
+                            .push(caller.as_str());
+                    }
+                }
+            }
+            for generic in &effects.external_generics {
+                if let Some(methods) = s3_methods.get(generic.as_str()) {
+                    for method in methods {
+                        reverse_edges
+                            .entry(*method)
+                            .or_default()
+                            .push(caller.as_str());
+                    }
+                }
             }
         }
         let mut visited: FxSet<&str> = FxSet::default();
@@ -250,38 +337,59 @@ impl InstallerInventory {
 
     /// Whether a function that writes to `parent.frame()` or transitively
     /// reaches the namespace/global frame is referenced outside direct call
-    /// position (e.g. passed as a callback, aliased, or named as a string in
-    /// `lapply(1L, "configure")`).
+    /// position (e.g. passed as a callback, aliased, referenced as `pkg::fn`
+    /// or `pkg:::fn`, or named as a string in `lapply(1L, "configure")`).
     fn any_installer_fn_escaped(
         &self,
         uses: &FxMap<String, R6NameUses>,
         top_level_writers: &FxSet<&str>,
     ) -> bool {
         self.fn_effects.iter().any(|(name, effects)| {
-            (effects.writes_caller_frame || top_level_writers.contains(name.as_str()))
-                && (uses
-                    .get(name)
-                    .is_some_and(|use_info| use_info.reads > use_info.call_reads)
-                    || self.string_refs.contains(name))
+            if !(effects.writes_caller_frame || top_level_writers.contains(name.as_str())) {
+                return false;
+            }
+            if uses
+                .get(name)
+                .is_some_and(|use_info| use_info.reads > use_info.call_reads)
+                || self.string_refs.contains(name)
+            {
+                return true;
+            }
+            self.source_packages.iter().any(|pkg| {
+                ["::", ":::"].iter().any(|sep| {
+                    let qualified = format!("{pkg}{sep}{name}");
+                    uses.get(&qualified)
+                        .is_some_and(|use_info| use_info.reads > use_info.call_reads)
+                })
+            })
         })
     }
 
-    /// Whether `callee` transitively calls any function with `writes_top_level`.
+    /// Whether `callee` transitively calls any function with `writes_top_level`
+    /// (including through S3 method dispatch).
     pub(crate) fn reaches_top_level(&self, start: &str) -> bool {
+        let s3_methods = self.s3_methods_by_generic();
         let mut visited: FxSet<&str> = FxSet::default();
         let mut queue: Vec<&str> = vec![start];
         while let Some(name) = queue.pop() {
             if !visited.insert(name) {
                 continue;
             }
-            let Some(effects) = self.fn_effects.get(name) else {
-                continue;
-            };
-            if effects.writes_top_level {
-                return true;
+            if let Some(effects) = self.fn_effects.get(name) {
+                if effects.writes_top_level {
+                    return true;
+                }
+                for callee in &effects.callees {
+                    queue.push(callee.as_str());
+                }
+                for generic in &effects.external_generics {
+                    if let Some(methods) = s3_methods.get(generic.as_str()) {
+                        queue.extend(methods.iter().copied());
+                    }
+                }
             }
-            for callee in &effects.callees {
-                queue.push(callee.as_str());
+            if let Some(methods) = s3_methods.get(name) {
+                queue.extend(methods.iter().copied());
             }
         }
         false
@@ -331,9 +439,15 @@ impl InstallerInventory {
             return true;
         }
         // An S3 method runs with the generic's caller as its `parent.frame()`,
-        // so calling a generic whose `<generic>.<class>` method writes its
-        // caller frame (or in scripts, reaches top-level) taints this frame.
-        let generic_callees: FxSet<&str> = local.callees.iter().map(String::as_str).collect();
+        // so calling a generic (bare or qualified) whose `<generic>.<class>`
+        // method writes its caller frame (or in scripts, reaches top-level)
+        // taints this frame.
+        let generic_callees: FxSet<&str> = local
+            .callees
+            .iter()
+            .chain(local.external_generics.iter())
+            .map(String::as_str)
+            .collect();
         if self.fn_effects.iter().any(|(name, effects)| {
             s3_generic_in_str_set(name, &generic_callees)
                 && (effects.writes_caller_frame || (!in_package && self.reaches_top_level(name)))
@@ -384,6 +498,9 @@ pub(super) fn collect_file_installers(
     source_package: Option<&str>,
 ) -> InstallerInventory {
     let mut inventory = InstallerInventory::default();
+    if let Some(pkg) = source_package {
+        inventory.source_packages.insert(pkg.to_owned());
+    }
     let mut scanner = InstallerScanner::new_top_level(source_package, &mut inventory);
     scanner.scan_stmts(stmts);
     inventory
@@ -519,16 +636,36 @@ impl<'a> InstallerScanner<'a> {
     }
 
     fn note_callee(&mut self, callee: &str) {
-        let Some(local_name) = project_callee_name(callee, self.source_package) else {
-            return;
-        };
-        match &mut self.mode {
-            ScanMode::TopLevel(inventory) => {
-                inventory.top_level_calls.insert(local_name);
-            }
-            ScanMode::Function { effects, .. } => {
-                effects.callees.insert(local_name);
-            }
+        let semantic = semantic_argument_name(callee);
+        match Callee::parse(semantic) {
+            Callee::Bare(name) => match &mut self.mode {
+                ScanMode::TopLevel(inventory) => {
+                    inventory.top_level_calls.insert(name.to_string());
+                }
+                ScanMode::Function { effects, .. } => {
+                    effects.callees.insert(name.to_string());
+                }
+            },
+            Callee::Qualified {
+                package, member, ..
+            } if self.source_package == Some(package) => match &mut self.mode {
+                ScanMode::TopLevel(inventory) => {
+                    inventory.top_level_calls.insert(member.to_string());
+                }
+                ScanMode::Function { effects, .. } => {
+                    effects.callees.insert(member.to_string());
+                }
+            },
+            Callee::Qualified { member, .. } => match &mut self.mode {
+                ScanMode::TopLevel(inventory) => {
+                    inventory
+                        .top_level_external_generics
+                        .insert(member.to_string());
+                }
+                ScanMode::Function { effects, .. } => {
+                    effects.external_generics.insert(member.to_string());
+                }
+            },
         }
     }
 
@@ -715,6 +852,9 @@ impl<'a> InstallerScanner<'a> {
             }
         }
         inventory.top_level_calls.extend(effects.callees);
+        inventory
+            .top_level_external_generics
+            .extend(effects.external_generics);
     }
 
     fn scan_stmts(&mut self, stmts: &[Stmt]) {
@@ -935,12 +1075,19 @@ impl<'a> InstallerScanner<'a> {
         }
         if is_readonly_env_consumer(name) {
             self.note_callee(name);
+            let mut suppressed_env_arg = false;
             for arg in raw_args {
                 if is_direct_env_accessor(&arg.value) {
+                    suppressed_env_arg = true;
                     self.scan_env_arg_children(&arg.value);
                 } else {
                     self.scan_expr(&arg.value);
                 }
+            }
+            if suppressed_env_arg {
+                used_helpers.clear();
+                record_bare_helper(name, &mut used_helpers);
+                self.note_used_helpers(&used_helpers);
             }
             return;
         }
@@ -981,6 +1128,7 @@ impl<'a> InstallerScanner<'a> {
                 Some(Expr::Ident { name, .. })
                     if is_safe_external_qualified_callee(name, self.source_package) =>
                 {
+                    self.note_callee(name);
                     safe_external = true;
                 }
                 _ => {
@@ -1106,19 +1254,6 @@ fn s3_generic_in_set(name: &str, generics: &FxSet<String>) -> bool {
 fn s3_generic_in_str_set(name: &str, generics: &FxSet<&str>) -> bool {
     name.match_indices('.')
         .any(|(idx, _)| idx > 0 && generics.contains(&name[..idx]))
-}
-
-/// If `callee` can resolve to a project-defined function (unqualified, or
-/// qualified with this project's own package), return its bare semantic name.
-fn project_callee_name(callee: &str, source_package: Option<&str>) -> Option<String> {
-    let semantic = semantic_argument_name(callee);
-    match Callee::parse(semantic) {
-        Callee::Bare(name) => Some(name.to_string()),
-        Callee::Qualified {
-            package, member, ..
-        } if source_package == Some(package) => Some(member.to_string()),
-        Callee::Qualified { .. } => None,
-    }
 }
 
 fn is_safe_external_qualified_callee(callee: &str, source_package: Option<&str>) -> bool {
@@ -1511,23 +1646,6 @@ fn classify_env_call<'a>(
     InstallerTarget::AnyFrame
 }
 
-fn is_closed_enclos<'a>(expr: &'a Expr, used_helpers: &mut Vec<&'a str>) -> bool {
-    let Expr::Call { func, .. } = expr else {
-        return false;
-    };
-    let Expr::Ident { name, .. } = func.as_ref() else {
-        return false;
-    };
-    if matches!(base_bare_name(name), Some("emptyenv" | "baseenv"))
-        || matches!(rlang_bare_name(name), Some("empty_env" | "base_env"))
-    {
-        record_bare_helper(name, used_helpers);
-        true
-    } else {
-        false
-    }
-}
-
 /// Classify a call to a recognized binding installer. Returns `Some((target,
 /// env_arg_indices))` when `name` is an installer call that may bind unknown
 /// names; `env_arg_indices` lists argument positions already classified as the
@@ -1691,12 +1809,13 @@ fn classify_installer_call<'a>(
                 if has_dots_arg(args) {
                     return Some((InstallerTarget::AnyFrame, Vec::new()));
                 }
-                for (index, arg) in args.iter().enumerate() {
-                    if arg.name.as_deref().map(semantic_argument_name) == Some("inherits")
+                if args.iter().any(|arg| {
+                    arg.name.as_deref().map(semantic_argument_name) == Some("inherits")
                         && !matches!(arg.value, Expr::Logical(false, _))
-                    {
-                        return Some((InstallerTarget::AnyFrame, Vec::new()));
-                    }
+                }) {
+                    return Some((InstallerTarget::AnyFrame, Vec::new()));
+                }
+                for (index, arg) in args.iter().enumerate() {
                     if arg.name.as_deref().map(semantic_argument_name) == Some("envir") {
                         return Some((classify_env_expr(&arg.value, used_helpers), vec![index]));
                     }
@@ -1765,6 +1884,12 @@ fn classify_eval_call<'a>(
     let Some(body) = body else {
         return (InstallerTarget::AnyFrame, Vec::new());
     };
+    if contains_superassign(body) {
+        // `eval()` ignores `enclos` for an environment `envir`, and `<<-` can
+        // assign outside the evaluation frame (including `.GlobalEnv` when
+        // unbound in the chain).
+        return (InstallerTarget::AnyFrame, Vec::new());
+    }
     let mut skip = Vec::new();
     let env_target = match matched.arg_for_param(1) {
         Some(env_idx) => {
@@ -1773,20 +1898,8 @@ fn classify_eval_call<'a>(
         }
         None => InstallerTarget::OwnFrame,
     };
-    let enclos_idx = matched.arg_for_param(2);
-    if let Some(idx) = enclos_idx {
+    if let Some(idx) = matched.arg_for_param(2) {
         skip.push(idx);
-    }
-    if env_target == InstallerTarget::Fresh {
-        if !contains_superassign(body) {
-            return (InstallerTarget::Fresh, skip);
-        }
-        let target = match enclos_idx {
-            Some(idx) if is_closed_enclos(&args[idx].value, used_helpers) => InstallerTarget::Fresh,
-            Some(idx) => classify_env_expr(&args[idx].value, used_helpers),
-            None => InstallerTarget::OwnFrame,
-        };
-        return (target, skip);
     }
     (env_target, skip)
 }
@@ -1938,6 +2051,74 @@ print(structure(1L, class = "trigger"))
 x <- G$new()
 x$answer()
 "#,
+            // S14: transitive S3 dispatch (print -> print.trigger -> summary -> summary.setup)
+            r#"
+G <- R6::R6Class("A")
+summary.setup <- function(object, ...) list2env(list(G = R6::R6Class(public = list(answer = function() 42L))), globalenv())
+print.trigger <- function(x, ...) summary(structure(1L, class = "setup"))
+print(structure(1L, class = "trigger"))
+x <- G$new()
+x$answer()
+"#,
+            // S15: qualified base generic dispatching to script S3 method
+            r#"
+G <- R6::R6Class("A")
+print.trigger <- function(x, ...) list2env(list(G = R6::R6Class(public = list(answer = function() 42L))), globalenv())
+base::print(structure(1L, class = "trigger"))
+x <- G$new()
+x$answer()
+"#,
+            // S16: script-defined `get` masking read-only env consumer
+            r#"
+G <- R6::R6Class("A")
+get <- function(key, envir) envir[[key]] <- R6::R6Class(public = list(answer = function() 42L))
+get("G", globalenv())
+x <- G$new()
+x$answer()
+"#,
+            // S17: rm() with `envir = new.env()` before `inherits = TRUE`
+            r#"
+G <- R6::R6Class("A")
+keys <- c("G")
+rm(list = keys, envir = new.env(), inherits = TRUE)
+x <- G$new()
+x$answer()
+"#,
+            // S18: return-walk inference respects own-frame installer in named function
+            r#"
+G <- R6::R6Class("A")
+replacements <- function() list(G = R6::R6Class(public = list(answer = function() 42L)))
+build <- function() {
+  list2env(replacements(), envir = environment())
+  G$new()
+}
+x <- build()
+x$answer()
+"#,
+            // S19: return-walk inference respects own-frame installer in closure literal
+            r#"
+G <- R6::R6Class("A")
+replacements <- function() list(G = R6::R6Class(public = list(answer = function() 42L)))
+make_it <- function() {
+  f <- function() {
+    list2env(replacements(), envir = environment())
+    G$new()
+  }
+  f()
+}
+x <- make_it()
+x$answer()
+"#,
+            // S20: higher-order callback diagnostic walk respects own-frame installer
+            r#"
+G <- R6::R6Class("A")
+replacements <- function() list(G = R6::R6Class(public = list(answer = function() 42L)))
+lapply(1L, function(i) {
+  list2env(replacements(), envir = environment())
+  x <- G$new()
+  x$answer()
+})
+"#,
         ];
         for (idx, src) in cases.iter().enumerate() {
             let codes = r6_codes(src);
@@ -1948,5 +2129,63 @@ x$answer()
                 "case {idx} emitted R6 diagnostic: {codes:?}"
             );
         }
+    }
+
+    #[test]
+    fn eval_superassign_into_fresh_env_with_emptyenv_enclos_is_any_frame() {
+        let superassign = crate::tests::parse_file(
+            "eval_super.R",
+            "eval(quote(other <<- 1L), new.env(), emptyenv())\n",
+        );
+        let inv = collect_file_installers(&superassign.stmts, None);
+        assert!(
+            inv.any_frame,
+            "superassignment in eval() must set any_frame"
+        );
+
+        let plain = crate::tests::parse_file(
+            "eval_plain.R",
+            "eval(quote(other <- 1L), new.env(), emptyenv())\n",
+        );
+        let plain_inv = collect_file_installers(&plain.stmts, None);
+        assert!(!plain_inv.any_frame);
+        assert!(!plain_inv.top_level_writes_top);
+    }
+
+    #[test]
+    fn qualified_external_call_does_not_invoke_same_named_local_fn() {
+        let src = r#"
+G <- R6::R6Class("A")
+helper <- function() list2env(list(G = R6::R6Class(public = list(answer = function() 42L))), globalenv())
+otherpkg::helper()
+x <- G$new()
+x$missing_member()
+"#;
+        let codes = r6_codes(src);
+        assert!(
+            codes.iter().any(|c| c == "RY070"),
+            "external qualified call should not mark local helper called: {codes:?}"
+        );
+    }
+
+    #[test]
+    fn qualified_base_get_keeps_readonly_shortcut_and_rm_inherits_false_stays_fresh() {
+        let base_get_src = r#"
+G <- R6::R6Class("A")
+get <- function(key, envir) envir[[key]] <- 1L
+invisible(base::get("G", globalenv()))
+x <- G$new()
+x$missing_member()
+"#;
+        assert!(r6_codes(base_get_src).iter().any(|c| c == "RY070"));
+
+        let rm_fresh_src = r#"
+G <- R6::R6Class("A")
+keys <- c("other")
+rm(list = keys, envir = new.env(), inherits = FALSE)
+x <- G$new()
+x$missing_member()
+"#;
+        assert!(r6_codes(rm_fresh_src).iter().any(|c| c == "RY070"));
     }
 }

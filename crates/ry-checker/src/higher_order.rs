@@ -600,7 +600,7 @@ impl Checker {
         if depth >= MAX_CLOSURE_DEPTH {
             return None;
         }
-        self.walk_literal_returns(body, captured_scope, depth, |scope| {
+        self.walk_literal_returns(params, body, captured_scope, depth, |scope| {
             for (i, p) in params.iter().enumerate() {
                 let t = call_arg_types.get(i).cloned().unwrap_or(RType::unknown());
                 scope.insert(p.name.clone(), t);
@@ -716,7 +716,14 @@ impl Checker {
             }
             let mut returns = Vec::new();
             let saved_executed_attachments = self.executed_attachments.clone();
+            let frame_tainted = self.frame_has_installer_write(params, body);
+            if frame_tainted {
+                self.installer_tainted_frames += 1;
+            }
             self.walk_body_returns(body, &mut fn_scope, &mut returns, 0);
+            if frame_tainted {
+                self.installer_tainted_frames -= 1;
+            }
             self.executed_attachments = saved_executed_attachments;
             return Some(known_join(returns));
         }

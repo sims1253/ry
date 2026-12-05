@@ -294,3 +294,54 @@ asg(\"Counter\", R6::R6Class(\"B\", public = list(reset = function() NULL)), env
     let codes = check_package(&[("counter.R", GENERATOR), ("use.R", USE), ("zzz.R", setup)]);
     assert!(codes.is_empty(), "{codes:?}");
 }
+
+#[test]
+fn masked_topenv_accessor_withholds_r6_trust() {
+    let helpers = "\
+topenv <- function(e) e
+";
+    let use_it = "\
+use_it <- function() {
+  list2env(list(Counter = R6::R6Class(\"B\", public = list(reset = function() NULL))),
+           envir = topenv(environment()))
+  counter <- Counter$new()
+  counter$reset()
+}
+";
+    let codes = check_package(&[
+        ("counter.R", GENERATOR),
+        ("helpers.R", helpers),
+        ("use.R", use_it),
+    ]);
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn qualified_value_escape_of_package_installer_keeps_generators_open() {
+    let setup = "\
+configure <- function(i) {
+  list2env(list(Counter = R6::R6Class(\"B\", public = list(reset = function() NULL))),
+           envir = topenv())
+}
+.onLoad <- function(libname, pkgname) {
+  lapply(1L, fixture:::configure)
+}
+";
+    let codes = check_package(&[("counter.R", GENERATOR), ("use.R", USE), ("zzz.R", setup)]);
+    assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn qualified_direct_call_of_package_installer_outside_load_does_not_escape() {
+    let setup = "\
+configure <- function() {
+  list2env(list(Counter = R6::R6Class(\"B\", public = list(reset = function() NULL))),
+           envir = parent.frame())
+}
+other <- function() {
+  fixture:::configure()
+}
+";
+    let codes = check_package(&[("counter.R", GENERATOR), ("use.R", USE), ("zzz.R", setup)]);
+    assert_eq!(codes, ["RY070"]);
+}

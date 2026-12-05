@@ -719,11 +719,20 @@ impl Checker {
             .push(assigned_names_in_body(body_clone));
 
         let mut returns: Vec<RType> = Vec::new();
+        // Track own-frame binding-installer taint so `r6_instance` during
+        // pass-2 return inference agrees with the pass-3 diagnostic walk.
+        let frame_tainted = self.frame_has_installer_write(&function.source_params, body_clone);
+        if frame_tainted {
+            self.installer_tainted_frames += 1;
+        }
         // Walk the body via the unified walker in discarding mode, with
         // return collection enabled. The discarding flag is set by the
         // caller (refine_fn_return runs inside the fixpoint which sets
         // discarding=true at the run_fixpoint entry).
         self.walk_body_returns(body_clone, &mut scope, &mut returns, 0);
+        if frame_tainted {
+            self.installer_tainted_frames -= 1;
+        }
 
         // Fold the collected return types without an UNKNOWN identity:
         // join() treats Opaque as absorbing.

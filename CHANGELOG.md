@@ -4,6 +4,22 @@ All notable changes to ry are documented in this file.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-05
+
+This release adds language server hover (inferred types, resolved callees,
+S3 method dispatch, and opacity reasons), machine-applicable fixes
+(`ry check --fix` and LSP quick-fix code actions), S4 and R6 class checks,
+version-drift auditing for embedded stubs, and opacity reporting in
+`ry check --statistics` and `ry dump-facts --opacity`. It also migrates the
+language server from `tower-lsp`/`tokio` to `lsp-server` with plain threads,
+ships profile-guided (PGO) release binaries on Linux and x86_64 Windows,
+splits RY032's parameter-length heuristic into opt-in RY130, and shares
+CLI/LSP session assembly in `ry-workspace`.
+
+The vendored typeshed moves to the tagged `r-typeshed` 0.7.3 release, which
+completes the `R6` 2.6.1 export inventory and removes false exact class and
+length claims from `stats::lm()`, `stats::aov()`, and `stats::glm()`.
+
 ### Added
 
 - Embedded stubs whose package is installed a major version away from the
@@ -3304,7 +3320,8 @@ in under a second in release mode.
 
 - Initial release.
 
-[Unreleased]: https://github.com/sims1253/ry/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/sims1253/ry/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/sims1253/ry/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/sims1253/ry/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/sims1253/ry/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/sims1253/ry/compare/v0.10.0...v0.11.0

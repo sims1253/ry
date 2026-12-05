@@ -193,12 +193,7 @@ fn reflects_own_arguments(func: &Expr, args: &[Arg]) -> bool {
         "mget" => {
             let envir = args
                 .iter()
-                .find(|argument| {
-                    argument
-                        .name
-                        .as_deref()
-                        .is_some_and(|tag| semantic_argument_name(tag) == "envir")
-                })
+                .find(|argument| argument.name.as_deref() == Some("envir"))
                 .or_else(|| {
                     args.iter()
                         .filter(|argument| argument.name.is_none())
@@ -324,26 +319,44 @@ pub(crate) fn match_arguments(param_names: &[&str], args: &[Arg]) -> ArgumentMat
     )
 }
 
+fn is_quoted_formal(name: &str) -> bool {
+    name.len() >= 2
+        && matches!(
+            (name.as_bytes()[0], name.as_bytes()[name.len() - 1]),
+            (b'`', b'`') | (b'"', b'"') | (b'\'', b'\'')
+        )
+}
+
+/// Decode a source-spelled formal name using the same escape rules as parser
+/// lowering (`decode_r_quoted_name`), leaving plain identifiers borrowed.
+fn decode_formal_name(name: &str) -> std::borrow::Cow<'_, str> {
+    if is_quoted_formal(name)
+        && let Some(decoded) = ry_core::parser::decode_r_quoted_name(name)
+    {
+        return std::borrow::Cow::Owned(decoded);
+    }
+    std::borrow::Cow::Borrowed(name)
+}
+
 /// [`match_argument_names`] over source-spelled formals and already-decoded
-/// argument tags: R matches a quoted formal (`` `x` ``) by its semantic name,
-/// while `Arg.name` was already decoded during lowering so tags are passed
-/// through unchanged (avoiding double-unquoting a tag such as `'"x"'`).
+/// argument tags: R matches a quoted formal (`` `x` ``, `` `\x61` ``) by its
+/// decoded semantic name, while `Arg.name` was already decoded during lowering
+/// so tags are passed through unchanged (avoiding double-unquoting a tag such
+/// as `'"x"'`).
 pub(crate) fn match_source_names<'a>(
     param_names: &[&str],
     names: impl Iterator<Item = Option<&'a str>> + Clone,
 ) -> ArgumentMatch {
     // Most formals are plain identifiers; borrow them as they are.
-    if param_names
-        .iter()
-        .all(|name| semantic_argument_name(name) == *name)
-    {
+    if param_names.iter().all(|name| !is_quoted_formal(name)) {
         return match_argument_names(param_names, names);
     }
-    let param_names: Vec<&str> = param_names
+    let decoded: Vec<std::borrow::Cow<'_, str>> = param_names
         .iter()
-        .map(|name| semantic_argument_name(name))
+        .map(|name| decode_formal_name(name))
         .collect();
-    match_argument_names(&param_names, names)
+    let borrowed: Vec<&str> = decoded.iter().map(std::borrow::Cow::as_ref).collect();
+    match_argument_names(&borrowed, names)
 }
 
 pub(crate) fn match_argument_names<'a>(
@@ -730,7 +743,7 @@ impl Checker {
         let candidates: Vec<(&str, PinnedConstant, Span)> = args
             .iter()
             .filter_map(|argument| {
-                let tag = semantic_argument_name(argument.name.as_deref()?);
+                let tag = argument.name.as_deref()?;
                 if tag.is_empty() || tag == "..." || owning_frame(tag).is_none() {
                     return None;
                 }
@@ -904,9 +917,9 @@ impl Checker {
             let argument_name = argument.name.as_deref().unwrap_or_default();
             // Expanded exact names can change which partial matches are valid.
             if forwards_dots
-                && names.iter().any(|name| {
-                    semantic_argument_name(name).starts_with(semantic_argument_name(argument_name))
-                })
+                && names
+                    .iter()
+                    .any(|name| decode_formal_name(name).starts_with(argument_name))
             {
                 continue;
             }
@@ -985,10 +998,11 @@ impl Checker {
             // partial matches. Only an exact named hole pins a missing formal.
             let missing = if forwards_dots {
                 args.iter().any(|argument| {
-                    argument.name.as_deref().is_some_and(|name| {
-                        semantic_argument_name(name)
-                            == semantic_argument_name(names[parameter_index])
-                    }) && matches!(argument.value, Expr::Missing(_))
+                    argument
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| name == decode_formal_name(names[parameter_index]))
+                        && matches!(argument.value, Expr::Missing(_))
                 })
             } else {
                 !bindings.bound_params[parameter_index]
@@ -1184,6 +1198,15 @@ mod argument_matching_tests {
 
         let quoted_formal = match_arguments(&["`na.rm`"], &[argument(Some("na"))]);
         assert_eq!(quoted_formal.param_for_arg, vec![Some(0)]);
+
+        let escaped_formal = match_arguments(&["`\\x61`"], &[argument(Some("a"))]);
+        assert_eq!(escaped_formal.param_for_arg, vec![Some(0)]);
+        assert!(escaped_formal.unmatched_named.is_empty());
+
+        let escaped_formal_literal_quote =
+            match_arguments(&["`\\x61`"], &[argument(Some("\"a\""))]);
+        assert_eq!(escaped_formal_literal_quote.param_for_arg, vec![None]);
+        assert_eq!(escaped_formal_literal_quote.unmatched_named, vec![0]);
 
         // An empty decoded tag is a prefix of every formal, so R's psmatch binds
         // it to a unique pre-dots formal. (R's parser rejects `"" = v`;

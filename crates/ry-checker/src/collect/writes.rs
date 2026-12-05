@@ -273,7 +273,7 @@ fn collect_rm_list(expr: &Expr, writes: &mut WriteSet) {
 
 fn collect_rm_targets(args: &[Arg], writes: &mut WriteSet) {
     for argument in args {
-        match argument.name.as_deref().map(semantic_argument_name) {
+        match argument.name.as_deref() {
             Some("list") => collect_rm_list(&argument.value, writes),
             Some("pos" | "envir" | "inherits") => {}
             _ => writes.insert_name(target_name(&argument.value)),
@@ -335,7 +335,7 @@ pub(super) fn rcpp_module_bindings(
         Expr::Call { func, args, .. } if is_c_call_head(func) => args
             .iter()
             .map(|element| match (&element.name, &element.value) {
-                (Some(alias), Expr::String(..)) => Some(semantic_argument_name(alias).to_string()),
+                (Some(alias), Expr::String(..)) => Some(alias.clone()),
                 (None, Expr::String(name, _)) => Some(name.clone()),
                 _ => None,
             })
@@ -353,7 +353,7 @@ pub(super) fn rcpp_module_bindings(
 /// The argument named `formal`, else the first positional one.
 pub(super) fn named_or_first_positional<'a>(args: &'a [Arg], formal: &str) -> Option<&'a Arg> {
     args.iter()
-        .find(|argument| argument.name.as_deref().map(semantic_argument_name) == Some(formal))
+        .find(|argument| argument.name.as_deref() == Some(formal))
         .or_else(|| args.iter().find(|argument| argument.name.is_none()))
 }
 

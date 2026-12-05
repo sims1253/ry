@@ -44,13 +44,15 @@ impl Checker {
         };
         // Unlike closure matching, the first actual is EXPR even when named.
         // Later EXPR tags remain ordinary alternative names.
-        if first.name.as_deref().is_some_and(|name| {
-            let name = semantic_argument_name(name);
-            name.is_empty() || name.contains('\\') || !"EXPR".starts_with(name)
-        }) || args.iter().any(|arg| {
-            arg.name.as_deref().is_some_and(|name| name.contains('\\'))
-                || matches!(&arg.value, Expr::Ident { name, .. } if name == "...")
-        }) {
+        if first
+            .name
+            .as_deref()
+            .is_some_and(|name| name.is_empty() || name.contains('\\') || !"EXPR".starts_with(name))
+            || args.iter().any(|arg| {
+                arg.name.as_deref().is_some_and(|name| name.contains('\\'))
+                    || matches!(&arg.value, Expr::Ident { name, .. } if name == "...")
+            })
+        {
             return unknown(scope);
         }
         // Parentheses are normalized out of the AST, but R can rebind `(`.
@@ -86,11 +88,10 @@ impl Checker {
                 if defaults.len() > 1 {
                     return unknown(scope);
                 }
-                if let Some(start) = alternatives.iter().position(|arg| {
-                    arg.name
-                        .as_deref()
-                        .is_some_and(|name| semantic_argument_name(name) == selector)
-                }) {
+                if let Some(start) = alternatives
+                    .iter()
+                    .position(|arg| arg.name.as_deref() == Some(selector))
+                {
                     (start..alternatives.len())
                         .find(|&index| !matches!(alternatives[index].value, Expr::Missing(_)))
                 } else {

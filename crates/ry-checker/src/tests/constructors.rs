@@ -512,3 +512,139 @@ fn data_frame_mangling_expansion_metadata_and_union_columns() {
     assert_eq!(scope_esc.get("v3").unwrap().mode, Mode::Character);
     assert_eq!(scope_esc.get("v4").unwrap().mode, Mode::Character);
 }
+
+#[test]
+fn data_frame_and_decoded_tag_review_regressions() {
+    // 1. Escaped source-spelled formals match decoded argument tags, while
+    // literal-quoted tags still do not match.
+    let diags_escaped_formal = check("f <- function(`\\x61`) 1L\nf(`\\x61` = 2L)\nf(a = 3L)\n");
+    assert!(
+        !diags_escaped_formal
+            .iter()
+            .any(|d| matches!(d.code, "RY090" | "RY091")),
+        "escaped formal should match decoded tag: {diags_escaped_formal:?}"
+    );
+    let diags_lit_quote = check("f <- function(`\\x61`) 1L\nf('\"a\"' = 2L)\n");
+    assert!(
+        diags_lit_quote.iter().any(|d| d.code == "RY090"),
+        "literal-quoted tag must not match escaped formal: {diags_lit_quote:?}"
+    );
+
+    // 2. Single-arg `data.frame(list(...))` fast path recycles column lengths.
+    let (diags_recycle, scope_recycle) = check_with_scope(
+        "d <- data.frame(list(\"a b\" = 1L, b = c(2L, 3L)))\n\
+         col <- d$a.b\n",
+    );
+    assert!(diags_recycle.is_empty(), "{diags_recycle:?}");
+    assert_eq!(scope_recycle.get("col").unwrap().mode, Mode::Integer);
+    assert_eq!(scope_recycle.get("col").unwrap().length, Length::Known(2));
+
+    // 3. Scalar `row.names` removes the selected column (or falls back when
+    // dynamic), while full-length `row.names` keeps all columns.
+    let (diags_rn, scope_rn) = check_with_scope(
+        "d1 <- data.frame(a = data.frame(id = c(\"r1\", \"r2\"), x = c(1L, 2L)), row.names = \"a.id\")\n\
+         v1 <- d1$a.x\n\
+         d2 <- data.frame(id = c(\"r1\", \"r2\"), x = c(1L, 2L), row.names = 1L)\n\
+         v2 <- d2$x\n\
+         d3 <- data.frame(id = c(\"r1\", \"r2\"), x = c(1L, 2L), row.names = c(\"r1\", \"r2\"))\n\
+         v3 <- d3$id\n\
+         rn <- sample(c(\"id\", \"x\"), 1L)\n\
+         d4 <- data.frame(id = c(\"r1\", \"r2\"), x = c(1L, 2L), row.names = rn)\n\
+         v4 <- d4$id\n",
+    );
+    assert!(diags_rn.is_empty(), "{diags_rn:?}");
+    assert_eq!(scope_rn.get("d1").unwrap().length, Length::Known(1));
+    assert_eq!(scope_rn.get("v1").unwrap().mode, Mode::Integer);
+    assert_eq!(scope_rn.get("d2").unwrap().length, Length::Known(1));
+    assert_eq!(scope_rn.get("v2").unwrap().mode, Mode::Integer);
+    assert_eq!(scope_rn.get("d3").unwrap().length, Length::Known(2));
+    assert_eq!(scope_rn.get("v3").unwrap().mode, Mode::Character);
+    assert_eq!(scope_rn.get("d4").unwrap().length, Length::Unknown);
+    assert_eq!(scope_rn.get("v4").unwrap().mode, Mode::Opaque);
+    let diags_rn_removed = check(
+        "d <- data.frame(a = data.frame(id = c(\"r1\", \"r2\"), x = c(1L, 2L)), row.names = \"a.id\")\n\
+         d$a.id\n",
+    );
+    assert!(
+        diags_rn_removed.iter().any(|d| d.code == "RY060"),
+        "removed row.names column should report RY060: {diags_rn_removed:?}"
+    );
+
+    // 4. Numeric scalar literals in `check.names` match R's `as.logical`.
+    let (diags_cn, scope_cn) = check_with_scope(
+        "d0 <- data.frame(\"a b\" = 1L, check.names = 0L)\n\
+         v0 <- d0$\"a b\"\n\
+         d1 <- data.frame(\"a b\" = 1L, check.names = 1L)\n\
+         v1 <- d1$a.b\n\
+         d2 <- data.frame(\"a b\" = 1L, check.names = 0)\n\
+         v2 <- d2$\"a b\"\n",
+    );
+    assert!(diags_cn.is_empty(), "{diags_cn:?}");
+    assert_eq!(scope_cn.get("v0").unwrap().mode, Mode::Integer);
+    assert_eq!(scope_cn.get("v1").unwrap().mode, Mode::Integer);
+    assert_eq!(scope_cn.get("v2").unwrap().mode, Mode::Integer);
+
+    // 5. Definite `NULL` named argument expands to zero columns while keeping
+    // sibling columns; unions containing `NULL` stay conservative.
+    let (diags_null, scope_null) = check_with_scope(
+        "d1 <- data.frame(x = 1L, unused = NULL)\n\
+         v1 <- d1$x\n\
+         cond <- sample(c(TRUE, FALSE), 1L)\n\
+         u <- if (cond) NULL else 2L\n\
+         d2 <- data.frame(x = 1L, y = u)\n\
+         v2 <- d2$x\n",
+    );
+    assert!(diags_null.is_empty(), "{diags_null:?}");
+    assert_eq!(scope_null.get("d1").unwrap().length, Length::Known(1));
+    assert_eq!(scope_null.get("v1").unwrap().mode, Mode::Integer);
+    assert_eq!(scope_null.get("d2").unwrap().length, Length::Unknown);
+    assert_eq!(scope_null.get("v2").unwrap().mode, Mode::Opaque);
+
+    // 6. Classed atomic list elements are treated conservatively on list expansion.
+    let (diags_classed, scope_classed) = check_with_scope(
+        "d <- data.frame(list(a = structure(1L, class = \"foo\"), b = 2L))\n\
+         v <- d$a.1\n",
+    );
+    assert!(diags_classed.is_empty(), "{diags_classed:?}");
+    assert!(scope_classed.get("d").unwrap().columns.is_none());
+    assert_eq!(scope_classed.get("v").unwrap().mode, Mode::Opaque);
+
+    // 7. Decoded `Arg.name` is not double-stripped in NSE or `switch()`.
+    let (diags_nse, scope_nse) = check_with_scope(
+        "df <- data.frame(x = 1L, y = 2L)\n\
+         m <- dplyr::mutate(df, '\"x\"' = \"s\")\n\
+         mx <- m$x\n\
+         mq <- m$'\"x\"'\n\
+         r <- dplyr::rename(df, '\"x\"' = y)\n\
+         rx <- r$x\n\
+         rq <- r$'\"x\"'\n",
+    );
+    assert!(diags_nse.is_empty(), "{diags_nse:?}");
+    assert_eq!(scope_nse.get("mx").unwrap().mode, Mode::Integer);
+    assert_eq!(scope_nse.get("mq").unwrap().mode, Mode::Character);
+    assert_eq!(scope_nse.get("rx").unwrap().mode, Mode::Integer);
+    assert_eq!(scope_nse.get("rq").unwrap().mode, Mode::Integer);
+
+    let (diags_sw, scope_sw) =
+        check_with_scope("sw <- switch(\"a\", '\"a\"' = 1L, \"fallback\")\n");
+    assert!(diags_sw.is_empty(), "{diags_sw:?}");
+    assert_eq!(scope_sw.get("sw").unwrap().mode, Mode::Character);
+
+    // 8. Decoded `$` member name is not double-stripped in R6 constructor lookup.
+    let diags_r6_quoted = check(
+        "Thing <- R6::R6Class(\"Thing\", public = list(initialize = function(x) x + 1L))\n\
+         Thing$'\"new\"'()\n",
+    );
+    assert!(
+        !diags_r6_quoted.iter().any(|d| d.code == "RY091"),
+        "Thing$'\"new\"'() must not be treated as Thing$new(): {diags_r6_quoted:?}"
+    );
+    let diags_r6_plain = check(
+        "Thing <- R6::R6Class(\"Thing\", public = list(initialize = function(x) x + 1L))\n\
+         Thing$\"new\"()\n",
+    );
+    assert!(
+        diags_r6_plain.iter().any(|d| d.code == "RY091"),
+        "Thing$\"new\"() should still select Thing$new(): {diags_r6_plain:?}"
+    );
+}

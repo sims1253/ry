@@ -721,13 +721,9 @@ impl crate::Checker {
         let names: Vec<_> = function
             .params
             .iter()
-            .map(|parameter| semantic_argument_name(&parameter.name))
+            .map(|parameter| parameter.name.as_str())
             .collect();
-        let bindings = crate::infer::match_argument_names(
-            &names,
-            args.iter()
-                .map(|argument| argument.name.as_deref().map(semantic_argument_name)),
-        );
+        let bindings = crate::infer::match_arguments(&names, args);
         let mut mismatches = Vec::new();
         for (index, (argument, actual)) in args.iter().zip(arg_types).enumerate() {
             if matches!(argument.value, ry_core::ast::Expr::Missing(_)) {

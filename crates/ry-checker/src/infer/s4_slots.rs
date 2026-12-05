@@ -70,10 +70,9 @@ impl Checker {
             return;
         }
         for (index, argument) in args.iter().enumerate() {
-            let Some(tag) = argument.name.as_deref() else {
+            let Some(slot) = argument.name.as_deref() else {
                 continue;
             };
-            let slot = semantic_argument_name(tag);
             if index == class_index
                 || slot.is_empty()
                 || slot.contains('\\')
@@ -85,7 +84,7 @@ impl Checker {
                 Severity::Warning,
                 argument.span,
                 "RY090",
-                format!("unknown argument `{tag}` to `new(\"{class}\")`: class `{class}` has no slot `{slot}`"),
+                format!("unknown argument `{slot}` to `new(\"{class}\")`: class `{class}` has no slot `{slot}`"),
             );
         }
     }
@@ -113,7 +112,6 @@ impl Checker {
         let Some(slot) = args.first().and_then(|argument| argument.name.as_deref()) else {
             return;
         };
-        let slot = semantic_argument_name(slot);
         // `.Data` and other dot-names may be data parts, `@class` reads the
         // class, and an escape spells the slot differently from its name.
         if slot.starts_with('.')
@@ -156,5 +154,5 @@ pub(super) fn replaces_object(argument: &Arg) -> bool {
     argument
         .name
         .as_deref()
-        .is_some_and(|name| semantic_argument_name(name).starts_with('.'))
+        .is_some_and(|name| name.starts_with('.'))
 }

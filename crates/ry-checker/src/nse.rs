@@ -83,9 +83,11 @@ impl Checker {
                     self.infer_with_injection(&argument.value, &mut local, injection)
                 }
                 EvalMode::TidySelect => {
-                    if !argument.name.as_deref().is_some_and(|tag| {
-                        schema_control_arg(effect, name, semantic_argument_name(tag))
-                    }) {
+                    if !argument
+                        .name
+                        .as_deref()
+                        .is_some_and(|tag| schema_control_arg(effect, name, tag))
+                    {
                         tidy_args.push(argument);
                     }
                     self.infer_tidyselect_expr(&argument.value, &mut local, injection)
@@ -99,9 +101,8 @@ impl Checker {
                 }
                 EvalMode::QuotedExpression | EvalMode::CapturesPromise => RType::unknown(),
             };
-            if let Some(raw_name) = argument.name.as_deref() {
-                uncertain_tag |= quoted_tag_has_escapes(raw_name);
-                let column = semantic_argument_name(raw_name);
+            if let Some(column) = argument.name.as_deref() {
+                uncertain_tag |= quoted_tag_has_escapes(column);
                 unsupported_control |= effect == SchemaEffect::Transmute
                     && matches!(column, ".keep" | ".before" | ".after");
                 if mode == EvalMode::DataMask && !schema_control_arg(effect, name, column) {
@@ -136,10 +137,7 @@ impl Checker {
                 let mut result =
                     schema_mutated_type(data_type, &named_results, &masked_args, &[], false);
                 let group_specs = args.iter().enumerate().filter(|(index, arg)| {
-                    *index != data_index
-                        && !arg.name.as_deref().is_some_and(|name| {
-                            matches!(semantic_argument_name(name), ".add" | ".drop")
-                        })
+                    *index != data_index && !matches!(arg.name.as_deref(), Some(".add" | ".drop"))
                 });
                 let mut has_group_spec = false;
                 let mut possible_group_spec = false;
@@ -551,10 +549,9 @@ fn collect_ordered_tidy_selection(
     }
 }
 
-/// The argument whose semantic name is `name`.
+/// The argument whose decoded name is `name`.
 pub(crate) fn named_arg<'a>(args: &'a [Arg], name: &str) -> Option<&'a Arg> {
-    args.iter()
-        .find(|arg| arg.name.as_deref().map(semantic_argument_name) == Some(name))
+    args.iter().find(|arg| arg.name.as_deref() == Some(name))
 }
 
 /// Whether `ty` has a complete column schema and no groups.
@@ -660,21 +657,19 @@ fn schema_renamed_type(
             continue;
         }
         selected.push(index);
-        if let Some(raw_name) = arg.name.as_deref() {
+        if let Some(name) = arg.name.as_deref() {
             // All selectors name columns in the original input. Looking up
             // the already-renamed output would swap types for y=x, z=y.
-            schema.columns[index].0 = semantic_argument_name(raw_name).to_owned();
+            schema.columns[index].0 = name.to_owned();
         } else if require_names {
             schema.complete = false;
         }
     }
     if !require_names {
-        if all_args.iter().any(|arg| {
-            matches!(
-                arg.name.as_deref().map(semantic_argument_name),
-                Some(".before" | ".after")
-            )
-        }) {
+        if all_args
+            .iter()
+            .any(|arg| matches!(arg.name.as_deref(), Some(".before" | ".after")))
+        {
             // Position controls can use arbitrary tidyselect expressions.
             schema.complete = false;
         } else if !selected.is_empty() {
@@ -715,8 +710,7 @@ fn schema_selected_type(data_type: RType, args: &[&Arg], rename_named: bool) -> 
     for arg in args {
         let collected = match arg.name.as_deref().filter(|_| rename_named) {
             Some(output) => binding_name(&arg.value).map(|source| {
-                let output = semantic_argument_name(output).to_owned();
-                operations.push((false, source.to_owned(), output));
+                operations.push((false, source.to_owned(), output.to_owned()));
             }),
             None => collect_ordered_tidy_selection(&arg.value, false, false, &mut operations)
                 .then_some(()),
@@ -777,7 +771,7 @@ fn schema_aggregate_type(
 /// keys, `suffix`, and `keep` leave every shared column possibly renamed.
 fn shared_join_key(args: &[Arg]) -> impl Fn(&str) -> bool {
     fn name(arg: &Arg) -> Option<&str> {
-        arg.name.as_deref().map(semantic_argument_name)
+        arg.name.as_deref()
     }
     // Unnamed arguments fill whichever of `x` and `y` were not named; any
     // further unnamed argument is a positional option.

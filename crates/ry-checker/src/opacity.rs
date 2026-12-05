@@ -409,11 +409,7 @@ impl Checker {
             .map(|formal| formal.name.as_str());
         args.iter()
             .filter_map(|argument| argument.name.as_deref())
-            .all(|tag| {
-                formal.is_some_and(|formal| {
-                    formal == "..." || !formal.starts_with(semantic_argument_name(tag))
-                })
-            })
+            .all(|tag| formal.is_some_and(|formal| formal == "..." || !formal.starts_with(tag)))
     }
 
     /// No local binding, project function, or stub selects the callee of

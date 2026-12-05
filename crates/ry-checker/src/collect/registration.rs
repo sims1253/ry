@@ -189,7 +189,7 @@ pub(super) fn s4_signature_entries(expr: &Expr) -> Option<Vec<(Option<String>, S
             args.iter()
                 .map(|argument| {
                     let class = string_literal(&argument.value)?;
-                    let formal = argument.name.as_deref().map(semantic_argument_name);
+                    let formal = argument.name.as_deref();
                     Some((formal.map(str::to_string), class.to_string()))
                 })
                 .collect()

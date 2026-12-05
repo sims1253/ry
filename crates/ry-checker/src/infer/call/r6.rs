@@ -161,7 +161,7 @@ impl Checker {
             return None;
         }
         let base_name = semantic_argument_name(base_name);
-        let member = semantic_argument_name(index_args.first()?.name.as_deref()?);
+        let member = index_args.first()?.name.as_deref()?;
         if member == "new"
             && let Some(result) = self.infer_r6_new(func, base_name, args, scope, span)
         {

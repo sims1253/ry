@@ -526,7 +526,18 @@ impl Checker {
                 };
                 let base =
                     RType::new(Mode::List, length).with_class(ClassVector::single("data.frame"));
-                return Some(match mangle_schema_names(schema) {
+                let common_len = if arg_types[0].class.is_classless() && !schema.columns.is_empty()
+                {
+                    let mut len_inputs: Vec<RType> =
+                        schema.columns.iter().map(|(_, ty)| ty.clone()).collect();
+                    if !schema.complete {
+                        len_inputs.push(RType::unknown());
+                    }
+                    Some(longest_arg_length(&len_inputs))
+                } else {
+                    None
+                };
+                return Some(match mangle_schema_names(schema, common_len) {
                     Some(schema) => base.with_columns(schema),
                     None => base,
                 });
@@ -806,6 +817,7 @@ impl Checker {
         let mut has_unnamed_arg = false;
         let mut has_unknown_expansion = false;
         let mut check_names_arg: Option<Option<bool>> = None;
+        let mut row_names_arg: RowNamesArg<'_> = RowNamesArg::None;
         let mut expanded_columns: Vec<(String, RType)> = Vec::with_capacity(args.len());
         let mut plain_atomic_count = 0usize;
         let mut all_plain_atomic = true;
@@ -815,14 +827,16 @@ impl Checker {
                 && METADATA_ARGS.contains(&n)
             {
                 if n == "check.names" {
-                    let literal = match a.value {
-                        Expr::Logical(value, _) => Some(value),
-                        _ => None,
-                    };
+                    let literal = literal_as_logical(&a.value);
                     check_names_arg = Some(match check_names_arg {
                         None => literal,
                         Some(_) => None,
                     });
+                } else if n == "row.names" {
+                    row_names_arg = match row_names_arg {
+                        RowNamesArg::None => RowNamesArg::Single(&a.value, &arg_types[i]),
+                        _ => RowNamesArg::Duplicate,
+                    };
                 }
                 continue;
             }
@@ -883,7 +897,9 @@ impl Checker {
                 } else {
                     has_unknown_expansion = true;
                 }
-            } else if ty.mode == Mode::Null || union_may_expand_in_data_frame(ty) {
+            } else if ty.mode == Mode::Null {
+                // `as.data.frame(NULL)` produces a 0-column data frame.
+            } else if union_may_expand_in_data_frame(ty) {
                 has_unknown_expansion = true;
             } else {
                 expanded_columns.push((tag.to_owned(), ty.clone()));
@@ -908,7 +924,10 @@ impl Checker {
 
         let check_names = check_names_arg.unwrap_or(Some(true));
 
-        let schema = if can_build_schema {
+        let row_names_selection = classify_row_names_selection(row_names_arg, common_len);
+        let mut row_names_uncertain = matches!(row_names_selection, RowNamesSelection::Uncertain);
+
+        let schema = if can_build_schema && !row_names_uncertain {
             let raw_names: Vec<String> = expanded_columns
                 .iter()
                 .map(|(name, _)| name.clone())
@@ -918,37 +937,71 @@ impl Checker {
                 Some(false) => Some(raw_names),
                 None => make_r_names_unique(&raw_names).filter(|mangled| mangled == &raw_names),
             };
-            final_names.map(|names| ColumnSchema {
-                columns: names
+            final_names.and_then(|names| {
+                let mut columns: Vec<(String, RType)> = names
                     .into_iter()
                     .zip(
                         expanded_columns
                             .iter()
                             .map(|(_, ty)| coerce_data_frame_column(ty, common_len)),
                     )
-                    .collect(),
-                complete: true,
-                locally_constructed: false,
+                    .collect();
+                match &row_names_selection {
+                    RowNamesSelection::None => {}
+                    RowNamesSelection::ByName(target) => {
+                        if let Some(pos) = columns.iter().position(|(name, _)| name == target) {
+                            columns.remove(pos);
+                        } else {
+                            row_names_uncertain = true;
+                            return None;
+                        }
+                    }
+                    RowNamesSelection::ByIndex(index) => {
+                        if *index < columns.len() {
+                            columns.remove(*index);
+                        } else {
+                            row_names_uncertain = true;
+                            return None;
+                        }
+                    }
+                    RowNamesSelection::Uncertain => return None,
+                }
+                Some(ColumnSchema {
+                    columns,
+                    complete: true,
+                    locally_constructed: false,
+                })
             })
         } else {
+            if matches!(
+                row_names_selection,
+                RowNamesSelection::ByName(_) | RowNamesSelection::ByIndex(_)
+            ) {
+                row_names_uncertain = true;
+            }
             None
         };
 
-        let df_len =
-            if has_open_arg || has_unknown_expansion || (has_unnamed_arg && !all_plain_atomic) {
-                // Forwarded `...` (which may supply `row.names` or extra columns),
-                // an unnamed non-atomic/classed/opaque argument, or an unexpandable
-                // list/data.frame passes through `as.data.frame()`, which may
-                // expand to zero or many columns (#968, #1013).
-                Length::Unknown
+        let df_len = if has_open_arg
+            || has_unknown_expansion
+            || row_names_uncertain
+            || (has_unnamed_arg && !all_plain_atomic)
+        {
+            // Forwarded `...` (which may supply `row.names` or extra columns),
+            // an unnamed non-atomic/classed/opaque argument, an unexpandable
+            // list/data.frame, or a `row.names` that may select a column passes
+            // through `as.data.frame()` / column extraction (#968, #1013).
+            Length::Unknown
+        } else if let Some(schema) = &schema {
+            Length::Known(schema.columns.len())
+        } else {
+            let known_cols = if has_unnamed_arg {
+                plain_atomic_count
             } else {
-                let known_cols = if has_unnamed_arg {
-                    plain_atomic_count
-                } else {
-                    expanded_columns.len()
-                };
-                Length::Known(known_cols)
+                expanded_columns.len()
             };
+            Length::Known(known_cols)
+        };
         let class = ClassVector::single("data.frame");
         let base = RType::new(Mode::List, df_len).with_class(class);
         match schema {
@@ -1853,8 +1906,85 @@ fn is_synthesized_list_slot_name(name: &str) -> bool {
         .is_some_and(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
 }
 
+fn literal_as_logical(expr: &Expr) -> Option<bool> {
+    match expr {
+        Expr::Logical(value, _) => Some(*value),
+        Expr::Integer(value, _) => Some(*value != 0),
+        Expr::Double(value, _) if !value.is_nan() => Some(*value != 0.0),
+        Expr::UnaryOp {
+            op: UnaryOpKind::Neg,
+            expr,
+            ..
+        } => match expr.as_ref() {
+            Expr::Integer(value, _) => Some(*value != 0),
+            Expr::Double(value, _) if !value.is_nan() => Some(*value != 0.0),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum RowNamesArg<'a> {
+    None,
+    Single(&'a Expr, &'a RType),
+    Duplicate,
+}
+
+enum RowNamesSelection<'a> {
+    None,
+    ByName(&'a str),
+    ByIndex(usize),
+    Uncertain,
+}
+
+/// R's `data.frame(..., row.names = rn)` removes a column when
+/// `!is.null(rn) && length(rn) == 1L && nr != 1L`.
+fn classify_row_names_selection(
+    row_names: RowNamesArg<'_>,
+    common_len: Length,
+) -> RowNamesSelection<'_> {
+    let RowNamesArg::Single(expr, ty) = row_names else {
+        return match row_names {
+            RowNamesArg::None => RowNamesSelection::None,
+            RowNamesArg::Duplicate => RowNamesSelection::Uncertain,
+            RowNamesArg::Single(..) => unreachable!(),
+        };
+    };
+    if ty.mode == Mode::Null || common_len == Length::One {
+        return RowNamesSelection::None;
+    }
+    let length_not_one = matches!(ty.length, Length::Zero)
+        || matches!(ty.length, Length::Known(n) if n != 1)
+        || matches!(ty.length, Length::AtLeast(n) if n >= 2);
+    if length_not_one {
+        return RowNamesSelection::None;
+    }
+    let nr_definitely_not_one = matches!(common_len, Length::Zero)
+        || matches!(common_len, Length::Known(n) if n != 1)
+        || matches!(common_len, Length::AtLeast(n) if n >= 2);
+    if nr_definitely_not_one {
+        match expr {
+            Expr::String(name, _) => return RowNamesSelection::ByName(name.as_str()),
+            Expr::Integer(idx, _) if *idx >= 1 => {
+                return RowNamesSelection::ByIndex((*idx - 1) as usize);
+            }
+            Expr::Double(val, _)
+                if val.is_finite()
+                    && val.fract() == 0.0
+                    && *val >= 1.0
+                    && *val <= usize::MAX as f64 =>
+            {
+                return RowNamesSelection::ByIndex(*val as usize - 1);
+            }
+            _ => {}
+        }
+    }
+    RowNamesSelection::Uncertain
+}
+
 fn is_single_column_list_element(ty: &RType) -> bool {
-    if ty.mode.is_atomic() {
+    if ty.mode.is_atomic() && ty.class.is_classless() {
         return true;
     }
     ty.mode == Mode::Union
@@ -1900,7 +2030,10 @@ fn coerce_data_frame_column(ty: &RType, common_len: Length) -> RType {
     }
 }
 
-fn mangle_schema_names(schema: Arc<ColumnSchema>) -> Option<Arc<ColumnSchema>> {
+fn mangle_schema_names(
+    schema: Arc<ColumnSchema>,
+    common_len: Option<Length>,
+) -> Option<Arc<ColumnSchema>> {
     if schema.columns.is_empty() {
         return Some(schema);
     }
@@ -1910,12 +2043,15 @@ fn mangle_schema_names(schema: Arc<ColumnSchema>) -> Option<Arc<ColumnSchema>> {
         .map(|(name, _)| name.clone())
         .collect();
     let mangled = make_r_names_unique(&raw_names)?;
-    if mangled == raw_names {
+    if mangled == raw_names && common_len.is_none() {
         return Some(schema);
     }
     let columns = mangled
         .into_iter()
-        .zip(schema.columns.iter().map(|(_, ty)| ty.clone()))
+        .zip(schema.columns.iter().map(|(_, ty)| match common_len {
+            Some(len) => coerce_data_frame_column(ty, len),
+            None => ty.clone(),
+        }))
         .collect();
     Some(Arc::new(ColumnSchema {
         columns,

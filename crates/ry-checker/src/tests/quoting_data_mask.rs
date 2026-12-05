@@ -1454,6 +1454,54 @@ fn forwarded_dynamic_dots_support_splicing() {
 }
 
 #[test]
+fn triple_bang_splicing_in_call_arguments_avoids_ry021() {
+    for source in [
+        "library(rlang)\nxs <- list(a = 1L, b = 2L)\nlist2(!!!xs)",
+        "library(rlang)\nxs <- list(a = 1L, b = 2L)\nlocal_bindings(!!!xs, .env = global_env())",
+        "library(rlang)\nlocal_methods <- function(..., .frame = caller_env()) {\n  local_bindings(..., .env = global_env(), .frame = .frame)\n}\nxs <- list(a = 1L, b = 2L)\nlocal_methods(.frame = environment(), !!!xs)",
+        "xs <- list(a = 1L, b = 2L)\ncollect <- function(...) list(...)\ncollect(!!!xs)",
+        "xs <- list(a = 1L, b = 2L)\ncollect <- function(...) list(...)\ncollect(! ! !xs)",
+        "xs <- list(a = 1L, b = 2L)\n\"%collect%\" <- function(...) rlang::local_bindings(...)\n\"%collect%\"(!!!xs)",
+        "xs <- list(a = 1L, b = 2L)\n(function(...) rlang::local_bindings(...))(!!!xs)",
+    ] {
+        let diags = check(source);
+        assert!(diags.is_empty(), "{source}: {diags:?}");
+    }
+
+    // Genuine unary `!` and non-splice `!!!` outside unparenthesized unnamed call arguments still emit RY021.
+    for source in [
+        "xs <- list(a = 1L, b = 2L)\n!xs",
+        "xs <- list(a = 1L, b = 2L)\n!!xs",
+        "xs <- list(a = 1L, b = 2L)\n!!!xs",
+        "xs <- list(a = 1L, b = 2L)\ncollect <- function(...) list(...)\ncollect(!xs)",
+        "xs <- list(a = 1L, b = 2L)\ncollect <- function(...) list(...)\ncollect(!!xs)",
+        "xs <- list(a = 1L, b = 2L)\ncollect <- function(...) list(...)\ncollect((!!!xs))",
+        "xs <- list(a = 1L, b = 2L)\ncollect <- function(...) list(...)\ncollect(!(!(!xs)))",
+        "xs <- list(a = 1L, b = 2L)\ncollect <- function(...) list(...)\ncollect(a = !!!xs)",
+        "xs <- list(a = 1L, b = 2L)\ncollect <- function(...) list(...)\ncollect(1L + !!!xs)",
+        "xs <- list(a = 1L, b = 2L)\n\"%combine%\" <- function(a, b) list(a, b)\n1L %combine% !!!xs",
+        "xs <- list(a = 1L, b = 2L)\ncollect <- function(...) list(...)\ncollect(!!!list(!xs))",
+        "xs <- list(a = 1L, b = 2L)\ncollect <- function(...) list(...)\ncollect(!!!list(a = !!!xs))",
+        "xs <- list(a = 1L, b = 2L)\ncollect <- function(...) list(...)\ncollect(!!!list(1L + !!!xs))",
+    ] {
+        let diags = check(source);
+        assert!(
+            diags.iter().any(|d| d.code == "RY021"),
+            "expected RY021 for:\n{source}\ngot: {diags:?}"
+        );
+    }
+
+    // Inner expression of `!!!` is still checked for unbound variables.
+    let diags = check("collect <- function(...) list(...)\ncollect(!!!missing_splice_target)");
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("missing_splice_target")),
+        "{diags:?}"
+    );
+}
+
+#[test]
 fn forwarded_quoting_uses_complete_r_argument_matching() {
     for forwarding in [
         "capture(1, value)",

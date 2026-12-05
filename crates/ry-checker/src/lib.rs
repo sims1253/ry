@@ -342,6 +342,17 @@ impl ProbeKind {
     }
 }
 
+/// Per-file search-path state swapped into `Project`'s pass-2 refiner when
+/// inferring a function's return type in its definition file.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct FileSearchPath {
+    pub(crate) bare_loaded: Arc<HashSet<String>>,
+    pub(crate) attach_order: Vec<String>,
+    pub(crate) eager_attachments: HashSet<String>,
+    pub(crate) namespace_imports: Option<BTreeMap<String, std::collections::BTreeSet<String>>>,
+    pub(crate) pre_attached: std::collections::BTreeSet<String>,
+}
+
 pub struct Checker {
     journal_delta_cache: scope_journal::BranchChanges,
     /// See [`infer::HeldCast`].
@@ -468,6 +479,10 @@ pub struct Checker {
     /// The `eager_attachments` whose `library()` call eager top-level code
     /// has already run. Until then, eager code finds them below base.
     pub(crate) executed_attachments: HashSet<String>,
+    /// Per-file search-path state used by `Project`'s pass-2 refiner when
+    /// switching files inside [`Self::infer_definition_return`]. Empty on
+    /// single-file checkers and pass-3 emitters.
+    pub(crate) file_search_paths: HashMap<String, FileSearchPath>,
     // Opaque names proven to exist by metadata for the current source file.
     // Kept separate from the project-wide FnTable so imports from one R
     // package cannot suppress RY010 in an unrelated package checked in the
@@ -776,6 +791,7 @@ impl Checker {
             attach_order: Vec::new(),
             eager_attachments: HashSet::new(),
             executed_attachments: HashSet::new(),
+            file_search_paths: HashMap::new(),
             external_bindings: HashSet::new(),
             package_facts: Default::default(),
             namespace: None,
@@ -838,16 +854,18 @@ impl Checker {
     // `FnTable` and harvest its `library()`/`require()` attachments in
     // the same walk — one collection pass instead of a fn-collection
     // walk plus a discarding inference walk (issue #178). Does NOT emit
-    // diagnostics; returns the attachments for `Project::check` to
-    // union across files.
-    pub(crate) fn collect_file_fns(&mut self, file: &SourceFile) -> HashSet<String> {
+    // diagnostics; returns all attached packages for `Project::check` to
+    // union across files, plus the file's search-path order and eager
+    // attachments for pass-2 return inference.
+    pub(crate) fn collect_file_fns(
+        &mut self,
+        file: &SourceFile,
+    ) -> (HashSet<String>, Vec<String>, HashSet<String>) {
         self.path = file.path.clone();
         self.native_path.clone_from(&file.native_path);
         self.collect_fns(&file.stmts);
-        self.harvest_attached_packages(&file.stmts)
-            .0
-            .into_iter()
-            .collect()
+        let (all_attached, order, eager) = self.harvest_attached_packages_full(&file.stmts);
+        (all_attached, order, eager)
     }
 
     /// Packages attached anywhere in `stmts` by `library(pkg)` /
@@ -867,9 +885,19 @@ impl Checker {
         self.executed_attachments.clear();
     }
 
-    /// The file's attachments in search-path source order, and the subset
-    /// attached outside every function body.
+    /// The file's in-file attachments in search-path source order (excluding
+    /// packages already pre-attached before the file runs, since re-attaching
+    /// them is a no-op in R), and the subset attached outside every function
+    /// body.
     fn harvest_attached_packages(&self, stmts: &[Stmt]) -> (Vec<String>, HashSet<String>) {
+        let (_, order, eager) = self.harvest_attached_packages_full(stmts);
+        (order, eager)
+    }
+
+    fn harvest_attached_packages_full(
+        &self,
+        stmts: &[Stmt],
+    ) -> (HashSet<String>, Vec<String>, HashSet<String>) {
         use ry_core::walk::{AstNode, Descend, Walk, walk_stmts};
         use std::ops::ControlFlow;
 
@@ -907,10 +935,17 @@ impl Checker {
         );
         let mut every = Vec::new();
         collect(Walk::ALL, &mut every);
+        let all_attached: HashSet<String> = every.iter().chain(eager.iter()).cloned().collect();
+        // A package already attached before the file runs (`ry.toml`,
+        // DESCRIPTION `Depends`, testthat helpers) is not moved by a repeat
+        // `library()` call in R, so leave it out of both `attach_order` and
+        // `eager_attachments`.
+        eager.retain(|package| !self.package_facts.pre_attached.contains(package));
         every.retain(|package| !eager.contains(package));
         let eager_set = eager.iter().cloned().collect();
         every.extend(eager);
-        (every, eager_set)
+        every.retain(|package| !self.package_facts.pre_attached.contains(package));
+        (all_attached, every, eager_set)
     }
 
     /// Overlay previously-refined return types onto the current return slots.
@@ -1256,6 +1291,10 @@ impl Checker {
 
     pub(crate) fn set_bare_loaded(&mut self, loaded: HashSet<String>) {
         self.bare_loaded = Arc::new(loaded);
+    }
+
+    pub(crate) fn set_file_search_paths(&mut self, paths: HashMap<String, FileSearchPath>) {
+        self.file_search_paths = paths;
     }
 
     pub(crate) fn set_shared_known_vars(&mut self, known_vars: Arc<HashSet<String>>) {

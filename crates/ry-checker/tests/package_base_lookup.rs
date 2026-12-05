@@ -39,11 +39,37 @@ fn check_script(source: &str) -> Vec<String> {
 }
 
 fn check_files(root: &std::path::Path, subdir: &str, files: &[(&str, &str)]) -> Vec<String> {
+    check_files_with(root, subdir, &Config::default(), &Default::default(), files)
+}
+
+fn check_files_with(
+    root: &std::path::Path,
+    subdir: &str,
+    config: &Config,
+    user_stubs: &std::collections::BTreeMap<String, ry_typeshed::Typeshed>,
+    files: &[(&str, &str)],
+) -> Vec<String> {
+    check_files_with_paths(root, subdir, config, user_stubs, files)
+        .into_iter()
+        .map(|(_, code)| code)
+        .collect()
+}
+
+fn check_files_with_paths(
+    root: &std::path::Path,
+    subdir: &str,
+    config: &Config,
+    user_stubs: &std::collections::BTreeMap<String, ry_typeshed::Typeshed>,
+    files: &[(&str, &str)],
+) -> Vec<(String, String)> {
     let mut parser = RParser::new().unwrap();
     let parsed: Vec<_> = files
         .iter()
         .map(|(name, source)| {
             let path = root.join(subdir).join(name);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
             std::fs::write(&path, source).unwrap();
             (
                 path.to_string_lossy().into_owned(),
@@ -53,15 +79,16 @@ fn check_files(root: &std::path::Path, subdir: &str, files: &[(&str, &str)]) -> 
         .collect();
     let context = ry_workspace::resolve_workspace_context(
         root,
-        &Config::default(),
+        config,
         parsed.iter().map(|(_, file)| file).collect(),
-        &Default::default(),
+        user_stubs,
     )
     .unwrap();
     let mut project = Project::new();
     for (path, file) in parsed {
         project.add_file(path, file);
     }
+    project.set_user_stubs(std::sync::Arc::new(user_stubs.clone()));
     project.set_loaded(context.attached_packages);
     project.set_bare_loaded(context.bare_bindings);
     project.set_external_bindings(context.external_bindings);
@@ -71,8 +98,11 @@ fn check_files(root: &std::path::Path, subdir: &str, files: &[(&str, &str)]) -> 
     project
         .check()
         .into_iter()
-        .flat_map(|(_, diagnostics)| diagnostics)
-        .map(|diagnostic| diagnostic.code.to_string())
+        .flat_map(|(path, diagnostics)| {
+            diagnostics
+                .into_iter()
+                .map(move |diagnostic| (path.clone(), diagnostic.code.to_string()))
+        })
         .collect()
 }
 
@@ -192,4 +222,292 @@ fn helper_returns_keep_base_ahead_of_depends_packages() {
         ],
     );
     assert_eq!(codes, ["RY040"]);
+}
+
+#[test]
+fn namespace_import_except_applies_per_name_and_handles_empty_except() {
+    // Issue #963 item 1: excluding `ymd` still imports lubridate's `date()`
+    // ahead of base.
+    let uses_date = "f <- function(t) date(t) + 1\n";
+    let codes = check_package(
+        Some("import(lubridate, except = ymd)\n"),
+        &[("f.R", uses_date)],
+    );
+    assert!(codes.is_empty(), "{codes:?}");
+
+    // Provably empty `except` arguments are equivalent to a whole import.
+    for empty_except in ["NULL", "character(0)", "character()", "c()"] {
+        let codes = check_package(
+            Some(&format!("import(lubridate, except = {empty_except})\n")),
+            &[("f.R", uses_date)],
+        );
+        assert!(codes.is_empty(), "{empty_except}: {codes:?}");
+    }
+
+    // Negative controls: excluding `date` (directly or in `c(...)`) or using a
+    // dynamic `except` keeps base's `date()` ahead of lubridate.
+    let base_date = "f <- function() date() + 1\n";
+    for namespace in [
+        "import(lubridate, except = date)\n",
+        "import(lubridate, except = c(ymd, \"date\"))\n",
+        "import(lubridate, except = get_excluded())\n",
+    ] {
+        let codes = check_package(Some(namespace), &[("f.R", base_date)]);
+        assert_eq!(codes, ["RY040"], "{namespace}: {codes:?}");
+    }
+
+    // Excluded name from a namespace-only import does not fall through to the
+    // below-base search path over a valid `Depends` provider, and stays
+    // unbound when no other provider supplies it.
+    let stubs_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        stubs_dir.path().join("pkg_a.json"),
+        r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"character","length":"1"}}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        stubs_dir.path().join("pkg_b.json"),
+        r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"double","length":"1"}}}}"#,
+    )
+    .unwrap();
+    let user_stubs = ry_typeshed::load_stub_dir(stubs_dir.path()).unwrap();
+
+    let pkg_dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(pkg_dir.path().join("R")).unwrap();
+    std::fs::write(
+        pkg_dir.path().join("DESCRIPTION"),
+        "Package: fixture\nVersion: 0.0.0\nDepends: R (>= 4.1), pkg_b\n",
+    )
+    .unwrap();
+    std::fs::write(
+        pkg_dir.path().join("NAMESPACE"),
+        "import(pkg_a, except = shared_fn)\n",
+    )
+    .unwrap();
+    let codes = check_files_with(
+        pkg_dir.path(),
+        "R",
+        &Config::default(),
+        &user_stubs,
+        &[("f.R", "f <- function() shared_fn() + 1\n")],
+    );
+    assert!(codes.is_empty(), "Depends provider must win: {codes:?}");
+
+    std::fs::write(
+        pkg_dir.path().join("DESCRIPTION"),
+        "Package: fixture\nVersion: 0.0.0\n",
+    )
+    .unwrap();
+    let codes = check_files_with(
+        pkg_dir.path(),
+        "R",
+        &Config::default(),
+        &user_stubs,
+        &[("f.R", "f <- function() shared_fn\n")],
+    );
+    assert_eq!(codes, ["RY010"], "excluded name stays unbound: {codes:?}");
+}
+
+#[test]
+fn reattaching_pre_attached_package_does_not_promote_it() {
+    // Issue #963 item 2: calling `library(pkg_a)` on an already-attached
+    // package is a no-op in R, so `pkg_b` attached earlier in the file keeps
+    // masking `pkg_a`.
+    let stubs_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        stubs_dir.path().join("pkg_a.json"),
+        r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"character","length":"1"}}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        stubs_dir.path().join("pkg_b.json"),
+        r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"double","length":"1"}}}}"#,
+    )
+    .unwrap();
+    let user_stubs = ry_typeshed::load_stub_dir(stubs_dir.path()).unwrap();
+    let script = "library(pkg_b)\nlibrary(pkg_a)\nx <- shared_fn() + 1\n";
+
+    // Negative control: when `pkg_a` is NOT pre-attached, `library(pkg_a)`
+    // attaches it last so `pkg_a::shared_fn` (character) masks `pkg_b`.
+    let dir = tempfile::tempdir().unwrap();
+    let codes = check_files_with(
+        dir.path(),
+        "",
+        &Config::default(),
+        &user_stubs,
+        &[("script.R", script)],
+    );
+    assert_eq!(codes, ["RY040"]);
+
+    // 1. Pre-attached via `ry.toml` `packages`.
+    let config = Config {
+        packages: vec!["pkg_a".to_string()],
+        ..Default::default()
+    };
+    let codes = check_files_with(
+        dir.path(),
+        "",
+        &config,
+        &user_stubs,
+        &[("script.R", script)],
+    );
+    assert!(codes.is_empty(), "ry.toml packages: {codes:?}");
+
+    // A top-level repeat `library(pkg_a)` must also not outrank a package
+    // attached inside a function body.
+    let codes = check_files_with(
+        dir.path(),
+        "",
+        &config,
+        &user_stubs,
+        &[(
+            "fn_attach.R",
+            "library(pkg_a)\nf <- function() {\n  library(pkg_b)\n  shared_fn() + 1\n}\n",
+        )],
+    );
+    assert!(codes.is_empty(), "repeat call vs fn attachment: {codes:?}");
+
+    // 2. Pre-attached via DESCRIPTION `Depends`.
+    let pkg_dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(pkg_dir.path().join("R")).unwrap();
+    std::fs::write(
+        pkg_dir.path().join("DESCRIPTION"),
+        "Package: fixture\nVersion: 0.0.0\nDepends: R (>= 4.1), pkg_a\n",
+    )
+    .unwrap();
+    let codes = check_files_with(
+        pkg_dir.path(),
+        "tests",
+        &Config::default(),
+        &user_stubs,
+        &[("test.R", script)],
+    );
+    assert!(codes.is_empty(), "DESCRIPTION Depends: {codes:?}");
+
+    // 3. Pre-attached via a testthat helper file (top-level only).
+    let test_dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(test_dir.path().join("tests/testthat")).unwrap();
+    std::fs::write(
+        test_dir.path().join("DESCRIPTION"),
+        "Package: fixture\nVersion: 0.0.0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        test_dir.path().join("tests/testthat/helper-setup.R"),
+        "library(pkg_a)\n",
+    )
+    .unwrap();
+    let codes = check_files_with(
+        test_dir.path(),
+        "tests/testthat",
+        &Config::default(),
+        &user_stubs,
+        &[("test-order.R", script)],
+    );
+    assert!(codes.is_empty(), "testthat helper: {codes:?}");
+
+    // An uncalled helper function or conditional branch does not pre-attach
+    // `pkg_a`, so the test's `library(pkg_a)` genuinely attaches it last and
+    // masks `pkg_b`.
+    for helper in [
+        "load_pkg <- function() library(pkg_a)\n",
+        "if (FALSE) library(pkg_a)\n",
+    ] {
+        std::fs::write(
+            test_dir.path().join("tests/testthat/helper-setup.R"),
+            helper,
+        )
+        .unwrap();
+        let codes = check_files_with(
+            test_dir.path(),
+            "tests/testthat",
+            &Config::default(),
+            &user_stubs,
+            &[("test-order.R", script)],
+        );
+        assert_eq!(codes, ["RY040"], "{helper}: {codes:?}");
+    }
+}
+
+#[test]
+fn return_type_pass_uses_definition_file_search_path() {
+    // Issue #963 item 3: a script helper in a file with `library(lubridate)`
+    // returns lubridate's Date, while another file without `library(lubridate)`
+    // keeps base's character return for its own helper.
+    let dir = tempfile::tempdir().unwrap();
+    let diags = check_files_with_paths(
+        dir.path(),
+        "",
+        &Config::default(),
+        &Default::default(),
+        &[
+            (
+                "a.R",
+                "library(lubridate)\nf <- function(t) date(t)\nx <- f(Sys.time()) + 1\n",
+            ),
+            ("b.R", "g <- function() date()\ny <- g() + 1\n"),
+        ],
+    );
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert!(diags[0].0.ends_with("b.R"), "{diags:?}");
+    assert_eq!(diags[0].1, "RY040");
+
+    // Package helper with `import(lubridate, except = ymd)` returns Date;
+    // excluding `date` keeps base's character return.
+    let codes = check_package(
+        Some("import(lubridate, except = ymd)\n"),
+        &[
+            ("f.R", "f <- function(t) date(t)\n"),
+            ("g.R", "g <- function(t) f(t) + 1\n"),
+        ],
+    );
+    assert!(codes.is_empty(), "{codes:?}");
+
+    let codes = check_package(
+        Some("import(lubridate, except = date)\n"),
+        &[
+            ("f.R", "f <- function() date()\n"),
+            ("g.R", "g <- function() f() + 1\n"),
+        ],
+    );
+    assert_eq!(codes, ["RY040"]);
+
+    // A package attached only in a test file must not leak into pass-2 return
+    // inference for an `R/` helper over its `Depends` provider.
+    let stubs_dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        stubs_dir.path().join("pkg_a.json"),
+        r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"character","length":"1"}}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        stubs_dir.path().join("pkg_b.json"),
+        r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"double","length":"1"}}}}"#,
+    )
+    .unwrap();
+    let user_stubs = ry_typeshed::load_stub_dir(stubs_dir.path()).unwrap();
+    let pkg_dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(pkg_dir.path().join("R")).unwrap();
+    std::fs::create_dir_all(pkg_dir.path().join("tests/testthat")).unwrap();
+    std::fs::write(
+        pkg_dir.path().join("DESCRIPTION"),
+        "Package: fixture\nVersion: 0.0.0\nDepends: R (>= 4.1), pkg_b\n",
+    )
+    .unwrap();
+    std::fs::write(pkg_dir.path().join("NAMESPACE"), "export(g)\n").unwrap();
+    let codes = check_files_with(
+        pkg_dir.path(),
+        "",
+        &Config::default(),
+        &user_stubs,
+        &[
+            ("R/f.R", "f <- function() shared_fn()\n"),
+            ("R/g.R", "g <- function() f() + 1\n"),
+            ("tests/testthat/test-a.R", "library(pkg_a)\n"),
+        ],
+    );
+    assert!(
+        codes.is_empty(),
+        "test-only attachment must not leak into R/ return pass: {codes:?}"
+    );
 }

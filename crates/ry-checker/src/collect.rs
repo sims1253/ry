@@ -671,6 +671,25 @@ impl Checker {
             std::mem::replace(&mut self.native_path, function.source_native_path.clone());
         let previous_namespace =
             std::mem::replace(&mut self.namespace, function.source_package.clone());
+        let previous_search_path = self
+            .file_search_paths
+            .get(&function.source_path)
+            .cloned()
+            .map(|search_path| {
+                (
+                    std::mem::replace(&mut self.bare_loaded, search_path.bare_loaded),
+                    std::mem::replace(&mut self.attach_order, search_path.attach_order),
+                    std::mem::replace(&mut self.eager_attachments, search_path.eager_attachments),
+                    std::mem::replace(
+                        &mut self.package_facts.namespace_imports,
+                        search_path.namespace_imports,
+                    ),
+                    std::mem::replace(
+                        &mut self.package_facts.pre_attached,
+                        search_path.pre_attached,
+                    ),
+                )
+            });
         // Spans are per file and this pass walks functions across files, so
         // a span-keyed pipe-chain verdict cannot survive the switch.
         self.leading_dot_chains.clear();
@@ -708,6 +727,20 @@ impl Checker {
         self.path = previous_path;
         self.native_path = previous_native_path;
         self.namespace = previous_namespace;
+        if let Some((
+            bare_loaded,
+            attach_order,
+            eager_attachments,
+            namespace_imports,
+            pre_attached,
+        )) = previous_search_path
+        {
+            self.bare_loaded = bare_loaded;
+            self.attach_order = attach_order;
+            self.eager_attachments = eager_attachments;
+            self.package_facts.namespace_imports = namespace_imports;
+            self.package_facts.pre_attached = pre_attached;
+        }
         joined
     }
 }

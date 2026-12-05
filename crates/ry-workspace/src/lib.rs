@@ -550,6 +550,8 @@ fn resolve_workspace_context_with_libraries(
 
     for file in &files {
         let mut file_attached: HashSet<String> = configured_packages.iter().cloned().collect();
+        let mut file_pre_attached: HashSet<String> = configured_packages.iter().cloned().collect();
+        let mut file_namespace_only: HashSet<String> = HashSet::new();
         let mut file_bindings = HashSet::new();
         let mut file_package_facts = PackageFacts::default();
         let mut file_s3_methods = HashSet::new();
@@ -579,6 +581,7 @@ fn resolve_workspace_context_with_libraries(
             file_bindings.extend(source_bindings.bindings.iter().cloned());
             if let Some(package) = source_package_name(&root) {
                 file_attached.insert(package.clone());
+                file_pre_attached.insert(package.clone());
                 source_package = Some(package);
             }
             let metadata = namespace_cache
@@ -643,7 +646,7 @@ fn resolve_workspace_context_with_libraries(
                     .clone_from(&source_package);
             }
             if package_r_file || relative.is_some_and(is_testthat_runner_file) {
-                file_attached.extend(metadata.imported_packages.iter().cloned());
+                file_namespace_only.extend(metadata.imported_packages.iter().cloned());
                 let has_namespace = metadata.has_namespace_file;
                 if has_namespace {
                     file_package_facts.namespace_imports = Some(metadata.whole_imports.clone());
@@ -657,13 +660,13 @@ fn resolve_workspace_context_with_libraries(
                 // Packages that rely on DESCRIPTION Depends may omit a
                 // NAMESPACE (Quarto/Shiny projects commonly do). Depends are
                 // attached before package code runs, unlike Imports.
-                file_attached.extend(
-                    description_cache
-                        .entry(root.clone())
-                        .or_insert_with(|| read_description_packages(&root))
-                        .depends
-                        .clone(),
-                );
+                let depends = description_cache
+                    .entry(root.clone())
+                    .or_insert_with(|| read_description_packages(&root))
+                    .depends
+                    .clone();
+                file_pre_attached.extend(depends.iter().cloned());
+                file_attached.extend(depends);
             }
             if source_package_lazy_data(&root) {
                 let datasets = dataset_cache
@@ -707,6 +710,7 @@ fn resolve_workspace_context_with_libraries(
                     .entry(root.clone())
                     .or_insert_with(|| read_description_packages(&root))
                     .clone();
+                file_pre_attached.extend(dependencies.depends.iter().cloned());
                 let test_dependencies = packages::with_attached(
                     dependencies
                         .depends
@@ -730,11 +734,23 @@ fn resolve_workspace_context_with_libraries(
             if relative.is_some_and(|path| path.starts_with("tests/testthat")) {
                 let helpers = testthat_helper_context(&root, &files);
                 file_bindings.extend(helpers.bindings);
+                file_pre_attached.insert("testthat".to_string());
+                let is_helper_file = relative.is_some_and(|path| {
+                    is_testthat_helper(path) && path.parent() == Some(Path::new("tests/testthat"))
+                });
+                if !is_helper_file {
+                    file_pre_attached.extend(helpers.eager_attached.iter().cloned());
+                }
                 file_attached.extend(helpers.attached);
             }
         }
+        file_package_facts.pre_attached = packages::with_attached(file_pre_attached, user_stubs)
+            .into_iter()
+            .collect();
         file_attached.extend(packages::attached_packages(file));
-        let file_attached = packages::with_attached(file_attached, user_stubs);
+        let independently_attached = packages::with_attached(file_attached, user_stubs);
+        let mut file_attached = independently_attached.clone();
+        file_attached.extend(packages::with_attached(file_namespace_only, user_stubs));
         for package in &file_attached {
             // The package currently being checked gets any shipped typeshed,
             // but its bindings come from this source tree. Reading exports
@@ -743,6 +759,16 @@ fn resolve_workspace_context_with_libraries(
             if source_package.as_ref() == Some(package) {
                 continue;
             }
+            let excluded = (!independently_attached.contains(package))
+                .then(|| {
+                    file_package_facts
+                        .namespace_imports
+                        .as_ref()
+                        .and_then(|imports| imports.get(package))
+                })
+                .flatten();
+            let is_included =
+                |name: &String| excluded.is_none_or(|excluded| !excluded.contains(name.as_str()));
             let (exports, resolved) = export_cache.entry(package.clone()).or_insert_with(|| {
                 installed_package_info(package, &library_roots, preferred_version.as_deref())
             });
@@ -751,11 +777,30 @@ fn resolve_workspace_context_with_libraries(
                     .entry(package.clone())
                     .or_insert_with(|| info.clone());
             }
-            file_bindings.extend(exports.iter().cloned());
+            file_bindings.extend(exports.iter().filter(|name| is_included(name)).cloned());
             if let Some(typeshed) = ry_typeshed::package_stub(user_stubs, package) {
-                file_bindings.extend(typeshed.functions.keys().cloned());
-                file_bindings.extend(typeshed.datasets.keys().cloned());
-                file_bindings.extend(typeshed.globals.ambient_functions.iter().cloned());
+                file_bindings.extend(
+                    typeshed
+                        .functions
+                        .keys()
+                        .filter(|name| is_included(name))
+                        .cloned(),
+                );
+                file_bindings.extend(
+                    typeshed
+                        .datasets
+                        .keys()
+                        .filter(|name| is_included(name))
+                        .cloned(),
+                );
+                file_bindings.extend(
+                    typeshed
+                        .globals
+                        .ambient_functions
+                        .iter()
+                        .filter(|name| is_included(name))
+                        .cloned(),
+                );
                 // A partial stub does not claim a closed export list. When
                 // no installed library supplied the package's real exports,
                 // leave unlisted names open so they do not trigger RY010 while
@@ -1062,6 +1107,7 @@ fn read_description_packages(root: &Path) -> DescriptionPackages {
 struct TestthatHelperContext {
     bindings: HashSet<String>,
     attached: HashSet<String>,
+    eager_attached: HashSet<String>,
 }
 
 fn testthat_helper_context(root: &Path, files: &[&SourceFile]) -> TestthatHelperContext {
@@ -1084,6 +1130,9 @@ fn testthat_helper_context(root: &Path, files: &[&SourceFile]) -> TestthatHelper
         },
         |file| {
             context.attached.extend(packages::attached_packages(file));
+            context
+                .eager_attached
+                .extend(packages::top_level_attached_packages(file));
             context.bindings.extend(top_level_assignments(file));
         },
     );

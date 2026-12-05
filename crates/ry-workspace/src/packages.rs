@@ -30,13 +30,21 @@ pub struct PackageFacts {
     /// there. Set only without whole-package `import()`s: an installed export
     /// list does not prove an import lacks a base name.
     pub base_before_search_path: bool,
-    /// The whole-package `import()`s of a NAMESPACE, for code that runs in
-    /// the package namespace (`R/` sources and testthat runner files). R
-    /// looks there up the imports, then base, then the search path, so only
-    /// these packages mask base. An `import(pkg, except = ...)` is left out,
-    /// since the exclusion usually names the base clash. `None` for scripts, and for a package
-    /// without a NAMESPACE, where R imports every Imports/Depends package.
-    pub namespace_imports: Option<HashSet<String>>,
+    /// The `import()` directives of a NAMESPACE with statically known
+    /// exclusions, for code that runs in the package namespace (`R/` sources
+    /// and testthat runner files): each entry maps a package name to the
+    /// binding names excluded by `except = ...` (empty for a whole import).
+    /// R looks up imports, then base, then the search path, so an imported
+    /// package masks base for every name not in its exclusion set. Directives
+    /// whose `except` cannot be evaluated statically are omitted. `None` for
+    /// scripts, and for a package without a NAMESPACE, where R imports every
+    /// Imports/Depends package.
+    pub namespace_imports: Option<BTreeMap<String, BTreeSet<String>>>,
+    /// Packages already attached before this file runs (`ry.toml` `packages`,
+    /// DESCRIPTION `Depends`, the package itself, or testthat helpers).
+    /// Re-attaching one with `library()` / `require()` is a no-op in R, so it
+    /// must not be promoted ahead of packages attached earlier in the file.
+    pub pre_attached: BTreeSet<String>,
     /// Class and function names each fully read `RCPP_MODULE` in `src/`
     /// declares, for `Rcpp::loadModule(module, TRUE)`. Read only for a
     /// package whose R code calls `loadModule()`.
@@ -63,9 +71,10 @@ pub struct NamespaceMetadata {
     pub imported_from: HashMap<String, String>,
     /// Packages introduced by `import(package, ...)`.
     pub imported_packages: HashSet<String>,
-    /// The subset of `imported_packages` imported without `except`
-    /// exclusions, whose every export may mask base.
-    pub whole_imports: HashSet<String>,
+    /// The subset of `imported_packages` whose `except` exclusions are
+    /// statically known, mapping each package to its excluded binding names
+    /// (empty for a whole import or a provably empty `except`).
+    pub whole_imports: BTreeMap<String, BTreeSet<String>>,
     /// Whether the package root has a `NAMESPACE` file at all. Without one,
     /// R installs a namespace that imports every Imports/Depends package.
     pub has_namespace_file: bool,
@@ -137,12 +146,29 @@ pub fn namespace_metadata(file: &SourceFile) -> NamespaceMetadata {
                 // `import(pkg, except = ...)` lists package names positionally;
                 // named arguments such as `except = foo` are exclusions, not
                 // imported packages (#925).
-                let packages = args
+                let packages: Vec<String> = args
                     .iter()
                     .filter(|arg| arg.name.is_none())
-                    .filter_map(|arg| static_name(&arg.value));
-                if args.iter().all(|arg| arg.name.is_none()) {
-                    metadata.whole_imports.extend(packages.clone());
+                    .filter_map(|arg| static_name(&arg.value))
+                    .collect();
+                let named: Vec<_> = args.iter().filter(|arg| arg.name.is_some()).collect();
+                let excluded = match named.as_slice() {
+                    [] => Some(BTreeSet::new()),
+                    [arg] if arg.name.as_deref() == Some("except") => {
+                        static_except_names(&arg.value)
+                    }
+                    _ => None,
+                };
+                if let Some(excluded) = excluded {
+                    for package in &packages {
+                        metadata
+                            .whole_imports
+                            .entry(package.clone())
+                            .and_modify(|existing| {
+                                existing.retain(|name| excluded.contains(name));
+                            })
+                            .or_insert_with(|| excluded.clone());
+                    }
                 }
                 metadata.imported_packages.extend(packages);
             }
@@ -277,9 +303,81 @@ pub fn attached_packages(file: &SourceFile) -> HashSet<String> {
     packages
 }
 
+/// Find packages unconditionally attached at top level when `file` is sourced
+/// (excluding function bodies and conditional/loop branches).
+pub fn top_level_attached_packages(file: &SourceFile) -> HashSet<String> {
+    fn collect_unconditional(stmts: &[Stmt], packages: &mut HashSet<String>) {
+        for stmt in stmts {
+            let expr = match stmt {
+                Stmt::Expr(expr) | Stmt::Assign { value: expr, .. } => expr,
+                _ => continue,
+            };
+            match expr {
+                Expr::Block { body, .. } => collect_unconditional(body, packages),
+                Expr::Call { func, args, .. } if matches!(func.as_ref(), Expr::Ident { name, .. } if is_attach_call_name(name)) => {
+                    if let Some(package) = attached_package_name(args) {
+                        packages.insert(package.to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut packages = HashSet::new();
+    collect_unconditional(&file.stmts, &mut packages);
+    packages
+}
+
 fn static_name(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Ident { name, .. } | Expr::String(name, _) => Some(name.clone()),
+        _ => None,
+    }
+}
+
+fn unquote_ident(name: &str) -> &str {
+    name.strip_prefix('`')
+        .and_then(|inner| inner.strip_suffix('`'))
+        .unwrap_or(name)
+}
+
+/// Statically extract the excluded binding names from an `import(..., except = ...)`
+/// argument. Returns `Some(empty)` for provably empty exclusions (`NULL`,
+/// `character(0)`, `character()`, `c()`), and `None` when the expression
+/// cannot be evaluated statically.
+fn static_except_names(expr: &Expr) -> Option<BTreeSet<String>> {
+    match expr {
+        Expr::Ident { name, .. } => Some(BTreeSet::from([unquote_ident(name).to_string()])),
+        Expr::String(name, _) => Some(BTreeSet::from([name.clone()])),
+        Expr::Null(_) => Some(BTreeSet::new()),
+        Expr::Call { func, args, .. } => {
+            let Expr::Ident { name, .. } = func.as_ref() else {
+                return None;
+            };
+            match name.as_str() {
+                "c" | "base::c" => {
+                    let mut names = BTreeSet::new();
+                    for arg in args {
+                        if arg.name.is_some() {
+                            return None;
+                        }
+                        names.extend(static_except_names(&arg.value)?);
+                    }
+                    Some(names)
+                }
+                "character" | "base::character" => match args.as_slice() {
+                    [] => Some(BTreeSet::new()),
+                    [arg]
+                        if (arg.name.is_none() || arg.name.as_deref() == Some("length"))
+                            && matches!(arg.value, Expr::Integer(0, _) | Expr::Double(0.0, _)) =>
+                    {
+                        Some(BTreeSet::new())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -413,26 +511,68 @@ my_library(dplyr)
     }
 
     #[test]
-    fn import_ignores_named_except_argument() {
+    fn import_records_per_name_except_exclusions_and_empty_excepts() {
         let mut parser = ry_core::RParser::new().unwrap();
         let file = parser
             .parse(
                 "NAMESPACE",
-                "import(dplyr, except = filter)\nimport(rlang, except = c(abort, warn))\n",
+                concat!(
+                    "import(dplyr, except = filter)\n",
+                    "import(rlang, except = c(`abort`, \"warn\"))\n",
+                    "import(lubridate, except = NULL)\n",
+                    "import(stats, except = character(0))\n",
+                    "import(utils, except = c())\n",
+                    "import(dynamic_pkg, except = get_excluded())\n",
+                ),
             )
             .unwrap();
         let metadata = namespace_metadata(&file);
         assert_eq!(
             metadata.imported_packages,
-            HashSet::from(["dplyr".to_string(), "rlang".to_string()])
+            HashSet::from([
+                "dplyr".to_string(),
+                "rlang".to_string(),
+                "lubridate".to_string(),
+                "stats".to_string(),
+                "utils".to_string(),
+                "dynamic_pkg".to_string(),
+            ])
         );
-        assert!(metadata.whole_imports.is_empty());
+        assert_eq!(
+            metadata.whole_imports,
+            BTreeMap::from([
+                ("dplyr".to_string(), BTreeSet::from(["filter".to_string()])),
+                (
+                    "rlang".to_string(),
+                    BTreeSet::from(["abort".to_string(), "warn".to_string()])
+                ),
+                ("lubridate".to_string(), BTreeSet::new()),
+                ("stats".to_string(), BTreeSet::new()),
+                ("utils".to_string(), BTreeSet::new()),
+            ])
+        );
+
         let file = parser
             .parse("NAMESPACE", "import(dplyr, \"rlang\")\n")
             .unwrap();
         assert_eq!(
             namespace_metadata(&file).whole_imports,
-            HashSet::from(["dplyr".to_string(), "rlang".to_string()])
+            BTreeMap::from([
+                ("dplyr".to_string(), BTreeSet::new()),
+                ("rlang".to_string(), BTreeSet::new()),
+            ])
+        );
+
+        // Multiple imports of the same package intersect their exclusions.
+        let file = parser
+            .parse(
+                "NAMESPACE",
+                "import(lubridate, except = c(ymd, date))\nimport(lubridate, except = ymd)\n",
+            )
+            .unwrap();
+        assert_eq!(
+            namespace_metadata(&file).whole_imports,
+            BTreeMap::from([("lubridate".to_string(), BTreeSet::from(["ymd".to_string()]))])
         );
     }
 

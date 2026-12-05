@@ -205,7 +205,11 @@ impl Checker {
         exact
             .into_iter()
             .flatten()
-            .chain(open.then(|| self.open_stubs(lookup)).into_iter().flatten())
+            .chain(
+                open.then(|| self.open_stubs(member, lookup))
+                    .into_iter()
+                    .flatten(),
+            )
             .map(move |(typeshed, provider)| (typeshed, member, provider))
     }
 
@@ -214,10 +218,11 @@ impl Checker {
     /// `bare_loaded`. Schema lookup reads `loaded`, the project-wide union,
     /// so declarative verbs resolve everywhere, like the dplyr NSE gating
     /// they share inference with.
-    fn open_stubs(
-        &self,
+    fn open_stubs<'s, 'n>(
+        &'s self,
+        name: &'n str,
         lookup: StubLookup,
-    ) -> impl Iterator<Item = (&Typeshed, SchemaProvider)> + '_ {
+    ) -> impl Iterator<Item = (&'s Typeshed, SchemaProvider)> + use<'s, 'n> {
         let attached = if lookup == StubLookup::Schema {
             &self.loaded
         } else {
@@ -226,9 +231,12 @@ impl Checker {
         // Eager top-level code cannot see a package before its `library()`
         // call runs; it keeps base ahead of it.
         let masks_base = move |package: &&str| match &self.package_facts.namespace_imports {
-            // Namespace code: whole imports sit above base from load time,
-            // whatever this file's own `library()` calls have done.
-            Some(imports) => imports.contains(*package),
+            // Namespace code: `import(pkg)` puts every non-excluded export
+            // above base from load time, whatever this file's own `library()`
+            // calls have done.
+            Some(imports) => imports
+                .get(*package)
+                .is_some_and(|excluded| !excluded.contains(name)),
             // A script: only a package this file attaches outside function
             // bodies has a known search-path position, and eager code sees
             // it once its `library()` has run. Packages attached before the
@@ -236,6 +244,8 @@ impl Checker {
             // stay below base, as before #933.
             None => self.eager_attachments.contains(*package) && !self.attachment_pending(package),
         };
+        let excluded_namespace_only =
+            move |package: &&str| self.excluded_namespace_import(package, name);
         let stub = |package: &str| {
             self.package_typeshed(package)
                 .map(|typeshed| (typeshed, SchemaProvider::Package))
@@ -249,9 +259,26 @@ impl Checker {
             )))
             .chain(
                 self.search_path(attached)
-                    .filter(move |package| !masks_base(package))
+                    .filter(move |package| {
+                        !masks_base(package) && !excluded_namespace_only(package)
+                    })
                     .filter_map(stub),
             )
+    }
+
+    /// Whether `package` is a namespace-only `import(pkg, except = ...)` that
+    /// excludes `name` (not also independently attached on the search path).
+    pub(crate) fn excluded_namespace_import(&self, package: &str, name: &str) -> bool {
+        self.package_facts
+            .namespace_imports
+            .as_ref()
+            .and_then(|imports| imports.get(package))
+            .is_some_and(|excluded| excluded.contains(name))
+            && !self.package_facts.pre_attached.contains(package)
+            && !self
+                .attach_order
+                .iter()
+                .any(|seen| seen == package && !self.attachment_pending(seen))
     }
 
     /// Whether eager code is running before this file's own `library()`
@@ -343,7 +370,7 @@ impl Checker {
         // Each package appears once on the search path, so one declaration
         // cannot count twice.
         let mut predicates = self
-            .open_stubs(StubLookup::Ordinary)
+            .open_stubs(name, StubLookup::Ordinary)
             .filter_map(|(typeshed, _)| typeshed.functions.get(name))
             .filter(is_predicate);
         let first = predicates.next()?;
@@ -431,7 +458,7 @@ impl Checker {
             // namespace.
             || self.external_bindings.contains(name)
             || self
-                .open_stubs(StubLookup::Ordinary)
+                .open_stubs(name, StubLookup::Ordinary)
                 .any(|(typeshed, _)| typeshed.functions.contains_key(name))
     }
 

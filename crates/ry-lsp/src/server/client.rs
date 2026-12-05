@@ -15,7 +15,8 @@ pub(crate) const REPLY_LIMIT: Duration = Duration::from_secs(10);
 /// What the transport's writer thread receives.
 pub(crate) enum Outgoing {
     Message(Message),
-    /// An error reply whose id is `null`, for input that has none.
+    /// A raw JSON-RPC error reply for a malformed input frame (which may carry
+    /// a `null` or extracted `id` that `lsp-server::Response` cannot express).
     Unidentified(serde_json::Value),
     /// Everything queued before this is written; stop writing.
     Close,

@@ -30,6 +30,7 @@ function arithmeticError(line: number) {
 
 describe("Installed diagnostic journey", () => {
   let document: vscode.TextDocument | undefined;
+  let finalArtifact = "journey-final";
 
   function save(name: string, value: unknown) {
     fs.writeFileSync(
@@ -60,7 +61,7 @@ describe("Installed diagnostic journey", () => {
 
   afterEach(() => {
     if (document) {
-      save("journey-final", {
+      save(finalArtifact, {
         source: document.getText(),
         observed: diagnostics(document.uri),
       });
@@ -69,6 +70,7 @@ describe("Installed diagnostic journey", () => {
 
   it("fixes, undoes, and suppresses a diagnostic across a server restart", async function () {
     this.timeout(90000);
+    finalArtifact = "journey-final";
     const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
     const uri = vscode.Uri.file(path.join(root, "journey.R"));
     fs.writeFileSync(uri.fsPath, original);
@@ -121,5 +123,87 @@ describe("Installed diagnostic journey", () => {
     await vscode.window.showTextDocument(document);
     expect(document.getText()).to.equal(saved);
     await checkpoint("06-reopened", [1]);
+  });
+
+  it("serves hover markdown and applies a machine-applicable quick fix", async function () {
+    this.timeout(60000);
+    finalArtifact = "hover-and-fix-final";
+    const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
+    const uri = vscode.Uri.file(path.join(root, "hover-and-fix.R"));
+    const source = "df <- data.frame(disp = 1L)\nval <- df$dispp\n";
+    fs.writeFileSync(uri.fsPath, source);
+    document = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(document);
+
+    // Wait for hover on `df` on line 1 (`val <- df$dispp`, col 7).
+    let hoverText = "";
+    const hoverDeadline = Date.now() + 15000;
+    while (Date.now() < hoverDeadline) {
+      const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+        "vscode.executeHoverProvider",
+        uri,
+        new vscode.Position(1, 7),
+      );
+      hoverText = (hovers ?? [])
+        .flatMap((hover) => hover.contents)
+        .map((item) => (typeof item === "string" ? item : item.value))
+        .join("\n");
+      if (hoverText.includes("df:") && hoverText.includes("data.frame")) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    save("hover-result", { hoverText });
+    expect(hoverText, "hover on df").to.include("df:");
+    expect(hoverText, "hover on df").to.include("data.frame");
+
+    // Wait for the RY060 diagnostic and its machine-applicable rename quick fix.
+    let actions: vscode.CodeAction[] | undefined;
+    let fixAction: vscode.CodeAction | undefined;
+    const fixDeadline = Date.now() + 15000;
+    while (Date.now() < fixDeadline) {
+      const colDiag = vscode.languages
+        .getDiagnostics(uri)
+        .find(
+          (d) =>
+            (typeof d.code === "object"
+              ? String(d.code.value)
+              : String(d.code)) === "RY060",
+        );
+      if (colDiag !== undefined) {
+        actions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+          "vscode.executeCodeActionProvider",
+          uri,
+          colDiag.range,
+          vscode.CodeActionKind.QuickFix.value,
+        );
+        fixAction = actions?.find(
+          (candidate) =>
+            candidate.title === "replace `dispp` with column `disp`",
+        );
+        if (fixAction?.edit !== undefined) {
+          break;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    save("fix-actions", actions);
+    expect(fixAction?.edit, "machine-applicable quick-fix edit").not.to.equal(
+      undefined,
+    );
+    expect(await vscode.workspace.applyEdit(fixAction!.edit!)).to.equal(true);
+    expect(document.lineAt(1).text).to.equal("val <- df$disp");
+
+    const clearDeadline = Date.now() + 15000;
+    while (
+      vscode.languages.getDiagnostics(uri).length > 0 &&
+      Date.now() < clearDeadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(
+      diagnostics(uri),
+      "diagnostics clear after applying quick fix",
+    ).to.deep.equal([]);
   });
 });

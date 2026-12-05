@@ -627,6 +627,9 @@ impl Checker {
             if let Some(rt) = self.try_s3_dispatch(&lookup_name, &dispatch_args, span) {
                 return rt;
             }
+            if dispatch_args[0].class.is_unknown() {
+                self.note_opaque_call(span, OpacityReason::S3UnknownClass, &lookup_name);
+            }
         }
 
         // A contract describes the selected definition, which is also the

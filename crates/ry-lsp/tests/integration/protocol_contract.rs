@@ -758,18 +758,25 @@ fn exit_answers_shutdown_while_a_configuration_pull_is_unanswered() {
     assert_eq!(code, std::process::ExitCode::SUCCESS);
 }
 
-/// A `shutdown` carrying params, even `null`, is refused and leaves the server running:
-/// a later valid `shutdown` succeeds and `exit` then reports success.
+/// A `shutdown` carrying non-null params is refused and leaves the server running;
+/// `"params": null` is accepted (for non-VS Code clients such as eglot, Sublime,
+/// Neovim, and Helix) and `exit` then reports success.
 #[test]
 fn shutdown_with_params_is_refused_without_shutting_down() {
     let fixture = FixtureProject::empty().unwrap();
     let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
-    for params in [json!({"now": true}), Value::Null] {
+    for params in [json!({"now": true}), json!([]), json!(1)] {
         let refused = session.request("shutdown", params);
-        let error = refused.expect_err("shutdown with params must fail");
+        let error = refused.expect_err("shutdown with non-null params must fail");
         assert!(error.to_string().contains("-32602"), "{error}");
     }
-    harness::join_session(session, server);
+    let response = session
+        .request("shutdown", Value::Null)
+        .expect("shutdown with null params must succeed");
+    assert_eq!(response, Value::Null);
+    session.notify("exit", Value::Null).unwrap();
+    let code = harness::join_server(server, std::time::Duration::from_secs(5));
+    assert_eq!(code, std::process::ExitCode::SUCCESS);
 }
 
 /// #976: an unanswered `workspace/configuration` pull must not block the index

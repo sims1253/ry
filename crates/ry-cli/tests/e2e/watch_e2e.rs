@@ -777,3 +777,36 @@ fn watch_ignores_metadata_above_absorbing_boundary() {
     );
     session.assert_alive("after boundary NAMESPACE edit");
 }
+
+#[test]
+fn watch_rejects_non_human_output_format_before_writing_baseline() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("bad.R"), "x <- 1 + \"a\"\n").unwrap();
+    let baseline = tmp.path().join("baseline.json");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_ry"))
+        .args([
+            "check",
+            "--watch",
+            "--output-format",
+            "json",
+            "--write-baseline",
+        ])
+        .arg(&baseline)
+        .arg(tmp.path())
+        .output()
+        .unwrap();
+    assert!(
+        !output.status.success(),
+        "expected failure for --watch with --output-format json"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("requires the full or concise output format"),
+        "{stderr}"
+    );
+    assert!(
+        !baseline.exists(),
+        "--write-baseline must not be written when --watch rejects the output format"
+    );
+}

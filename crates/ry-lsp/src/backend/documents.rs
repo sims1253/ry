@@ -7,7 +7,7 @@
 //! that path analyzes.
 
 use super::{path_to_uri, uri_to_path};
-use crate::positions::{byte_offset_to_point, position_to_byte_offset};
+use crate::positions::{byte_offset_to_point, position_to_byte_offset_clamped};
 use lsp_types::{InlayHint, Range, TextDocumentContentChangeEvent, Url};
 use ry_core::SourceFile;
 use std::collections::HashMap;
@@ -170,10 +170,12 @@ impl Documents {
 }
 
 /// Convert an LSP range (0-based line/character, UTF-16 code units) in
-/// `old_text` to a byte-offset span for splicing.
+/// `old_text` to a byte-offset span for splicing. Characters past a line's
+/// length clamp to that line's end per LSP 3.17.
 fn range_byte_span(old_text: &str, range: Range) -> Option<(usize, usize)> {
-    let start_byte = position_to_byte_offset(old_text, range.start.line, range.start.character)?;
-    let end_byte = position_to_byte_offset(old_text, range.end.line, range.end.character)?;
+    let start_byte =
+        position_to_byte_offset_clamped(old_text, range.start.line, range.start.character)?;
+    let end_byte = position_to_byte_offset_clamped(old_text, range.end.line, range.end.character)?;
     (start_byte <= end_byte).then_some((start_byte, end_byte))
 }
 
@@ -283,6 +285,24 @@ mod tests {
         assert_eq!(doc.text, expected);
         assert_eq!(doc.version, 2);
         assert!(doc.tree.is_some());
+    }
+
+    #[test]
+    fn ranged_edits_clamp_character_past_eol_without_splitting_crlf() {
+        let uri = Url::parse("file:///tmp/clamped.R").unwrap();
+        let path = uri_to_path(&uri);
+        let mut docs = Documents::default();
+        docs.open(uri.clone(), "x <- 1L\r\ny <- 2L".to_string(), 1);
+
+        // Character past line length clamps to before `\r\n` on line 0 and
+        // to EOF on line 1 (LSP 3.17).
+        let changes = vec![edit(0, 5, 99, "10L"), edit(1, 99, 120, " + 1L")];
+        assert!(docs.change(&uri, changes, 2));
+        assert_eq!(docs.active(&path).unwrap().text, "x <- 10L\r\ny <- 2L + 1L");
+
+        // Out-of-range line is still rejected.
+        assert!(!docs.change(&uri, vec![edit(5, 0, 0, "bad")], 3));
+        assert_eq!(docs.active(&path).unwrap().version, 2);
     }
 
     // Undecodable bytes share a lossy display path only on Unix; Windows

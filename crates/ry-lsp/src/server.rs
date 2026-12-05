@@ -10,10 +10,9 @@
 
 mod client;
 
-pub(crate) use client::{Client, ClientError, REPLY_LIMIT};
+pub(crate) use client::{Client, ClientError, Outgoing, REPLY_LIMIT};
 
 use crate::backend::Backend;
-use client::Outgoing;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use lsp_server::{ErrorCode, Message, Notification, Request, RequestId, Response};
 use std::collections::HashMap;
@@ -139,21 +138,14 @@ fn start(
     Ok(code)
 }
 
-/// A decoded client message.
-struct Incoming {
-    message: Message,
-    /// Whether the message carried a `params` member. `lsp-server` reads
-    /// an absent member and `"params": null` alike.
-    has_params: bool,
-}
-
 /// Frame client input into messages until end of input, an unreadable
 /// frame, or `exit`. A frame that is not a JSON-RPC 2.0 message in UTF-8
-/// is answered with an error whose id is `null`, as JSON-RPC requires
-/// and tower-lsp did, and skipped.
+/// is answered with an error echoing a valid request `id` when one can be
+/// read (or `null` otherwise), as JSON-RPC 2.0 section 5 requires, and
+/// skipped.
 fn read_messages(
     mut reader: impl BufRead,
-    incoming: &Sender<Incoming>,
+    incoming: &Sender<Message>,
     rejected: &Sender<Outgoing>,
 ) {
     loop {
@@ -165,33 +157,50 @@ fn read_messages(
                 return;
             }
         };
-        let incoming_message = match decode(frame) {
+        let message = match decode(frame) {
             Ok(message) => message,
-            Err((code, message, error)) => {
+            Err((id, code, message, error)) => {
                 tracing::error!(%error, "skipping a malformed JSON-RPC message");
                 let _ = rejected.send(Outgoing::Unidentified(serde_json::json!({
                     "jsonrpc": "2.0",
-                    "id": null,
+                    "id": id,
                     "error": {"code": code as i32, "message": message},
                 })));
                 continue;
             }
         };
-        let message = &incoming_message.message;
-        let exit = matches!(message, Message::Notification(n) if n.method == "exit");
+        let exit = matches!(&message, Message::Notification(n) if n.method == "exit");
         // After `exit` the client may keep the stream open; stop reading so
         // the server can wind down without waiting on it.
-        if incoming.send(incoming_message).is_err() || exit {
+        if incoming.send(message).is_err() || exit {
             return;
         }
     }
 }
 
+/// Extract a valid JSON-RPC 2.0 request `id` (string or number) from a
+/// parsed value, or `null` when absent or invalid.
+fn extract_request_id(value: &serde_json::Value) -> serde_json::Value {
+    match value.get("id") {
+        Some(id @ (serde_json::Value::String(_) | serde_json::Value::Number(_))) => id.clone(),
+        _ => serde_json::Value::Null,
+    }
+}
+
 /// Decode one frame, or say why it is refused: valid JSON of the wrong
 /// shape is an invalid request, anything else a parse error.
-fn decode(frame: Frame) -> Result<Incoming, (ErrorCode, &'static str, String)> {
-    let parse_error = |error: String| (ErrorCode::ParseError, "Parse error", error);
-    let invalid = |error: String| (ErrorCode::InvalidRequest, "Invalid request", error);
+fn decode(frame: Frame) -> Result<Message, (serde_json::Value, ErrorCode, &'static str, String)> {
+    let parse_error = |error: String| {
+        (
+            serde_json::Value::Null,
+            ErrorCode::ParseError,
+            "Parse error",
+            error,
+        )
+    };
+    let invalid = |id: serde_json::Value, error: String| {
+        (id, ErrorCode::InvalidRequest, "Invalid request", error)
+    };
     if !frame.utf8 {
         return Err(parse_error(
             "the frame declares a charset other than UTF-8".to_owned(),
@@ -199,15 +208,16 @@ fn decode(frame: Frame) -> Result<Incoming, (ErrorCode, &'static str, String)> {
     }
     let value: serde_json::Value =
         serde_json::from_slice(&frame.body).map_err(|error| parse_error(error.to_string()))?;
+    let id = extract_request_id(&value);
     if value.get("jsonrpc").and_then(serde_json::Value::as_str) != Some("2.0") {
-        return Err(invalid("expected JSON-RPC version \"2.0\"".to_owned()));
+        return Err(invalid(id, "expected JSON-RPC version \"2.0\"".to_owned()));
     }
-    let has_params = value.get("params").is_some();
-    let message = serde_json::from_value(value).map_err(|error| invalid(error.to_string()))?;
-    Ok(Incoming {
-        message,
-        has_params,
-    })
+    if value.get("method").is_some() && value.get("id").is_some() {
+        return serde_json::from_value::<Request>(value)
+            .map(Message::Request)
+            .map_err(|error| invalid(id, error.to_string()));
+    }
+    serde_json::from_value(value).map_err(|error| invalid(id, error.to_string()))
 }
 
 /// One framed body.
@@ -307,14 +317,10 @@ struct Server {
 impl Server {
     /// Handle messages until `exit` or end of input, and return the exit
     /// code. End of input without `exit` is not a failure.
-    fn run(&mut self, incoming: &Receiver<Incoming>) -> ExitCode {
-        for Incoming {
-            message,
-            has_params,
-        } in incoming
-        {
+    fn run(&mut self, incoming: &Receiver<Message>) -> ExitCode {
+        for message in incoming {
             match message {
-                Message::Request(request) => self.request(request, has_params),
+                Message::Request(request) => self.request(request),
                 Message::Response(response) => self.client.complete(response),
                 Message::Notification(notification) if notification.method == "exit" => {
                     return if self.phase == Phase::ShutDown {
@@ -329,7 +335,7 @@ impl Server {
         ExitCode::SUCCESS
     }
 
-    fn request(&mut self, request: Request, has_params: bool) {
+    fn request(&mut self, request: Request) {
         let id = request.id.clone();
         let refuse = |code: ErrorCode, message: &str| {
             self.client.respond(Response::new_err(
@@ -360,9 +366,10 @@ impl Server {
                     "a request with this id is still running",
                 );
             }
-            // `shutdown` takes no params, not even `null`, as with
-            // tower-lsp; a refused one leaves the server running.
-            (Phase::Initialized, "shutdown") if has_params => {
+            // `shutdown` accepts omitted params or `"params": null` (for
+            // non-VS Code clients such as eglot, Sublime, Neovim, and Helix)
+            // while rejecting non-null params without shutting down.
+            (Phase::Initialized, "shutdown") if !request.params.is_null() => {
                 refuse(ErrorCode::InvalidParams, "Unexpected params");
             }
             (Phase::Initialized, method) => {
@@ -770,10 +777,11 @@ mod tests {
             json!(ErrorCode::InternalError as i32)
         );
         // Still uninitialized: a later request is refused as such.
-        server.request(
-            Request::new(RequestId::from(2), "shutdown".to_owned(), Value::Null),
-            false,
-        );
+        server.request(Request::new(
+            RequestId::from(2),
+            "shutdown".to_owned(),
+            Value::Null,
+        ));
         assert!(server.phase == Phase::Uninitialized);
         let replies = sent(&sent_messages);
         assert_eq!(
@@ -836,15 +844,20 @@ mod tests {
     }
 
     #[test]
-    fn malformed_frames_get_null_id_errors_and_reading_continues() {
+    fn malformed_frames_echo_valid_request_ids_and_reading_continues() {
         let frame = |body: &str| format!("Content-Length: {}\r\n\r\n{body}", body.len());
         let input = [
             frame("{oops"),
             frame("[1]"),
             frame(r#"{"jsonrpc":"1.0","method":"initialized"}"#),
+            frame(r#"{"jsonrpc":"1.0","id":42,"method":"initialize"}"#),
+            frame(r#"{"jsonrpc":"2.0","id":"req-1"}"#),
+            frame(r#"{"jsonrpc":"2.0","id":{"bad":true},"method":123}"#),
+            frame(r#"{"jsonrpc":"2.0","id":1.5,"method":123}"#),
+            frame(r#"{"jsonrpc":"2.0","id":"r","method":123,"result":null}"#),
             format!(
                 "Content-Type: application/vscode-jsonrpc; charset=latin1\r\n{}",
-                frame(r#"{"jsonrpc":"2.0","method":"initialized"}"#)
+                frame(r#"{"jsonrpc":"2.0","id":7,"method":"initialized"}"#)
             ),
             frame(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#),
         ]
@@ -862,12 +875,17 @@ mod tests {
                 (Value::Null, json!(ErrorCode::ParseError as i32)),
                 (Value::Null, json!(ErrorCode::InvalidRequest as i32)),
                 (Value::Null, json!(ErrorCode::InvalidRequest as i32)),
+                (json!(42), json!(ErrorCode::InvalidRequest as i32)),
+                (json!("req-1"), json!(ErrorCode::InvalidRequest as i32)),
+                (Value::Null, json!(ErrorCode::InvalidRequest as i32)),
+                (json!(1.5), json!(ErrorCode::InvalidRequest as i32)),
+                (json!("r"), json!(ErrorCode::InvalidRequest as i32)),
                 (Value::Null, json!(ErrorCode::ParseError as i32)),
             ]
         );
         assert!(matches!(
             received.try_recv(),
-            Ok(Incoming { message: Message::Notification(notification), has_params: true })
+            Ok(Message::Notification(notification))
                 if notification.method == "initialized"
         ));
     }

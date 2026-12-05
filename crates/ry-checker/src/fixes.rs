@@ -157,7 +157,11 @@ pub(crate) fn rename(
             .next()
             .filter(|c| matches!(c, '"' | '\'' | '`'))?;
         let inner = text.strip_prefix(quote)?.strip_suffix(quote)?;
-        if inner != old || new.contains(quote) || new.contains('\\') || new.is_empty() {
+        if inner != old
+            || new.contains(quote)
+            || new.contains(['\\', '\r', '\0'])
+            || new.is_empty()
+        {
             return None;
         }
         format!("{quote}{new}{quote}")
@@ -417,6 +421,8 @@ mod tests {
         assert_eq!(fix("df$dispp", 3..8, ".2x"), None);
         assert_eq!(fix("df$dispp", 3..8, ".x_2").as_deref(), Some(".x_2"));
         assert_eq!(fix("df[[\"dispp\"]]", 4..11, "a\"b"), None);
+        assert_eq!(fix("df[[\"dispp\"]]", 4..11, "a\rb"), None);
+        assert_eq!(fix("df$`dispp`", 3..10, "a\0b"), None);
         // The token must be exactly the reported name.
         assert_eq!(fix("df$dispx", 3..8, "disp"), None);
         assert_eq!(fix("df$dispp", 2..7, "disp"), None);

@@ -100,6 +100,41 @@ class TimingTest(unittest.TestCase):
         self.assertEqual(slowdowns.count("| p"), 2)
         self.assertIn("| p4 |", slowdowns)
 
+    def test_min_seconds_rejects_negative_nan_and_inf(self):
+        base = artifact(self.temp / "base", [("glue", "root", 1.0, [])])
+        for bad in ("-0.1", "nan", "inf", "-inf"):
+            result = self.timing("compare", str(base), str(base), f"--min-seconds={bad}")
+            self.assertEqual(result.returncode, 2, bad)
+            self.assertIn("finite non-negative", result.stderr, bad)
+        ok = self.timing("compare", str(base), str(base), "--min-seconds", "0")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+
+    def test_load_rejects_invalid_numeric_fields(self):
+        cases = [
+            ("neg-wall", "-1.0\t1.0\t2048\t0"),
+            ("nan-wall", "nan\t1.0\t2048\t0"),
+            ("inf-wall", "inf\t1.0\t2048\t0"),
+            ("neg-cpu", "1.0\t-0.5\t2048\t0"),
+            ("nan-cpu", "1.0\tnan\t2048\t0"),
+            ("inf-cpu", "1.0\tinf\t2048\t0"),
+            ("neg-rss", "1.0\t1.0\t-1\t0"),
+            ("neg-diag", "1.0\t1.0\t2048\t-1"),
+        ]
+        good = artifact(self.temp / "good", [("glue", "root", 1.0, [])])
+        for name, nums in cases:
+            bad = self.temp / name
+            (bad / "reports").mkdir(parents=True)
+            (bad / "reports" / "glue.root.txt").write_text("")
+            (bad / "timings.tsv").write_text(
+                "# ry: ry 0.0.0\n"
+                "package\tsuite\twall_s\tcpu_s\tmax_rss_kib\tdiagnostics\n"
+                f"glue\troot\t{nums}\n"
+            )
+            result = self.timing("compare", str(good), str(bad))
+            self.assertEqual(result.returncode, 2, name)
+            self.assertIn("not a complete timing artifact", result.stderr, name)
+            self.assertNotIn("Traceback", result.stderr, name)
+
 
 if __name__ == "__main__":
     unittest.main()

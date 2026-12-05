@@ -65,13 +65,51 @@ profdata=$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-profdata$exe
 # default (true) and one `cargo build -p ry-cli` per target
 # (precise-builds = true). Re-check both when cargo-dist-version or those
 # settings change; nothing else would notice the drift.
-dist_flags=
+dist_flags=()
 case "$target" in
-  *-windows-msvc) dist_flags="-Ctarget-feature=+crt-static " ;;
-  *-musl) dist_flags="-Ctarget-feature=+crt-static -Clink-self-contained=yes " ;;
+  *-windows-msvc) dist_flags=(-Ctarget-feature=+crt-static) ;;
+  *-musl) dist_flags=(-Ctarget-feature=+crt-static -Clink-self-contained=yes) ;;
 esac
 
-RUSTFLAGS="$dist_flags-Cprofile-generate=$work/raw" CARGO_TARGET_DIR="$work/target" \
+join_encoded_flags() {
+  local IFS=$'\x1f'
+  printf '%s' "$*"
+}
+
+shell_quote_single() {
+  printf "'%s'" "${1//\'/\'\\\'\'}"
+}
+
+raw_base_flags=()
+if [[ -n ${CARGO_ENCODED_RUSTFLAGS+x} ]]; then
+  if [[ -n $CARGO_ENCODED_RUSTFLAGS ]]; then
+    IFS=$'\x1f' read -r -d '' -a raw_base_flags < <(printf '%s\0' "$CARGO_ENCODED_RUSTFLAGS") || true
+  fi
+elif [[ -n ${RUSTFLAGS:-} ]]; then
+  IFS=$' \t\n' read -r -d '' -a raw_flags < <(printf '%s\0' "$RUSTFLAGS") || true
+  for flag in ${raw_flags[@]+"${raw_flags[@]}"}; do
+    flag="${flag#"${flag%%[![:space:]]*}"}"
+    flag="${flag%"${flag##*[![:space:]]}"}"
+    [[ -n $flag ]] && raw_base_flags+=("$flag")
+  done
+fi
+
+# Drop stale profile flags so re-running this script after eval'ing its export
+# does not pass a deleted -Cprofile-use= path into the training build.
+base_flags=()
+for flag in ${raw_base_flags[@]+"${raw_base_flags[@]}"}; do
+  if [[ $flag == -Cprofile-use=* || $flag == -Cprofile-generate=* ]]; then
+    continue
+  fi
+  if (( ${#base_flags[@]} > 0 )) && [[ ${base_flags[${#base_flags[@]}-1]} == -C && ( $flag == profile-use=* || $flag == profile-generate=* ) ]]; then
+    unset 'base_flags[${#base_flags[@]}-1]'
+    continue
+  fi
+  base_flags+=("$flag")
+done
+
+gen_flags=(${base_flags[@]+"${base_flags[@]}"} ${dist_flags[@]+"${dist_flags[@]}"} "-Cprofile-generate=$work/raw")
+CARGO_ENCODED_RUSTFLAGS="$(join_encoded_flags "${gen_flags[@]}")" CARGO_TARGET_DIR="$work/target" \
   cargo build --profile dist --locked -p ry-cli --target "$target"
 ry=$work/target/$target/dist/ry$exe
 
@@ -79,20 +117,58 @@ ry=$work/target/$target/dist/ry$exe
 # NAMESPACE; then the loose scripts. --exit-zero: findings are expected,
 # a crash is not. A run takes seconds; `timeout` stops a hung one from
 # holding the release (dist 0.32 drops a setup step's timeout-minutes).
-train() { timeout 600 "$ry" check --exit-zero --output-format concise "$@" > /dev/null; }
+train() {
+  RY_NO_INSTALLED_LIBRARIES=1 timeout 600 "$ry" check --exit-zero --output-format concise "$@" > /dev/null
+}
 testdata=crates/ry-checker/testdata
 for pkg in "$testdata"/vendor/*/; do
   train "$pkg"
 done
-(cd "$testdata" && train ./*.R)
+# Batch loose test scripts to stay well below Win32's 32,767-char CreateProcess limit.
+(
+  cd "$testdata"
+  shopt -s nullglob
+  batch=()
+  batch_chars=0
+  for file in ./*.R; do
+    if (( ${#batch[@]} > 0 && batch_chars + ${#file} + 1 > 8000 )); then
+      train "${batch[@]}"
+      batch=()
+      batch_chars=0
+    fi
+    batch+=("$file")
+    batch_chars=$((batch_chars + ${#file} + 1))
+  done
+  if (( ${#batch[@]} > 0 )); then
+    train "${batch[@]}"
+  fi
+)
 
 "$profdata" merge -o "$work/ry.profdata" "$work/raw"
-rm -rf "$work/target"
+rm -rf "$work/target" "$work/raw"
 
-flags="-Cprofile-use=$work/ry.profdata"
-if [[ -n ${GITHUB_ENV:-} ]]; then
-  echo "RUSTFLAGS=$flags" >> "$GITHUB_ENV"
-  echo "Release build for $target uses $flags"
+if [[ -n ${CARGO_ENCODED_RUSTFLAGS+x} || $work == *[[:space:]]* ]]; then
+  # Cargo splits RUSTFLAGS on whitespace and ignores it when CARGO_ENCODED_RUSTFLAGS
+  # is set, so include dist_flags alongside the profile path.
+  use_flags=(${base_flags[@]+"${base_flags[@]}"} ${dist_flags[@]+"${dist_flags[@]}"} "-Cprofile-use=$work/ry.profdata")
+  out_var=CARGO_ENCODED_RUSTFLAGS
+  out_val=$(join_encoded_flags "${use_flags[@]}")
 else
-  echo "export RUSTFLAGS='$flags'"
+  # Deliberately omit dist_flags here: with plain RUSTFLAGS, dist appends its
+  # own target flags and cargo honors both (encoded flags override plain RUSTFLAGS).
+  use_flags=(${base_flags[@]+"${base_flags[@]}"} "-Cprofile-use=$work/ry.profdata")
+  out_var=RUSTFLAGS
+  out_val=$(IFS=' '; printf '%s' "${use_flags[*]}")
+fi
+if [[ -n ${GITHUB_ENV:-} ]]; then
+  if [[ $out_val == *$'\n'* ]]; then
+    eof="RY_PGO_EOF_$$"
+    while [[ $out_val == *"$eof"* ]]; do eof="${eof}_X"; done
+    printf '%s<<%s\n%s\n%s\n' "$out_var" "$eof" "$out_val" "$eof" >> "$GITHUB_ENV"
+  else
+    printf '%s=%s\n' "$out_var" "$out_val" >> "$GITHUB_ENV"
+  fi
+  echo "Release build for $target uses -Cprofile-use=$work/ry.profdata ($out_var: ${use_flags[*]})"
+else
+  printf 'export %s=%s\n' "$out_var" "$(shell_quote_single "$out_val")"
 fi

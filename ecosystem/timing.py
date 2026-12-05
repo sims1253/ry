@@ -15,6 +15,7 @@ never committed; it lives outside the reconciled reports so timing cannot make
 """
 
 import argparse
+import math
 import subprocess
 import sys
 import time
@@ -46,6 +47,20 @@ def run(stdout_path, command):
     return status
 
 
+def parse_non_negative_float(value, field, path):
+    parsed = float(value)
+    if not math.isfinite(parsed) or parsed < 0:
+        raise ValueError(f"{path}: invalid {field}: {value!r}")
+    return parsed
+
+
+def parse_non_negative_int(value, field, path):
+    parsed = int(value)
+    if parsed < 0:
+        raise ValueError(f"{path}: invalid {field}: {value!r}")
+    return parsed
+
+
 def load(directory):
     """Return ({package: {suite: row}}, metadata)."""
     path = Path(directory) / "timings.tsv"
@@ -61,8 +76,15 @@ def load(directory):
         if len(fields) != len(HEADER):
             raise ValueError(f"{path}: malformed row: {line!r}")
         row = dict(zip(HEADER, fields))
-        row["wall_s"] = float(row["wall_s"])
-        row["seconds"] = row["wall_s"] if row["cpu_s"] == "NA" else float(row["cpu_s"])
+        row["wall_s"] = parse_non_negative_float(row["wall_s"], "wall_s", path)
+        if row["cpu_s"] == "NA":
+            row["seconds"] = row["wall_s"]
+        else:
+            row["cpu_s"] = parse_non_negative_float(row["cpu_s"], "cpu_s", path)
+            row["seconds"] = row["cpu_s"]
+        if row["max_rss_kib"] != "NA":
+            row["max_rss_kib"] = parse_non_negative_int(row["max_rss_kib"], "max_rss_kib", path)
+        row["diagnostics"] = parse_non_negative_int(row["diagnostics"], "diagnostics", path)
         report = Path(directory) / "reports" / f"{row['package']}.{row['suite']}.txt"
         row["identities"] = set(filter(None, report.read_text(encoding="utf-8").splitlines()))
         rows.setdefault(row["package"], {})[row["suite"]] = row
@@ -79,7 +101,7 @@ def pair(base_suites, head_suites):
 
 
 def mib(row):
-    return "NA" if row["max_rss_kib"] == "NA" else f"{int(row['max_rss_kib']) / 1024:.0f}"
+    return "NA" if row["max_rss_kib"] == "NA" else f"{row['max_rss_kib'] / 1024:.0f}"
 
 
 def compare(base_dir, head_dir, top, min_seconds):
@@ -171,6 +193,8 @@ def main():
         return run(args.stdout, command)
     if args.top <= 0:
         parser.error("--top must be positive")
+    if not math.isfinite(args.min_seconds) or args.min_seconds < 0:
+        parser.error("--min-seconds must be a finite non-negative number")
     try:
         report = compare(args.base, args.head, args.top, args.min_seconds)
     except (OSError, ValueError) as error:

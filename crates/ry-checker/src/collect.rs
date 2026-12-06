@@ -27,8 +27,8 @@ use registration::*;
 use writes::*;
 pub(crate) use writes::{
     WriteSet, collect_callable_binding_write, default_local_writes, expression_frame_writes,
-    frame_writes, function_outward_writes, node_installs_bindings, on_exit_frame_writes,
-    untracked_frame_writes,
+    frame_writes, function_outward_writes, node_installs_bindings, note_outward_write,
+    on_exit_frame_writes, untracked_frame_writes,
 };
 
 impl Checker {

@@ -1,4 +1,3 @@
-use super::call_effect::CallEffect;
 use super::callee::{CallHead, CallHeadFunctionEvidence};
 use super::*;
 use crate::definitions::{S4Call, S4Selection};
@@ -61,7 +60,7 @@ impl Checker {
         let call_unseen_nulls = self.unseen_call_exit_nulls(func, scope);
         self.record_shadowed_diverging_call_head(func, scope);
         let effect = self.call_effect(func, args, scope);
-        let may_run_outward_write = self.call_may_run_outward_write(func, args, &effect, scope);
+        let call_rebind_mask = self.call_outward_rebind_mask(func, args, scope);
         // Related-location evidence (#672) survives only an audited base
         // call, never an inert user helper or `message()`.
         let keeps_bindings = !(scope.uncertainty.dynamic_bindings
@@ -86,7 +85,7 @@ impl Checker {
         let opacity = self.observe_call_opacity(span, &result);
         self.record_call_result(span_of(func), span, &result, opacity);
         scope.uncertainty.unseen_rebinds |= !keeps_bindings;
-        scope.uncertainty.prior_outward_call |= may_run_outward_write;
+        scope.uncertainty.prior_base_apply_rebinds |= call_rebind_mask;
         self.apply_call_effect(&effect, scope);
         if !pure {
             scope.invalidate_ops_environment();
@@ -95,32 +94,125 @@ impl Checker {
         result
     }
 
-    /// Whether executing this call may run an outward write or binding
-    /// installer (`assign(..., envir = ...)`, `pos = 1L`, `<<-`, `eval`, etc.)
-    /// that can rebind a callable before subsequent statements run.
-    fn call_may_run_outward_write(
-        &self,
-        func: &Expr,
-        args: &[Arg],
-        effect: &CallEffect,
-        scope: &Scope,
-    ) -> bool {
-        if matches!(effect, CallEffect::Writes(writes) if writes.opaque || !writes.names.is_empty())
+    /// Bitmask of base list-apply / namespace bindings (`REBIND_*`) that
+    /// executing this call (or any callback/helper it invokes) may rebind
+    /// before subsequent statements run.
+    fn call_outward_rebind_mask(&self, func: &Expr, args: &[Arg], scope: &Scope) -> u8 {
+        let mut mask = 0u8;
+        let mut direct_writes = crate::collect::WriteSet::default();
+        crate::collect::collect_callable_binding_write(func, args, &mut direct_writes);
+        mask |= write_set_rebind_mask(&direct_writes);
+        if direct_writes.names.is_empty()
+            && !direct_writes.opaque
+            && crate::collect::node_installs_bindings(AstNode::Expr(func))
         {
-            return true;
+            mask |= crate::scope::REBIND_OPAQUE;
         }
+        match func {
+            Expr::Function { params, body, .. } => {
+                mask |= self.body_outward_rebind_mask(params, body, 0);
+            }
+            _ => match callee_name(func) {
+                None => {
+                    mask |= self.project_outward_rebind_fallback();
+                }
+                Some(name) => {
+                    let semantic = scope.function_alias(&name).unwrap_or(&name);
+                    let bare = crate::semantic_lists::bare_name(semantic);
+                    if let Some(function) = self
+                        .declaration_helper(semantic_argument_name(semantic), scope, span_of(func))
+                        .or_else(|| self.call_head_project_function(semantic, bare, scope))
+                    {
+                        mask |= self.body_outward_rebind_mask(
+                            &function.source_params,
+                            &function.body,
+                            0,
+                        );
+                    } else if scope.is_lexical_function(&name) || scope.is_parameter(&name) {
+                        mask |= self.project_outward_rebind_fallback();
+                    }
+                }
+            },
+        }
+        for arg in args {
+            match &arg.value {
+                Expr::Function { params, body, .. } => {
+                    mask |= self.body_outward_rebind_mask(params, body, 0);
+                }
+                Expr::Ident { name, .. } => {
+                    let bare = crate::semantic_lists::bare_name(name);
+                    if let Some(function) = self.fn_table.functions.live_named(bare) {
+                        mask |= self.body_outward_rebind_mask(
+                            &function.source_params,
+                            &function.body,
+                            0,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        mask
+    }
+
+    fn project_outward_rebind_fallback(&self) -> u8 {
+        if self.fn_table.may_install_bindings || self.fn_table.capture_writes.opaque {
+            crate::scope::REBIND_OPAQUE
+        } else {
+            write_set_rebind_mask(&self.fn_table.capture_writes)
+        }
+    }
+
+    fn body_outward_rebind_mask(&self, params: &[Param], body: &[Stmt], depth: usize) -> u8 {
+        if depth > 4 {
+            return crate::scope::REBIND_OPAQUE;
+        }
+        let mut mask = 0u8;
         let mut writes = crate::collect::WriteSet::default();
-        crate::collect::collect_callable_binding_write(func, args, &mut writes);
-        if writes.opaque
-            || !writes.names.is_empty()
-            || crate::collect::node_installs_bindings(AstNode::Expr(func))
-        {
-            return true;
+        let mut inspect_node = |node: AstNode<'_>| {
+            crate::collect::note_outward_write(node, &mut writes);
+            if let AstNode::Stmt(Stmt::Assign { target, .. }) = node {
+                mask |= env_member_target_rebind_bit(target);
+            } else if let AstNode::Expr(Expr::BinOp {
+                op: BinOpKind::Assign | BinOpKind::SuperAssign,
+                lhs,
+                ..
+            }) = node
+            {
+                mask |= env_member_target_rebind_bit(lhs);
+            }
+            if let AstNode::Expr(Expr::Call { func, args, .. }) = node {
+                let mut call_writes = crate::collect::WriteSet::default();
+                crate::collect::collect_callable_binding_write(func, args, &mut call_writes);
+                if call_writes.names.is_empty()
+                    && !call_writes.opaque
+                    && crate::collect::node_installs_bindings(AstNode::Expr(func))
+                {
+                    mask |= crate::scope::REBIND_OPAQUE;
+                }
+                if let Some(name) = callee_name(func) {
+                    let bare = crate::semantic_lists::bare_name(&name);
+                    if let Some(callee) = self.fn_table.functions.live_named(bare) {
+                        mask |= self.body_outward_rebind_mask(
+                            &callee.source_params,
+                            &callee.body,
+                            depth + 1,
+                        );
+                    }
+                }
+            }
+        };
+        for default in params.iter().filter_map(|param| param.default.as_ref()) {
+            let _ = walk_expr(default, Walk::ALL, |node, _| {
+                inspect_node(node);
+                ControlFlow::<(), Descend>::Continue(Descend::Into)
+            });
         }
-        match callee_name(func) {
-            None => true,
-            Some(name) => scope.is_lexical_function(&name) || scope.is_parameter(&name),
-        }
+        let _ = ry_core::walk::walk_stmts(body, Walk::ALL, |node, _| {
+            inspect_node(node);
+            ControlFlow::<(), Descend>::Continue(Descend::Into)
+        });
+        mask | write_set_rebind_mask(&writes)
     }
 
     /// The span of the probe argument when this call asserts or catches
@@ -1601,6 +1693,32 @@ fn triple_bang_splice_operand(arg: &Arg) -> Option<&Expr> {
         return None;
     }
     Some(operand.as_ref())
+}
+
+fn write_set_rebind_mask(writes: &crate::collect::WriteSet) -> u8 {
+    if writes.opaque {
+        return crate::scope::REBIND_OPAQUE;
+    }
+    writes.names.iter().fold(0u8, |mask, name| {
+        mask | crate::scope::base_apply_rebind_bit(name)
+    })
+}
+
+fn env_member_target_rebind_bit(target: &Expr) -> u8 {
+    let Expr::Index { kind, args, .. } = target else {
+        return 0;
+    };
+    match (kind, args.first().map(|a| &a.value)) {
+        (IndexKind::Dollar, Some(Expr::Ident { name, .. })) => {
+            crate::scope::base_apply_rebind_bit(name)
+        }
+        (
+            IndexKind::Dollar | IndexKind::Double | IndexKind::Single,
+            Some(Expr::String(name, _)),
+        ) => crate::scope::base_apply_rebind_bit(name),
+        (IndexKind::Double | IndexKind::Single, _) => crate::scope::REBIND_OPAQUE,
+        _ => 0,
+    }
 }
 
 /// The callee of a direct call, spelled as an identifier or a string

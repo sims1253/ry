@@ -147,19 +147,37 @@ fn base_list_apply_provenance_tracks_call_head_timing_and_binding_installers() {
         assert_eq!(ry040_count, 1, "{after_rebind}");
     }
 
-    // A prior helper installing a global `lapply` (via `envir = .GlobalEnv` or
-    // `pos = 1L`) disables the base exception for subsequent calls.
-    for install_body in [
-        "assign('lapply', function(X,FUN,...) FUN(1L), envir=.GlobalEnv)",
-        "assign('lapply', function(X,FUN,...) FUN(1L), pos=1L)",
+    // Unrelated earlier named writes (`assign("other", ..., pos = 1L)`) do not
+    // suppress the call-head proof on the first `lapply`.
+    let unrelated_prior = "df <- data.frame(a='x',b='y')\nassign('other', 1L, pos=1L)\nlapply({assign('lapply', function(X,FUN,...) FUN(1L), envir=.GlobalEnv); df}, function(v) v + 1L)";
+    assert!(
+        check(unrelated_prior).iter().any(|d| d.code == "RY040"),
+        "{unrelated_prior}"
+    );
+
+    // A prior helper installing a global `lapply` (directly, inside a reachable
+    // short-circuit RHS, inside a callback, or via environment member write)
+    // disables the bare base exception while keeping `base::lapply` proven.
+    for setup in [
+        "install <- function() assign('lapply', function(X,FUN,...) FUN(1L), envir=.GlobalEnv)\ninstall()",
+        "install <- function() assign('lapply', function(X,FUN,...) FUN(1L), pos=1L)\ninstall()",
+        "install <- function() assign('lapply', function(X,FUN,...) FUN(1L), pos=1L)\nTRUE && { install(); TRUE }",
+        "lapply(1L, function(v) evalq(lapply <- function(X,FUN,...) FUN(1L), .GlobalEnv))",
+        "e <- .GlobalEnv\ne$lapply <- function(X,FUN,...) FUN(1L)",
     ] {
-        let global_install = format!(
-            "df <- data.frame(a='x',b='y')\ninstall <- function() {install_body}\ninstall()\nlapply(df, function(v) v + 1L)"
-        );
-        let diagnostics = check(&global_install);
+        let bare_call =
+            format!("df <- data.frame(a='x',b='y')\n{setup}\nlapply(df, function(v) v + 1L)");
+        let diagnostics = check(&bare_call);
         assert!(
             diagnostics.iter().all(|d| d.code != "RY040"),
-            "{global_install}: {diagnostics:?}"
+            "{bare_call}: {diagnostics:?}"
+        );
+        let qualified_call =
+            format!("df <- data.frame(a='x',b='y')\n{setup}\nbase::lapply(df, function(v) v + 1L)");
+        let q_diagnostics = check(&qualified_call);
+        assert!(
+            q_diagnostics.iter().any(|d| d.code == "RY040"),
+            "{qualified_call}: {q_diagnostics:?}"
         );
     }
 }

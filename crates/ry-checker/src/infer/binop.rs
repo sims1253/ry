@@ -631,6 +631,10 @@ impl Checker {
                 rhs_loop_vector = !rhs_unreachable && self.loop_vector_operand(rhs, &rhs_scope);
                 let rt = self.infer_boolean_operand(rhs, &mut rhs_scope);
                 merge_condition_assignments(scope, &rhs_scope, rhs);
+                if !rhs_unreachable {
+                    scope.uncertainty.prior_base_apply_rebinds |=
+                        rhs_scope.uncertainty.prior_base_apply_rebinds;
+                }
                 self.merge_condition_identities(scope, &rhs_scope);
                 rt
             }

@@ -193,7 +193,7 @@ fn lazy_assignment_target(expr: &Expr) -> Option<&Expr> {
 /// Writes `node` can make outside the frame it runs in: a `<<-`, a
 /// recognized binding installer, or a nested function's defaults (forcing
 /// one runs it in that function's frame, where it may itself write outward).
-pub(super) fn note_outward_write(node: AstNode<'_>, writes: &mut WriteSet) {
+pub(crate) fn note_outward_write(node: AstNode<'_>, writes: &mut WriteSet) {
     match node {
         AstNode::Expr(Expr::BinOp {
             op: BinOpKind::SuperAssign,

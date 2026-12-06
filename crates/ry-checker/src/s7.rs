@@ -613,8 +613,8 @@ fn operator_started_at(op: &Operator, path: &str, span: Span, at_top_level: bool
     }
     match &op.active_from {
         // Operands are evaluated before operator dispatch, so any registration
-        // or call occurring inside the operator's span has already executed.
-        Some((add_file, add_offset)) if path == add_file => *add_offset < span.end,
+        // or call finishing at or before the operator's end has already executed.
+        Some((add_file, add_offset)) if path == add_file => *add_offset <= span.end,
         _ => true,
     }
 }
@@ -631,7 +631,7 @@ fn removal_active_at(
         return true;
     }
     if path == rem_file {
-        rem_offset < span.end
+        rem_offset <= span.end
     } else {
         path != added_in || added_in == rem_file
     }
@@ -1073,7 +1073,7 @@ impl Checker {
             checker: self,
             attached,
             inventory: S7Operators::default(),
-            local_bindings: FxMap::default(),
+            seen_binding_keys: FxSet::default(),
             seen_top_level_calls: FxSet::default(),
             in_load_hook: false,
             fn_scopes: Vec::new(),
@@ -1101,9 +1101,9 @@ struct S7Collector<'a> {
     checker: &'a Checker,
     attached: Vec<String>,
     inventory: S7Operators,
-    /// Most recent unconditional top-level class binding visible at the current
-    /// point in source order (for resolving signatures at registration time).
-    local_bindings: FxMap<BindingKey, Class>,
+    /// Top-level class binding keys unconditionally bound so far in this file,
+    /// used to decide when a rebind resets top-level call deduplication.
+    seen_binding_keys: FxSet<BindingKey>,
     /// Deduplicates repeated top-level calls to the same callee between removals
     /// or rebindings of existing class bindings.
     seen_top_level_calls: FxSet<(String, bool)>,
@@ -1179,10 +1179,15 @@ impl S7Collector<'_> {
         if self.checker.fn_table.known_vars.contains(bare) {
             return false;
         }
-        !self
-            .fn_scopes
-            .iter()
-            .any(|frame| frame.all_local_fns.contains(bare) || frame.shadowed_fns.contains(bare))
+        !self.fn_scopes.iter().enumerate().any(|(idx, frame)| {
+            let is_innermost = idx + 1 == self.fn_scopes.len();
+            let fns = if is_innermost {
+                &frame.defined_fns
+            } else {
+                &frame.all_local_fns
+            };
+            fns.contains(bare) || frame.shadowed_fns.contains(bare)
+        })
     }
 
     fn s7_name(&self, expr: &Expr, wanted: &str) -> bool {
@@ -1470,19 +1475,11 @@ impl S7Collector<'_> {
         let Some(symbol) = operator_generic_symbol(generic) else {
             return;
         };
-        let Some(mut signature) = self.parse_signature(signature) else {
+        let Some(signature) = self.parse_signature(signature) else {
             return;
         };
         if signature.len() != if symbol == "!" { 1 } else { 2 } {
             return;
-        }
-        if current_fn.is_none() {
-            signature = signature
-                .into_iter()
-                .map(|slot| {
-                    resolve_local_class(&self.local_bindings, &slot, &mut FxSet::default(), 0)
-                })
-                .collect();
         }
         if matches!(value, Expr::Null(_)) {
             if !conditional && current_fn.is_none() {
@@ -1525,44 +1522,42 @@ impl S7Collector<'_> {
             namespace: self.checker.namespace.clone(),
             name: semantic_argument_name(binding).into(),
         };
-        let direct_class = self
+        let explicit_s7 = self
             .class_constructor(value, 0, false)
-            .or_else(|| self.builtin_class(value))
-            .or_else(|| match value {
-                Expr::BinOp {
-                    op: BinOpKind::Or, ..
-                } => self.descriptor_bounded(value, 0, false),
-                _ => None,
-            });
+            .or_else(|| self.builtin_class(value));
+        let is_explicit_s7 = explicit_s7.is_some();
+        let direct_class = explicit_s7.or_else(|| match value {
+            Expr::BinOp {
+                op: BinOpKind::Or, ..
+            } => self.descriptor_bounded(value, 0, false),
+            _ => None,
+        });
         if let Some(class) = direct_class {
-            let resolved =
-                resolve_local_class(&self.local_bindings, &class, &mut FxSet::default(), 0);
             self.inventory
                 .classes
                 .entry(key.clone())
                 .or_default()
-                .push(resolved.clone());
-            let was_bound = self.local_bindings.contains_key(&key);
+                .push(class.clone());
+            let was_bound = self.seen_binding_keys.contains(&key);
             if conditional {
-                self.local_bindings.remove(&key);
+                self.seen_binding_keys.remove(&key);
                 self.inventory
                     .events
                     .push(MethodEvent::Bind { key, class: None });
             } else {
-                self.local_bindings.insert(key.clone(), resolved.clone());
+                self.seen_binding_keys.insert(key.clone());
                 self.inventory.events.push(MethodEvent::Bind {
                     key,
-                    class: Some(resolved),
+                    class: Some(class),
                 });
             }
-            if was_bound {
+            if is_explicit_s7 || was_bound {
                 self.seen_top_level_calls.clear();
             }
             return;
         }
-        // Plain identifier alias (`old <- W`): resolve locally if `W` is
-        // already bound here, or defer resolution to project merge for
-        // cross-file class definitions.
+        // Plain identifier alias (`old <- W`): resolve during replay against
+        // both same-file bindings and merged cross-file class definitions.
         if let Some(rhs_raw) = ident_name(value) {
             let rhs_key = if let Some((pkg, member)) = crate::resolve::split_qualified(rhs_raw) {
                 BindingKey {
@@ -1575,44 +1570,25 @@ impl S7Collector<'_> {
                     name: semantic_argument_name(rhs_raw).into(),
                 }
             };
-            let was_bound = self.local_bindings.contains_key(&key);
-            if let Some(bound) = self.local_bindings.get(&rhs_key).cloned() {
+            let was_bound = self.seen_binding_keys.contains(&key);
+            if conditional {
+                self.seen_binding_keys.remove(&key);
                 self.inventory
-                    .classes
-                    .entry(key.clone())
-                    .or_default()
-                    .push(bound.clone());
-                if conditional {
-                    self.local_bindings.remove(&key);
-                    self.inventory
-                        .events
-                        .push(MethodEvent::Bind { key, class: None });
-                } else {
-                    self.local_bindings.insert(key.clone(), bound.clone());
-                    self.inventory.events.push(MethodEvent::Bind {
-                        key,
-                        class: Some(bound),
-                    });
-                }
+                    .events
+                    .push(MethodEvent::Bind { key, class: None });
             } else {
-                self.local_bindings.remove(&key);
-                if !conditional {
-                    self.inventory.events.push(MethodEvent::Alias {
-                        target: key,
-                        source: rhs_key,
-                    });
-                } else {
-                    self.inventory
-                        .events
-                        .push(MethodEvent::Bind { key, class: None });
-                }
+                self.seen_binding_keys.insert(key.clone());
+                self.inventory.events.push(MethodEvent::Alias {
+                    target: key,
+                    source: rhs_key,
+                });
             }
             if was_bound {
                 self.seen_top_level_calls.clear();
             }
             return;
         }
-        if self.local_bindings.remove(&key).is_some() {
+        if self.seen_binding_keys.remove(&key) {
             self.inventory
                 .events
                 .push(MethodEvent::Bind { key, class: None });
@@ -1735,6 +1711,7 @@ impl S7Collector<'_> {
         {
             let semantic = semantic_argument_name(name);
             frame.shadowed_fns.remove(semantic);
+            frame.defined_fns.remove(semantic);
         }
         self.walk_expr(target, conditional, current_fn);
         self.walk_expr(value, conditional, current_fn);

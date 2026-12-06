@@ -579,4 +579,35 @@ fn s7_r5_regressions_execution_order_setter_eval_large_subset_and_multiclass_ope
         non_s7.push_str(&format!("v{i} <- a | b\nprint(v{i})\n"));
     }
     assert!(arithmetic_lines(&check(&non_s7)).is_empty());
+
+    // S17: Overwriting a local registrar with `NULL` removes it from `defined_fns` too.
+    let overwritten_local_registrar = "class_widget <- S7::new_S3_class('widget')\n\
+         install <- function() NULL\n\
+         outer <- function() {\n\
+           install <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\n\
+           install <- NULL\n\
+           install()\n\
+         }\n\
+         outer()\n\
+         structure('x', class = 'widget') + 1\n";
+    assert_eq!(arithmetic_lines(&check(overwritten_local_registrar)), [8]);
+
+    // S28: A later `invisible <- function(f) f()` does not affect an earlier base `invisible()` call.
+    let later_invisible_shadow = "class_widget <- S7::new_S3_class('widget')\n\
+         install <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\n\
+         wrapper <- function() {\n\
+           res <- invisible(function() install())\n\
+           invisible <- function(f) f()\n\
+           res\n\
+         }\n\
+         wrapper()\n\
+         structure('x', class = 'widget') + 1\n";
+    assert_eq!(arithmetic_lines(&check(later_invisible_shadow)), [8]);
+
+    // S30: `w + install()` shares its end offset with `install()`, which runs before `+` dispatches.
+    let shared_end_operand_call = "class_widget <- S7::new_S3_class('widget')\n\
+         install <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1; 1 }\n\
+         w <- structure('x', class = 'widget')\n\
+         w + install()\n";
+    assert!(arithmetic_lines(&check(shared_end_operand_call)).is_empty());
 }

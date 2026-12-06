@@ -1082,13 +1082,17 @@ fn s7_unrelated_call_edit_keeps_incremental_refinement_path() {
     assert!(s7_proj.compute_fixpoint_scope().is_some());
     assert_matches_cold(&mut s7_proj);
 
-    // S21 + S29: Revisiting a cross-file class binding at a shallower depth must
-    // still record its transitive class dependencies in the fingerprint even when
-    // both registrations stay unexpanded.
+    // S21 + S29: Keep `Y` defined after `02_x.R`/`03_chain.R` and make `X`
+    // multi-bound so `C6` and `X` remain unexpanded `Named` chains in the
+    // fingerprint, forcing a deep visit of `X` before a shallow revisit.
     let mut depth_proj = Project::new();
     depth_proj.add_file(
-        "01_y.R".into(),
-        parse_file("01_y.R", "Y <- S7::new_S3_class('other')\n"),
+        "01_reg.R".into(),
+        parse_file(
+            "01_reg.R",
+            "S7::method(`*`, list(C6, S7::class_any)) <- function(e1, e2) 1\n\
+             S7::method(`+`, list(X, S7::class_any)) <- function(e1, e2) 1\n",
+        ),
     );
     depth_proj.add_file(
         "02_x.R".into(),
@@ -1110,12 +1114,8 @@ fn s7_unrelated_call_edit_keeps_incremental_refinement_path() {
         ),
     );
     depth_proj.add_file(
-        "04_reg.R".into(),
-        parse_file(
-            "04_reg.R",
-            "S7::method(`*`, list(C6, S7::class_any)) <- function(e1, e2) 1\n\
-             S7::method(`+`, list(X, S7::class_any)) <- function(e1, e2) 1\n",
-        ),
+        "04_y.R".into(),
+        parse_file("04_y.R", "Y <- S7::new_S3_class('other')\n"),
     );
     depth_proj.add_file(
         "05_use.R".into(),
@@ -1130,12 +1130,13 @@ fn s7_unrelated_call_edit_keeps_incremental_refinement_path() {
     };
     assert_eq!(count_ry040(&depth_proj.check()), 1);
     depth_proj.update_file(
-        "01_y.R".into(),
-        parse_file("01_y.R", "Y <- S7::new_S3_class('widget')\n").into(),
+        "04_y.R".into(),
+        parse_file("04_y.R", "Y <- S7::new_S3_class('widget')\n").into(),
     );
     assert_eq!(count_ry040(&assert_matches_cold(&mut depth_proj)), 0);
 
-    // S26: Cross-file alias `old <- W` resolves `W` from the merged class inventory.
+    // S26 + S32: Cross-file alias `old <- W` captured into `U` keeps `W` even
+    // after `old` is rebound in the same file.
     let mut alias_proj = Project::new();
     alias_proj.add_file(
         "a.R".into(),
@@ -1146,10 +1147,37 @@ fn s7_unrelated_call_edit_keeps_incremental_refinement_path() {
         parse_file(
             "b.R",
             "old <- W\n\
-             S7::method(`+`, list(old, S7::class_any)) <- function(e1, e2) 1\n\
+             U <- old | S7::class_double\n\
+             old <- S7::new_S3_class('replaced')\n\
+             S7::method(`+`, list(U, S7::class_any)) <- function(e1, e2) 1\n\
              structure('x', class = 'widget') + 1\n\
-             structure('x', class = 'other') + 1\n",
+             structure('x', class = 'replaced') + 1\n",
         ),
     );
     assert_eq!(count_ry040(&alias_proj.check()), 1);
+
+    // S31: Rebinding a cross-file class between two calls to the same registrar
+    // runs the second registrar call with the rebound class.
+    let mut rebind_call_proj = Project::new();
+    rebind_call_proj.add_file(
+        "a.R".into(),
+        parse_file(
+            "a.R",
+            "W <- S7::new_S3_class('first')\n\
+             install <- function() { S7::method(`+`, list(W, S7::class_any)) <- function(e1, e2) 1 }\n",
+        ),
+    );
+    rebind_call_proj.add_file(
+        "b.R".into(),
+        parse_file(
+            "b.R",
+            "install()\n\
+             W <- S7::new_S3_class('second')\n\
+             install()\n\
+             structure('x', class = 'first') + 1\n\
+             structure('x', class = 'second') + 1\n\
+             structure('x', class = 'other') + 1\n",
+        ),
+    );
+    assert_eq!(count_ry040(&rebind_call_proj.check()), 1);
 }

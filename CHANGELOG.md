@@ -6,6 +6,12 @@ All notable changes to ry are documented in this file.
 
 ### Added
 
+- Extend RY080 (`typed-callback-return`) to `purrr::map_*` / `map2_*` /
+  `pmap_*` formula lambdas (`~ .x`, `.y`, `.`, `..1`, `..2`, …) and literal
+  pluck extractors (`"field"`, `1L`, `list(...)`, `c(...)`, `.default`),
+  honoring `NAMESPACE` `importFrom` / `import` / `library` provenance while
+  keeping unknown schemas, classed inputs, and logical `NA` coercion safe
+  (#365).
 - Publish a Draft-07 JSON Schema for `ry.toml` (`ry.schema.json`) generated
   directly from `ry-config` (with CI drift enforcement, snake_case alias
   support, and mutual-exclusion checks), wire `contributes.tomlValidation` in

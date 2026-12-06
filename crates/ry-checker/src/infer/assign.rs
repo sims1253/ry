@@ -212,6 +212,14 @@ impl Checker {
                 for diagnostic in &mut self.diagnostics[emitted..] {
                     diagnostic.fix = None;
                 }
+                // Unmodeled nested writes (`l[[1]][[1]] <- TRUE`,
+                // `l$a$b[[1]] <- TRUE`, `names(l)[1] <- "b"`) cannot update
+                // nested list schemas in place; invalidate the root plain list
+                // after inferring `target` so pre-write diagnostics on the
+                // target still fire while downstream reads drop stale fields.
+                if !matches!(base.as_ref(), Expr::Ident { .. }) {
+                    invalidate_nested_plain_list_root(base, scope);
+                }
             }
             // `f(x, ...) <- v` calls `f<-`, never the getter `f`, so only
             // the arguments are evaluated here.
@@ -869,19 +877,14 @@ impl Checker {
                 return true;
             }
             // Deeper or positional nested writes (`l[[1]][[1]] <- TRUE`,
-            // `l$a$b[[1]] <- TRUE`) cannot update nested list schemas in place;
-            // invalidate the root plain list's schema so downstream reads do
-            // not keep pre-write child schemas.
-            invalidate_nested_plain_list_root(root, scope);
+            // `l$a$b[[1]] <- TRUE`) fall back to `assign_target`, which infers
+            // the target first and then invalidates the root plain list.
             return false;
         }
         let Expr::Ident {
             name: base_name, ..
         } = base
         else {
-            // An indexed replacement call such as `names(l)[1] <- "b"` mutates
-            // `l`'s attributes/schema through the outer index write.
-            invalidate_nested_plain_list_root(base, scope);
             return false;
         };
         let base_t = match scope.get(base_name) {

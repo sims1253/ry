@@ -28,15 +28,10 @@ fi
 target=$1
 host=$(rustc -vV | sed -n 's/^host: //p')
 
-# The instrumented binary segfaults on exit on the macos-15 runners,
-# even for `ry --version`, with and without strip and LTO (#854).
-if [[ $target == *-apple-darwin ]]; then
-  echo "Skipping PGO for $target: the instrumented binary crashes on macOS" >&2
-  exit 0
-fi
 # A runner of another architecture cannot run the instrumented binary
-# (dist cross-compiles aarch64-pc-windows-msvc and armv7 on x64 runners).
-if [[ ${target%%-*} != "${host%%-*}" ]]; then
+# (dist cross-compiles aarch64-pc-windows-msvc and armv7 on x64 runners),
+# except x86_64-apple-darwin on arm64 macOS via Rosetta.
+if [[ ${target%%-*} != "${host%%-*}" && ! ($target == x86_64-apple-darwin && $host == aarch64-apple-darwin) ]]; then
   echo "Skipping PGO for $target: cross-compiled on $host, cannot run here" >&2
   exit 0
 fi
@@ -113,12 +108,31 @@ CARGO_ENCODED_RUSTFLAGS="$(join_encoded_flags "${gen_flags[@]}")" CARGO_TARGET_D
   cargo build --profile dist --locked -p ry-cli --target "$target"
 ry=$work/target/$target/dist/ry$exe
 
+# macOS runners do not ship GNU `timeout`; fall back to `gtimeout` or Python.
+run_with_timeout() {
+  local secs=$1
+  shift
+  if command -v timeout > /dev/null 2>&1; then
+    timeout "$secs" "$@"
+  elif command -v gtimeout > /dev/null 2>&1; then
+    gtimeout "$secs" "$@"
+  else
+    python3 -c 'import subprocess, sys
+try:
+    r = subprocess.run(sys.argv[2:], timeout=int(sys.argv[1])).returncode
+except subprocess.TimeoutExpired:
+    sys.stderr.write(f"pgo-profile.sh: command timed out after {sys.argv[1]}s\n")
+    sys.exit(124)
+sys.exit(128 - r if r < 0 else r)' "$secs" "$@"
+  fi
+}
+
 # One run per package, so each is checked with its DESCRIPTION and
 # NAMESPACE; then the loose scripts. --exit-zero: findings are expected,
-# a crash is not. A run takes seconds; `timeout` stops a hung one from
+# a crash is not. A run takes seconds; a timeout stops a hung one from
 # holding the release (dist 0.32 drops a setup step's timeout-minutes).
 train() {
-  RY_NO_INSTALLED_LIBRARIES=1 timeout 600 "$ry" check --exit-zero --output-format concise "$@" > /dev/null
+  RY_NO_INSTALLED_LIBRARIES=1 run_with_timeout 600 "$ry" check --exit-zero --output-format concise "$@" > /dev/null
 }
 testdata=crates/ry-checker/testdata
 for pkg in "$testdata"/vendor/*/; do

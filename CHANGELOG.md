@@ -91,6 +91,10 @@ All notable changes to ry are documented in this file.
   to `s3-unknown-class` opacity, reject `\r`/`\0` in quoted rename fixes, and
   reject `--watch` with non-human `--output-format` before writing
   `--write-baseline` (#1015, #1038).
+- Fix macOS PGO release builds segfaulting on exit by updating `cc` past
+  `rust-lang/cc-rs#1986` (stopping Apple Clang from instrumenting C
+  dependencies with mismatched `__llvm_prf_data` structs) and re-enabling PGO
+  for both `aarch64-apple-darwin` and `x86_64-apple-darwin` (#958).
 - Harden release PGO training (`scripts/release/pgo-profile.sh`),
   `ry-observation-compare`, and `ecosystem/timing.py` input validation and
   cleanup (#1016, #1034).

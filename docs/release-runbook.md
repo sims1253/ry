@@ -97,10 +97,11 @@ v{version}  (e.g. v0.10.0)
    `ry check` on the fixture from the manual smoke-test recipe below, on
    the runner type that built each binary. It skips `aarch64-pc-windows-msvc`
    and `armv7-unknown-linux-gnueabihf`, which are cross-compiled on x64
-   runners. A failed hook blocks publication. The four Linux builds and
-   the x86_64 Windows build must log `Release build for <target> uses
-   -Cprofile-use=...` in their `Train a PGO profile` step; the macOS and
-   cross-compiled targets log `Skipping PGO`.
+   runners. A failed hook blocks publication. All seven native/Rosetta builds
+   (the four Linux targets, x86_64 Windows, and both macOS targets) must log
+   `Release build for <target> uses -Cprofile-use=...` in their
+   `Train a PGO profile` step; only the two cross-compiled targets log
+   `Skipping PGO`.
 4. Tag that exact reviewed commit: `git tag v{version} <reviewed-commit-sha>`.
 5. Push tag: `git push origin v{version}`.
 6. Dispatch the release explicitly against the tag:
@@ -123,16 +124,14 @@ v{version}  (e.g. v0.10.0)
 Release binaries use profile-guided optimization (PGO) on top of the fat
 LTO in `[profile.dist]`. `github-build-setup` in `dist-workspace.toml`
 inserts the steps in `.github/build-setup.yml` into the generated
-`release.yml`, before `dist build`. On the four Linux runners and the
-x86_64 Windows runner,
-`scripts/release/pgo-profile.sh <target>` builds an instrumented `ry`,
-runs `ry check` on `crates/ry-checker/testdata`, merges the profile with
-rustup's `llvm-profdata`, and sets `RUSTFLAGS=-Cprofile-use=...` for the
-dist build. `aarch64-pc-windows-msvc` and `armv7-unknown-linux-gnueabihf`
-are cross-compiled, so their runners cannot run the instrumented binary,
-and they ship without PGO. The two macOS targets also ship without PGO:
-on the `macos-15` runners the instrumented binary segfaults on exit, even
-for `ry --version`, with or without `strip` and LTO.
+`release.yml`, before `dist build`. On the four Linux runners, the x86_64
+Windows runner, and the two macOS runners (`x86_64-apple-darwin` runs under
+Rosetta on `macos-15`), `scripts/release/pgo-profile.sh <target>` builds an
+instrumented `ry`, runs `ry check` on `crates/ry-checker/testdata`, merges
+the profile with rustup's `llvm-profdata`, and sets `RUSTFLAGS=-Cprofile-use=...`
+for the dist build. `aarch64-pc-windows-msvc` and
+`armv7-unknown-linux-gnueabihf` are cross-compiled, so their runners cannot run
+the instrumented binary, and they ship without PGO.
 
 To reproduce a release binary locally:
 

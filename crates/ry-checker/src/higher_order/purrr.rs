@@ -6,6 +6,49 @@ enum PluckIndex {
     Position(usize),
 }
 
+/// Whether extracting an element from `ty` may dispatch an S3/S4/S7 method
+/// (`[[`, `length`, `as.list`, `vec_proxy`, ...).
+fn input_may_dispatch(ty: &RType) -> bool {
+    let classless = ty.class.is_classless() && !ty.class.storage_proxy;
+    !classless
+        || (ty.mode == Mode::Union
+            && ty
+                .members
+                .as_ref()
+                .is_none_or(|members| members.iter().any(input_may_dispatch)))
+}
+
+/// Element type passed into a purrr formula callback, guarding classed,
+/// unknown-class, and storage-proxy inputs whose `[[` method may return a
+/// different type than storage mode suggests.
+pub(super) fn purrr_callback_element_type(ty: &RType) -> RType {
+    if input_may_dispatch(ty) {
+        RType::unknown()
+    } else {
+        ty.element()
+    }
+}
+
+/// A list's exact, current, locally constructed schema whose column count
+/// agrees with its known length. Transformed lists (`setNames`, `rep`, `keep`)
+/// and non-local schemas do not qualify.
+fn exact_pluck_schema(input: &RType) -> Option<&ColumnSchema> {
+    if input.mode != Mode::List || input_may_dispatch(input) {
+        return None;
+    }
+    let schema = input
+        .columns
+        .as_ref()
+        .filter(|schema| schema.complete && schema.locally_constructed)?;
+    let length_matches = match input.length {
+        Length::Zero => schema.columns.is_empty(),
+        Length::One => schema.columns.len() == 1,
+        Length::Known(n) => schema.columns.len() == n,
+        _ => false,
+    };
+    length_matches.then_some(schema.as_ref())
+}
+
 impl Checker {
     /// Compare the selected declaration, so importFrom/import/library share
     /// provenance and an unrelated package's same-spelled map stays ordinary.
@@ -44,9 +87,10 @@ impl Checker {
         let Expr::Call { func, args, .. } = callback else {
             return None;
         };
-        // Two-sided formulas are not purrr lambdas. A masked `~` may build
-        // a different object, even when its spelling looks like a formula.
-        if !matches!(func.as_ref(), Expr::Ident { name, .. } if name == "~" || name == "base::~")
+        // Two-sided formulas and qualified `base::\`~\`` calls are not
+        // convertible by purrr's `as_mapper()`. A masked `~` may build a
+        // different object, even when its spelling looks like a formula.
+        if !matches!(func.as_ref(), Expr::Ident { name, .. } if name == "~" || name == "`~`")
             || args.len() != 1
             || self.literal_bindings_may_be_shadowed(["~", "`~`"], &HashSet::new(), scope)
         {
@@ -65,15 +109,24 @@ impl Checker {
     ) -> Scope {
         let mut scope = scope.function_execution_scope();
         scope.insert_parameter("...", RType::unknown());
+        let pmap_call = spec.callback_args == [CallbackArg::ElementsOfArg0];
+        let pmap_schema = pmap_call
+            .then(|| matched_argument_type(arg_types, argument_match, 0))
+            .flatten()
+            .and_then(exact_pluck_schema);
+        // Without a known `.l` component count and names, forwarded positional
+        // dot arguments cannot be assigned to `..2`/`..3`/... reliably.
+        if pmap_call && pmap_schema.is_none() {
+            for name in [".x", ".", ".y"] {
+                scope.insert_parameter(name, RType::unknown());
+            }
+            return scope;
+        }
         let mut positional = Vec::new();
         let mut aliases = HashMap::new();
         // pmap preserves component names. rlang's lambda formals are
         // (..., .x = ..1, .y = ..2, . = ..1), so these three exact names
         // bind directly and do not occupy a numbered dots position.
-        let names = (spec.callback_args == [CallbackArg::ElementsOfArg0])
-            .then(|| matched_argument_type(arg_types, argument_match, 0))
-            .flatten()
-            .and_then(|input| input.columns.as_ref());
         let mut bind = |name: Option<&str>, ty: RType| {
             if let Some(name @ (".x" | ".y" | ".")) = name {
                 aliases.insert(name.to_string(), ty);
@@ -82,7 +135,7 @@ impl Checker {
             }
         };
         for (index, ty) in types.iter().enumerate() {
-            let name = names
+            let name = pmap_schema
                 .and_then(|schema| schema.columns.get(index))
                 .map(|(name, _)| name.as_str());
             bind(name, ty.clone());
@@ -113,53 +166,69 @@ impl Checker {
             });
             scope.insert_parameter(name, ty);
         }
-        for (index, ty) in positional.into_iter().enumerate() {
-            scope.insert_parameter(format!("..{}", index + 1), ty);
-        }
+        scope.numbered_dots = Some(positional.into());
         scope
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn purrr_pluck_returns(
         &self,
         callback: &Expr,
         inputs: &[RType],
+        spec: &HigherOrderSpec,
         args: &[Arg],
         arg_types: &[RType],
+        argument_match: &ArgumentMatch,
         scope: &Scope,
     ) -> Option<Vec<RType>> {
-        if let Some(path) = self.purrr_pluck_path(callback, scope) {
-            // Forwarded dots may provide .default; deprecated .null also
-            // changes the fallback. Neither is evidence of a NULL result.
-            if args
-                .iter()
-                .any(|arg| self.is_forwarded_dots(arg) || arg.name.as_deref() == Some(".null"))
-            {
+        let path = self.purrr_pluck_path(callback, scope)?;
+        // Forwarded dots may provide `.default` or `x`; deprecated `.null`
+        // changes the fallback; a named `x` dot argument fills the generated
+        // extractor's `x` formal before the mapped element does.
+        if args.iter().enumerate().any(|(index, arg)| {
+            self.is_forwarded_dots(arg)
+                || arg.name.as_deref() == Some(".null")
+                || (argument_match.dots.is_some()
+                    && argument_match
+                        .param_for_arg
+                        .get(index)
+                        .is_some_and(Option::is_none)
+                    && arg.name.as_deref() == Some("x"))
+        }) {
+            return None;
+        }
+        // In `pmap_*`, a component named `x` matches the extractor's `x` formal
+        // before positional matching; without an exact `.l` schema, component
+        // names are unknown.
+        if spec.callback_args == [CallbackArg::ElementsOfArg0] {
+            let outer =
+                matched_argument_type(arg_types, argument_match, 0).and_then(exact_pluck_schema)?;
+            if outer.columns.iter().skip(1).any(|(name, _)| name == "x") {
                 return None;
             }
-            let default = args
-                .iter()
-                .position(|arg| arg.name.as_deref() == Some(".default"))
-                .and_then(|index| arg_types.get(index))
-                .cloned()
-                .unwrap_or_else(|| RType::new(Mode::Null, Length::Zero));
-            let input = inputs.first()?;
-            // Inspect exact outer schemas separately: element() discards
-            // heterogeneous rows and may summarize an incomplete schema.
-            if input.mode == Mode::List {
-                if input.class.is_unknown() || input.class.has_known_class() {
-                    return None;
-                }
-                let schema = input.columns.as_ref().filter(|schema| schema.complete)?;
-                let results = schema
-                    .columns
-                    .iter()
-                    .map(|(_, element)| pluck(element, &path, &default))
-                    .collect::<Option<Vec<_>>>()?;
-                return Some(results);
-            }
-            return pluck(&input.element(), &path, &default).map(|result| vec![result]);
         }
-        None
+        let default = args
+            .iter()
+            .position(|arg| arg.name.as_deref() == Some(".default"))
+            .and_then(|index| arg_types.get(index))
+            .cloned()
+            .unwrap_or_else(|| RType::new(Mode::Null, Length::Zero));
+        let input = inputs.first()?;
+        if input_may_dispatch(input) {
+            return None;
+        }
+        // Inspect exact outer schemas separately: element() discards
+        // heterogeneous rows and may summarize an incomplete schema.
+        if input.mode == Mode::List {
+            let schema = exact_pluck_schema(input)?;
+            let results = schema
+                .columns
+                .iter()
+                .map(|(_, element)| pluck(element, &path, &default))
+                .collect::<Option<Vec<_>>>()?;
+            return Some(results);
+        }
+        pluck(&input.element(), &path, &default).map(|result| vec![result])
     }
 
     fn purrr_pluck_path(&self, callback: &Expr, scope: &Scope) -> Option<Vec<PluckIndex>> {
@@ -177,15 +246,30 @@ impl Checker {
             // purrr import alone must not make list()/c() opaque. Still
             // require the selected stub to be base's declaration.
             || !self.resolves_to_base_lenient(name, scope)
-            || self.call_head_binding(name, crate::semantic_lists::bare_name(name), scope).is_local()
-            || (name.starts_with("base::") && self.literal_bindings_may_be_shadowed(["::", "`::`"], &HashSet::new(), scope))
+            || self
+                .call_head_binding(name, crate::semantic_lists::bare_name(name), scope)
+                .is_local()
+            || (name.starts_with("base::")
+                && self.literal_bindings_may_be_shadowed(["::", "`::`"], &HashSet::new(), scope))
             || !self.resolve_typeshed_sig_ref(name).is_some_and(|selected| {
                 let bare = crate::semantic_lists::bare_name(name);
-                self.typeshed.functions.get(bare).into_iter()
-                    .chain(self.package_typeshed("base").and_then(|stub| stub.functions.get(bare)))
+                self.typeshed
+                    .functions
+                    .get(bare)
+                    .into_iter()
+                    .chain(
+                        self.package_typeshed("base")
+                            .and_then(|stub| stub.functions.get(bare)),
+                    )
                     .any(|base| std::ptr::eq(selected, base))
             })
         {
+            return None;
+        }
+        let is_c = crate::semantic_lists::bare_name(name) == "c";
+        // `c()` controls (`recursive`, `use.names`, and partial prefixes) are
+        // not path steps; leave named `c()` arguments unmodeled.
+        if is_c && args.iter().any(|arg| arg.name.is_some()) {
             return None;
         }
         let path = args
@@ -194,7 +278,7 @@ impl Checker {
             .collect::<Option<Vec<_>>>()?;
         // Mixed c() arguments coerce to character. list() keeps each index's
         // mode. Leave coercion and computed/function indices unmodeled.
-        if crate::semantic_lists::bare_name(name) == "c"
+        if is_c
             && path
                 .iter()
                 .any(|index| matches!(index, PluckIndex::Name(_)))
@@ -204,7 +288,7 @@ impl Checker {
         {
             return None;
         }
-        if crate::semantic_lists::bare_name(name) == "c" && path.is_empty() {
+        if is_c && path.is_empty() {
             return None; // c() is NULL, not an empty list extractor.
         }
         Some(path)
@@ -229,8 +313,8 @@ fn pluck_index(expr: &Expr) -> Option<PluckIndex> {
     }
 }
 
-/// Absence is established only by a complete schema or a known vector length.
-/// An open schema, unknown receiver, or unknown class never implies absence.
+/// Absence is established only by a complete, current schema or a known vector
+/// length. An open schema, unknown receiver, or classed value never implies absence.
 fn pluck(input: &RType, path: &[PluckIndex], default: &RType) -> Option<RType> {
     let mut current = input.clone();
     for index in path {
@@ -238,12 +322,12 @@ fn pluck(input: &RType, path: &[PluckIndex], default: &RType) -> Option<RType> {
         if input.mode == Mode::Null {
             return Some(default.clone());
         }
-        if input.class.is_unknown() || input.class.has_known_class() {
+        if input_may_dispatch(input) {
             return None;
         }
         let selected = match input.mode {
             Mode::List => {
-                let schema = input.columns.as_ref().filter(|schema| schema.complete)?;
+                let schema = exact_pluck_schema(input)?;
                 let value = match index {
                     // Synthetic positional keys are not actual R names.
                     PluckIndex::Name(name) if name.starts_with("[[") || name.is_empty() => {

@@ -156,10 +156,15 @@ impl Checker {
     /// value (a supplied non-literal means `Length::Unknown`).
     pub(crate) fn infer_rep(&self, args: &[Arg], arg_types: &[RType]) -> RType {
         let matched = match_arguments(&["x", "times", "length.out", "each"], args);
-        let x_type = matched
+        let mut x_type = matched
             .arg_for_param(0)
             .and_then(|i| arg_types.get(i).cloned())
             .unwrap_or(RType::unknown());
+        // Repeating a list changes element positions and duplicates entries, so
+        // the input's exact column schema no longer describes the result.
+        if x_type.mode == Mode::List && !x_type.class.contains("data.frame") {
+            x_type.columns = None;
+        }
         if !matched.is_one_to_one() {
             return RType {
                 length: Length::Unknown,

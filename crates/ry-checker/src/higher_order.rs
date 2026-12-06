@@ -283,7 +283,15 @@ impl Checker {
         let pluck_returns = callback
             .filter(|_| callback_runs && self.is_purrr_callback_call(name))
             .and_then(|callback| {
-                self.purrr_pluck_returns(callback, &inputs, args, arg_types, scope)
+                self.purrr_pluck_returns(
+                    callback,
+                    &inputs,
+                    spec,
+                    args,
+                    arg_types,
+                    argument_match,
+                    scope,
+                )
             });
         let callback_return = if let Some(returns) = &pluck_returns {
             returns.iter().cloned().reduce(RType::join)
@@ -296,13 +304,17 @@ impl Checker {
                         if self.is_purrr_callback_call(name)
                             && let Some(rhs) = self.purrr_formula_rhs(callback, scope)
                         {
+                            let purrr_types = inputs
+                                .iter()
+                                .map(purrr::purrr_callback_element_type)
+                                .collect::<Vec<_>>();
                             return self.callback_literal_return(
                                 &[],
                                 &[Stmt::Expr(rhs.clone())],
                                 &[],
                                 &Self::purrr_formula_scope(
                                     scope,
-                                    &callback_types,
+                                    &purrr_types,
                                     spec,
                                     args,
                                     arg_types,
@@ -383,6 +395,9 @@ impl Checker {
                 .unwrap_or_else(RType::unknown);
                 if spec.result.unknown_length {
                     result.length = Length::Unknown;
+                    if result.mode == Mode::List && !result.class.contains("data.frame") {
+                        result.columns = None;
+                    }
                 }
                 result
             }
@@ -831,12 +846,16 @@ impl Checker {
         let (params, body, captured_scope) = if let Expr::Function { params, body, .. } = cb {
             (params.as_slice(), body.as_slice(), scope.clone())
         } else if let Some(body) = &formula_body {
+            let purrr_types = inputs
+                .iter()
+                .map(purrr::purrr_callback_element_type)
+                .collect::<Vec<_>>();
             (
                 &[][..],
                 body.as_slice(),
                 Self::purrr_formula_scope(
                     scope,
-                    &elem_types,
+                    &purrr_types,
                     spec,
                     args,
                     arg_types,

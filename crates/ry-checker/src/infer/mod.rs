@@ -44,6 +44,18 @@ mod types;
 pub(crate) mod vacuous;
 mod value_kinds;
 
+/// Parse an R numbered-dot symbol (`..1`, `` `..1` ``, `..01`, etc.) to its
+/// 1-based position (or `Some(0)` for `..0`, which still resolves through `...`
+/// rather than ordinary bindings).
+pub(crate) fn numbered_dot_index(name: &str) -> Option<usize> {
+    let semantic = semantic_argument_name(name);
+    let digits = semantic.strip_prefix("..")?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<usize>().ok()
+}
+
 /// Join an entire collection of types into one: the lattice join of every
 /// element, with `unknown` for an empty collection (no branch contributes
 /// a type). The fold seeds from the first element because `RType::join`
@@ -1004,6 +1016,16 @@ impl Checker {
         // lexical definition under that spelling is an ordinary local
         // binding instead.
         self.maybe_check_failed_namespace_access(name, *span, scope);
+        if let Some(dot_index) = numbered_dot_index(name) {
+            scope.invalidate_ops_environment();
+            scope.invalidate_literal_values();
+            let result = dot_index
+                .checked_sub(1)
+                .and_then(|idx| scope.numbered_dots.as_ref().and_then(|dots| dots.get(idx)))
+                .cloned()
+                .unwrap_or_else(RType::unknown);
+            return (result, crate::use_facts::TypeOrigin::Inferred);
+        }
         let mut found_lexical = false;
         let mut unresolved = false;
         let mut origin = crate::use_facts::TypeOrigin::Inferred;
@@ -1048,14 +1070,6 @@ impl Checker {
                 }
             }
             None => {
-                // Numbered dots read a variadic argument, not an ordinary
-                // unbound name. purrr formula inference can bind their types;
-                // other dots frames keep the previous opaque result.
-                if name.strip_prefix("..").is_some_and(|index| {
-                    !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
-                }) {
-                    return RType::unknown();
-                }
                 // A defused/data-mask scope resolves its names against
                 // an environment ry cannot enumerate (a data mask, or
                 // the closure a quoting helper splices the block

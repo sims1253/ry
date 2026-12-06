@@ -259,7 +259,9 @@ function indices, negative indices, mixed-mode `c()` specs, and deprecated
 indices. Their names are not modeled. Empty names and names that resemble
 synthetic schema keys, such as `[[1]]`, also remain unknown.
 Forwarded `...` can supply
-`.default` and prevents a missing-default claim. These limits preserve
+`.default` and prevents a missing-default claim. The vendored `purrr` stub
+does not yet include `imap_*` entries, so indexed map callbacks remain
+unmodeled. These limits preserve
 missing-path uncertainty instead of treating every omitted `.default` as an
 error.
 

@@ -55,7 +55,10 @@ const DEFAULT_INDEX_MAX_DEPTH: u64 = 64;
 /// rather than an undocumented "unlimited" sentinel ([`Config::load_file`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
-#[schemars(rename_all = "kebab-case")]
+#[schemars(
+    rename_all = "kebab-case",
+    transform = crate::schema::add_snake_case_aliases
+)]
 pub struct IndexConfig {
     /// Maximum number of R source files discovered per root. Default: 20,000.
     #[serde(alias = "max-files")]
@@ -431,7 +434,8 @@ pub enum TypeshedDrift {
 #[schemars(
     rename_all = "kebab-case",
     title = "ry configuration",
-    description = "Configuration schema for ry.toml."
+    description = "Configuration schema for ry.toml.",
+    transform = crate::schema::add_snake_case_aliases
 )]
 pub struct Config {
     /// Treat warnings as errors. Default: false.

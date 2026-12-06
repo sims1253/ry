@@ -188,7 +188,8 @@ ry publishes a Draft-07 JSON Schema for `ry.toml` generated directly from
 https://raw.githubusercontent.com/sims1253/ry/main/ry.schema.json
 ```
 
-To pin a specific release, replace `main` with a release tag such as `v0.14.0`.
+To pin a specific release, replace `main` with a release tag that includes
+`ry.schema.json`.
 
 ### Inline `#:schema` directive
 

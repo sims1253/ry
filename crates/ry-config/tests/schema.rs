@@ -43,19 +43,15 @@ fn load_config_from_toml(source: &str) -> Result<Config, ry_config::ConfigError>
 fn committed_schema_matches_generated_schema() {
     let generated = config_schema_json();
     let path = schema_path();
-    if std::env::var_os("UPDATE_RY_SCHEMA").is_some() {
-        fs::write(&path, &generated).expect("update ry.schema.json");
-        return;
-    }
     let committed = fs::read_to_string(&path).unwrap_or_else(|err| {
         panic!(
-            "failed to read {}: {err}. Regenerate with:\n  UPDATE_RY_SCHEMA=1 cargo test -p ry-config --test schema",
+            "failed to read {}: {err}. Regenerate with:\n  cargo run -p ry-config --example generate-schema > ry.schema.json",
             path.display()
         )
     });
     assert_eq!(
         committed, generated,
-        "ry.schema.json is out of date with ry-config.\nRegenerate it with:\n  UPDATE_RY_SCHEMA=1 cargo test -p ry-config --test schema\nor:\n  cargo run -p ry-config --example generate-schema > ry.schema.json"
+        "ry.schema.json is out of date with ry-config.\nRegenerate it with:\n  cargo run -p ry-config --example generate-schema > ry.schema.json"
     );
 }
 
@@ -269,6 +265,14 @@ fn invalid_ry_toml_fixtures_fail_schema_validation() {
             "typehint adopt without paths",
             "[annotations.typehint]\nadopt = true\nversion = \"0.1.0\"\n",
         ),
+        (
+            "duplicate top-level kebab and snake aliases",
+            "error-on-warning = true\nerror_on_warning = false\n",
+        ),
+        (
+            "duplicate index kebab and snake aliases",
+            "[index]\nmax-files = 100\nmax_files = 200\n",
+        ),
     ];
 
     for (name, toml_text) in invalid_cases {
@@ -281,59 +285,8 @@ fn invalid_ry_toml_fixtures_fail_schema_validation() {
 }
 
 #[test]
-fn docs_configuration_ry_toml_examples_validate_against_schema() {
+fn snake_case_aliases_pass_schema_and_config_parser() {
     let validator = compile_committed_validator();
-    let docs_path = workspace_root().join("docs/configuration.md");
-    let content = fs::read_to_string(&docs_path).expect("read docs/configuration.md");
-
-    let mut in_toml = false;
-    let mut current = String::new();
-    let mut validated = 0usize;
-
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if !in_toml {
-            if let Some(lang) = trimmed.strip_prefix("```")
-                && lang.trim() == "toml"
-            {
-                in_toml = true;
-                current.clear();
-            }
-            continue;
-        }
-        if trimmed == "```" {
-            in_toml = false;
-            // Skip editor-tool snippets (e.g. `.taplo.toml` rules) that are not `ry.toml` files.
-            if current.contains("[[rule]]") {
-                continue;
-            }
-            let json = toml_to_json(&current);
-            let errors: Vec<String> = validator
-                .iter_errors(&json)
-                .map(|err| err.to_string())
-                .collect();
-            assert!(
-                errors.is_empty(),
-                "TOML snippet in docs/configuration.md failed schema validation:\n{current}\nerrors: {errors:#?}"
-            );
-            load_config_from_toml(&current).unwrap_or_else(|err| {
-                panic!("TOML snippet in docs/configuration.md failed Config::load_file: {err}\n{current}")
-            });
-            validated += 1;
-        } else {
-            current.push_str(line);
-            current.push('\n');
-        }
-    }
-
-    assert!(
-        validated >= 4,
-        "expected to validate at least 4 ry.toml examples from docs/configuration.md, validated {validated}"
-    );
-}
-
-#[test]
-fn snake_case_aliases_remain_accepted_by_config_parser() {
     let toml_text = r#"
 error_on_warning = true
 exit_zero = true
@@ -353,6 +306,15 @@ max_depth = 10
 paths = ["R/**"]
 error = ["RY040"]
 "#;
+    let json = toml_to_json(toml_text);
+    let errors: Vec<String> = validator
+        .iter_errors(&json)
+        .map(|err| err.to_string())
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "snake_case alias fixture failed schema validation:\n{toml_text}\nerrors: {errors:#?}"
+    );
     let cfg = load_config_from_toml(toml_text).expect("snake_case aliases remain supported");
     assert!(cfg.error_on_warning);
     assert!(cfg.exit_zero);

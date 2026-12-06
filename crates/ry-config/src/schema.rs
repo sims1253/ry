@@ -40,6 +40,45 @@ pub(crate) fn output_format_schema(_generator: &mut SchemaGenerator) -> Schema {
     })
 }
 
+pub(crate) fn add_snake_case_aliases(schema: &mut Schema) {
+    let Some(properties) = schema
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    let mut pairs: Vec<(String, String, serde_json::Value)> = properties
+        .iter()
+        .filter(|(key, _)| key.contains('-'))
+        .map(|(key, prop_schema)| {
+            let snake = key.replace('-', "_");
+            let mut alias_schema = prop_schema.clone();
+            if let Some(obj) = alias_schema.as_object_mut() {
+                obj.insert(
+                    "description".to_string(),
+                    json!(format!("Snake-case alias for `{key}`.")),
+                );
+            }
+            (key.clone(), snake, alias_schema)
+        })
+        .collect();
+    pairs.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut exclusions = Vec::with_capacity(pairs.len());
+    for (kebab, snake, alias_schema) in pairs {
+        properties.entry(snake.clone()).or_insert(alias_schema);
+        exclusions.push(json!({ "not": { "required": [kebab, snake] } }));
+    }
+    if !exclusions.is_empty() {
+        let all_of = schema
+            .ensure_object()
+            .entry("allOf")
+            .or_insert_with(|| json!([]));
+        if let Some(arr) = all_of.as_array_mut() {
+            arr.extend(exclusions);
+        }
+    }
+}
+
 pub(crate) fn index_default_kebab_case(schema: &mut Schema) {
     if let Some(default) = schema
         .get_mut("default")

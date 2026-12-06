@@ -33,6 +33,11 @@
       "type": "boolean",
       "default": false
     },
+    "check_test_fixtures": {
+      "description": "Snake-case alias for `check-test-fixtures`.",
+      "type": "boolean",
+      "default": false
+    },
     "environments": {
       "description": "Named environment profiles supplying bindings to matching source paths.",
       "type": "array",
@@ -54,6 +59,11 @@
       "type": "boolean",
       "default": false
     },
+    "error_on_warning": {
+      "description": "Snake-case alias for `error-on-warning`.",
+      "type": "boolean",
+      "default": false
+    },
     "exclude": {
       "description": "Exclude patterns (gitignore-style). Default: empty.",
       "type": "array",
@@ -67,8 +77,21 @@
       "type": "boolean",
       "default": false
     },
+    "exit_zero": {
+      "description": "Snake-case alias for `exit-zero`.",
+      "type": "boolean",
+      "default": false
+    },
     "extend-select": {
       "description": "Add rules to the default or selected rule set.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "extend_select": {
+      "description": "Snake-case alias for `extend-select`.",
       "type": "array",
       "default": [],
       "items": {
@@ -99,6 +122,14 @@
         "type": "string"
       }
     },
+    "include_build_ignored": {
+      "description": "Snake-case alias for `include-build-ignored`.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
     "index": {
       "description": "Bounded directory discovery limits.",
       "allOf": [
@@ -120,8 +151,29 @@
       "maximum": 268435456,
       "minimum": 1
     },
+    "max_serialized_bytes": {
+      "description": "Snake-case alias for `max-serialized-bytes`.",
+      "type": "integer",
+      "format": "uint64",
+      "default": 16777216,
+      "maximum": 268435456,
+      "minimum": 1
+    },
     "output-format": {
       "description": "Diagnostic output format. Default: `\"full\"`.",
+      "type": "string",
+      "default": "full",
+      "enum": [
+        "full",
+        "concise",
+        "json",
+        "github",
+        "gitlab",
+        "junit"
+      ]
+    },
+    "output_format": {
+      "description": "Snake-case alias for `output-format`.",
       "type": "string",
       "default": "full",
       "enum": [
@@ -173,6 +225,14 @@
         "$ref": "#/definitions/RuleOverrideConfig"
       }
     },
+    "rule_overrides": {
+      "description": "Snake-case alias for `rule-overrides`.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/RuleOverrideConfig"
+      }
+    },
     "select": {
       "description": "Replace the default-enabled rule set. An empty list disables every rule;\nomitting the key retains the default-enabled set.",
       "type": [
@@ -201,6 +261,15 @@
       ],
       "default": "major"
     },
+    "typeshed_drift": {
+      "description": "Snake-case alias for `typeshed-drift`.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/TypeshedDrift"
+        }
+      ],
+      "default": "major"
+    },
     "verbose": {
       "description": "Verbosity count (cumulative with -v). Default: 0.",
       "type": "integer",
@@ -219,6 +288,80 @@
     }
   },
   "additionalProperties": false,
+  "allOf": [
+    {
+      "not": {
+        "required": [
+          "check-test-fixtures",
+          "check_test_fixtures"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "error-on-warning",
+          "error_on_warning"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "exit-zero",
+          "exit_zero"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "extend-select",
+          "extend_select"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "include-build-ignored",
+          "include_build_ignored"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "max-serialized-bytes",
+          "max_serialized_bytes"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "output-format",
+          "output_format"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "rule-overrides",
+          "rule_overrides"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "typeshed-drift",
+          "typeshed_drift"
+        ]
+      }
+    }
+  ],
   "definitions": {
     "AnnotationsConfig": {
       "description": "Static readers for existing annotation conventions. Each reader is\ndisabled unless a project explicitly adopts it for named source paths.",
@@ -294,9 +437,56 @@
           "format": "uint64",
           "default": 20000,
           "minimum": 1
+        },
+        "max_depth": {
+          "description": "Snake-case alias for `max-depth`.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 64,
+          "minimum": 1
+        },
+        "max_file_bytes": {
+          "description": "Snake-case alias for `max-file-bytes`.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 2097152,
+          "minimum": 1
+        },
+        "max_files": {
+          "description": "Snake-case alias for `max-files`.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 20000,
+          "minimum": 1
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "not": {
+            "required": [
+              "max-depth",
+              "max_depth"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "max-file-bytes",
+              "max_file_bytes"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "max-files",
+              "max_files"
+            ]
+          }
+        }
+      ]
     },
     "ReportsConfig": {
       "description": "Explicit report-input activation. Reports are never inferred from a file\nextension alone because executable chunk options need a stated policy.",

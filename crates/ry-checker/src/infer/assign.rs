@@ -223,11 +223,34 @@ impl Checker {
                 // project `f<-`) returns whatever its setter builds, so no
                 // mode, length, or class survives it (#862). Audited setters
                 // return before reaching here. An already unknown binding
-                // keeps its markers, as for `x[i] <- v`.
-                if let Some(Expr::Ident { name, .. }) = args.first().map(|arg| &arg.value)
-                    && scope.get(name).is_some_and(|ty| *ty != RType::unknown())
-                {
-                    scope.insert(name.clone(), RType::unknown());
+                // keeps its markers, as for `x[i] <- v`. A nested replacement
+                // (`mode(l$a) <- "logical"`) invalidates the root plain list's
+                // schema so downstream reads do not observe pre-write fields.
+                if let Some(first) = args.first().map(|arg| &arg.value) {
+                    let mut cursor = first;
+                    let mut nested = false;
+                    while let Some(next) = match cursor {
+                        Expr::Index { base, .. } => Some(base.as_ref()),
+                        Expr::Call { args, .. } => args.first().map(|arg| &arg.value),
+                        _ => None,
+                    } {
+                        nested = true;
+                        cursor = next;
+                    }
+                    if let Expr::Ident { name, .. } = cursor {
+                        if !nested {
+                            if scope.get(name).is_some_and(|ty| *ty != RType::unknown()) {
+                                scope.insert(name.clone(), RType::unknown());
+                            }
+                        } else if let Some(mut root_type) = scope.get(name).cloned()
+                            && root_type.mode == Mode::List
+                            && !root_type.class.contains("data.frame")
+                        {
+                            root_type.columns = None;
+                            root_type.length = Length::Unknown;
+                            scope.insert(name.clone(), root_type);
+                        }
+                    }
                 }
             }
             _ => {
@@ -597,7 +620,50 @@ impl Checker {
                 return base;
             };
             if rest.is_empty() {
-                return type_with_assigned_column(base, field, value);
+                let presence = crate::name_presence(&base, field);
+                let definitely_null = matches!(value.mode, Mode::Null);
+                let may_be_null = crate::may_delete_element(&value);
+                let mut updated = base;
+                if definitely_null {
+                    if let Some(schema) = updated.columns.as_ref() {
+                        let mut schema = (**schema).clone();
+                        schema.columns.retain(|(name, _)| name != field);
+                        updated = updated.with_columns(Arc::new(schema));
+                    }
+                    updated.length = match presence {
+                        crate::NamePresence::Present => match updated.length.exact() {
+                            Some(length) => crate::exact_length(length.saturating_sub(1)),
+                            None => {
+                                Length::lower_bound(updated.length.min_possible().saturating_sub(1))
+                            }
+                        },
+                        crate::NamePresence::Absent => updated.length,
+                        crate::NamePresence::Unknown => {
+                            Length::lower_bound(updated.length.min_possible().saturating_sub(1))
+                        }
+                    };
+                    return updated;
+                }
+                updated = type_with_assigned_column(updated, field, value);
+                if field.starts_with("[[") || may_be_null {
+                    if let Some(schema) = updated.columns.as_ref() {
+                        let mut schema = (**schema).clone();
+                        schema.complete = false;
+                        updated = updated.with_columns(Arc::new(schema));
+                    }
+                }
+                if may_be_null {
+                    updated.length = Length::Unknown;
+                } else if matches!(presence, crate::NamePresence::Absent) {
+                    let floor = updated.length.min_possible();
+                    updated.length = match updated.length.exact() {
+                        Some(length) => crate::exact_length(length.saturating_add(1)),
+                        None => Length::lower_bound(floor.saturating_add(1)),
+                    };
+                } else if matches!(presence, crate::NamePresence::Unknown) {
+                    updated.length = Length::lower_bound(updated.length.min_possible());
+                }
+                return updated;
             }
             let child = base
                 .columns
@@ -628,6 +694,16 @@ impl Checker {
         let Some(root_type) = scope.get(&root).cloned() else {
             return false;
         };
+        if root_type.mode == Mode::List
+            && !root_type.class.contains("data.frame")
+            && ["$<-", "[[<-"].into_iter().any(|operator| {
+                !self.resolves_to_base(operator, scope)
+                    || ops_chooser::operator_rebound(self, operator, scope)
+            })
+        {
+            scope.insert(root, RType::unknown());
+            return true;
+        }
         scope.insert(root, write(root_type, &steps, value));
         true
     }
@@ -778,6 +854,20 @@ impl Checker {
             scope.invalidate_unknown_effects();
             return true;
         }
+        if matches!(base_t.mode, Mode::List)
+            && !base_t.class.contains("data.frame")
+            && let Some(operator) = replacement_operator(kind)
+            && (!self.resolves_to_base(operator, scope)
+                || ops_chooser::operator_rebound(self, operator, scope))
+        {
+            if !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
+                for arg in args {
+                    self.infer(&arg.value, scope);
+                }
+            }
+            scope.insert(base_name.clone(), RType::unknown());
+            return true;
+        }
         if matches!(kind, IndexKind::Single)
             && !(base_t.mode.is_atomic() && base_t.class.is_classless()
                 || matches!(base_t.mode, Mode::Null))
@@ -799,7 +889,11 @@ impl Checker {
                 let base_snapshot = is_frame.then(|| updated.clone());
                 let mut added = 0;
                 let mut certain = true;
+                let mut explicit_positional_name = false;
                 for name in names {
+                    if name.starts_with("[[") {
+                        explicit_positional_name = true;
+                    }
                     if name.is_empty() {
                         if is_frame {
                             // `df[""] <- v` errors; no length is provable.
@@ -815,15 +909,24 @@ impl Checker {
                             crate::NamePresence::Present => {}
                         }
                     }
-                    let assigned = if !is_frame
-                        && updated.mode == Mode::List
-                        && (vt.mode == Mode::List || crate::may_delete_element(&vt))
-                    {
-                        RType::unknown()
+                    let assigned = if !is_frame && updated.mode == Mode::List {
+                        if vt.mode.is_atomic()
+                            && vt.class.is_classless()
+                            && !vt.length.may_be_empty()
+                        {
+                            vt.element()
+                        } else {
+                            RType::unknown()
+                        }
                     } else {
                         vt.clone()
                     };
                     updated = type_with_assigned_column(updated, &name, assigned);
+                }
+                if explicit_positional_name && let Some(schema) = updated.columns.as_ref() {
+                    let mut schema = (**schema).clone();
+                    schema.complete = false;
+                    updated = updated.with_columns(Arc::new(schema));
                 }
                 if !is_frame && updated.mode == Mode::List && crate::may_delete_element(&vt) {
                     if let Some(schema) = updated.columns.as_ref() {
@@ -1072,6 +1175,13 @@ impl Checker {
             };
         } else {
             updated = type_with_assigned_column(updated, col, vt);
+            if col.starts_with("[[")
+                && let Some(schema) = updated.columns.as_ref()
+            {
+                let mut schema = (**schema).clone();
+                schema.complete = false;
+                updated = updated.with_columns(Arc::new(schema));
+            }
             let absent = matches!(presence, crate::NamePresence::Absent);
             let floor = updated.length.min_possible();
             updated.length = if may_be_null {

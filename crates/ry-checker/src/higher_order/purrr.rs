@@ -100,6 +100,7 @@ impl Checker {
     }
 
     pub(super) fn purrr_formula_scope(
+        &self,
         scope: &Scope,
         types: &[RType],
         spec: &HigherOrderSpec,
@@ -150,10 +151,7 @@ impl Checker {
                 bind(args[index].name.as_deref(), ty.clone());
             }
         }
-        if args
-            .iter()
-            .any(|arg| matches!(&arg.value, Expr::Ident { name, .. } if name == "..."))
-        {
+        if args.iter().any(|arg| self.is_forwarded_dots(arg)) {
             positional.iter_mut().for_each(|ty| *ty = RType::unknown());
             aliases.values_mut().for_each(|ty| *ty = RType::unknown());
         }

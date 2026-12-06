@@ -93,9 +93,11 @@ impl Checker {
     pub(crate) fn infer_list(&mut self, arg_types: &[RType], args: &[Arg]) -> RType {
         // `...` expands to however many arguments the caller supplied,
         // including none, so only the other arguments are counted (#864).
-        let is_dots = |arg: &Arg| matches!(&arg.value, Expr::Ident { name, .. } if name == "...");
-        let fixed = args.iter().filter(|arg| !is_dots(arg)).count();
-        let length = if args.iter().any(is_dots) {
+        let fixed = args
+            .iter()
+            .filter(|arg| !self.is_forwarded_dots(arg))
+            .count();
+        let length = if args.iter().any(|arg| self.is_forwarded_dots(arg)) {
             Length::lower_bound(fixed)
         } else {
             Length::Known(arg_types.len())
@@ -108,13 +110,17 @@ impl Checker {
         });
         schema.locally_constructed = true;
         // `...` (and parser-opaque splice forms) can contribute arbitrary
-        // fields at runtime. Preserve fields we can see, but never treat the
-        // result as a closed record: absent fields are not known NULL and
-        // cannot justify missing-column diagnostics.
-        if args
-            .iter()
-            .any(|arg| is_dots(arg) || matches!(&arg.value, Expr::Unknown(_) | Expr::Missing(_)))
-        {
+        // fields at runtime. An explicit name starting with `[[` collides with
+        // synthetic positional keys (`[[1]]`). Preserve fields we can see, but
+        // never treat the result as a closed record.
+        if args.iter().any(|arg| {
+            self.is_forwarded_dots(arg)
+                || matches!(&arg.value, Expr::Unknown(_) | Expr::Missing(_))
+                || arg
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| name.starts_with("[["))
+        }) {
             schema.complete = false;
         }
         base.with_columns(Arc::new(schema))

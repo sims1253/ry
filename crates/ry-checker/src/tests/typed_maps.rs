@@ -445,6 +445,12 @@ fn purrr_pluck_callbacks_check_proven_paths_and_defaults() {
         "purrr::pmap_lgl(list(other = list(list(a = 'bad')), list(list(a = TRUE))), 'a')",
         "purrr::map_lgl(list(list(TRUE)), c(1L, recursive = 2L))",
         "l <- list(a = list('bad')); l$a[[1]] <- TRUE; purrr::map_lgl(list(l), list('a', 1L))",
+        "l <- list(a = 'bad', b = 'bad'); l[c('a', 'b')] <- c(TRUE, FALSE); purrr::map_lgl(list(l), 'a')",
+        "l <- list(a = list(b = 'bad', c = TRUE)); l$a$b <- NULL; purrr::map_lgl(list(l), list('a', 1L))",
+        "purrr::pmap_lgl(list(`[[1]]` = list(list(a = 'bad')), list(list(a = TRUE))), 'a')",
+        "f <- function(...) purrr::map_dbl(1, ~ ..3, `...`, 'bad'); f(2, 3)",
+        "l <- list(a = 'TRUE'); mode(l$a) <- 'logical'; purrr::map_lgl(list(l), 'a')",
+        "`[<-` <- function(x, ..., value) list(a = TRUE); l <- list(a = 'bad'); l['a'] <- 'bad'; purrr::map_lgl(list(l), 'a')",
         "purrr::map_lgl(list(structure(list(TRUE), dim = 1L, dimnames = list('a'))), 'a')",
     ] {
         let diagnostics = check(source);

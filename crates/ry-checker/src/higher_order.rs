@@ -312,7 +312,7 @@ impl Checker {
                                 &[],
                                 &[Stmt::Expr(rhs.clone())],
                                 &[],
-                                &Self::purrr_formula_scope(
+                                &self.purrr_formula_scope(
                                     scope,
                                     &purrr_types,
                                     spec,
@@ -853,7 +853,7 @@ impl Checker {
             (
                 &[][..],
                 body.as_slice(),
-                Self::purrr_formula_scope(
+                self.purrr_formula_scope(
                     scope,
                     &purrr_types,
                     spec,

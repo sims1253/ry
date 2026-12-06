@@ -619,7 +619,7 @@ impl Checker {
                 base.length = Length::Unknown;
                 return base;
             };
-            if field.starts_with("[[") {
+            if crate::infer::construct::is_synthesized_list_slot_name(field) {
                 // Explicit `[[N]]` names collide with synthetic positional keys;
                 // clear the schema instead of deleting or overwriting a slot by name.
                 let mut updated = base;
@@ -898,7 +898,7 @@ impl Checker {
                 }
                 let presence = crate::name_presence(&root_type, field);
                 let mut updated = type_with_assigned_column(root_type, field, field_type);
-                if field.starts_with("[[") {
+                if crate::infer::construct::is_synthesized_list_slot_name(field) {
                     updated.columns = None;
                     updated.length = Length::Unknown;
                 } else if crate::may_delete_element(&vt) {
@@ -1003,7 +1003,10 @@ impl Checker {
             if !names.is_empty() {
                 let mut updated = base_t;
                 let is_frame = updated.class.contains("data.frame");
-                if names.iter().any(|name| name.starts_with("[[")) {
+                if names
+                    .iter()
+                    .any(|name| crate::infer::construct::is_synthesized_list_slot_name(name))
+                {
                     updated.columns = None;
                     updated.length = Length::Unknown;
                     scope.insert(base_name.clone(), updated);
@@ -1282,7 +1285,7 @@ impl Checker {
         };
         // Explicit `[[N]]` names collide with synthetic positional keys; clear
         // the schema instead of deleting or overwriting a positional slot.
-        if col.starts_with("[[") {
+        if crate::infer::construct::is_synthesized_list_slot_name(col) {
             let mut updated = base_t;
             updated.columns = None;
             updated.length = Length::Unknown;
@@ -1316,13 +1319,6 @@ impl Checker {
             };
         } else {
             updated = type_with_assigned_column(updated, col, vt);
-            if col.starts_with("[[")
-                && let Some(schema) = updated.columns.as_ref()
-            {
-                let mut schema = (**schema).clone();
-                schema.complete = false;
-                updated = updated.with_columns(Arc::new(schema));
-            }
             let absent = matches!(presence, crate::NamePresence::Absent);
             let floor = updated.length.min_possible();
             updated.length = if may_be_null {

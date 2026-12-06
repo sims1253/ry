@@ -203,10 +203,9 @@ impl Checker {
         if spec.callback_args == [CallbackArg::ElementsOfArg0] {
             let outer =
                 matched_argument_type(arg_types, argument_match, 0).and_then(exact_pluck_schema)?;
-            let first_named_non_x = outer
-                .columns
-                .first()
-                .is_some_and(|(name, _)| !name.starts_with("[[") && name != "x");
+            let first_named_non_x = outer.columns.first().is_some_and(|(name, _)| {
+                !crate::infer::construct::is_synthesized_list_slot_name(name) && name != "x"
+            });
             if first_named_non_x || outer.columns.iter().skip(1).any(|(name, _)| name == "x") {
                 return None;
             }
@@ -334,13 +333,19 @@ fn pluck(input: &RType, path: &[PluckIndex], default: &RType) -> Option<RType> {
                 let schema = exact_pluck_schema(input)?;
                 let value = match index {
                     // Synthetic positional keys are not actual R names.
-                    PluckIndex::Name(name) if name.starts_with("[[") || name.is_empty() => {
+                    PluckIndex::Name(name)
+                        if crate::infer::construct::is_synthesized_list_slot_name(name)
+                            || name.is_empty() =>
+                    {
                         return None;
                     }
                     PluckIndex::Name(name) => schema
                         .columns
                         .iter()
-                        .find(|(key, _)| key == name && !key.starts_with("[["))
+                        .find(|(key, _)| {
+                            key == name
+                                && !crate::infer::construct::is_synthesized_list_slot_name(key)
+                        })
                         .map(|(_, value)| value.clone()),
                     PluckIndex::Position(index) => schema
                         .columns

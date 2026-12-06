@@ -4,6 +4,7 @@ mod class;
 mod data_frame;
 mod sig;
 
+pub(crate) use data_frame::is_synthesized_list_slot_name;
 pub(crate) use sig::semantic_return_length;
 
 impl Checker {
@@ -135,7 +136,7 @@ impl Checker {
         });
         schema.locally_constructed = true;
         // `...` (and parser-opaque splice forms) can contribute arbitrary
-        // fields at runtime. An explicit name starting with `[[` collides with
+        // fields at runtime. An explicit canonical `[[N]]` name collides with
         // synthetic positional keys (`[[1]]`). Preserve fields we can see, but
         // never treat the result as a closed record.
         if args.iter().any(|arg| {
@@ -144,7 +145,7 @@ impl Checker {
                 || arg
                     .name
                     .as_deref()
-                    .is_some_and(|name| name.starts_with("[["))
+                    .is_some_and(is_synthesized_list_slot_name)
         }) {
             schema.complete = false;
         }

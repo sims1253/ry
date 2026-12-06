@@ -1,0 +1,618 @@
+{
+  "$id": "https://raw.githubusercontent.com/sims1253/ry/main/ry.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ry configuration",
+  "description": "Configuration schema for ry.toml.",
+  "type": "object",
+  "properties": {
+    "annotations": {
+      "description": "Explicit adoption of source annotation conventions.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/AnnotationsConfig"
+        }
+      ],
+      "default": {
+        "typehint": {
+          "adopt": false,
+          "paths": [],
+          "version": null
+        }
+      }
+    },
+    "baseline": {
+      "description": "Baseline file. Relative paths are anchored at the config directory.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "check-test-fixtures": {
+      "description": "Check R fixture data nested under a package's `tests/` tree.\nDefault: false.",
+      "type": "boolean",
+      "default": false
+    },
+    "check_test_fixtures": {
+      "description": "Snake-case alias for `check-test-fixtures`.",
+      "type": "boolean",
+      "default": false
+    },
+    "environments": {
+      "description": "Named environment profiles supplying bindings to matching source paths.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/EnvironmentConfig"
+      }
+    },
+    "error": {
+      "description": "Rules to treat as errors. Default: empty.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "error-on-warning": {
+      "description": "Treat warnings as errors. Default: false.",
+      "type": "boolean",
+      "default": false
+    },
+    "error_on_warning": {
+      "description": "Snake-case alias for `error-on-warning`.",
+      "type": "boolean",
+      "default": false
+    },
+    "exclude": {
+      "description": "Exclude patterns (gitignore-style). Default: empty.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "exit-zero": {
+      "description": "Always exit 0 regardless of diagnostics. Default: false.",
+      "type": "boolean",
+      "default": false
+    },
+    "exit_zero": {
+      "description": "Snake-case alias for `exit-zero`.",
+      "type": "boolean",
+      "default": false
+    },
+    "extend-select": {
+      "description": "Add rules to the default or selected rule set.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "extend_select": {
+      "description": "Snake-case alias for `extend-select`.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "globals": {
+      "description": "Names supplied dynamically by the host application or by an\nunresolvable `load()`. These become opaque project bindings without\nsuppressing diagnostics for other names.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "ignore": {
+      "description": "Rules to suppress. Default: empty.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "include-build-ignored": {
+      "description": "Source globs to include despite `.Rbuildignore`, relative to `ry.toml`.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "include_build_ignored": {
+      "description": "Snake-case alias for `include-build-ignored`.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "index": {
+      "description": "Bounded directory discovery limits.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/IndexConfig"
+        }
+      ],
+      "default": {
+        "max-depth": 64,
+        "max-file-bytes": 2097152,
+        "max-files": 20000
+      }
+    },
+    "max-serialized-bytes": {
+      "description": "Decoded-byte cap per serialized R data file (1..=268435456, i.e. up to 256 MiB). Default: 16777216 (16 MiB).",
+      "type": "integer",
+      "format": "uint64",
+      "default": 16777216,
+      "maximum": 268435456,
+      "minimum": 1
+    },
+    "max_serialized_bytes": {
+      "description": "Snake-case alias for `max-serialized-bytes`.",
+      "type": "integer",
+      "format": "uint64",
+      "default": 16777216,
+      "maximum": 268435456,
+      "minimum": 1
+    },
+    "output-format": {
+      "description": "Diagnostic output format. Default: `\"full\"`.",
+      "type": "string",
+      "default": "full",
+      "enum": [
+        "full",
+        "concise",
+        "json",
+        "github",
+        "gitlab",
+        "junit"
+      ]
+    },
+    "output_format": {
+      "description": "Snake-case alias for `output-format`.",
+      "type": "string",
+      "default": "full",
+      "enum": [
+        "full",
+        "concise",
+        "json",
+        "github",
+        "gitlab",
+        "junit"
+      ]
+    },
+    "packages": {
+      "description": "Packages treated as loaded for NSE gating, as if the script\nbegan with `library(<pkg>)` for each entry. Lets users declare\ntheir dependencies in `ry.toml` so dplyr-style NSE verbs resolve\nwithout an inline `library(dplyr)` in every file. Default: empty.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "preview": {
+      "description": "Add preview rules to the default rule set. Default: false.",
+      "type": "boolean",
+      "default": false
+    },
+    "quiet": {
+      "description": "Quiet count (cumulative with -q). Default: 0.",
+      "type": "integer",
+      "format": "uint8",
+      "default": 0,
+      "maximum": 255,
+      "minimum": 0
+    },
+    "reports": {
+      "description": "Opt-in static analysis of ordinary R chunks in R Markdown and Quarto.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/ReportsConfig"
+        }
+      ],
+      "default": {
+        "enabled": false
+      }
+    },
+    "rule-overrides": {
+      "description": "Ordered config-root-relative rule severity overrides.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/RuleOverrideConfig"
+      }
+    },
+    "rule_overrides": {
+      "description": "Snake-case alias for `rule-overrides`.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/RuleOverrideConfig"
+      }
+    },
+    "select": {
+      "description": "Replace the default-enabled rule set. An empty list disables every rule;\nomitting the key retains the default-enabled set.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "default": null,
+      "items": {
+        "type": "string"
+      }
+    },
+    "typeshed": {
+      "description": "Runtime typeshed directories. Relative entries are anchored at the\ndirectory containing this configuration file.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "typeshed-drift": {
+      "description": "When an installed package's version makes its embedded stub's types\nuntrusted. Default: `major`.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/TypeshedDrift"
+        }
+      ],
+      "default": "major"
+    },
+    "typeshed_drift": {
+      "description": "Snake-case alias for `typeshed-drift`.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/TypeshedDrift"
+        }
+      ],
+      "default": "major"
+    },
+    "verbose": {
+      "description": "Verbosity count (cumulative with -v). Default: 0.",
+      "type": "integer",
+      "format": "uint8",
+      "default": 0,
+      "maximum": 255,
+      "minimum": 0
+    },
+    "warn": {
+      "description": "Rules to treat as warnings. Default: empty.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "not": {
+        "required": [
+          "check-test-fixtures",
+          "check_test_fixtures"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "error-on-warning",
+          "error_on_warning"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "exit-zero",
+          "exit_zero"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "extend-select",
+          "extend_select"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "include-build-ignored",
+          "include_build_ignored"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "max-serialized-bytes",
+          "max_serialized_bytes"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "output-format",
+          "output_format"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "rule-overrides",
+          "rule_overrides"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "typeshed-drift",
+          "typeshed_drift"
+        ]
+      }
+    }
+  ],
+  "definitions": {
+    "AnnotationsConfig": {
+      "description": "Static readers for existing annotation conventions. Each reader is\ndisabled unless a project explicitly adopts it for named source paths.",
+      "type": "object",
+      "properties": {
+        "typehint": {
+          "description": "Settings for adopting audited `typehint` 0.1.0 comments.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/TypehintConfig"
+            }
+          ],
+          "default": {
+            "adopt": false,
+            "paths": [],
+            "version": null
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "EnvironmentConfig": {
+      "description": "Named environment profile supplying bindings to matching source paths.",
+      "type": "object",
+      "properties": {
+        "bindings": {
+          "description": "Symbol names supplied to files matching `paths`.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "description": "Name of this environment profile.",
+          "type": "string"
+        },
+        "paths": {
+          "description": "Config-root-relative glob patterns selecting files in this environment.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "IndexConfig": {
+      "description": "Bounded directory discovery limits. Applies to both CLI directory\ndiscovery and LSP background indexing so the two modes discover\nexactly the same file set.\n\nEach key accepts a positive integer; zero is a configuration error\nrather than an undocumented \"unlimited\" sentinel ([`Config::load_file`]).",
+      "type": "object",
+      "properties": {
+        "max-depth": {
+          "description": "Maximum directory depth to descend from each root. Default: 64.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 64,
+          "minimum": 1
+        },
+        "max-file-bytes": {
+          "description": "Maximum size in bytes of a single R file to include. Default: 2 MiB.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 2097152,
+          "minimum": 1
+        },
+        "max-files": {
+          "description": "Maximum number of R source files discovered per root. Default: 20,000.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 20000,
+          "minimum": 1
+        },
+        "max_depth": {
+          "description": "Snake-case alias for `max-depth`.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 64,
+          "minimum": 1
+        },
+        "max_file_bytes": {
+          "description": "Snake-case alias for `max-file-bytes`.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 2097152,
+          "minimum": 1
+        },
+        "max_files": {
+          "description": "Snake-case alias for `max-files`.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 20000,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "not": {
+            "required": [
+              "max-depth",
+              "max_depth"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "max-file-bytes",
+              "max_file_bytes"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "max-files",
+              "max_files"
+            ]
+          }
+        }
+      ]
+    },
+    "ReportsConfig": {
+      "description": "Explicit report-input activation. Reports are never inferred from a file\nextension alone because executable chunk options need a stated policy.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Enable static analysis of ordinary fenced R chunks in R Markdown and Quarto files. Default: false.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "RuleOverrideConfig": {
+      "description": "One ordered per-file rule policy. Later matching tables replace earlier\nchoices for codes they mention; unmatched rules retain the global policy.",
+      "type": "object",
+      "properties": {
+        "error": {
+          "description": "Rules to treat as errors in matching files. Default: empty.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "ignore": {
+          "description": "Rules to suppress in matching files. Default: empty.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "paths": {
+          "description": "Config-root-relative glob patterns selecting files covered by this override table. Must be non-empty.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "warn": {
+          "description": "Rules to treat as warnings in matching files. Default: empty.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "paths"
+      ]
+    },
+    "TypehintConfig": {
+      "description": "The audited `typehint` 0.1.0 comment convention. Path patterns use the\nsame config-root-relative spelling as `exclude`.",
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "description": "Adopt audited `typehint` comments for files matching `paths`. Default: false.",
+          "type": "boolean",
+          "default": false
+        },
+        "paths": {
+          "description": "Config-root-relative glob patterns selecting files where `typehint` comments are adopted. Required and non-empty when `adopt = true`.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "version": {
+          "description": "Audited `typehint` version (`\"0.1.0\"`). Required when `adopt = true`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "adopt": {
+            "const": true
+          }
+        },
+        "required": [
+          "adopt"
+        ]
+      },
+      "then": {
+        "properties": {
+          "paths": {
+            "minItems": 1
+          },
+          "version": {
+            "const": "0.1.0"
+          }
+        },
+        "required": [
+          "version",
+          "paths"
+        ]
+      }
+    },
+    "TypeshedDrift": {
+      "description": "How far an installed package may drift from the release its embedded\nstub was audited against before ry stops trusting the stub's types\n(#811). A drifted stub keeps its names and formals; its return and\nparameter types become unknown.",
+      "oneOf": [
+        {
+          "description": "Degrade on a different major version. The default.",
+          "type": "string",
+          "const": "major"
+        },
+        {
+          "description": "Degrade on a different major or minor version.",
+          "type": "string",
+          "const": "minor"
+        },
+        {
+          "description": "Never degrade.",
+          "type": "string",
+          "const": "off"
+        }
+      ]
+    }
+  }
+}

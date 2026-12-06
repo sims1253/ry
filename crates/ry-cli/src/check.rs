@@ -2252,4 +2252,41 @@ mod tests {
                 .all(|diagnostic| diagnostic.code != "RY097")
         );
     }
+
+    #[test]
+    fn config_output_formats_match_checker_output_format_variants() {
+        use ry_checker::format::OutputFormat;
+
+        let canonical_name = |format: OutputFormat| match format {
+            OutputFormat::Full => "full",
+            OutputFormat::Concise => "concise",
+            OutputFormat::Json => "json",
+            OutputFormat::Github => "github",
+            OutputFormat::Gitlab => "gitlab",
+            OutputFormat::Junit => "junit",
+        };
+        let all_variants = [
+            OutputFormat::Full,
+            OutputFormat::Concise,
+            OutputFormat::Json,
+            OutputFormat::Github,
+            OutputFormat::Gitlab,
+            OutputFormat::Junit,
+        ];
+        for variant in all_variants {
+            let name = canonical_name(variant);
+            assert!(
+                config::OUTPUT_FORMATS.contains(&name),
+                "ry_config::OUTPUT_FORMATS is missing `{name}`"
+            );
+            assert_eq!(OutputFormat::parse(name), Some(variant));
+        }
+        for name in config::OUTPUT_FORMATS {
+            assert!(
+                OutputFormat::parse(name).is_some(),
+                "ry_config::OUTPUT_FORMATS contains unknown format `{name}`"
+            );
+        }
+        assert_eq!(config::OUTPUT_FORMATS.len(), all_variants.len());
+    }
 }

@@ -3,6 +3,7 @@
 [Getting started](../README.md) · [Usage](usage.md) · [Rules](rules.md)
 
 - [Project configuration](#project-configuration)
+- [Editor validation (JSON Schema)](#editor-validation-json-schema)
 - [Custom typesheds](#custom-typesheds)
 - [Inline suppression](#inline-suppression)
 - [Confidence tiers and baselines](#confidence-tiers-and-baselines)
@@ -177,6 +178,62 @@ In the editor, open documents that are ineligible for analysis (excluded by
 `exclude` patterns, over `max-file-bytes`, or below a pruned `max-depth`)
 may still receive syntax highlighting and editor features, but they do not
 enter project-wide binding or diagnostic state.
+
+## Editor validation (JSON Schema)
+
+ry publishes a Draft-07 JSON Schema for `ry.toml` generated directly from
+`ry-config` at [`ry.schema.json`](../ry.schema.json):
+
+```text
+https://raw.githubusercontent.com/sims1253/ry/main/ry.schema.json
+```
+
+To pin a specific release, replace `main` with a release tag that includes
+`ry.schema.json`.
+
+### Inline `#:schema` directive
+
+Editors backed by [Taplo](https://taplo.tamasfe.dev/) (including Even Better
+TOML, Zed, Neovim, and Helix) pick up a schema directive at the top of
+`ry.toml`:
+
+```toml
+#:schema https://raw.githubusercontent.com/sims1253/ry/main/ry.schema.json
+
+packages = ["dplyr"]
+```
+
+### VS Code and Positron
+
+The ry extension registers `ry.toml` via the `tomlValidation` contribution
+point, so installing
+[Even Better TOML](https://marketplace.visualstudio.com/items?itemName=tamasfe.even-better-toml)
+alongside the ry extension enables validation, hover descriptions, and
+autocompletion for `ry.toml` automatically.
+
+If you use Even Better TOML without the ry extension, add an explicit
+association in your VS Code or Positron `settings.json`:
+
+```json
+{
+  "evenBetterToml.schema.associations": {
+    "^(.*/)?ry\\.toml$": "https://raw.githubusercontent.com/sims1253/ry/main/ry.schema.json"
+  }
+}
+```
+
+### Taplo configuration (`.taplo.toml`)
+
+For workspace-wide association with the Taplo CLI or language server across
+editors, add a rule to `.taplo.toml`:
+
+```toml
+[[rule]]
+include = ["**/ry.toml"]
+
+[rule.schema]
+url = "https://raw.githubusercontent.com/sims1253/ry/main/ry.schema.json"
+```
 
 ## Custom typesheds
 

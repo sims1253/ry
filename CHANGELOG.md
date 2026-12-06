@@ -4,6 +4,21 @@ All notable changes to ry are documented in this file.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-06
+
+This release extends RY080 (`typed-callback-return`) to `purrr` formula lambdas
+and literal pluck extractors, publishes a Draft-07 JSON Schema for `ry.toml`
+(`ry.schema.json`) wired into the VS Code extension, auto-discovers and prunes
+`rv` project libraries, expands S4 and R6 checking and hover fact provenance,
+re-enables profile-guided (PGO) release binaries on macOS, and hardens checker
+soundness across S3/S7 `Ops` dispatch, classed callbacks, `NAMESPACE` import
+exclusions, and LSP protocol handling.
+
+The vendored typeshed moves to the tagged `r-typeshed` 0.8.0 release, which
+updates `S7` to 1.0.1, refreshes `lifecycle` 1.0.5 with full `RY090` parameter
+metadata and audited contracts, and drops false `length: "arg0"` claims on
+`base::substring()` and `purrr::list_modify()`.
+
 ### Added
 
 - Extend RY080 (`typed-callback-return`) to `purrr::map_*` / `map2_*` /
@@ -3436,7 +3451,8 @@ in under a second in release mode.
 
 - Initial release.
 
-[Unreleased]: https://github.com/sims1253/ry/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/sims1253/ry/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/sims1253/ry/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/sims1253/ry/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/sims1253/ry/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/sims1253/ry/compare/v0.11.0...v0.12.0

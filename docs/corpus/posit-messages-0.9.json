@@ -1242,6 +1242,15 @@
       "severity": "error",
       "message": "syntax error: unparseable region (recovered tree may be unreliable)"
     },
+    "tidyr::RY090::R/dep-lazyeval.R:184:59": {
+      "package": "tidyr",
+      "code": "RY090",
+      "path": "R/dep-lazyeval.R",
+      "line": 184,
+      "column": 59,
+      "severity": "warning",
+      "message": "unknown argument `always` to `deprecate_stop`"
+    },
     "torch::RY001::tools/torchgen/R/cpp.R:747:9": {
       "package": "torch",
       "code": "RY001",

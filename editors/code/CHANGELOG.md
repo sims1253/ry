@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-06
+
+- Bundle ry 0.15.0 with `purrr` formula/pluck RY080 checks, S4/R6 and S3/S7
+  `Ops` improvements, `rv` project library discovery, macOS PGO release
+  binaries, and `r-typeshed` 0.8.0. See the core `CHANGELOG.md`.
+- Wire `contributes.tomlValidation` for `ry.toml` using the published Draft-07
+  `ry.schema.json` schema (#1028).
 - Hover now distinguishes declared facts (adopted contracts and package stubs)
   from inferred and mixed facts on variable reads and call results, renders
   adopted callee contracts, uses CommonMark-safe inline code fencing, shows

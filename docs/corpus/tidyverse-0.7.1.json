@@ -22,7 +22,7 @@
     {
       "name": "tidyr",
       "commit": "26f83e89a690b6cf31a260489b828df0ff43ebb2",
-      "diagnostics": 0
+      "diagnostics": 1
     },
     {
       "name": "readr",
@@ -899,10 +899,19 @@
       "column": 28,
       "label": "false_positive",
       "audit_group": "test-fixture"
+    },
+    {
+      "package": "tidyr",
+      "code": "RY090",
+      "path": "R/dep-lazyeval.R",
+      "line": 184,
+      "column": 59,
+      "label": "true_positive",
+      "audit_group": "upstream-tidyr"
     }
   ],
   "classification": {
-    "true_positive": 45,
+    "true_positive": 46,
     "false_positive": 36,
     "unowned": 0
   },
@@ -918,7 +927,8 @@
     "seq-defaulted": 1,
     "test-fixture": 14,
     "upstream-ggplot2": 4,
-    "upstream-glue": 1
+    "upstream-glue": 1,
+    "upstream-tidyr": 1
   },
   "notes": [
     "Ecosystem reports are generated hermetically with RY_NO_INSTALLED_LIBRARIES=1; the source audit used installed R libraries.",
@@ -959,8 +969,9 @@
     "Vendoring r-typeshed v0.7.2 (complete vctrs 0.7.3 export inventory + Sys.getenv() unknown length) and preserving stopifnot() scalar proofs under partial stubs (#945) removes the purrr RY032 false positive at R/deprec-prepend.R:34:7 (partial-stub-search-path). Because vctrs is no longer partial, ggplot2's import(vctrs) no longer opens the whole package search path, so the 5 previously reviewed false_positive RY010 identities in ggplot2 R/plot-render.R (lines 64, 65, 82, 83 for unstubbed import(gtable) exports and line 297 for conditional vjust; group manual-audit) return while all 11 former vctrs RY010 false positives across tidyr (8) and ggplot2 (3) stay gone. No true positive changes.",
     "Deciding call-head masking once before the builtin stages (#933 item 2) drops 5 reviewed false_positive RY040 identities in dplyr tests/testthat/test-conditions.R (lines 4, 5, 6, 7 and 9; group P2). They are deliberate errors inside expect_snapshot(error = TRUE). In dplyr's own sources mutate(), transmute(), summarise() and arrange() are project functions, so the calls are ordinary calls instead of schema-verb special forms and their data-mask arguments are no longer evaluated eagerly. No true positive changes.",
     "Moving the parameter-length guess out of RY032 into opt-in RY130 (#973) drops 6 reviewed false_positive RY032 identities from the default set (cli: 5, testthat: 1; group manual-audit). All 6 still fire under --warn RY130. RY032 keeps the operands ry proves to be vectors; none of those changes, and no finding appears.",
-    "Checking purrr formula and pluck callbacks for RY080 across NAMESPACE imports (#365) adds 8 reviewed true_positive identities in purrr@481e829 (group test-fixture): tests/testthat/test-map2.R:28-29 (`map2_int(1, 1, ~\"x\")` and `map2_int(1, 1, ~ 1:2)`), tests/testthat/test-pmap.R:32-33 (`pmap_int(list(1), ~\"x\")` and `pmap_int(list(1), ~ 1:2)`), and their four `in_parallel(...)` counterparts in tests/testthat/test-parallel.R:235-236 and 324-325. All eight sit inside purrr's own `expect_snapshot(error = TRUE, ...)` result-type and length-verification tests, where purrr unconditionally rejects the callback return. No false positive appears and no prior identity changes."
+    "Checking purrr formula and pluck callbacks for RY080 across NAMESPACE imports (#365) adds 8 reviewed true_positive identities in purrr@481e829 (group test-fixture): tests/testthat/test-map2.R:28-29 (`map2_int(1, 1, ~\"x\")` and `map2_int(1, 1, ~ 1:2)`), tests/testthat/test-pmap.R:32-33 (`pmap_int(list(1), ~\"x\")` and `pmap_int(list(1), ~ 1:2)`), and their four `in_parallel(...)` counterparts in tests/testthat/test-parallel.R:235-236 and 324-325. All eight sit inside purrr's own `expect_snapshot(error = TRUE, ...)` result-type and length-verification tests, where purrr unconditionally rejects the callback return. No false positive appears and no prior identity changes.",
+    "Vendoring the tagged r-typeshed v0.8.0 (S7 1.0.1 inventory, lifecycle 1.0.5 RY090 parameter metadata, and base::substring / purrr::list_modify length fixes) adds 1 reviewed true_positive RY090 identity in tidyr@26f83e8: R/dep-lazyeval.R:184:59 (`lifecycle::deprecate_stop(\"1.0.0\", \"nest_()\", \"nest()\", always = TRUE)`). `lifecycle::deprecate_stop()` has no `always` formal (unlike `deprecate_warn()`), so calling `tidyr::nest_()` throws `unused argument (always = TRUE)`. No false positive appears and no prior identity changes."
   ],
   "ry_commit": "1956c12eecfe7c4f567504001e1075b17e0626e8",
-  "source_sha256": "503ff6add77b8a8ccd20d9e1f0bc69b13c54efa60c26e73d3e2f86488257ac9f"
+  "source_sha256": "effa33fe51a542227bb8fb7580e62e4fa8f91ff7f4004a43d4441e6f570c1395"
 }

@@ -222,6 +222,12 @@
         "category": "ry",
         "command": "ry.explainRule"
       }
+    ],
+    "tomlValidation": [
+      {
+        "fileMatch": "ry.toml",
+        "url": "https://raw.githubusercontent.com/sims1253/ry/main/ry.schema.json"
+      }
     ]
   },
   "dependencies": {

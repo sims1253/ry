@@ -18,12 +18,16 @@
 //! takes effect when the user runs `ry check` with no flags. The `-v` and
 //! `-q` counts add to the config's `verbose` and `quiet`.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Default output format when neither the config file nor the CLI
 /// specifies one.
 pub const DEFAULT_OUTPUT_FORMAT: &str = "full";
+
+/// Supported values for `output-format` in `ry.toml` and `--output-format`.
+pub const OUTPUT_FORMATS: &[&str] = &["full", "concise", "json", "github", "gitlab", "junit"];
 
 /// The on-disk filename ry looks for.
 pub const CONFIG_FILENAME: &str = "ry.toml";
@@ -49,17 +53,21 @@ const DEFAULT_INDEX_MAX_DEPTH: u64 = 64;
 ///
 /// Each key accepts a positive integer; zero is a configuration error
 /// rather than an undocumented "unlimited" sentinel ([`Config::load_file`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[schemars(rename_all = "kebab-case")]
 pub struct IndexConfig {
     /// Maximum number of R source files discovered per root. Default: 20,000.
     #[serde(alias = "max-files")]
+    #[schemars(range(min = 1))]
     pub max_files: u64,
     /// Maximum size in bytes of a single R file to include. Default: 2 MiB.
     #[serde(alias = "max-file-bytes")]
+    #[schemars(range(min = 1))]
     pub max_file_bytes: u64,
     /// Maximum directory depth to descend from each root. Default: 64.
     #[serde(alias = "max-depth")]
+    #[schemars(range(min = 1))]
     pub max_depth: u64,
 }
 
@@ -73,12 +81,16 @@ impl Default for IndexConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Named environment profile supplying bindings to matching source paths.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnvironmentConfig {
+    /// Name of this environment profile.
     pub name: String,
+    /// Symbol names supplied to files matching `paths`.
     #[serde(default)]
     pub bindings: Vec<String>,
+    /// Config-root-relative glob patterns selecting files in this environment.
     #[serde(default)]
     pub paths: Vec<String>,
     /// `paths` compiled against the config root. Only [`Config::load_file`]
@@ -90,19 +102,24 @@ pub struct EnvironmentConfig {
 
 /// Static readers for existing annotation conventions. Each reader is
 /// disabled unless a project explicitly adopts it for named source paths.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct AnnotationsConfig {
+    /// Settings for adopting audited `typehint` 0.1.0 comments.
     pub typehint: TypehintConfig,
 }
 
 /// The audited `typehint` 0.1.0 comment convention. Path patterns use the
 /// same config-root-relative spelling as `exclude`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[schemars(transform = crate::schema::require_complete_typehint_adoption)]
 pub struct TypehintConfig {
+    /// Adopt audited `typehint` comments for files matching `paths`. Default: false.
     pub adopt: bool,
+    /// Audited `typehint` version (`"0.1.0"`). Required when `adopt = true`.
     pub version: Option<String>,
+    /// Config-root-relative glob patterns selecting files where `typehint` comments are adopted. Required and non-empty when `adopt = true`.
     pub paths: Vec<String>,
     /// `paths` compiled against the config root. Only [`Config::load_file`]
     /// fills it, so a `Config` from `Default` or plain deserialization has
@@ -113,12 +130,18 @@ pub struct TypehintConfig {
 
 /// One ordered per-file rule policy. Later matching tables replace earlier
 /// choices for codes they mention; unmatched rules retain the global policy.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[schemars(transform = crate::schema::require_rule_override_paths)]
 pub struct RuleOverrideConfig {
+    /// Config-root-relative glob patterns selecting files covered by this override table. Must be non-empty.
+    #[schemars(length(min = 1))]
     pub paths: Vec<String>,
+    /// Rules to treat as errors in matching files. Default: empty.
     pub error: Vec<String>,
+    /// Rules to treat as warnings in matching files. Default: empty.
     pub warn: Vec<String>,
+    /// Rules to suppress in matching files. Default: empty.
     pub ignore: Vec<String>,
     /// `paths` compiled against the config root. Only [`Config::load_file`]
     /// fills it, so a `Config` from `Default` or plain deserialization has
@@ -378,9 +401,10 @@ impl TypehintConfig {
 
 /// Explicit report-input activation. Reports are never inferred from a file
 /// extension alone because executable chunk options need a stated policy.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ReportsConfig {
+    /// Enable static analysis of ordinary fenced R chunks in R Markdown and Quarto files. Default: false.
     pub enabled: bool,
 }
 
@@ -388,7 +412,7 @@ pub struct ReportsConfig {
 /// stub was audited against before ry stops trusting the stub's types
 /// (#811). A drifted stub keeps its names and formals; its return and
 /// parameter types become unknown.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum TypeshedDrift {
     /// Degrade on a different major version. The default.
@@ -402,8 +426,13 @@ pub enum TypeshedDrift {
 
 /// Parsed contents of a `ry.toml` project config file. Missing fields take
 /// their value from [`Config::default`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
+#[schemars(
+    rename_all = "kebab-case",
+    title = "ry configuration",
+    description = "Configuration schema for ry.toml."
+)]
 pub struct Config {
     /// Treat warnings as errors. Default: false.
     #[serde(alias = "error-on-warning")]
@@ -420,8 +449,8 @@ pub struct Config {
     /// Ordered config-root-relative rule severity overrides.
     #[serde(alias = "rule-overrides")]
     pub rule_overrides: Vec<RuleOverrideConfig>,
-    /// Replace the default-enabled rule set. `Some([])` disables every rule;
-    /// `None` retains the default-enabled set.
+    /// Replace the default-enabled rule set. An empty list disables every rule;
+    /// omitting the key retains the default-enabled set.
     pub select: Option<Vec<String>>,
     /// Add rules to the default or selected rule set.
     #[serde(alias = "extend-select")]
@@ -437,8 +466,9 @@ pub struct Config {
     /// Default: false.
     #[serde(alias = "check-test-fixtures")]
     pub check_test_fixtures: bool,
-    /// Output format. Default: "full".
+    /// Diagnostic output format. Default: `"full"`.
     #[serde(alias = "output-format")]
+    #[schemars(schema_with = "crate::schema::output_format_schema")]
     pub output_format: String,
     /// Verbosity count (cumulative with -v). Default: 0.
     pub verbose: u8,
@@ -453,8 +483,11 @@ pub struct Config {
     /// unresolvable `load()`. These become opaque project bindings without
     /// suppressing diagnostics for other names.
     pub globals: Vec<String>,
+    /// Decoded-byte cap per serialized R data file (1..=268435456, i.e. up to 256 MiB). Default: 16777216 (16 MiB).
     #[serde(alias = "max-serialized-bytes")]
+    #[schemars(range(min = 1, max = MAX_SERIALIZED_BYTES))]
     pub max_serialized_bytes: u64,
+    /// Named environment profiles supplying bindings to matching source paths.
     pub environments: Vec<EnvironmentConfig>,
     /// Explicit adoption of source annotation conventions.
     pub annotations: AnnotationsConfig,
@@ -470,6 +503,7 @@ pub struct Config {
     /// Baseline file. Relative paths are anchored at the config directory.
     pub baseline: Option<PathBuf>,
     /// Bounded directory discovery limits.
+    #[schemars(transform = crate::schema::index_default_kebab_case)]
     pub index: IndexConfig,
     /// Absolute directory containing the loaded `ry.toml`; `None` for
     /// built-in defaults. Relative config paths are anchored here.

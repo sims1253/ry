@@ -13,6 +13,7 @@ repository.workspace = true
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+schemars = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
 ry-core = { path = "../ry-core" }
@@ -21,6 +22,7 @@ tracing = { workspace = true }
 miette = { workspace = true }
 
 [dev-dependencies]
+jsonschema = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

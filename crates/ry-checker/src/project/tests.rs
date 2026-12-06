@@ -1049,4 +1049,90 @@ fn s7_unrelated_call_edit_keeps_incremental_refinement_path() {
         "adding print() in a non-S7 workspace must not invalidate incremental refinement"
     );
     assert_matches_cold(&mut project);
+
+    // S23: Inserting an unrelated `print()` above an existing S7 registration
+    // shifts byte offsets without changing the cross-file fingerprint.
+    let mut s7_proj = Project::new();
+    s7_proj.add_file(
+        "a.R".into(),
+        parse_file(
+            "a.R",
+            "W <- S7::new_S3_class('widget')\nS7::method(`+`, list(W, S7::class_any)) <- function(e1, e2) 1\n",
+        ),
+    );
+    s7_proj.add_file(
+        "b.R".into(),
+        parse_file("b.R", "structure('x', class = 'widget') + 1\n"),
+    );
+    s7_proj.check();
+    let prev_fp = s7_proj.prev_tables.s7_operators.clone();
+    s7_proj.update_file(
+        "a.R".into(),
+        parse_file(
+            "a.R",
+            "print(1L)\nW <- S7::new_S3_class('widget')\nS7::method(`+`, list(W, S7::class_any)) <- function(e1, e2) 1\n",
+        )
+        .into(),
+    );
+    let collected = s7_proj.collect_uncached();
+    s7_proj.collected_files.extend(collected);
+    let merged = s7_proj.merge_collected(s7_proj.cached_in_order());
+    s7_proj.fn_table = merged.0;
+    assert_eq!(prev_fp, s7_proj.fn_table.s7_operators.fingerprint());
+    assert!(s7_proj.compute_fixpoint_scope().is_some());
+    assert_matches_cold(&mut s7_proj);
+
+    // S21: Revisiting a class binding at a shallower depth must still record its
+    // transitive class dependencies in the fingerprint.
+    let mut depth_proj = Project::new();
+    depth_proj.add_file(
+        "defs.R".into(),
+        parse_file(
+            "defs.R",
+            "Y <- S7::new_S3_class('other')\n\
+             X <- Y | S7::class_integer\n\
+             C1 <- X | S7::class_logical\n\
+             C2 <- C1 | S7::class_logical\n\
+             C3 <- C2 | S7::class_logical\n\
+             C4 <- C3 | S7::class_logical\n\
+             C5 <- C4 | S7::class_logical\n\
+             C6 <- C5 | S7::class_logical\n",
+        ),
+    );
+    depth_proj.add_file(
+        "reg.R".into(),
+        parse_file(
+            "reg.R",
+            "S7::method(`*`, list(C6, S7::class_any)) <- function(e1, e2) 1\n\
+             S7::method(`+`, list(X, S7::class_any)) <- function(e1, e2) 1\n",
+        ),
+    );
+    depth_proj.add_file(
+        "use.R".into(),
+        parse_file("use.R", "structure('x', class = 'widget') + 1\n"),
+    );
+    let count_ry040 = |diags: &[(String, Vec<Diagnostic>)]| {
+        diags
+            .iter()
+            .flat_map(|(_, ds)| ds)
+            .filter(|d| d.code == "RY040")
+            .count()
+    };
+    assert_eq!(count_ry040(&depth_proj.check()), 1);
+    depth_proj.update_file(
+        "defs.R".into(),
+        parse_file(
+            "defs.R",
+            "Y <- S7::new_S3_class('widget')\n\
+             X <- Y | S7::class_integer\n\
+             C1 <- X | S7::class_logical\n\
+             C2 <- C1 | S7::class_logical\n\
+             C3 <- C2 | S7::class_logical\n\
+             C4 <- C3 | S7::class_logical\n\
+             C5 <- C4 | S7::class_logical\n\
+             C6 <- C5 | S7::class_logical\n",
+        )
+        .into(),
+    );
+    assert_eq!(count_ry040(&assert_matches_cold(&mut depth_proj)), 0);
 }

@@ -425,3 +425,87 @@ fn s7_r3_regressions_source_order_bridges_rebinding_unions_and_long_or_chains() 
     let expected_last_line = union_33.lines().count() - 1;
     assert_eq!(arithmetic_lines(&check(&union_33)), [expected_last_line]);
 }
+
+#[test]
+fn s7_r4_regressions_return_closure_lexical_scope_operand_eval_aliases_and_union_removal() {
+    // S16: `return(function() install())` only returns the closure; it does not call `install`.
+    let explicit_return_closure = "class_widget <- S7::new_S3_class('widget')\n\
+         install <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\n\
+         wrapper <- function() { return(function() install()) }\n\
+         wrapper()\n\
+         structure('x', class = 'widget') + 1\n";
+    assert_eq!(arithmetic_lines(&check(explicit_return_closure)), [4]);
+
+    // S17: Nested lexical lookup finds sibling registrars and respects local shadowing.
+    let sibling_registrar = "class_widget <- S7::new_S3_class('widget')\n\
+         outer <- function() {\n\
+           install <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\n\
+           helper <- function() install()\n\
+           helper()\n\
+         }\n\
+         outer()\n\
+         structure('x', class = 'widget') + 1\n";
+    assert!(arithmetic_lines(&check(sibling_registrar)).is_empty());
+
+    let shadowed_global = "class_widget <- S7::new_S3_class('widget')\n\
+         install <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\n\
+         outer <- function() {\n\
+           install <- function() NULL\n\
+           install()\n\
+         }\n\
+         outer()\n\
+         structure('x', class = 'widget') + 1\n";
+    assert_eq!(arithmetic_lines(&check(shadowed_global)), [7]);
+
+    // S18: Registration inside an operand block runs before `+` dispatches.
+    let operand_eval = "class_widget <- S7::new_S3_class('widget')\n\
+         install <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\n\
+         structure('x', class = 'widget') + { install(); 1 }\n";
+    assert!(arithmetic_lines(&check(operand_eval)).is_empty());
+
+    // S19: Class aliases (`old <- W`) and deferred registrars capture the binding visible at registration.
+    let alias_binding = "W <- S7::new_S3_class('widget')\n\
+         old <- W\n\
+         S7::method(`+`, list(old, S7::class_any)) <- function(e1, e2) 1\n\
+         structure('x', class = 'widget') + 1\n\
+         structure('x', class = 'other') + 1\n";
+    assert_eq!(arithmetic_lines(&check(alias_binding)), [4]);
+
+    let deferred_rebind = "W <- S7::new_S3_class('widget')\n\
+         install <- function() { S7::method(`+`, list(W, S7::class_any)) <- function(e1, e2) 1 }\n\
+         install()\n\
+         S7::method(`+`, list(W, S7::class_any)) <- NULL\n\
+         W <- S7::new_S3_class('other')\n\
+         structure('x', class = 'widget') + 1\n";
+    assert_eq!(arithmetic_lines(&check(deferred_rebind)), [5]);
+
+    // S20: Removing member 33 from an unexpanded 33-class union rejects cls_33 while keeping cls_32.
+    let mut union_33_remove = String::new();
+    let mut names = Vec::new();
+    for i in 1..=33 {
+        union_33_remove.push_str(&format!("c{i} <- S7::new_S3_class('cls_{i}')\n"));
+        names.push(format!("c{i}"));
+    }
+    union_33_remove.push_str(&format!("U <- S7::new_union({})\n", names.join(", ")));
+    union_33_remove.push_str("S7::method(`+`, list(U, S7::class_any)) <- function(e1, e2) 1\n");
+    union_33_remove.push_str("S7::method(`+`, list(c33, S7::class_any)) <- NULL\n");
+    union_33_remove.push_str("structure('x', class = 'cls_32') + 1\n");
+    union_33_remove.push_str("structure('x', class = 'cls_33') + 1\n");
+    let expected_removed_line = union_33_remove.lines().count() - 1;
+    assert_eq!(
+        arithmetic_lines(&check(&union_33_remove)),
+        [expected_removed_line]
+    );
+
+    // S22: Repeated `U <- S7::new_union(U, S7::class_logical)` flattens instead of exceeding depth cap.
+    let mut repeated = String::from("W <- S7::new_S3_class('widget')\nU <- S7::class_double\n");
+    for _ in 0..12 {
+        repeated.push_str("U <- S7::new_union(U, S7::class_logical)\n");
+    }
+    repeated.push_str("S7::method(`+`, list(W, U)) <- function(e1, e2) 1\n");
+    repeated.push_str("w <- structure('x', class = 'widget')\n");
+    repeated.push_str("w + TRUE\n");
+    repeated.push_str("w + 'bad'\n");
+    let expected_bad_line = repeated.lines().count() - 1;
+    assert_eq!(arithmetic_lines(&check(&repeated)), [expected_bad_line]);
+}

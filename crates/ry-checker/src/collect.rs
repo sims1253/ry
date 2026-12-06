@@ -271,7 +271,33 @@ impl Checker {
     // function itself.
     fn collect_fns_assign(&mut self, target: &Expr, value: &Expr) {
         self.register_binding(target, value);
-        if let (Some(name), Expr::Function { params, body, span }) = (binding_name(target), value) {
+        // Top-level `x <<- v` / `v ->> x` wraps `v` in a `SuperAssign` binop;
+        // unwrap it when inspecting an S3 operator or group method literal.
+        let unwrapped_value = match value {
+            Expr::BinOp {
+                op: BinOpKind::SuperAssign,
+                rhs,
+                ..
+            } => rhs.as_ref(),
+            other => other,
+        };
+        let Some(name) = binding_name(target) else {
+            return;
+        };
+        let semantic_name = semantic_argument_name(name);
+        let fn_value = match (value, unwrapped_value) {
+            (Expr::Function { .. }, _) => value,
+            (_, Expr::Function { .. })
+                if split_s3_operator_method_name(semantic_name).is_some()
+                    || split_s3_method_name(semantic_name, &self.typeshed.globals).is_some_and(
+                        |(generic, _)| crate::semantic_lists::is_group_generic(&generic),
+                    ) =>
+            {
+                unwrapped_value
+            }
+            _ => return,
+        };
+        if let Expr::Function { params, body, span } = fn_value {
             // An S3 method named like `print.foo` is recorded both
             // as a regular function (so the name resolves to its
             // return type if called directly) and as an S3 method
@@ -283,7 +309,6 @@ impl Checker {
             // formal names (including `...` alone for Summary methods).
             // Other dotted names retain the first-parameter heuristic
             // so ordinary helpers are not misregistered as methods.
-            let semantic_name = semantic_argument_name(name);
             let looks_like_s3 = split_s3_method_name(semantic_name, &self.typeshed.globals)
                 .or_else(|| {
                     split_s3_operator_method_name(semantic_name)

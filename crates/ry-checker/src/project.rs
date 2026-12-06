@@ -203,6 +203,7 @@ struct TableSnapshot {
     /// S4 class edits travel here rather than in `members`.
     s4_inventory: crate::definitions::S4Inventory,
     s7_operators: crate::s7::S7Operators,
+    s7_active_deferred: Vec<String>,
     escaped_operator_names: bool,
     escaped_slot_names: bool,
     may_install_bindings: bool,
@@ -236,6 +237,9 @@ impl TableSnapshot {
             callable_vars: table.callable_vars.clone(),
             s4_inventory: table.functions.s4().clone(),
             s7_operators: table.s7_operators.clone(),
+            s7_active_deferred: table
+                .s7_operators
+                .active_deferred_registrars(&table.call_sites, &table.r6.installers.string_refs),
             escaped_operator_names: table.has_escaped_operator_names,
             escaped_slot_names: table.has_escaped_slot_names,
             may_install_bindings: table.may_install_bindings,

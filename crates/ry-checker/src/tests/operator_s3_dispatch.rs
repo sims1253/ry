@@ -907,3 +907,13 @@ fn registered_local_ops_methods_do_not_screen_unrelated_values() {
         assert_eq!(code_lines(&diags, "RY040"), [1, 2], "{generic}: {diags:?}");
     }
 }
+
+#[test]
+fn top_level_superassigned_s3_operator_method_dispatches() {
+    let diags = check(
+        "`+.widget` <<- function(left, right) 1\n\
+         structure('x', class = 'widget') + 1\n\
+         structure('x', class = 'other') + 1\n",
+    );
+    assert_eq!(code_lines(&diags, "RY040"), [2], "{diags:?}");
+}

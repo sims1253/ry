@@ -934,3 +934,96 @@ fn s7_operator_edits_refresh_other_files_and_return_inference() {
     );
     assert_eq!(count(&assert_matches_cold(&mut project)), 1);
 }
+
+#[test]
+fn s7_descriptor_bindings_stay_scoped_to_their_package_namespace() {
+    let mut project = Project::new();
+    project.set_package_facts(
+        [
+            (
+                "p1/R/a.R".to_string(),
+                ry_workspace::PackageFacts {
+                    source_package: Some("p1".into()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "p2/R/a.R".to_string(),
+                ry_workspace::PackageFacts {
+                    source_package: Some("p2".into()),
+                    ..Default::default()
+                },
+            ),
+        ]
+        .into(),
+    );
+    project.add_file(
+        "p1/R/a.R".into(),
+        parse_file(
+            "p1/R/a.R",
+            "A <- S7::new_S3_class('p1_cls')\n\
+             S7::method(`+`, list(A, S7::class_any)) <- function(e1, e2) 1\n\
+             structure('x', class = 'p1_cls') + 1\n",
+        ),
+    );
+    project.add_file(
+        "p2/R/a.R".into(),
+        parse_file(
+            "p2/R/a.R",
+            "A <- S7::new_S3_class('p2_cls')\n\
+             structure('x', class = 'p2_cls') + 1\n",
+        ),
+    );
+    let diagnostics = project.check();
+    let p1_ry040 = diagnostics
+        .iter()
+        .find(|(p, _)| p == "p1/R/a.R")
+        .unwrap()
+        .1
+        .iter()
+        .filter(|d| d.code == "RY040")
+        .count();
+    let p2_ry040 = diagnostics
+        .iter()
+        .find(|(p, _)| p == "p2/R/a.R")
+        .unwrap()
+        .1
+        .iter()
+        .filter(|d| d.code == "RY040")
+        .count();
+    assert_eq!(p1_ry040, 0, "{diagnostics:?}");
+    assert_eq!(p2_ry040, 1, "{diagnostics:?}");
+}
+
+#[test]
+fn s7_deferred_registrar_call_edits_refresh_incremental_diagnostics() {
+    let mut project = Project::new();
+    project.add_file(
+        "reg.R".into(),
+        parse_file(
+            "reg.R",
+            "class_widget <- S7::new_S3_class('widget')\n\
+             register_ops <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\n",
+        ),
+    );
+    project.add_file("boot.R".into(), parse_file("boot.R", ""));
+    project.add_file(
+        "use.R".into(),
+        parse_file("use.R", "structure('x', class = 'widget') + 1\n"),
+    );
+    let count = |diags: &[(String, Vec<Diagnostic>)]| {
+        diags
+            .iter()
+            .flat_map(|(_, ds)| ds)
+            .filter(|d| d.code == "RY040")
+            .count()
+    };
+    assert_eq!(count(&project.check()), 1);
+    project.update_file(
+        "boot.R".into(),
+        parse_file("boot.R", "register_ops()\n").into(),
+    );
+    assert_eq!(count(&assert_matches_cold(&mut project)), 0);
+    project.update_file("boot.R".into(), parse_file("boot.R", "").into());
+    assert_eq!(count(&assert_matches_cold(&mut project)), 1);
+}

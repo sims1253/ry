@@ -1,4 +1,4 @@
 # oracle: must-flag
-class_widget <- S7::new_S3_class("ry347_widget")
+class_widget <- S7::new_class("ry347_widget", parent = S7::class_character)
 S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) identity
 structure("hello", class = "unrelated") + 1

@@ -10,11 +10,21 @@ fn arithmetic_lines(diags: &[Diagnostic]) -> Vec<usize> {
 
 #[test]
 fn s7_operator_signatures_screen_only_matching_operands() {
-    for constructor in ["new_class", "new_S3_class"] {
+    // S3 descriptor matches plain S3 objects; S7 new_class requires an S7
+    // instance (carrying `S7_object` or created via the S7 constructor), never
+    // a plain `structure(..., class = "widget")`.
+    let cases = [
+        ("new_S3_class", "structure('x', class = 'widget')"),
+        (
+            "new_class",
+            "structure('x', class = c('widget', 'S7_object'))",
+        ),
+    ];
+    for (constructor, instance) in cases {
         let source = format!(
             "class_widget <- S7::{constructor}('widget')\n\
              S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) identity\n\
-             x <- structure('x', class = 'widget')\n\
+             x <- {instance}\n\
              y <- structure('y', class = 'other')\n\
              result <- x + 1\n\
              empty <- x + NULL\n\
@@ -38,6 +48,15 @@ fn s7_operator_signatures_screen_only_matching_operands() {
             );
         }
     }
+
+    // S1: `new_class("A")` must NOT suppress RY040 on plain S3 `structure("x", class = "A")`,
+    // while a real S7 instance `class_a("x")` succeeds without RY040.
+    let s7_vs_s3 = "class_a <- S7::new_class('A', parent = S7::class_character)\n\
+                    S7::method(`+`, list(class_a, S7::class_any)) <- function(e1, e2) 1\n\
+                    real <- class_a('x')\n\
+                    real + 1\n\
+                    structure('x', class = 'A') + 1\n";
+    assert_eq!(arithmetic_lines(&check(s7_vs_s3)), [4]);
 }
 
 #[test]
@@ -155,12 +174,13 @@ fn s7_package_class_names_do_not_match_unqualified_s3_classes() {
     let (diags, scope) = check_with_scope(
         "class_widget <- S7::new_class('widget', package = 'fixture')\n\
          S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1\n\
-         result <- structure('x', class = 'fixture::widget') + 1\n\
+         result <- structure('x', class = c('fixture::widget', 'S7_object')) + 1\n\
+         structure('x', class = 'fixture::widget') + 1\n\
          structure('x', class = 'widget') + 1\n\
-         structure('x', class = 'fixture::other') + 1\n",
+         structure('x', class = c('fixture::other', 'S7_object')) + 1\n",
     );
     assert!(scope.get("result").unwrap().mode.is_unknown());
-    assert_eq!(arithmetic_lines(&diags), [3, 4], "{diags:?}");
+    assert_eq!(arithmetic_lines(&diags), [3, 4, 5], "{diags:?}");
 }
 
 #[test]
@@ -185,4 +205,98 @@ fn s7_builtin_signature_may_match_one_union_member() {
          }\n",
     );
     assert!(arithmetic_lines(&diags).is_empty(), "{diags:?}");
+}
+
+#[test]
+fn s7_uncalled_function_and_null_removal_do_not_screen_arithmetic() {
+    // Uncalled function registration does not execute.
+    let uncalled = "class_widget <- S7::new_S3_class('widget')\n\
+                    unused <- function() {\n\
+                      S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1\n\
+                    }\n\
+                    structure('x', class = 'widget') + 1\n";
+    assert_eq!(arithmetic_lines(&check(uncalled)), [4]);
+
+    // Called helper or `.onLoad` registration does execute.
+    for setup in [
+        "register <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\nregister()",
+        ".onLoad <- function(lib, pkg) { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }",
+    ] {
+        let src = format!(
+            "class_widget <- S7::new_S3_class('widget')\n{setup}\nstructure('x', class = 'widget') + 1\n"
+        );
+        assert!(arithmetic_lines(&check(&src)).is_empty(), "{src}");
+    }
+
+    // Unconditional removal with `<- NULL` cancels an earlier registration in source order.
+    let removed = "class_widget <- S7::new_S3_class('widget')\n\
+                   S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1\n\
+                   S7::method(`+`, list(class_widget, S7::class_any)) <- NULL\n\
+                   structure('x', class = 'widget') + 1\n";
+    assert_eq!(arithmetic_lines(&check(removed)), [3]);
+
+    // Conditional removal leaves the registration possibly active.
+    let cond_removed = "class_widget <- S7::new_S3_class('widget')\n\
+                        S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1\n\
+                        if (flag) S7::method(`+`, list(class_widget, S7::class_any)) <- NULL\n\
+                        structure('x', class = 'widget') + 1\n";
+    assert!(arithmetic_lines(&check(cond_removed)).is_empty());
+}
+
+#[test]
+fn s7_union_operand_checks_object_and_signature_on_same_member() {
+    // Positive: classed `widget` branch satisfies both object check and signature.
+    let positive = "class_widget <- S7::new_S3_class('widget')\n\
+                    S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1\n\
+                    f <- function(flag) {\n\
+                      x <- if (flag) structure('x', class = 'widget') else list()\n\
+                      x + 1\n\
+                    }\n";
+    assert!(arithmetic_lines(&check(positive)).is_empty());
+
+    // Negative: neither member satisfies both object eligibility and `class_character`.
+    let negative = "S7::method(`+`, list(S7::class_character, S7::class_any)) <- function(e1, e2) 1\n\
+                    f <- function(flag) {\n\
+                      x <- if (flag) structure('x', class = 'other') else 'a'\n\
+                      x + 1\n\
+                    }\n";
+    assert_eq!(arithmetic_lines(&check(negative)), [3]);
+}
+
+#[test]
+fn s7_class_unions_and_builtin_unions_match_exact_members() {
+    let inline_union = "class_widget <- S7::new_S3_class('widget')\n\
+                        S7::method(`*`, list(S7::new_union(S7::class_character, S7::class_list), class_widget)) <- function(e1, e2) 1\n\
+                        w <- structure('x', class = 'widget')\n\
+                        'a' * w\n\
+                        list(1) * w\n\
+                        1 * w\n";
+    assert_eq!(arithmetic_lines(&check(inline_union)), [5]);
+
+    let numeric_union = "class_widget <- S7::new_S3_class('widget')\n\
+                         S7::method(`+`, list(S7::class_numeric, class_widget)) <- function(e1, e2) 1\n\
+                         w <- structure('x', class = 'widget')\n\
+                         1L + w\n\
+                         1.5 + w\n\
+                         'a' + w\n";
+    assert_eq!(arithmetic_lines(&check(numeric_union)), [5]);
+}
+
+#[test]
+fn specific_s3_operator_method_takes_precedence_over_s7_bridge() {
+    let src = "class_widget <- S7::new_S3_class('widget')\n\
+               S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1\n\
+               `+.widget` <- function(e1, e2) 'str'\n\
+               x <- structure('x', class = 'widget')\n\
+               (x + 1) + 1\n";
+    assert_eq!(arithmetic_lines(&check(src)), [4]);
+}
+
+#[test]
+fn s7_direct_method_setter_and_base_qualified_generic_register_operator() {
+    let src = "class_widget <- S7::new_S3_class('widget')\n\
+               S7::`method<-`(base::`+`, list(class_widget, S7::class_any), function(e1, e2) 1)\n\
+               structure('x', class = 'widget') + 1\n\
+               structure('x', class = 'other') + 1\n";
+    assert_eq!(arithmetic_lines(&check(src)), [3]);
 }

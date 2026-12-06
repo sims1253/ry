@@ -44,7 +44,7 @@ impl Checker {
     ) {
         if result.mode.is_unknown()
             && !self.method_screens().arithmetic
-            && !self.fn_table.s7_operators.has_operator(symbol)
+            && !self.s7_has_active_operator(symbol)
             && !ops_chooser::operator_rebound(self, symbol, scope)
         {
             result.value_facts.non_function = true;
@@ -105,9 +105,12 @@ impl Checker {
             scope.invalidate_ops_environment();
             return RType::new(Mode::Logical, lt.length);
         }
-        // S7 signatures dispatch on both arguments. Keep their registrations
-        // separate from the S3 method chooser and do not infer a body return.
-        if self.s7_operator_may_dispatch(op_symbol(op), &[&lt, &rt]) {
+        // S7 signatures dispatch on both arguments through the `Ops` bridge.
+        // Keep a specific S3 method (`+.widget`) when its precedence over the
+        // bridge is proven (exact first class, no competing classed counterpart).
+        if self.s7_operator_may_dispatch(op_symbol(op), &[&lt, &rt])
+            && !self.specific_s3_operator_beats_s7(op_symbol(op), &[&lt, &rt])
+        {
             scope.invalidate_ops_environment();
             return RType::unknown();
         }
@@ -592,13 +595,48 @@ impl Checker {
         })
     }
 
+    /// Whether a specific S3 operator method (`+.foo`, not group `Ops.foo`)
+    /// provably takes precedence over an S7 `Ops` bridge on these operands.
+    fn specific_s3_operator_beats_s7(&self, symbol: &str, operands: &[&RType]) -> bool {
+        fn exact_first_class(ty: &RType) -> Option<&str> {
+            (ty.mode != Mode::Union
+                && ty.class.known
+                && !ty.class.guarded
+                && !ty.class.storage_proxy
+                && ty.class.len > 0)
+                .then(|| ty.class.names[0].as_deref())
+                .flatten()
+                .filter(|cls| *cls != "default")
+        }
+        fn strictly_classless(ty: &RType) -> bool {
+            ty.mode != Mode::Union && ty.class.is_classless() && !ty.class.storage_proxy
+        }
+        match operands {
+            [single] => exact_first_class(single)
+                .is_some_and(|cls| self.s3_lookup_method(symbol, cls).is_some()),
+            [left, right] => match (exact_first_class(left), exact_first_class(right)) {
+                (Some(cls), None) if strictly_classless(right) => {
+                    self.s3_lookup_method(symbol, cls).is_some()
+                }
+                (None, Some(cls)) if strictly_classless(left) => {
+                    self.s3_lookup_method(symbol, cls).is_some()
+                }
+                (Some(lc), Some(rc)) if lc == rc => self.s3_lookup_method(symbol, lc).is_some(),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     pub(crate) fn try_s3_unary_dispatch(
         &mut self,
         op: UnaryOpKind,
         operand: &RType,
     ) -> Option<RType> {
         let symbol = op.symbol();
-        if self.s7_operator_may_dispatch(symbol, &[operand]) {
+        if self.s7_operator_may_dispatch(symbol, &[operand])
+            && !self.specific_s3_operator_beats_s7(symbol, &[operand])
+        {
             return Some(RType::unknown());
         }
         self.s3_dispatch_on_operand(symbol, &[operand], operand)

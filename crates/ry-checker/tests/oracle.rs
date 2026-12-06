@@ -334,6 +334,64 @@ fn fixture_packages(name: &str, src: &str) -> Vec<String> {
 /// disagreement between ry and R. CI installs every package the fixtures
 /// use (see .github/workflows/ci.yml), so skips cannot mask a regression
 /// there.
+/// Parse `# oracle-requires: <pkg> >= <version>` headers specifying minimum
+/// package versions required for the fixture's R-side behavior.
+fn fixture_package_requirements(src: &str) -> Result<Vec<(String, String)>, String> {
+    let mut reqs = Vec::new();
+    for line in src.lines() {
+        let trimmed = line
+            .trim_start_matches([' ', '\t'])
+            .trim_start_matches('#')
+            .trim();
+        let prefix = "oracle-requires:";
+        if !trimmed.to_ascii_lowercase().starts_with(prefix) {
+            continue;
+        }
+        let body = trimmed[prefix.len()..].trim();
+        let Some((pkg, ver)) = body.split_once(">=") else {
+            return Err(format!(
+                "`# oracle-requires:` must use `<pkg> >= <version>`, got {body:?}"
+            ));
+        };
+        let pkg = pkg.trim();
+        let ver = ver.trim();
+        if pkg.is_empty()
+            || ver.is_empty()
+            || pkg.split_whitespace().count() != 1
+            || ver.split_whitespace().count() != 1
+        {
+            return Err(format!(
+                "`# oracle-requires:` must use `<pkg> >= <version>`, got {body:?}"
+            ));
+        }
+        reqs.push((pkg.to_string(), ver.to_string()));
+    }
+    Ok(reqs)
+}
+
+fn r_package_requirement_met(
+    pkg: &str,
+    min_version: &str,
+    cache: &mut HashMap<String, bool>,
+) -> bool {
+    let key = format!("{pkg}>={min_version}");
+    if let Some(&hit) = cache.get(&key) {
+        return hit;
+    }
+    let probe = format!(
+        "quit(status = if (requireNamespace(\"{pkg}\", quietly = TRUE) && packageVersion(\"{pkg}\") >= \"{min_version}\") 0 else 1)"
+    );
+    let ok = Command::new("Rscript")
+        .arg("--vanilla")
+        .arg("-e")
+        .arg(&probe)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    cache.insert(key, ok);
+    ok
+}
+
 fn r_package_available(pkg: &str, cache: &mut HashMap<String, bool>) -> bool {
     if let Some(&hit) = cache.get(pkg) {
         return hit;
@@ -463,6 +521,25 @@ fn oracle_check_each_fixture() {
             eprintln!(
                 "oracle: SKIP {name} (missing R package(s): {})",
                 missing.join(", ")
+            );
+            continue;
+        }
+        let unmet_versions: Vec<String> = match fixture_package_requirements(src) {
+            Ok(reqs) => reqs
+                .into_iter()
+                .filter(|(pkg, ver)| !r_package_requirement_met(pkg, ver, &mut pkg_cache))
+                .map(|(pkg, ver)| format!("{pkg} >= {ver}"))
+                .collect(),
+            Err(err) => {
+                failures.push(format!("{name}: {err}"));
+                continue;
+            }
+        };
+        if !unmet_versions.is_empty() {
+            skipped += 1;
+            eprintln!(
+                "oracle: SKIP {name} (unmet R package version(s): {})",
+                unmet_versions.join(", ")
             );
             continue;
         }
@@ -1151,4 +1228,14 @@ fn fixture_packages_detects_namespace_introspection_calls() {
         .is_empty(),
         "fixture-local lib.loc package must not skip the oracle test"
     );
+}
+
+#[test]
+fn fixture_package_requirements_parses_version_gates() {
+    let src = "# oracle: must-pass\n# oracle-requires: S7 >= 1.0.0\nx <- 1\n";
+    assert_eq!(
+        fixture_package_requirements(src).unwrap(),
+        vec![("S7".to_string(), "1.0.0".to_string())]
+    );
+    assert!(fixture_package_requirements("# oracle-requires: S7").is_err());
 }

@@ -228,8 +228,8 @@ impl Checker {
             let results = schema
                 .columns
                 .iter()
-                .map(|(_, element)| pluck(element, &path, &default))
-                .collect::<Option<Vec<_>>>()?;
+                .map(|(_, element)| pluck(element, &path, &default).unwrap_or_else(RType::unknown))
+                .collect::<Vec<_>>();
             return Some(results);
         }
         pluck(&input.element(), &path, &default).map(|result| vec![result])

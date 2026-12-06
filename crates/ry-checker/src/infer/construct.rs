@@ -65,17 +65,20 @@ impl Checker {
         };
         let mut result = RType::new(mode, length);
         // A fully observed unclassed concatenation keeps its value proof.
-        if matches!(mode, Mode::Integer | Mode::Double)
-            && arg_types.iter().all(|t| t.value_facts.all_values_known)
+        if matches!(mode, Mode::Logical | Mode::Integer | Mode::Double)
             && arg_types
                 .iter()
                 .all(|t| !t.class.is_unknown() && !t.class.has_known_class())
         {
-            result.value_facts = arg_types
-                .iter()
-                .map(|t| t.value_facts)
-                .reduce(ry_core::types::ValueFacts::merge_vector)
-                .unwrap_or_default();
+            if arg_types.iter().all(|t| t.value_facts.all_values_known) {
+                result.value_facts = arg_types
+                    .iter()
+                    .map(|t| t.value_facts)
+                    .reduce(ry_core::types::ValueFacts::merge_vector)
+                    .unwrap_or_default();
+            } else if mode == Mode::Logical && arg_types.iter().any(|t| t.value_facts.prior_na) {
+                result.value_facts.prior_na = true;
+            }
         }
         if mode.is_unknown() {
             result.with_class(ClassVector::unknown())

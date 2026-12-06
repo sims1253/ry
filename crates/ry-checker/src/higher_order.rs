@@ -112,8 +112,12 @@ fn callback_result_rejected(actual: &RType, target: &Mode) -> bool {
     (!modes_compatible(&actual.mode, target)
         || matches!(actual.length, Length::Zero | Length::Known(0))
         || actual.length.proven_above_one())
-        // purrr widens a logical NA to the target's NA (#352).
-        && !(actual.mode == Mode::Logical && actual.is_scalar_na())
+        // purrr widens a scalar logical NA (including elements extracted from
+        // logical vectors that may contain NA) to the target's NA (#352).
+        && !(actual.mode == Mode::Logical
+            && matches!(actual.length, Length::One | Length::Known(1))
+            && (actual.value_facts.prior_na
+                || actual.value_facts.new_na != ry_core::types::NewNaProvenance::None))
 }
 
 fn definitely_nonempty(length: Length) -> bool {

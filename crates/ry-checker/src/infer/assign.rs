@@ -619,6 +619,18 @@ impl Checker {
                 base.length = Length::Unknown;
                 return base;
             };
+            if field.starts_with("[[") {
+                // Explicit `[[N]]` names collide with synthetic positional keys;
+                // never delete or overwrite a positional slot by name.
+                let mut updated = base;
+                if let Some(schema) = updated.columns.as_ref() {
+                    let mut schema = (**schema).clone();
+                    schema.complete = false;
+                    updated = updated.with_columns(Arc::new(schema));
+                }
+                updated.length = Length::Unknown;
+                return updated;
+            }
             if rest.is_empty() {
                 let presence = crate::name_presence(&base, field);
                 let definitely_null = matches!(value.mode, Mode::Null);
@@ -645,14 +657,12 @@ impl Checker {
                     return updated;
                 }
                 updated = type_with_assigned_column(updated, field, value);
-                if field.starts_with("[[") || may_be_null {
+                if may_be_null {
                     if let Some(schema) = updated.columns.as_ref() {
                         let mut schema = (**schema).clone();
                         schema.complete = false;
                         updated = updated.with_columns(Arc::new(schema));
                     }
-                }
-                if may_be_null {
                     updated.length = Length::Unknown;
                 } else if matches!(presence, crate::NamePresence::Absent) {
                     let floor = updated.length.min_possible();
@@ -665,6 +675,8 @@ impl Checker {
                 }
                 return updated;
             }
+            let presence = crate::name_presence(&base, field);
+            let may_skip_parent = crate::may_delete_element(&value);
             let child = base
                 .columns
                 .as_ref()
@@ -678,7 +690,19 @@ impl Checker {
                     }))
                 });
             let child = write(child, rest, value);
-            type_with_assigned_column(base, field, child)
+            let mut updated = type_with_assigned_column(base, field, child);
+            if may_skip_parent {
+                updated.length = Length::lower_bound(updated.length.min_possible());
+            } else if matches!(presence, crate::NamePresence::Absent) {
+                let floor = updated.length.min_possible();
+                updated.length = match updated.length.exact() {
+                    Some(length) => crate::exact_length(length.saturating_add(1)),
+                    None => Length::lower_bound(floor.saturating_add(1)),
+                };
+            } else if matches!(presence, crate::NamePresence::Unknown) {
+                updated.length = Length::lower_bound(updated.length.min_possible());
+            }
+            updated
         }
 
         let mut steps = Vec::new();
@@ -765,6 +789,22 @@ impl Checker {
                         }
                     }
                 }
+                if root_type.mode == Mode::List
+                    && !root_type.class.contains("data.frame")
+                    && [
+                        replacement_operator(*field_kind),
+                        replacement_operator(kind),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|operator| {
+                        !self.resolves_to_base(operator, scope)
+                            || ops_chooser::operator_rebound(self, operator, scope)
+                    })
+                {
+                    scope.insert(root_name.clone(), RType::unknown());
+                    return true;
+                }
                 let mut field_type = root_type
                     .columns
                     .as_ref()
@@ -793,26 +833,16 @@ impl Checker {
             // `l$a$b[[1]] <- TRUE`) cannot update nested list schemas in place;
             // invalidate the root plain list's schema so downstream reads do
             // not keep pre-write child schemas.
-            let mut cursor = root.as_ref();
-            while let Expr::Index { base: inner, .. } = cursor {
-                cursor = inner.as_ref();
-            }
-            if let Expr::Ident {
-                name: root_name, ..
-            } = cursor
-                && let Some(mut root_type) = scope.get(root_name).cloned()
-                && root_type.mode == Mode::List
-                && !root_type.class.contains("data.frame")
-            {
-                root_type.columns = None;
-                scope.insert(root_name.clone(), root_type);
-            }
+            invalidate_nested_plain_list_root(root, scope);
             return false;
         }
         let Expr::Ident {
             name: base_name, ..
         } = base
         else {
+            // An indexed replacement call such as `names(l)[1] <- "b"` mutates
+            // `l`'s attributes/schema through the outer index write.
+            invalidate_nested_plain_list_root(base, scope);
             return false;
         };
         let base_t = match scope.get(base_name) {
@@ -872,9 +902,17 @@ impl Checker {
             && !(base_t.mode.is_atomic() && base_t.class.is_classless()
                 || matches!(base_t.mode, Mode::Null))
         {
+            let plain_list = base_t.mode == Mode::List && !base_t.class.contains("data.frame");
             let names = args
                 .first()
-                .map(|arg| string_literals(&arg.value))
+                .and_then(|arg| {
+                    if plain_list {
+                        self.exact_string_literals(&arg.value, scope)
+                    } else {
+                        let lits = string_literals(&arg.value);
+                        (!lits.is_empty()).then_some(lits)
+                    }
+                })
                 .unwrap_or_default();
             if !names.is_empty() {
                 let mut updated = base_t;
@@ -1148,6 +1186,19 @@ impl Checker {
             }
             return false;
         };
+        // Explicit `[[N]]` names collide with synthetic positional keys; never
+        // delete or overwrite a positional slot by name.
+        if col.starts_with("[[") {
+            let mut updated = base_t;
+            if let Some(schema) = updated.columns.as_ref() {
+                let mut schema = (**schema).clone();
+                schema.complete = false;
+                updated = updated.with_columns(Arc::new(schema));
+            }
+            updated.length = Length::Unknown;
+            scope.insert(base_name.clone(), updated);
+            return true;
+        }
         // A named write on a list or data frame adds a field, or removes
         // one when the value is NULL; either moves the length with it.
         let presence = crate::name_presence(&base_t, col);
@@ -1207,6 +1258,60 @@ impl Checker {
         }
         scope.insert(base_name.clone(), updated);
         true
+    }
+
+    /// Resolve a string literal or a base `c(...)` call whose every argument is
+    /// a literal string (no dynamic expressions, named controls, or rebound `c`).
+    fn exact_string_literals(&self, expr: &Expr, scope: &Scope) -> Option<Vec<String>> {
+        match expr {
+            Expr::String(value, _) => Some(vec![value.clone()]),
+            Expr::Call { func, args, .. } => {
+                let Expr::Ident { name, .. } = func.as_ref() else {
+                    return None;
+                };
+                if !matches!(name.as_str(), "c" | "base::c")
+                    || !self.resolves_to_base_lenient(name, scope)
+                    || self
+                        .call_head_binding(name, crate::semantic_lists::bare_name(name), scope)
+                        .is_local()
+                    || (name.starts_with("base::")
+                        && self.literal_bindings_may_be_shadowed(
+                            ["::", "`::`"],
+                            &HashSet::new(),
+                            scope,
+                        ))
+                    || args.iter().any(|arg| arg.name.is_some())
+                {
+                    return None;
+                }
+                let mut out = Vec::new();
+                for arg in args {
+                    out.extend(self.exact_string_literals(&arg.value, scope)?);
+                }
+                (!out.is_empty()).then_some(out)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn invalidate_nested_plain_list_root(expr: &Expr, scope: &mut Scope) {
+    let mut cursor = expr;
+    while let Some(next) = match cursor {
+        Expr::Index { base, .. } => Some(base.as_ref()),
+        Expr::Call { args, .. } => args.first().map(|arg| &arg.value),
+        _ => None,
+    } {
+        cursor = next;
+    }
+    if let Expr::Ident { name, .. } = cursor
+        && let Some(mut root_type) = scope.get(name).cloned()
+        && root_type.mode == Mode::List
+        && !root_type.class.contains("data.frame")
+    {
+        root_type.columns = None;
+        root_type.length = Length::Unknown;
+        scope.insert(name.clone(), root_type);
     }
 }
 

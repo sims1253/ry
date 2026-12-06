@@ -451,11 +451,28 @@ fn purrr_pluck_callbacks_check_proven_paths_and_defaults() {
         "f <- function(...) purrr::map_dbl(1, ~ ..3, `...`, 'bad'); f(2, 3)",
         "l <- list(a = 'TRUE'); mode(l$a) <- 'logical'; purrr::map_lgl(list(l), 'a')",
         "`[<-` <- function(x, ..., value) list(a = TRUE); l <- list(a = 'bad'); l['a'] <- 'bad'; purrr::map_lgl(list(l), 'a')",
+        "`$<-` <- function(x, name, value) list(a = value, b = TRUE); l <- list(a = list(1L), b = 'bad'); l$a[[1L]] <- 2L; purrr::map_lgl(list(l), 'b')",
+        "l <- list(TRUE, 'bad'); l[['[[1]]']] <- NULL; purrr::map_lgl(list(l), 1L)",
+        "l <- list(a = TRUE); names(l)[1] <- 'b'; purrr::map_lgl(list(l), 'b')",
+        "l <- list(a = 'bad', b = 'bad'); l[c('a', paste0('b'))] <- TRUE; purrr::map_lgl(list(l), 'b')",
+        "c <- function(...) 'b'; l <- list(a = 'bad', b = 'bad'); l[c('a')] <- TRUE; purrr::map_lgl(list(l), 'b')",
+        "purrr::map_chr(list(c(NA, NA)), 1L)",
+        "l <- list(a = 'x', b = 'y'); l[c('a', 'b')] <- c(NA, NA); purrr::map_chr(list(l), 'a')",
         "purrr::map_lgl(list(structure(list(TRUE), dim = 1L, dimnames = list('a'))), 'a')",
     ] {
         let diagnostics = check(source);
         assert!(
             diagnostics.iter().all(|d| d.code != "RY080"),
+            "{source}: {diagnostics:?}"
+        );
+    }
+    for source in [
+        "l <- list(); l$a$b <- TRUE; purrr::map_lgl(l, ~ 'bad')",
+        "f <- function(x) purrr::map_lgl(list(x, list()), 'a')",
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            diagnostics.iter().any(|d| d.code == "RY080"),
             "{source}: {diagnostics:?}"
         );
     }

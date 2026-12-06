@@ -9,7 +9,6 @@ fn classed_callback_sources_do_not_borrow_storage_elements() {
         "lapply(x, function(v) v + 1L)",
         "sapply(x, function(v) v + 1L, USE.NAMES=FALSE)",
         "vapply(x, function(v) v + 1L, integer(1), USE.NAMES=FALSE)",
-        "base::lapply(FUN=function(v) v + 1L, X=x)",
     ] {
         let source = format!(
             "x <- structure(c('a','b'),class='ry_input')\nas.list.ry_input <- function(x,...) list(1L,2L)\n`[[.ry_input` <- function(x,i,...) 1L\n{call}"
@@ -95,14 +94,59 @@ fn classed_mapply_dots_can_produce_an_empty_list_including_data_frames() {
 
 #[test]
 fn classed_grouping_can_skip_the_callback_without_a_result_length_contract() {
-    let (diagnostics, scope) = check_with_scope(
+    for source in [
         "x <- structure('a',class='ry_input'); split.ry_input <- function(x,f,drop=FALSE,...) list(); z <- tapply(x,1L,function(v) 'bad'); z+1L",
-    );
+        "idx <- structure(1L,class='ry_idx'); as.character.ry_idx <- function(x,...) NA_character_; z <- tapply(1L,idx,function(v) 'bad'); z+1L",
+        "idx <- structure(1L,class='ry_idx'); as.character.ry_idx <- function(x,...) NA_character_; z <- tapply(1L,list(1L,idx),function(v) 'bad'); z+1L",
+        "idx <- structure(1L,class='ry_idx'); as.character.ry_idx <- function(x,...) NA_character_; z <- tapply(FUN=function(v) 'bad',INDEX=idx,X=1L); z+1L",
+    ] {
+        let (diagnostics, scope) = check_with_scope(source);
+        assert!(
+            diagnostics.iter().all(|d| d.code != "RY040"),
+            "{source}: {diagnostics:?}"
+        );
+        assert_eq!(scope.get("z").unwrap().mode, Mode::Opaque, "{source}");
+    }
+    let (diagnostics, scope) = check_with_scope("z <- tapply(1L, list(1L, 1L), function(v) 1L)");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(scope.get("z").unwrap().mode, Mode::Integer);
+}
+
+#[test]
+fn storage_proxy_inputs_are_treated_as_possibly_dispatching_at_callback_boundary() {
+    let source = "x <- Sys.Date() + 1\nlength.Date <- function(x) 0L\nz <- mapply(function(v) 1L, x, USE.NAMES=FALSE)\nz$field";
+    let (diagnostics, scope) = check_with_scope(source);
     assert!(
-        diagnostics.iter().all(|d| d.code != "RY040"),
-        "{diagnostics:?}"
+        diagnostics.iter().all(|d| d.code != "RY061"),
+        "{source}: {diagnostics:?}"
     );
     assert_eq!(scope.get("z").unwrap().mode, Mode::Opaque);
+}
+
+#[test]
+fn base_list_apply_provenance_tracks_call_head_timing_and_binding_installers() {
+    // Argument evaluation rebinds `lapply` after R has already selected base::lapply.
+    let rebind_in_arg = "df <- data.frame(a='x',b='y')\nlapply({assign('lapply', function(X,FUN,...) FUN(1L)); df}, function(v) v + 1L)";
+    let diagnostics = check(rebind_in_arg);
+    assert!(
+        diagnostics.iter().any(|d| d.code == "RY040"),
+        "{rebind_in_arg}: {diagnostics:?}"
+    );
+    // A subsequent call sees the rebound `lapply` and does not assume base data.frame coercion.
+    let after_rebind = format!("{rebind_in_arg}\nlapply(df, function(v) v + 1L)");
+    let ry040_count = check(&after_rebind)
+        .iter()
+        .filter(|d| d.code == "RY040")
+        .count();
+    assert_eq!(ry040_count, 1, "{after_rebind}");
+
+    // A helper installing a global `lapply` disables the base exception.
+    let global_install = "df <- data.frame(a='x',b='y')\ninstall <- function() assign('lapply', function(X,FUN,...) FUN(1L), envir=.GlobalEnv)\ninstall()\nlapply(df, function(v) v + 1L)";
+    let diagnostics = check(global_install);
+    assert!(
+        diagnostics.iter().all(|d| d.code != "RY040"),
+        "{global_install}: {diagnostics:?}"
+    );
 }
 
 #[test]

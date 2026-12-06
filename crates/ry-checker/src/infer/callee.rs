@@ -38,6 +38,7 @@ pub(super) struct CallHead {
     check_project_arguments: bool,
     contract_applies: bool,
     bound_definition: Option<FunctionId>,
+    pub(super) base_list_apply: bool,
 }
 
 impl CallHead {
@@ -113,9 +114,11 @@ impl Checker {
             .select_in(callee, self.namespace.as_deref())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn resolve_call_head(
         &self,
         name: &str,
+        func: &Expr,
         semantic_name: &str,
         lookup_name: &str,
         args: &[Arg],
@@ -204,6 +207,20 @@ impl Checker {
             (None, false, Some(signature)) => (CallTarget::Stub, Some(signature)),
             (None, false, None) => (CallTarget::Unknown, None),
         };
+        let base_list_apply = matches!(target, CallTarget::Stub)
+            && matches!(lookup_name, "lapply" | "sapply" | "vapply")
+            && matches!(
+                self.special_call_provenance_after_effects(
+                    name,
+                    func,
+                    semantic_name,
+                    lookup_name,
+                    "base",
+                    scope,
+                    scope.uncertainty.effects || self.fn_table.may_install_bindings,
+                ),
+                crate::resolve::SpecialCallProvenance::Proven
+            );
         CallHead {
             target,
             metadata,
@@ -217,6 +234,7 @@ impl Checker {
             check_project_arguments,
             contract_applies,
             bound_definition,
+            base_list_apply,
         }
     }
 

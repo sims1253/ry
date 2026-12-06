@@ -20,15 +20,38 @@ fn callback_input_may_dispatch(ty: &RType, base_list_apply: bool) -> bool {
         && ty.mode == Mode::List
         && ty.class.known
         && !ty.class.guarded
+        && !ty.class.storage_proxy
         && ty.class.len == 1
         && ty.class.contains("data.frame");
-    (!ty.class.is_classless() && !exact_data_frame)
+    let classless = ty.class.is_classless() && !ty.class.storage_proxy;
+    (!classless && !exact_data_frame)
         || (ty.mode == Mode::Union
             && ty.members.as_ref().is_none_or(|members| {
                 members
                     .iter()
                     .any(|member| callback_input_may_dispatch(member, base_list_apply))
             }))
+}
+
+fn tapply_index_may_dispatch(ty: &RType) -> bool {
+    if callback_input_may_dispatch(ty, false) {
+        return true;
+    }
+    match ty.mode {
+        Mode::List => ty.columns.as_ref().is_none_or(|schema| {
+            !schema.complete
+                || schema.columns.is_empty()
+                || schema
+                    .columns
+                    .iter()
+                    .any(|(_, column)| tapply_index_may_dispatch(column))
+        }),
+        Mode::Union => ty
+            .members
+            .as_ref()
+            .is_none_or(|members| members.iter().any(tapply_index_may_dispatch)),
+        _ => false,
+    }
 }
 
 fn callback_input_type(ty: &RType, base_list_apply: bool) -> RType {
@@ -337,11 +360,15 @@ impl Checker {
                     };
                 }
                 // Some contracts (tapply) have no source-length field.
-                // Dispatch can still skip the callback and return a default
-                // value whose mode differs from the callback's return.
+                // Dispatch on X or INDEX can still skip the callback and return
+                // a default value whose mode differs from the callback's return.
+                let tapply_index_dispatches = crate::semantic_lists::bare_name(name) == "tapply"
+                    && matched_argument_type(arg_types, argument_match, 1)
+                        .is_none_or(tapply_index_may_dispatch);
                 if inputs
                     .iter()
                     .any(|input| callback_input_may_dispatch(input, base_list_apply))
+                    || tapply_index_dispatches
                     || result_may_be_empty(spec, result_length, &inputs)
                 {
                     return RType::unknown();

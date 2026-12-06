@@ -596,7 +596,7 @@ impl Checker {
 
         // The argument-inference stage.
         let mut call =
-            self.infer_argument_types(&name, &semantic_name, &lookup_name, args, scope, span);
+            self.infer_argument_types(&name, func, &semantic_name, &lookup_name, args, scope, span);
 
         // The argument-validation stage.
         self.check_call_arguments(&name, &lookup_name, &call.head, &call.arg_types, args, span);
@@ -810,24 +810,11 @@ impl Checker {
         // unbound name inside it still fires. Must run before the
         // FnTable stage below so a project-local `lapply` wrapper still
         // gets callback inference.
-        let base_list_apply = matches!(lookup_name.as_str(), "lapply" | "sapply" | "vapply")
-            && call.head.selects_stub()
-            && matches!(
-                self.special_call_provenance(
-                    &name,
-                    func,
-                    &semantic_name,
-                    &lookup_name,
-                    "base",
-                    scope,
-                ),
-                crate::resolve::SpecialCallProvenance::Proven
-            );
         if let Some(signature) = call.head.signature()
             && let Some(result) = self.infer_higher_order_call(
                 &semantic_name,
                 signature,
-                base_list_apply,
+                call.head.base_list_apply,
                 args,
                 &call.arg_types,
                 scope,
@@ -1057,16 +1044,26 @@ impl Checker {
             .any(|function| function == bare)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn infer_argument_types(
         &mut self,
         name: &str,
+        func: &Expr,
         semantic_name: &str,
         lookup_name: &str,
         args: &[Arg],
         scope: &mut Scope,
         call_span: Span,
     ) -> CallResolution {
-        let head = self.resolve_call_head(name, semantic_name, lookup_name, args, scope, call_span);
+        let head = self.resolve_call_head(
+            name,
+            func,
+            semantic_name,
+            lookup_name,
+            args,
+            scope,
+            call_span,
+        );
         let resolved_sig = head.signature();
         let user_function = head.user_function();
         if let Some(function) = user_function {

@@ -38,6 +38,11 @@ All notable changes to ry are documented in this file.
 
 ### Fixed
 
+- Guard classed, unknown-class, and storage-proxy callback sources (`as.list`,
+  `[[`, `length`, `split`, `tapply` `INDEX`, and `pmap` recycling) so higher-order
+  callbacks do not borrow storage element types or result lengths across S3
+  dispatch, while retaining exact column and length precision for proven base
+  `lapply`/`sapply`/`vapply` calls on exact `data.frame` inputs (#324).
 - Stop emitting false-positive RY021 (`unary-not-type`) on unparenthesized,
   unnamed triple-bang (`!!!expr`, including spaced `! ! !expr`) call arguments
   even without stub `injection` metadata, while retaining ordinary

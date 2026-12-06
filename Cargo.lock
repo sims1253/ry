@@ -1689,7 +1689,7 @@ dependencies = [
 
 [[package]]
 name = "ry-checker"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "criterion",
  "hashbrown",
@@ -1710,7 +1710,7 @@ dependencies = [
 
 [[package]]
 name = "ry-cli"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "clap",
  "clap_complete",
@@ -1734,7 +1734,7 @@ dependencies = [
 
 [[package]]
 name = "ry-config"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "glob",
  "jsonschema",
@@ -1751,7 +1751,7 @@ dependencies = [
 
 [[package]]
 name = "ry-core"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "proptest",
  "serde",
@@ -1765,7 +1765,7 @@ dependencies = [
 
 [[package]]
 name = "ry-lsp"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "crossbeam-channel",
  "lsp-server",
@@ -1787,7 +1787,7 @@ dependencies = [
 
 [[package]]
 name = "ry-testkit"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "ry-config",
  "serde",
@@ -1798,7 +1798,7 @@ dependencies = [
 
 [[package]]
 name = "ry-typeshed"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "flate2",
  "serde",
@@ -1809,7 +1809,7 @@ dependencies = [
 
 [[package]]
 name = "ry-workspace"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "bzip2",
  "flate2",

@@ -4,6 +4,21 @@ All notable changes to ry are documented in this file.
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-06
+
+Patch release updating the vendored typeshed to the tagged `r-typeshed` 0.8.1
+release.
+
+### Fixed
+
+- Stop emitting false-positive RY091 (`missing-required-argument`) warnings on
+  omitted `stage`/`when`/`what` arguments to `lifecycle::signal_stage()`,
+  `lifecycle::signal_experimental()`, and `lifecycle::signal_superseded()` by
+  vendoring `r-typeshed` 0.8.1 (`lifecycle` 0.0.3). In `lifecycle` 1.0.5 those
+  signallers leave those formals unforced, so omitting them succeeds in R;
+  keeping explicit `"default": false` metadata preserves RY090 unknown-argument
+  checking.
+
 ## [0.15.0] - 2026-12-06
 
 This release extends RY080 (`typed-callback-return`) to `purrr` formula lambdas
@@ -3451,7 +3466,8 @@ in under a second in release mode.
 
 - Initial release.
 
-[Unreleased]: https://github.com/sims1253/ry/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/sims1253/ry/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/sims1253/ry/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/sims1253/ry/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/sims1253/ry/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/sims1253/ry/compare/v0.12.0...v0.13.0

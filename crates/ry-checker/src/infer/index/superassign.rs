@@ -8,7 +8,11 @@ use std::ops::ControlFlow;
 /// carries enough information.
 pub(crate) fn infer_literal_default(e: &Expr) -> RType {
     match e {
-        Expr::Logical(_, _) => RType::scalar(Mode::Logical),
+        Expr::Logical(_, _) => {
+            let mut result = RType::scalar(Mode::Logical);
+            result.value_facts.all_values_known = true;
+            result
+        }
         Expr::Integer(value, _) => RType::scalar(Mode::Integer)
             .with_value_facts(ry_core::types::ValueFacts::exact_number(*value as f64)),
         Expr::Double(value, _) => RType::scalar(Mode::Double)

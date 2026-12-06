@@ -4,6 +4,7 @@ mod class;
 mod data_frame;
 mod sig;
 
+pub(crate) use data_frame::is_synthesized_list_slot_name;
 pub(crate) use sig::semantic_return_length;
 
 impl Checker {
@@ -64,9 +65,12 @@ impl Checker {
             }
         };
         let mut result = RType::new(mode, length);
-        // A fully observed unclassed concatenation keeps its value proof.
+        // A fully observed unclassed numeric concatenation keeps its value
+        // proof (excluding logical inputs whose numeric bounds are not tracked).
         if matches!(mode, Mode::Integer | Mode::Double)
-            && arg_types.iter().all(|t| t.value_facts.all_values_known)
+            && arg_types.iter().all(|t| {
+                matches!(t.mode, Mode::Integer | Mode::Double) && t.value_facts.all_values_known
+            })
             && arg_types
                 .iter()
                 .all(|t| !t.class.is_unknown() && !t.class.has_known_class())
@@ -76,6 +80,28 @@ impl Checker {
                 .map(|t| t.value_facts)
                 .reduce(ry_core::types::ValueFacts::merge_vector)
                 .unwrap_or_default();
+        } else if mode == Mode::Logical
+            && arg_types
+                .iter()
+                .all(|t| !t.class.is_unknown() && !t.class.has_known_class())
+        {
+            if arg_types.iter().all(|t| t.value_facts.all_values_known) {
+                result.value_facts = arg_types
+                    .iter()
+                    .map(|t| t.value_facts)
+                    .reduce(ry_core::types::ValueFacts::merge_vector)
+                    .unwrap_or_default();
+            } else {
+                if arg_types.iter().any(|t| t.value_facts.prior_na) {
+                    result.value_facts.prior_na = true;
+                }
+                if arg_types
+                    .iter()
+                    .any(|t| t.value_facts.new_na != ry_core::types::NewNaProvenance::None)
+                {
+                    result.value_facts.new_na = ry_core::types::NewNaProvenance::Possible;
+                }
+            }
         }
         if mode.is_unknown() {
             result.with_class(ClassVector::unknown())
@@ -93,9 +119,11 @@ impl Checker {
     pub(crate) fn infer_list(&mut self, arg_types: &[RType], args: &[Arg]) -> RType {
         // `...` expands to however many arguments the caller supplied,
         // including none, so only the other arguments are counted (#864).
-        let is_dots = |arg: &Arg| matches!(&arg.value, Expr::Ident { name, .. } if name == "...");
-        let fixed = args.iter().filter(|arg| !is_dots(arg)).count();
-        let length = if args.iter().any(is_dots) {
+        let fixed = args
+            .iter()
+            .filter(|arg| !self.is_forwarded_dots(arg))
+            .count();
+        let length = if args.iter().any(|arg| self.is_forwarded_dots(arg)) {
             Length::lower_bound(fixed)
         } else {
             Length::Known(arg_types.len())
@@ -108,13 +136,17 @@ impl Checker {
         });
         schema.locally_constructed = true;
         // `...` (and parser-opaque splice forms) can contribute arbitrary
-        // fields at runtime. Preserve fields we can see, but never treat the
-        // result as a closed record: absent fields are not known NULL and
-        // cannot justify missing-column diagnostics.
-        if args
-            .iter()
-            .any(|arg| is_dots(arg) || matches!(&arg.value, Expr::Unknown(_) | Expr::Missing(_)))
-        {
+        // fields at runtime. An explicit canonical `[[N]]` name collides with
+        // synthetic positional keys (`[[1]]`). Preserve fields we can see, but
+        // never treat the result as a closed record.
+        if args.iter().any(|arg| {
+            self.is_forwarded_dots(arg)
+                || matches!(&arg.value, Expr::Unknown(_) | Expr::Missing(_))
+                || arg
+                    .name
+                    .as_deref()
+                    .is_some_and(is_synthesized_list_slot_name)
+        }) {
             schema.complete = false;
         }
         base.with_columns(Arc::new(schema))
@@ -156,13 +188,24 @@ impl Checker {
     /// value (a supplied non-literal means `Length::Unknown`).
     pub(crate) fn infer_rep(&self, args: &[Arg], arg_types: &[RType]) -> RType {
         let matched = match_arguments(&["x", "times", "length.out", "each"], args);
-        let x_type = matched
+        let mut x_type = matched
             .arg_for_param(0)
             .and_then(|i| arg_types.get(i).cloned())
             .unwrap_or(RType::unknown());
+        // Repeating a list changes element positions and duplicates entries, so
+        // the input's exact column schema no longer describes the result.
+        if x_type.mode == Mode::List && !x_type.class.contains("data.frame") {
+            x_type.columns = None;
+        }
         if !matched.is_one_to_one() {
+            let value_facts = if x_type.length.may_be_empty() {
+                ry_core::types::ValueFacts::default()
+            } else {
+                x_type.value_facts
+            };
             return RType {
                 length: Length::Unknown,
+                value_facts,
                 ..x_type
             };
         }
@@ -190,7 +233,20 @@ impl Checker {
                 }
                 _ => Length::Unknown,
             };
-            return RType { length, ..x_type };
+            // Padding a possibly empty vector to a non-zero length introduces `NA`,
+            // so any proven non-NA facts on `x_type` no longer hold.
+            let value_facts = if x_type.length.may_be_empty()
+                && !matches!(length, Length::Zero | Length::Known(0))
+            {
+                ry_core::types::ValueFacts::default()
+            } else {
+                x_type.value_facts
+            };
+            return RType {
+                length,
+                value_facts,
+                ..x_type
+            };
         }
         // Track `times` / `each` as `Option<Option<i64>>`:
         //   * outer None      -> not supplied (use default 1)

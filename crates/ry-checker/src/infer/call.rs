@@ -1121,7 +1121,20 @@ impl Checker {
         // against `load_package(pkg)`; an unqualified call falls back
         // from base to loaded packages (reverse load order).
         if let Some(sig) = call.head.signature() {
-            let result = self.apply_sig(sig, &call.arg_types, args);
+            let mut result = self.apply_sig(sig, &call.arg_types, args);
+            // Non-passthrough `arg0` stubs (`setNames`, `unname`, `rev`, `head`,
+            // `tail`, `unique`, ...) can alter list names, order, or length, so
+            // a plain list's exact element schema is no longer current.
+            if matches!(sig.return_, ReturnSpec::Slot(ReturnSlot::Arg0))
+                && result.mode == Mode::List
+                && !result.class.contains("data.frame")
+                && !matches!(
+                    lookup_name.as_str(),
+                    "identity" | "invisible" | "force" | "return" | "na.pass"
+                )
+            {
+                result.columns = None;
+            }
             if self.capturing_uses() {
                 self.record_call_origin(span, crate::use_facts::TypeOrigin::Stub);
             }

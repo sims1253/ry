@@ -198,7 +198,7 @@ impl Checker {
                 continue;
             }
             match arg.name.as_deref() {
-                Some("names" | ".Names") => base_type.columns = None,
+                Some("names" | ".Names" | "dimnames" | ".Dimnames") => base_type.columns = None,
                 Some("class") => {
                     repeated_class |= class_literal.is_some();
                     // Resolve c before evaluating this argument can change

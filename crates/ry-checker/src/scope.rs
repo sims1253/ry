@@ -291,6 +291,11 @@ pub struct Scope {
     /// Execution cannot continue in this block because a preceding operation
     /// is known to throw. Cloned scopes keep this fact local to that path.
     pub(crate) unreachable: bool,
+    /// Positional argument types for the nearest `...` frame (currently
+    /// populated by purrr one-sided formula callbacks). Cleared whenever a
+    /// nested frame binds its own `...` formal so `..1` reads the nearest
+    /// variadic frame rather than leaking outer formula bindings.
+    pub(crate) numbered_dots: Option<Arc<[RType]>>,
 }
 
 /// The frame a `return()` leaves. A data mask without a column schema shares
@@ -601,6 +606,14 @@ impl Scope {
         }
         if !self.narrowed_bindings.is_empty() {
             self.narrowed_bindings.remove(&name);
+        }
+        let decoded = ry_core::parser::decode_r_quoted_name(&name);
+        if decoded
+            .as_deref()
+            .unwrap_or_else(|| semantic_argument_name(&name))
+            == "..."
+        {
+            self.numbered_dots = None;
         }
         self.bindings.insert(name, t);
     }

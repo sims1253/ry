@@ -652,3 +652,45 @@ fn return_type_pass_respects_definition_file_import_from() {
         "pass-2 must keep importFrom(base, nzchar) over import(pkg_a): {codes:?}"
     );
 }
+
+#[test]
+fn typed_purrr_maps_honor_namespace_imports_and_local_masks() {
+    for namespace in [
+        "importFrom(purrr, map_lgl)\n",
+        "import(purrr)\n",
+        "importFrom(purrr, map_lgl)\nimportFrom(base, list)\n",
+    ] {
+        let codes = check_package(
+            Some(namespace),
+            &[("map.R", "f <- function(x) map_lgl(x, function(y) NULL)\n")],
+        );
+        assert_eq!(
+            codes.iter().filter(|code| *code == "RY080").count(),
+            1,
+            "{namespace}: {codes:?}"
+        );
+        for source in [
+            "f <- function(x) map_lgl(x, ~ NULL)",
+            "f <- function() map_lgl(list(list()), list('owners', 1, 'me'))",
+        ] {
+            let codes = check_package(Some(namespace), &[("map.R", source)]);
+            assert_eq!(
+                codes.iter().filter(|code| *code == "RY080").count(),
+                1,
+                "{namespace}: {source}: {codes:?}"
+            );
+        }
+        for source in [
+            "f <- function() map_lgl(list(list()), list('owners', 1, 'me'), .default = FALSE)",
+            "f <- function(x, map_lgl) map_lgl(x, function(y) NULL)",
+            "f <- function(x) { map_lgl <- function(...) TRUE; map_lgl(x, function(y) NULL) }",
+            "map_lgl <- function(...) TRUE; f <- function(x) map_lgl(x, function(y) NULL)",
+        ] {
+            let codes = check_package(Some(namespace), &[("map.R", source)]);
+            assert!(
+                !codes.iter().any(|code| code == "RY080"),
+                "{namespace}: {source}: {codes:?}"
+            );
+        }
+    }
+}

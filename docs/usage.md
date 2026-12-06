@@ -232,6 +232,38 @@ bad <- map_dbl(1:4, function(i) as.character(i))
 
 ry reports RY080 because the callback returns character values where `map_dbl`
 requires doubles. `in_parallel()` preserves the callback's inferred type.
+Bare typed-map calls in package code use the same checks when `NAMESPACE`
+declares `importFrom(purrr, map_dbl)` or `import(purrr)`. A local function or
+formal that shadows the map takes precedence.
+
+Inline one-sided formula callbacks use closure return inference. The first
+callback argument binds `.x`, `.`, and `..1`. The second binds `.y` and `..2`,
+and later arguments bind `..3` and subsequent numbered pronouns. Named `.x`,
+`.y`, and `.` arguments bind the lambda formals directly, as in purrr.
+For example, `purrr::map_lgl(1:3, ~ NULL)` reports RY080.
+
+Literal character and positive integer extractor specs, including mixed paths
+such as `list("owners", 1, "me")`, follow purrr's pluck fallback rules. A missing
+path or a `NULL` leaf returns `.default`, which defaults to `NULL`. RY080 can
+report a proven missing path, incompatible leaf, or invalid default when the
+input has a complete list schema or a known atomic vector length. Ordinary
+scalar fields such as `map_lgl(list(list(me = TRUE)), "me")` remain valid
+without `.default`.
+
+Unknown receivers, incomplete schemas, and classed receivers do not prove
+that a path is missing. In particular, the unknown `d$drive_resource` in the
+original [#365 example](https://github.com/sims1253/ry/issues/365) remains uncertain. Conditional leaf types can
+also remain uncertain. Computed or named specs,
+function indices, negative indices, mixed-mode `c()` specs, and deprecated
+`.null` controls are outside this model. Atomic vectors support positional
+indices. Their names are not modeled. Empty names and names that resemble
+synthetic schema keys, such as `[[1]]`, also remain unknown.
+Forwarded `...` can supply
+`.default` and prevents a missing-default claim. The vendored `purrr` stub
+does not yet include `imap_*` entries, so indexed map callbacks remain
+unmodeled. These limits preserve
+missing-path uncertainty instead of treating every omitted `.default` as an
+error.
 
 Calls to a project function whose whole body is one formal, or one base
 operation on one formal, are checked against that body:

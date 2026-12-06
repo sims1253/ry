@@ -626,11 +626,17 @@ impl RType {
             _ => {
                 let mut element = RType::new(self.mode, Length::One)
                     .with_value_facts(self.value_facts.for_subset());
-                // The only element of a fully known scalar, including `NA`.
-                if matches!(self.length, Length::One | Length::Known(1))
+                // The only element of a fully known scalar, including `NA`, or
+                // any element of a fully known NA-free logical vector.
+                if (matches!(self.length, Length::One | Length::Known(1))
+                    || (self.mode == Mode::Logical
+                        && !self.value_facts.prior_na
+                        && self.value_facts.new_na == NewNaProvenance::None))
                     && self.value_facts.all_values_known
                 {
-                    element.value_facts.numeric_bounds = self.value_facts.numeric_bounds;
+                    if matches!(self.length, Length::One | Length::Known(1)) {
+                        element.value_facts.numeric_bounds = self.value_facts.numeric_bounds;
+                    }
                     element.value_facts.all_values_known = true;
                 }
                 element

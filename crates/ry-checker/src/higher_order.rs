@@ -1,6 +1,8 @@
 use super::*;
 use crate::infer::*;
 
+mod purrr;
+
 fn matched_argument_type<'a>(
     arg_types: &'a [RType],
     argument_match: &ArgumentMatch,
@@ -106,6 +108,20 @@ fn simplify_control(
     }
 }
 
+fn callback_result_rejected(actual: &RType, target: &Mode) -> bool {
+    let proven_non_na_logical = actual.value_facts.all_values_known
+        && !actual.value_facts.prior_na
+        && actual.value_facts.new_na == ry_core::types::NewNaProvenance::None;
+    (!modes_compatible(&actual.mode, target)
+        || matches!(actual.length, Length::Zero | Length::Known(0))
+        || actual.length.proven_above_one())
+        // purrr widens a scalar logical NA to the target's NA (#352); reject
+        // a scalar logical for a non-logical target only when proven non-NA.
+        && !(actual.mode == Mode::Logical
+            && matches!(actual.length, Length::One | Length::Known(1))
+            && !proven_non_na_logical)
+}
+
 fn definitely_nonempty(length: Length) -> bool {
     matches!(length, Length::One) || matches!(length, Length::Known(n) if n > 0)
 }
@@ -184,7 +200,14 @@ impl Checker {
         let walked_return = if self.discarding {
             None
         } else {
-            self.walk_callback_for_diagnostics(signature, base_list_apply, args, arg_types, scope)
+            self.walk_callback_for_diagnostics(
+                name,
+                signature,
+                base_list_apply,
+                args,
+                arg_types,
+                scope,
+            )
         };
         // A fold's initializer describes only the first invocation. Later
         // accumulators are callback results, and zero iterations return the
@@ -260,29 +283,88 @@ impl Checker {
             && !inputs.iter().any(|ty| {
                 matches!(ty.length, Length::Zero | Length::Known(0)) || ty.mode == Mode::Function
             });
+        let forwarded_dots = args.iter().any(|argument| self.is_forwarded_dots(argument));
+        let input_from_dots = |formal: usize| {
+            argument_bound_to_formal(args, argument_match, formal)
+                .is_none_or(|arg| self.is_forwarded_dots(arg))
+        };
+        let dots_may_supply_empty_input = forwarded_dots
+            && spec.callback_args.iter().any(|cb_arg| match cb_arg {
+                CallbackArg::ElementOfArg0 | CallbackArg::ElementsOfArg0 => input_from_dots(0),
+                CallbackArg::ElementOfArg1 => input_from_dots(1),
+                CallbackArg::ElementsAfterCallback => true,
+                _ => false,
+            });
         let callback_types = inputs.iter().map(RType::element).collect::<Vec<_>>();
         let callback = argument_bound_to_formal(args, argument_match, spec.callback_position)
             .map(|argument| &argument.value);
-        let callback_return =
+        let pluck_returns = callback
+            .filter(|_| callback_runs && self.is_purrr_callback_call(name))
+            .and_then(|callback| {
+                self.purrr_pluck_returns(
+                    callback,
+                    &inputs,
+                    spec,
+                    args,
+                    arg_types,
+                    argument_match,
+                    scope,
+                )
+            });
+        let callback_return = if let Some(returns) = &pluck_returns {
+            returns.iter().cloned().reduce(RType::join)
+        } else {
             callback
                 .filter(|_| callback_runs)
                 .and_then(|callback| match walked_return {
                     Some(walked) => walked,
-                    None => self.callback_return_type(callback, &callback_types, scope),
-                });
+                    None => {
+                        let callback = self.unwrap_callback_identity(callback, scope);
+                        if self.is_purrr_callback_call(name)
+                            && let Some(rhs) = self.purrr_formula_rhs(callback, scope)
+                        {
+                            let purrr_types = inputs
+                                .iter()
+                                .map(purrr::purrr_callback_element_type)
+                                .collect::<Vec<_>>();
+                            return self.callback_literal_return(
+                                &[],
+                                &[Stmt::Expr(rhs.clone())],
+                                &[],
+                                &self.purrr_formula_scope(
+                                    scope,
+                                    &purrr_types,
+                                    spec,
+                                    args,
+                                    arg_types,
+                                    argument_match,
+                                ),
+                                self.closure_depth,
+                            );
+                        }
+                        if self.is_purrr_callback_call(name)
+                            && self.purrr_callback_has_bound_spec(callback, scope)
+                        {
+                            return None;
+                        }
+                        self.callback_return_type(callback, &callback_types, scope)
+                    }
+                })
+        };
         // A stub degraded for version drift (#811) does not enforce its
-        // callback contract.
+        // callback contract, nor does a call whose unresolved iteration input
+        // may come from forwarded `...` (which can be empty at runtime).
         if let Some(target) = spec
             .callback_return_mode
             .as_deref()
-            .filter(|_| !degraded)
+            .filter(|_| !degraded && !dots_may_supply_empty_input)
             .and_then(concrete_json_mode)
-            && let Some(actual) = &callback_return
-            && (!modes_compatible(&actual.mode, &target)
-                || matches!(actual.length, Length::Zero | Length::Known(0))
-                || actual.length.proven_above_one())
-            // purrr widens a logical `NA` result to the target's `NA` (#352).
-            && !(actual.mode == Mode::Logical && actual.is_scalar_na())
+            // Exact outer schemas describe each actual iteration. A proven
+            // bad row must not disappear when joined with valid rows.
+            && let Some(actual) = pluck_returns.as_ref()
+                .and_then(|returns| returns.iter().find(|actual| callback_result_rejected(actual, &target)))
+                .or(callback_return.as_ref())
+            && callback_result_rejected(actual, &target)
         {
             let bare_name = crate::semantic_lists::bare_name(name);
             self.emit(
@@ -333,6 +415,9 @@ impl Checker {
                 .unwrap_or_else(RType::unknown);
                 if spec.result.unknown_length {
                     result.length = Length::Unknown;
+                    if result.mode == Mode::List && !result.class.contains("data.frame") {
+                        result.columns = None;
+                    }
                 }
                 result
             }
@@ -476,24 +561,63 @@ impl Checker {
     /// wrapping a function literal or name, return the inner `.f`.
     /// `in_parallel` is type-transparent (purrr >= 1.1.0), so callers
     /// that infer a callback's return type or walk its body should look
-    /// through it. Returns the original expression unchanged otherwise.
-    pub(crate) fn unwrap_callback_identity<'a>(&self, expr: &'a Expr) -> &'a Expr {
-        if let Expr::Call { func, args, .. } = expr {
-            if let Expr::Ident { name, .. } = func.as_ref() {
-                let is_identity = self
-                    .resolve_typeshed_sig(name)
-                    .and_then(|sig| sig.higher_order)
-                    .is_some_and(|spec| {
-                        matches!(spec.result.kind, HigherOrderResultKind::CallbackIdentity)
-                    });
-                if is_identity {
-                    if let Some(first) = args.first() {
-                        return &first.value;
-                    }
-                }
-            }
+    /// through it. Returns the original expression unchanged otherwise or when
+    /// a local binding masks the wrapper.
+    pub(crate) fn unwrap_callback_identity<'a>(&self, expr: &'a Expr, scope: &Scope) -> &'a Expr {
+        let Expr::Call { func, args, .. } = expr else {
+            return expr;
+        };
+        let Expr::Ident { name, .. } = func.as_ref() else {
+            return expr;
+        };
+        let Some((sig, owner_package)) = self.resolve_typeshed_sig_with_package(name) else {
+            return expr;
+        };
+        let Some(spec) = sig.higher_order.as_ref() else {
+            return expr;
+        };
+        if !matches!(spec.result.kind, HigherOrderResultKind::CallbackIdentity) {
+            return expr;
         }
-        expr
+        let bare = crate::semantic_lists::bare_name(name);
+        let masked = if name.contains(":::") {
+            self.literal_bindings_may_be_shadowed([":::", "`:::`"], &HashSet::new(), scope)
+        } else if name.contains("::") {
+            self.literal_bindings_may_be_shadowed(["::", "`::`"], &HashSet::new(), scope)
+        } else {
+            let plain = bare.trim_matches('`');
+            let quoted = format!("`{plain}`");
+            let lexical = scope.is_lexical_function(plain)
+                || scope.binding_may_be_callee(plain)
+                || scope.is_lexical_function(&quoted)
+                || scope.binding_may_be_callee(&quoted);
+            let imported_elsewhere = self
+                .imported_from
+                .get(plain)
+                .is_some_and(|pkg| Some(pkg.as_str()) != owner_package);
+            // Inside the package that defines the wrapper itself (e.g. purrr's
+            // own tests calling `in_parallel`), the single package-source
+            // definition is the wrapper rather than a masking user function.
+            let project_masks = |raw: &str| {
+                self.fn_table.functions.binds(raw)
+                    && !(owner_package.is_some()
+                        && self.fn_table.functions.has_single_definition(raw)
+                        && self.fn_table.functions.has_single_contract(raw)
+                        && self
+                            .fn_table
+                            .functions
+                            .live_named(raw)
+                            .is_some_and(|f| f.source_package.as_deref() == owner_package))
+            };
+            lexical || imported_elsewhere || project_masks(plain) || project_masks(&quoted)
+        };
+        if masked {
+            return expr;
+        }
+        let argument_match = match_params(&sig.params, args);
+        argument_bound_to_formal(args, &argument_match, spec.callback_position)
+            .map(|arg| &arg.value)
+            .unwrap_or(expr)
     }
 
     /// `purrr::in_parallel(.f)`: a type-transparent wrapper (purrr >=
@@ -584,7 +708,7 @@ impl Checker {
         // Look through a `purrr::in_parallel(.f)` / `in_parallel(.f)`
         // wrapper: it is type-transparent, so the callback's return is
         // the inner function's return.
-        let callback = self.unwrap_callback_identity(callback);
+        let callback = self.unwrap_callback_identity(callback, scope);
         match callback {
             Expr::Function { params, body, .. } => self.callback_literal_return(
                 params,
@@ -744,6 +868,7 @@ impl Checker {
     /// during the user-fn fixpoint or are built-in.
     fn walk_callback_for_diagnostics(
         &mut self,
+        name: &str,
         signature: &FunctionSig,
         base_list_apply: bool,
         args: &[Arg],
@@ -771,27 +896,49 @@ impl Checker {
         let cb = &argument_bound_to_formal(args, &argument_match, spec.callback_position)?.value;
         // Look through a `purrr::in_parallel(.f)` wrapper so the inner
         // function's body is walked (in_parallel is type-transparent).
-        let cb = self.unwrap_callback_identity(cb);
-        if let Expr::Function { params, body, .. } = cb {
+        let cb = self.unwrap_callback_identity(cb, scope);
+        let formula_body = self
+            .is_purrr_callback_call(name)
+            .then(|| self.purrr_formula_rhs(cb, scope))
+            .flatten()
+            .map(|rhs| vec![Stmt::Expr(rhs.clone())]);
+        let (params, body, mut fn_scope) = if let Expr::Function { params, body, .. } = cb {
             let mut fn_scope = scope.function_execution_scope();
             for (i, p) in params.iter().enumerate() {
                 let t = elem_types.get(i).cloned().unwrap_or(RType::unknown());
                 fn_scope.insert(p.name.clone(), t);
             }
-            let mut returns = Vec::new();
-            let saved_executed_attachments = self.executed_attachments.clone();
-            let frame_tainted = self.frame_has_installer_write(params, body);
-            if frame_tainted {
-                self.installer_tainted_frames += 1;
-            }
-            self.walk_body_returns(body, &mut fn_scope, &mut returns, 0);
-            if frame_tainted {
-                self.installer_tainted_frames -= 1;
-            }
-            self.executed_attachments = saved_executed_attachments;
-            return Some(known_join(returns));
+            (params.as_slice(), body.as_slice(), fn_scope)
+        } else if let Some(body) = &formula_body {
+            let purrr_types = inputs
+                .iter()
+                .map(purrr::purrr_callback_element_type)
+                .collect::<Vec<_>>();
+            // `purrr_formula_scope` already enters the execution frame.
+            let fn_scope = self.purrr_formula_scope(
+                scope,
+                &purrr_types,
+                spec,
+                args,
+                arg_types,
+                &argument_match,
+            );
+            (&[][..], body.as_slice(), fn_scope)
+        } else {
+            return None;
+        };
+        let mut returns = Vec::new();
+        let saved_executed_attachments = self.executed_attachments.clone();
+        let frame_tainted = self.frame_has_installer_write(params, body);
+        if frame_tainted {
+            self.installer_tainted_frames += 1;
         }
-        None
+        self.walk_body_returns(body, &mut fn_scope, &mut returns, 0);
+        if frame_tainted {
+            self.installer_tainted_frames -= 1;
+        }
+        self.executed_attachments = saved_executed_attachments;
+        Some(known_join(returns))
     }
 
     /// Try S3 dispatch for a known generic. Returns `Some(rt)` if a

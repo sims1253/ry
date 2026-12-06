@@ -285,8 +285,8 @@ fn fix_refuses_display_paths_that_several_files_share() {
 fn assignment_targets_get_no_column_rename() {
     let files = project(
         "frames <- list(data.frame(disp = 1L))
-frames[[1L]]$dispp <- 2L
 x <- frames[[1L]]$dispp
+frames[[1L]]$dispp <- 2L
 ",
     );
     let output = ry(&files, &["a.R", "--output-format", "json", "--exit-zero"]);
@@ -298,7 +298,7 @@ x <- frames[[1L]]$dispp
         .filter(|d| d["code"] == "RY060")
         .map(|d| (d["line"].as_u64().unwrap(), d.get("fixes").is_some()))
         .collect();
-    assert_eq!(ry060, [(2, false), (3, true)], "{output:?}");
+    assert_eq!(ry060, [(2, true), (3, false)], "{output:?}");
 }
 
 #[cfg(unix)]

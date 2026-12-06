@@ -212,6 +212,14 @@ impl Checker {
                 for diagnostic in &mut self.diagnostics[emitted..] {
                     diagnostic.fix = None;
                 }
+                // Unmodeled nested writes (`l[[1]][[1]] <- TRUE`,
+                // `l$a$b[[1]] <- TRUE`, `names(l)[1] <- "b"`) cannot update
+                // nested list schemas in place; invalidate the root plain list
+                // after inferring `target` so pre-write diagnostics on the
+                // target still fire while downstream reads drop stale fields.
+                if !matches!(base.as_ref(), Expr::Ident { .. }) {
+                    invalidate_nested_plain_list_root(base, scope);
+                }
             }
             // `f(x, ...) <- v` calls `f<-`, never the getter `f`, so only
             // the arguments are evaluated here.
@@ -223,11 +231,35 @@ impl Checker {
                 // project `f<-`) returns whatever its setter builds, so no
                 // mode, length, or class survives it (#862). Audited setters
                 // return before reaching here. An already unknown binding
-                // keeps its markers, as for `x[i] <- v`.
-                if let Some(Expr::Ident { name, .. }) = args.first().map(|arg| &arg.value)
-                    && scope.get(name).is_some_and(|ty| *ty != RType::unknown())
-                {
-                    scope.insert(name.clone(), RType::unknown());
+                // keeps its markers, as for `x[i] <- v`. A nested replacement
+                // (`mode(l$a) <- "logical"`) invalidates the root plain list's
+                // schema so downstream reads do not observe pre-write fields.
+                if let Some(first) = args.first().map(|arg| &arg.value) {
+                    let mut cursor = first;
+                    let mut nested = false;
+                    while let Some(next) = match cursor {
+                        Expr::Index { base, .. } => Some(base.as_ref()),
+                        Expr::Call { args, .. } => args.first().map(|arg| &arg.value),
+                        _ => None,
+                    } {
+                        nested = true;
+                        cursor = next;
+                    }
+                    if let Expr::Ident { name, .. } = cursor {
+                        if !nested {
+                            if scope.get(name).is_some_and(|ty| *ty != RType::unknown()) {
+                                scope.insert(name.clone(), RType::unknown());
+                            }
+                        } else if let Some(mut root_type) = scope.get(name).cloned() {
+                            if root_type.mode == Mode::List {
+                                root_type.columns = None;
+                                root_type.length = Length::Unknown;
+                                scope.insert(name.clone(), root_type);
+                            } else if root_type != RType::unknown() {
+                                scope.insert(name.clone(), RType::unknown());
+                            }
+                        }
+                    }
                 }
             }
             _ => {
@@ -596,13 +628,86 @@ impl Checker {
                 base.length = Length::Unknown;
                 return base;
             };
-            if rest.is_empty() {
-                return type_with_assigned_column(base, field, value);
+            if crate::infer::construct::is_synthesized_list_slot_name(field) {
+                // Explicit `[[N]]` names collide with synthetic positional keys;
+                // clear the schema instead of deleting or overwriting a slot by name.
+                let mut updated = base;
+                updated.columns = None;
+                updated.length = Length::Unknown;
+                return updated;
             }
-            let child = base
-                .columns
+            if rest.is_empty() {
+                let presence = crate::name_presence(&base, field);
+                let definitely_null = matches!(value.mode, Mode::Null);
+                let may_be_null = crate::may_delete_element(&value);
+                let mut updated = base;
+                if definitely_null {
+                    remove_column_with_length(&mut updated, field, presence);
+                    return updated;
+                }
+                updated = type_with_assigned_column(updated, field, value);
+                if may_be_null {
+                    if let Some(schema) = updated.columns.as_ref() {
+                        let mut schema = (**schema).clone();
+                        schema.complete = false;
+                        updated = updated.with_columns(Arc::new(schema));
+                    }
+                    updated.length = Length::Unknown;
+                } else {
+                    extend_length_for_new_name(&mut updated, presence);
+                }
+                return updated;
+            }
+            let presence = crate::name_presence(&base, field);
+            let definitely_null = matches!(value.mode, Mode::Null);
+            let may_skip_parent = crate::may_delete_element(&value);
+            let partial_match = matches!(presence, crate::NamePresence::Absent)
+                && base
+                    .columns
+                    .as_ref()
+                    .is_some_and(|schema| schema.unique_prefix_match(field).is_some());
+            let existing_field = base.columns.as_ref().and_then(|schema| schema.get(field));
+            // A classed or storage-proxy child setter (`$<-.drop`, `[[<-.foo`)
+            // may return NULL, causing the outer base `$<-` to delete `field`.
+            let child_may_dispatch = existing_field
                 .as_ref()
-                .and_then(|schema| schema.get(field))
+                .is_some_and(|ty| !ty.class.is_classless() || ty.class.storage_proxy);
+            if child_may_dispatch {
+                let mut updated = base;
+                updated.columns = None;
+                updated.length = Length::Unknown;
+                return updated;
+            }
+            // In R, `l$a$b <- NULL` leaves an absent non-prefix field untouched,
+            // deletes `a` if `l$a` is `NULL`, and reads a unique prefix match
+            // via `$` before writing to `field`.
+            if definitely_null && matches!(presence, crate::NamePresence::Absent) && !partial_match
+            {
+                return base;
+            }
+            if definitely_null
+                && !partial_match
+                && existing_field
+                    .as_ref()
+                    .is_some_and(|ty| ty.mode == Mode::Null)
+            {
+                let mut updated = base;
+                remove_column_with_length(&mut updated, field, presence);
+                return updated;
+            }
+            if partial_match
+                || (may_skip_parent
+                    && (!matches!(presence, crate::NamePresence::Present)
+                        || existing_field
+                            .as_ref()
+                            .is_some_and(|ty| ty.mode == Mode::Null || ty.mode.is_unknown())))
+            {
+                let mut updated = base;
+                updated.columns = None;
+                updated.length = Length::Unknown;
+                return updated;
+            }
+            let child = existing_field
                 .filter(|ty| ty.mode == Mode::List || ty.mode.is_unknown_or_non_vector())
                 .unwrap_or_else(|| {
                     RType::new(Mode::List, Length::Unknown).with_columns(Arc::new(ColumnSchema {
@@ -612,7 +717,13 @@ impl Checker {
                     }))
                 });
             let child = write(child, rest, value);
-            type_with_assigned_column(base, field, child)
+            let mut updated = type_with_assigned_column(base, field, child);
+            if may_skip_parent {
+                updated.length = Length::lower_bound(updated.length.min_possible());
+            } else {
+                extend_length_for_new_name(&mut updated, presence);
+            }
+            updated
         }
 
         let mut steps = Vec::new();
@@ -628,6 +739,16 @@ impl Checker {
         let Some(root_type) = scope.get(&root).cloned() else {
             return false;
         };
+        if root_type.mode == Mode::List
+            && !root_type.class.contains("data.frame")
+            && ["$<-", "[[<-"].into_iter().any(|operator| {
+                !self.resolves_to_base(operator, scope)
+                    || ops_chooser::operator_rebound(self, operator, scope)
+            })
+        {
+            scope.insert(root, RType::unknown());
+            return true;
+        }
         scope.insert(root, write(root_type, &steps, value));
         true
     }
@@ -671,38 +792,111 @@ impl Checker {
             ..
         } = base
         {
-            let Expr::Ident {
+            if let Expr::Ident {
                 name: root_name, ..
             } = root.as_ref()
-            else {
-                return false;
-            };
-            let Some(field) = assigned_column_name(*field_kind, field_args) else {
-                return false;
-            };
-            let Some(root_type) = scope.get(root_name).cloned() else {
-                return false;
-            };
-            if root_type.class.contains("data.frame") {
-                if let Some(schema) = &root_type.columns {
-                    if schema.complete
-                        && schema.get(field).is_none()
-                        && schema.names().iter().any(|name| name.starts_with(field))
-                    {
-                        self.emit_undefined_column(field, schema, span, None);
+                && let Some(field) = assigned_column_name(*field_kind, field_args)
+            {
+                let Some(root_type) = scope.get(root_name).cloned() else {
+                    return false;
+                };
+                if root_type.class.contains("data.frame") {
+                    if let Some(schema) = &root_type.columns {
+                        if schema.complete
+                            && schema.get(field).is_none()
+                            && schema.names().iter().any(|name| name.starts_with(field))
+                        {
+                            self.emit_undefined_column(field, schema, span, None);
+                        }
                     }
                 }
+                let operators_base = [
+                    replacement_operator(*field_kind),
+                    replacement_operator(kind),
+                ]
+                .into_iter()
+                .flatten()
+                .all(|operator| {
+                    self.resolves_to_base(operator, scope)
+                        && !ops_chooser::operator_rebound(self, operator, scope)
+                });
+                if !matches!(*field_kind, IndexKind::Dollar | IndexKind::Slot) {
+                    self.infer_subscript_args(
+                        field_args,
+                        root_type.class.is_classless() && operators_base,
+                        scope,
+                    );
+                }
+                let child_classless = root_type
+                    .columns
+                    .as_ref()
+                    .and_then(|schema| schema.get(field))
+                    .is_some_and(|ty| ty.class.is_classless());
+                if !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
+                    self.infer_subscript_args(
+                        args,
+                        root_type.class.is_classless() && child_classless && operators_base,
+                        scope,
+                    );
+                }
+                if root_type.mode == Mode::List
+                    && !root_type.class.contains("data.frame")
+                    && !operators_base
+                {
+                    scope.insert(root_name.clone(), RType::unknown());
+                    return true;
+                }
+                let mut field_type = root_type
+                    .columns
+                    .as_ref()
+                    .and_then(|schema| schema.get(field))
+                    .unwrap_or_else(|| {
+                        if root_type.class.contains("data.frame") {
+                            vt.clone()
+                        } else {
+                            // `l$a[[1L]] <- TRUE` on an absent field creates `list(TRUE)`,
+                            // not a scalar logical; keep newly created child modes unknown.
+                            RType::unknown()
+                        }
+                    });
+                let child_may_dispatch =
+                    !field_type.class.is_classless() || field_type.class.storage_proxy;
+                // Nested subassignment (`l$a[[1]] <- TRUE`, `l$a$k <- ...`)
+                // mutates the child without updating its inner schema, length,
+                // or coerced mode.
+                if field_type.mode == Mode::List {
+                    field_type.columns = None;
+                    field_type.length = Length::Unknown;
+                    field_type.value_facts = ry_core::types::ValueFacts::default();
+                } else if !root_type.class.contains("data.frame") {
+                    if field_type.mode != vt.mode {
+                        field_type = RType::unknown();
+                    } else {
+                        field_type.length = Length::Unknown;
+                        field_type.value_facts = ry_core::types::ValueFacts::default();
+                    }
+                }
+                let presence = crate::name_presence(&root_type, field);
+                let is_plain_list =
+                    root_type.mode == Mode::List && !root_type.class.contains("data.frame");
+                let mut updated = type_with_assigned_column(root_type, field, field_type);
+                if crate::infer::construct::is_synthesized_list_slot_name(field)
+                    || (is_plain_list && child_may_dispatch)
+                {
+                    updated.columns = None;
+                    updated.length = Length::Unknown;
+                } else if crate::may_delete_element(&vt) {
+                    updated.length = Length::lower_bound(updated.length.min_possible());
+                } else {
+                    extend_length_for_new_name(&mut updated, presence);
+                }
+                scope.insert(root_name.clone(), updated);
+                return true;
             }
-            let field_type = root_type
-                .columns
-                .as_ref()
-                .and_then(|schema| schema.get(field))
-                .unwrap_or(vt);
-            scope.insert(
-                root_name.clone(),
-                type_with_assigned_column(root_type, field, field_type),
-            );
-            return true;
+            // Deeper or positional nested writes (`l[[1]][[1]] <- TRUE`,
+            // `l$a$b[[1]] <- TRUE`) fall back to `assign_target`, which infers
+            // the target first and then invalidates the root plain list.
+            return false;
         }
         let Expr::Ident {
             name: base_name, ..
@@ -749,21 +943,50 @@ impl Checker {
             scope.invalidate_unknown_effects();
             return true;
         }
+        if matches!(base_t.mode, Mode::List)
+            && !base_t.class.contains("data.frame")
+            && let Some(operator) = replacement_operator(kind)
+            && (!self.resolves_to_base(operator, scope)
+                || ops_chooser::operator_rebound(self, operator, scope))
+        {
+            if !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
+                self.infer_subscript_args(args, false, scope);
+            }
+            scope.insert(base_name.clone(), RType::unknown());
+            return true;
+        }
         if matches!(kind, IndexKind::Single)
             && !(base_t.mode.is_atomic() && base_t.class.is_classless()
                 || matches!(base_t.mode, Mode::Null))
         {
+            let plain_list = base_t.mode == Mode::List && !base_t.class.contains("data.frame");
             let names = args
                 .first()
-                .map(|arg| string_literals(&arg.value))
+                .and_then(|arg| {
+                    if plain_list {
+                        self.exact_string_literals(&arg.value, scope)
+                    } else {
+                        let lits = string_literals(&arg.value);
+                        (!lits.is_empty()).then_some(lits)
+                    }
+                })
                 .unwrap_or_default();
             if !names.is_empty() {
                 let mut updated = base_t;
+                let is_frame = updated.class.contains("data.frame");
+                if names
+                    .iter()
+                    .any(|name| crate::infer::construct::is_synthesized_list_slot_name(name))
+                {
+                    updated.columns = None;
+                    updated.length = Length::Unknown;
+                    scope.insert(base_name.clone(), updated);
+                    return true;
+                }
                 // R resolves a repeated unmatched subscript to its first
                 // occurrence for plain lists and vectors, but not for data
                 // frames or the empty name; those add one entry per
                 // occurrence.
-                let is_frame = updated.class.contains("data.frame");
                 // R dedups a repeated non-empty name to its first occurrence
                 // for plain lists and vectors, but not for data frames; the
                 // empty name is never matched, so it adds every time.
@@ -786,9 +1009,28 @@ impl Checker {
                             crate::NamePresence::Present => {}
                         }
                     }
-                    updated = type_with_assigned_column(updated, &name, vt.clone());
+                    let assigned = if !is_frame && updated.mode == Mode::List {
+                        if vt.mode.is_atomic()
+                            && vt.class.is_classless()
+                            && !vt.length.may_be_empty()
+                        {
+                            vt.element()
+                        } else {
+                            RType::unknown()
+                        }
+                    } else {
+                        vt.clone()
+                    };
+                    updated = type_with_assigned_column(updated, &name, assigned);
                 }
-                if added > 0 || !certain {
+                if !is_frame && updated.mode == Mode::List && crate::may_delete_element(&vt) {
+                    if let Some(schema) = updated.columns.as_ref() {
+                        let mut schema = (**schema).clone();
+                        schema.complete = false;
+                        updated = updated.with_columns(Arc::new(schema));
+                    }
+                    updated.length = Length::Unknown;
+                } else if added > 0 || !certain {
                     let floor = updated.length.min_possible().saturating_add(added);
                     updated.length = if certain {
                         match updated.length.exact() {
@@ -961,6 +1203,17 @@ impl Checker {
                 IndexKind::Dollar | IndexKind::Double | IndexKind::Single
             ) && matches!(base_t.mode, Mode::List | Mode::Null)
             {
+                let base_operator = replacement_operator(kind).is_some_and(|operator| {
+                    self.resolves_to_base(operator, scope)
+                        && !ops_chooser::operator_rebound(self, operator, scope)
+                });
+                if !matches!(kind, IndexKind::Dollar) {
+                    self.infer_subscript_args(
+                        args,
+                        base_t.class.is_classless() && base_operator,
+                        scope,
+                    );
+                }
                 let mut schema = base_t
                     .columns
                     .as_ref()
@@ -1001,6 +1254,15 @@ impl Checker {
             }
             return false;
         };
+        // Explicit `[[N]]` names collide with synthetic positional keys; clear
+        // the schema instead of deleting or overwriting a positional slot.
+        if crate::infer::construct::is_synthesized_list_slot_name(col) {
+            let mut updated = base_t;
+            updated.columns = None;
+            updated.length = Length::Unknown;
+            scope.insert(base_name.clone(), updated);
+            return true;
+        }
         // A named write on a list or data frame adds a field, or removes
         // one when the value is NULL; either moves the length with it.
         let presence = crate::name_presence(&base_t, col);
@@ -1010,27 +1272,12 @@ impl Checker {
         let definitely_null = matches!(vt.mode, Mode::Null);
         let mut updated = base_t;
         if definitely_null {
-            if let Some(schema) = updated.columns.as_ref() {
-                let mut schema = (**schema).clone();
-                schema.columns.retain(|(name, _)| name != col);
-                updated = updated.with_columns(Arc::new(schema));
-            }
-            updated.length = match presence {
-                crate::NamePresence::Present => match updated.length.exact() {
-                    Some(length) => crate::exact_length(length.saturating_sub(1)),
-                    None => Length::lower_bound(updated.length.min_possible().saturating_sub(1)),
-                },
-                crate::NamePresence::Absent => updated.length,
-                // The name may exist, so the removal may or may not happen.
-                crate::NamePresence::Unknown => {
-                    Length::lower_bound(updated.length.min_possible().saturating_sub(1))
-                }
-            };
+            remove_column_with_length(&mut updated, col, presence);
         } else {
             updated = type_with_assigned_column(updated, col, vt);
             let absent = matches!(presence, crate::NamePresence::Absent);
             let floor = updated.length.min_possible();
-            updated.length = if may_be_null {
+            if may_be_null {
                 // A NULL branch would remove the field instead; an absent
                 // name makes that a no-op.
                 let floor = if absent {
@@ -1038,22 +1285,147 @@ impl Checker {
                 } else {
                     floor.saturating_sub(1)
                 };
-                Length::lower_bound(floor)
+                updated.length = Length::lower_bound(floor);
             } else {
-                match presence {
-                    crate::NamePresence::Absent => match updated.length.exact() {
-                        Some(length) => crate::exact_length(length.saturating_add(1)),
-                        None => Length::lower_bound(floor.saturating_add(1)),
-                    },
-                    crate::NamePresence::Present => updated.length,
-                    // The name may exist, so the length may stay or grow.
-                    crate::NamePresence::Unknown => Length::lower_bound(floor),
-                }
-            };
+                extend_length_for_new_name(&mut updated, presence);
+            }
         }
         scope.insert(base_name.clone(), updated);
         true
     }
+
+    /// Infer subscript arguments of a replacement write. For classless base
+    /// writes, R always forces subscripts; for classed or rebound methods, a
+    /// method may leave its index promise unforced, so side effects join with
+    /// the pre-write scope instead of overwriting unconditionally.
+    fn infer_subscript_args(&mut self, args: &[Arg], always_forced: bool, scope: &mut Scope) {
+        if always_forced {
+            for argument in args {
+                self.infer(&argument.value, scope);
+            }
+            return;
+        }
+        let mut evaluated = scope.clone();
+        let mut names = HashSet::new();
+        for argument in args {
+            self.infer(&argument.value, &mut evaluated);
+            binop::collect_condition_assignment_names(&argument.value, &mut names);
+        }
+        if evaluated.uncertainty.literal_values {
+            scope.invalidate_literal_values();
+        }
+        scope.uncertainty.effects |= evaluated.uncertainty.effects;
+        scope.uncertainty.unseen_rebinds |= evaluated.uncertainty.unseen_rebinds;
+        // An unforced subscript may still run and swap bindings, dropping
+        // scalar facts the frame asserted before the write.
+        if evaluated.uncertainty.dynamic_bindings && !scope.uncertainty.dynamic_bindings {
+            scope.invalidate_scalar_assertions();
+        }
+        scope.retain_scalar_assertions(|name| evaluated.scalar_asserted_bindings.contains(name));
+        for name in names {
+            if args.len() > 1 {
+                // A dispatchable or rebound method with multiple subscripts may
+                // force any subset in any order, so bindings mutated across
+                // subscripts cannot retain pre-write or sequential-final types.
+                scope.insert(name, RType::unknown());
+            } else if let Some(after) = evaluated.get(&name) {
+                let joined = match scope.get(&name) {
+                    Some(before) => before.clone().join(after.clone()),
+                    None => after.clone(),
+                };
+                scope.insert(name, joined);
+            }
+        }
+    }
+
+    /// Resolve a string literal or a base `c(...)` call whose every argument is
+    /// a literal string (no dynamic expressions, named controls, or rebound `c`).
+    fn exact_string_literals(&self, expr: &Expr, scope: &Scope) -> Option<Vec<String>> {
+        match expr {
+            Expr::String(value, _) => Some(vec![value.clone()]),
+            Expr::Call { func, args, .. } => {
+                let Expr::Ident { name, .. } = func.as_ref() else {
+                    return None;
+                };
+                if !matches!(name.as_str(), "c" | "base::c")
+                    || !self.resolves_to_base_lenient(name, scope)
+                    || self
+                        .call_head_binding(name, crate::semantic_lists::bare_name(name), scope)
+                        .is_local()
+                    || (name.starts_with("base::")
+                        && self.literal_bindings_may_be_shadowed(
+                            ["::", "`::`"],
+                            &HashSet::new(),
+                            scope,
+                        ))
+                    || args.iter().any(|arg| arg.name.is_some())
+                {
+                    return None;
+                }
+                let mut out = Vec::new();
+                for arg in args {
+                    out.extend(self.exact_string_literals(&arg.value, scope)?);
+                }
+                (!out.is_empty()).then_some(out)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn invalidate_nested_plain_list_root(expr: &Expr, scope: &mut Scope) {
+    let mut cursor = expr;
+    while let Some(next) = match cursor {
+        Expr::Index { base, .. } => Some(base.as_ref()),
+        Expr::Call { args, .. } => args.first().map(|arg| &arg.value),
+        _ => None,
+    } {
+        cursor = next;
+    }
+    if let Expr::Ident { name, .. } = cursor
+        && let Some(mut root_type) = scope.get(name).cloned()
+        && root_type.mode == Mode::List
+        && !root_type.class.contains("data.frame")
+    {
+        root_type.columns = None;
+        root_type.length = Length::Unknown;
+        scope.insert(name.clone(), root_type);
+    }
+}
+
+fn remove_column_with_length(updated: &mut RType, field: &str, presence: crate::NamePresence) {
+    if let Some(schema) = updated.columns.as_ref() {
+        let mut schema = (**schema).clone();
+        // Base R `$<- NULL` / `[[<- NULL` removes only the first matching name.
+        if let Some(pos) = schema.columns.iter().position(|(name, _)| name == field) {
+            schema.columns.remove(pos);
+        }
+        *updated = std::mem::replace(updated, RType::unknown()).with_columns(Arc::new(schema));
+    }
+    updated.length = match presence {
+        crate::NamePresence::Present => match updated.length.exact() {
+            Some(length) => crate::exact_length(length.saturating_sub(1)),
+            None => Length::lower_bound(updated.length.min_possible().saturating_sub(1)),
+        },
+        crate::NamePresence::Absent => updated.length,
+        // The name may exist, so the removal may or may not happen.
+        crate::NamePresence::Unknown => {
+            Length::lower_bound(updated.length.min_possible().saturating_sub(1))
+        }
+    };
+}
+
+fn extend_length_for_new_name(updated: &mut RType, presence: crate::NamePresence) {
+    let floor = updated.length.min_possible();
+    updated.length = match presence {
+        crate::NamePresence::Absent => match updated.length.exact() {
+            Some(length) => crate::exact_length(length.saturating_add(1)),
+            None => Length::lower_bound(floor.saturating_add(1)),
+        },
+        crate::NamePresence::Present => updated.length,
+        // The name may exist, so the length may stay or grow.
+        crate::NamePresence::Unknown => Length::lower_bound(floor),
+    };
 }
 
 /// Whether a language value occurs anywhere in the type: the value itself, a

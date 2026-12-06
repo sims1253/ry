@@ -209,10 +209,14 @@ impl Checker {
     }
 }
 
-pub(super) fn is_synthesized_list_slot_name(name: &str) -> bool {
+pub(crate) fn is_synthesized_list_slot_name(name: &str) -> bool {
     name.strip_prefix("[[")
         .and_then(|rest| rest.strip_suffix("]]"))
-        .is_some_and(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
+        .is_some_and(|digits| {
+            !digits.is_empty()
+                && !digits.starts_with('0')
+                && digits.bytes().all(|b| b.is_ascii_digit())
+        })
 }
 
 fn literal_as_logical(expr: &Expr) -> Option<bool> {

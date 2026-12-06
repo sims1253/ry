@@ -1,1 +1,9 @@
 R/progress-bars.R:56:16 RY109
+tests/testthat/test-map2.R:28:5 RY080
+tests/testthat/test-map2.R:29:5 RY080
+tests/testthat/test-parallel.R:235:5 RY080
+tests/testthat/test-parallel.R:236:5 RY080
+tests/testthat/test-parallel.R:324:5 RY080
+tests/testthat/test-parallel.R:325:5 RY080
+tests/testthat/test-pmap.R:32:5 RY080
+tests/testthat/test-pmap.R:33:5 RY080

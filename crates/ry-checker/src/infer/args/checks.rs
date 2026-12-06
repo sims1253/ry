@@ -34,7 +34,10 @@ impl Checker {
         };
         // Lowering removes parentheses. Only the original direct symbol is
         // expanded by R; `f((...))` passes an ordinary expression instead.
-        semantic_argument_name(name) == "..."
+        ry_core::parser::decode_r_quoted_name(name)
+            .as_deref()
+            .unwrap_or(name.as_str())
+            == "..."
             && argument.span.end == span.end
             && self.source.get(span.start..span.end) == Some(name.as_str())
     }

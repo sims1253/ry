@@ -22,6 +22,8 @@ The diagnostic journey covers these failures:
   unrelated error.
 - A saved suppression stops working after the document closes and the server
   restarts.
+- Hover on a checked data frame omits its name or `data.frame` type, or a
+  machine-applicable quick-fix code action fails to apply cleanly.
 - The untrusted profile executes a workspace-supplied binary.
 
 Each diagnostic checkpoint records the source, expected diagnostics, and

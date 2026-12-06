@@ -136,7 +136,9 @@ its own guard for each assumption.
   from stub contracts and local construction. It is not proof of
   `!is.object(x)`. A stub can omit a class: `table(c(1, 1, 2))` is exported
   with a known empty class, but `oldClass()` returns `"table"` in R. S4
-  objects are not modeled, and implicit classes are never exported: a matrix
+  slot definitions and superclass chains are not exported (proven `new()` and
+  `setClass()` generator instances export only their direct class name), and
+  implicit classes are never exported: a matrix
   has `class(m)` `c("matrix", "array")` and a closure has `"function"`, with
   `oldClass()` `NULL` for both.
 
@@ -500,7 +502,8 @@ encoding of `inputs`, with sorted object keys. Inputs include:
 - canonical paths and source hashes for every analyzed file in the group;
 - a hash of the resolved workspace maps and sets supplied to the checker,
   including imports, attached packages, per-file package search order (whole
-  `import()`s and base-first flags), serialized bindings, S3 methods, and
+  `import()`s including `except` exclusions, pre-attached packages, and
+  base-first flags), serialized bindings, S3 methods, and
   embedded stubs degraded for version drift with their installed and audited
   releases;
 - effective built-in environment bindings for every analyzed file, including

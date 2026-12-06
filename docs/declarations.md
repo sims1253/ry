@@ -154,9 +154,9 @@ runs no call, operator, or subscript; its `<<-` targets are then the only
 bindings it can replace. That summary trusts syntax a project may mask (a
 masked `if` in the body) and does not see an active binding's setter behind
 `<<-`; both can leave a stale identity, a known false-positive boundary pinned
-in `tests/declarations.rs`. An effect inside the right operand of `&&` or
+in `crates/ry-checker/tests/declarations.rs`. An effect inside the right operand of `&&` or
 `||` reaches the rest of the frame. A direct statement-level read of a formal also forces its
-promise but keeps identities; `typehint_parameter_force_replacement.R` pins
+promise but keeps identities; `crates/ry-checker/testdata/oracle/typehint_parameter_force_replacement.R` pins
 that known gap.
 
 `Checker::declaration_findings` and `Project::declaration_findings` expose

@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+- Hover now distinguishes declared facts (adopted contracts and package stubs)
+  from inferred and mixed facts on variable reads and call results, renders
+  adopted callee contracts, uses CommonMark-safe inline code fencing, shows
+  expanded details for truncated call results, and captures hover on R6
+  generators in `Gen$new()` (#1003, #1012, #1015).
+- Language server automatically discovers `rv` project libraries (`rv/library`
+  beside `rproject.toml` or `rv.lock`), prunes `rv/` from default indexing
+  inside R packages or beside `rproject.toml` / `rv.lock`, and watches
+  `rproject.toml` and `rv.lock` for changes (#1032).
+- Harden LSP protocol interoperability (`shutdown` with `"params": null`,
+  LSP 3.17 `didChange` column clamping, JSON-RPC 2.0 error ID echo, and
+  `IndexWriter` recovery on startup panic) and extend installed-VSIX E2E tests
+  to cover hover and machine-applicable quick-fix actions (#1015).
+
 ## [0.14.0] - 2026-12-05
 
 - Bundle ry 0.14.0 with S4 and R6 class checks, embedded-stub version-drift

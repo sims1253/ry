@@ -6,10 +6,94 @@ All notable changes to ry are documented in this file.
 
 ### Added
 
+- Auto-discover `rv` project libraries (`rv/library` beside `rproject.toml` or
+  `rv.lock`, preferring the active R minor version), prune `rv/` from default
+  source discovery inside R packages or beside `rproject.toml` / `rv.lock`, and
+  watch `rproject.toml` and `rv.lock` in the language server (#1032, #1033).
+- Check `setClass()` generator calls (`Gen(bad = 1)`) with RY090, S4 slot
+  writes (`x@bad <- 1`) with RY060, and environment and formula arithmetic with
+  RY040, expanding S4 collection to top-level `<<-`, backticked heads, and
+  scalar character representations (#1010, #1049).
 - LSP hover now distinguishes declared facts (adopted contracts and package
   stubs) from inferred and mixed facts on variable reads and call results,
   renders adopted callee contracts, and is backed by a corpus-wide hover
-  robustness test (#1003).
+  robustness test (#1003, #1047).
+
+### Changed
+
+- Compute per-installer target-frame summaries (`Fresh`, `OwnFrame`,
+  `CallerFrame`, `GlobalEnv`, `Namespace`, `AnyFrame`) and call-graph
+  propagation for R6 generator trust instead of a coarse project-wide
+  `may_install_bindings` gate, so harmless local binding installers no longer
+  disable R6 checks while frame-reaching installers remain conservatively
+  unchecked (#978, #1048).
+- Internal: split the nine remaining oversized modules in
+  `crates/ry-checker/src/` into cohesive sibling submodules with no behavioral
+  change (#1020, #1052).
+
+### Fixed
+
+- Stop emitting false-positive RY021 (`unary-not-type`) on unparenthesized,
+  unnamed triple-bang (`!!!expr`, including spaced `! ! !expr`) call arguments
+  even without stub `injection` metadata, while retaining ordinary
+  negation checks on single `!`, double `!!`, parenthesized/grouped forms,
+  named arguments, and non-argument contexts (#1031, #1037).
+- Stop false-positive RY091 (`missing-required-argument`) on compound
+  `missing(param) && ...` / `... && missing(param)` guards (#1030, #1036) and
+  when `return(x)` is masked by a local, formal, `box::use`, or `NAMESPACE`
+  binding (#1007, #1046).
+- Bind the coerced local copy on `$<-` / `[[<-` subassignment to unbound
+  classless atomic datasets (such as `letters` or `pi`) so subsequent `$` reads
+  no longer report false-positive RY061 (#986, #1035).
+- Preserve non-`NULL` mode-test proofs across `if` continuations before
+  `switch(x, ...)` on `NULL`-defaulted parameters, preventing false-positive
+  RY001 (#1002, #1039).
+- Tighten unseen guard-exit handling for nested `if` arms, pipes,
+  qualified/string/backtick call heads, and per-arm `NULL` gating, and unify
+  divergence call-head resolution (#1000, #1050).
+- Report RY070 when calling a local bound to unary `+x` or `-x` on an unknown
+  operand through the same arithmetic method-screen and rebound-operator gate
+  as binary arithmetic (#1004, #1040).
+- Tighten R6 and S4 soundness and hover capture: capture hover/use-facts on
+  `Gen` in `Gen$new()`, report RY070 on `obj$new()` for R6 instances without a
+  `new` member, restrict R6 generator collection to direct top-level
+  statements, detect `$`-accessed `registerS3method`/`attach`, propagate R6
+  inheritance escapes (`Child$get_inherit()$set(...)`) and `self` aliases, and
+  tighten S4 `slots`/`prototype` `list` resolution and open-search-path gating
+  (#1012, #1041).
+- Model `data.frame()` column-name mangling, matrix/data-frame expansion, union
+  columns, and decoded backtick/string argument tags consistently across
+  constructors, S3/S4/R6, switch, NSE, and box/report parsing (#1013, #1042).
+- Tighten callee and stub-only proofs for unforced-argument skipping, call
+  contracts, and adopted declarations against shadowing, earlier top-level
+  wrapper calls, and quoted/escaped formals (#962, #1043).
+- Respect per-name `import(pkg, except = ...)` exclusions in stub resolution
+  and workspace binding inventories, separate pre-attached packages from
+  in-file `attach_order` (scoping executed attachments per function and
+  preserving base masking in scripts), and apply each definition file's search
+  path during pass-2 return inference (#963, #1044).
+- Model `base::trace()` NSE on bare-symbol `what` on the S4 reference-class
+  `where` path while keeping ordinary arguments evaluated (#1009, #1045).
+- Fix RY111 (`$`/`@` member names are no longer counted as formal reads,
+  copied-signature pinning is counted per owning frame, and current-frame/call
+  reflection via `rlang::call_match()`/`current_env()`/`current_call()` plus
+  current-frame `get()`/`get0()` silence RY111 while calls targeting a
+  different frame or call do not), prevent non-final `invisible()` from
+  widening return types, honor `importFrom` masking of `invisible`/`return`,
+  reject unrelated package qualifiers in scalar-assertion narrowing, and align
+  `base::assign` qualification (#1014, #1051).
+- Harden LSP and CLI behavior: accept `"params": null` on LSP `shutdown`,
+  clamp `Position.character` past line length on incremental `didChange` per
+  LSP 3.17, echo valid JSON-RPC 2.0 request IDs in malformed-request errors,
+  recover `IndexWriter` state if initial configuration panics, use
+  CommonMark-safe inline code fencing and truncated call-result details in
+  hover, attribute user-defined `UseMethod` generics on unknown receiver class
+  to `s3-unknown-class` opacity, reject `\r`/`\0` in quoted rename fixes, and
+  reject `--watch` with non-human `--output-format` before writing
+  `--write-baseline` (#1015, #1038).
+- Harden release PGO training (`scripts/release/pgo-profile.sh`),
+  `ry-observation-compare`, and `ecosystem/timing.py` input validation and
+  cleanup (#1016, #1034).
 
 ## [0.14.0] - 2026-12-05
 

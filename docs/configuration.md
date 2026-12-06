@@ -46,6 +46,8 @@ baseline = "ry-baseline.json"
 error-on-warning = false
 exit-zero        = false
 output-format    = "full"     # full | concise | json | github | gitlab | junit
+verbose          = 0          # additive with -v
+quiet            = 0          # additive with -q
 
 # gitignore-style patterns, relative to this ry.toml's directory.
 exclude = ["renv", "tests/snaps/**"]
@@ -218,8 +220,8 @@ package is not installed, its version cannot be read, it has a custom stub, or
 it ships with R (`Priority: base`).
 
 ry accepts schema 1 and schema 2 stubs. Schema 2 can describe predicates,
-assertions tied to specific package functions, return lengths, and conditional
-scope effects. See the [r-typeshed schema reference](https://github.com/sims1253/r-typeshed/blob/master/schema/SCHEMA.md)
+assertions tied to specific package functions, return lengths, return modes,
+and conditional scope effects. See the [r-typeshed schema reference](https://github.com/sims1253/r-typeshed/blob/master/schema/SCHEMA.md)
 when writing custom stubs.
 
 ## Inline suppression

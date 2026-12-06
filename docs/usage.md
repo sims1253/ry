@@ -10,6 +10,7 @@
 - [Data masking and NSE](#data-masking-and-nse)
 - [Dumping inferred types](#dumping-inferred-types)
 - [Exporting analysis facts](#exporting-analysis-facts)
+- [Reducing a false positive](#reducing-a-false-positive)
 - [Editors](#editors)
 - [Known limits](#known-limits)
 - [Building from source](#building-from-source)
@@ -208,7 +209,7 @@ inherit bindings and attached packages from testthat `helper*` / `setup*`
 files. For tinytest, declare the dependency in DESCRIPTION or attach it
 in the checked source; ry does not load a tinytest helper context.
 
-`revdep/`, `src/`, snapshot data, and
+`revdep/`, `src/`, `renv/`, `rv/`, snapshot data, and
 `.Rbuildignore` matches (never `R/` or `tests/`) are skipped. R files nested
 under `tests/` are treated as fixture data unless they are runners at
 `tests/` root or `test*`, `helper*`, `setup*`, or `teardown*` files directly
@@ -368,8 +369,10 @@ and scope limits.
 ## Exporting analysis facts
 
 Use `ry dump-facts R/ --format json` to export versioned scope snapshots as
-JSON. Add `--references` to include reference facts, or `--opacity` to include
-per-file and per-function opacity statistics. See the
+JSON. Add `--references` to include reference facts, `--opacity` to include
+per-file and per-function opacity statistics, or `--annotations` (schema 3) to
+include annotation records (populated when `[annotations.typehint]` is opted
+in, including partial, invalid, and unsupported records). See the
 [structured facts reference](facts.md) for schemas, output fields, and limits.
 
 ## Reducing a false positive
@@ -512,14 +515,14 @@ whose only attribute is a literal class builds them from a flat, unnamed
 merges drop it.
 
 S4 modeling covers in-package `setClass` / `setGeneric` /
-`setMethod` and `@` slot access. S4 slot checking (`new("A", ...)` and
-`x@name`) follows in-project superclass chains; S4 method dispatch selects
+`setMethod` and `@` slot access. S4 slot checking (`new("A", ...)`, `setClass()`
+generators, `x@name`, and `x@name <- ...`) follows in-project superclass chains; S4 method dispatch selects
 a project method only when the call provably reaches it (an exact
 full-signature match, or a single-dispatch generic with an exact receiver
 class; dispatch inheritance is not modeled). R6 modeling covers `self` /
 `private` / `super` in method bodies, `Gen$new()` arity against `initialize`,
 and `obj$m()` member calls across in-project parent chains, not field types.
-No expansion of dynamic `exportPattern()` directives and no NA tracking yet. Cross-package names without stubs resolve to opaque
+No expansion of dynamic `exportPattern()` directives and no general NA propagation yet (only literal and range-loss NA provenance). Cross-package names without stubs resolve to opaque
 values when static package metadata proves that they exist.
 
 ## Building from source

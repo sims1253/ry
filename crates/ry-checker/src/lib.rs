@@ -658,6 +658,14 @@ pub struct Checker {
     // need no depth: `infer_local_delayed_assign_call` never walks
     // the value expression, so no diagnostic can fire inside one.)
     lazy_context_depth: usize,
+    fn_rebind_cache: std::cell::RefCell<FnRebindCache>,
+}
+
+#[derive(Default)]
+struct FnRebindCache {
+    fn_table_ptr: usize,
+    direct: FxMap<String, (u8, Vec<String>)>,
+    transitive: FxMap<String, u8>,
 }
 
 impl Checker {
@@ -725,6 +733,9 @@ impl Checker {
         // previous file must not answer for this one.
         self.leading_dot_chains.clear();
         self.fn_table = Arc::new(FnTable::default());
+        self.fn_rebind_cache.borrow_mut().fn_table_ptr = 0;
+        self.fn_rebind_cache.borrow_mut().direct.clear();
+        self.fn_rebind_cache.borrow_mut().transitive.clear();
         self.return_slots = Arc::new(ReturnSlots::default());
         self.vacuous_guards.clear();
         self.vacuous_helpers.clear();
@@ -802,6 +813,7 @@ impl Checker {
             closure_signature_depth: 0,
             guarded_null_names: Vec::new(),
             tail_unseen_exit_nulls: Vec::new(),
+            fn_rebind_cache: std::cell::RefCell::new(FnRebindCache::default()),
             shadowed_diverging_call_heads: FxSet::default(),
             assertion_probe_spans: Vec::new(),
             fn_table,

@@ -207,36 +207,37 @@ impl Checker {
             (None, false, Some(signature)) => (CallTarget::Stub, Some(signature)),
             (None, false, None) => (CallTarget::Unknown, None),
         };
-        let needed_rebind_mask = if semantic_name.contains(":::") {
-            crate::scope::REBIND_COLON3 | crate::scope::REBIND_OPAQUE
-        } else if semantic_name.contains("::") {
-            crate::scope::REBIND_COLON2 | crate::scope::REBIND_OPAQUE
-        } else {
-            crate::scope::base_apply_rebind_bit(lookup_name) | crate::scope::REBIND_OPAQUE
-        };
-        let top_level_rebinds =
-            if !self.enclosing_formals.is_empty() && self.fn_table.unproven_top_level {
-                if self.fn_table.may_install_bindings || self.fn_table.capture_writes.opaque {
-                    crate::scope::REBIND_OPAQUE
-                } else {
-                    self.fn_table
-                        .capture_writes
-                        .names
-                        .iter()
-                        .fold(0u8, |mask, name| {
-                            mask | crate::scope::base_apply_rebind_bit(name)
-                        })
-                }
-            } else {
-                0
-            };
-        let prior_rebind_possible = scope.uncertainty.effects
-            || ((scope.uncertainty.prior_base_apply_rebinds | top_level_rebinds)
-                & needed_rebind_mask)
-                != 0;
-        let base_list_apply = matches!(target, CallTarget::Stub)
+        let base_list_apply = if matches!(target, CallTarget::Stub)
             && matches!(lookup_name, "lapply" | "sapply" | "vapply")
-            && matches!(
+        {
+            let needed_rebind_mask = if semantic_name.contains(":::") {
+                crate::scope::REBIND_COLON3 | crate::scope::REBIND_OPAQUE
+            } else if semantic_name.contains("::") {
+                crate::scope::REBIND_COLON2 | crate::scope::REBIND_OPAQUE
+            } else {
+                crate::scope::base_apply_rebind_bit(lookup_name) | crate::scope::REBIND_OPAQUE
+            };
+            let top_level_rebinds =
+                if !self.enclosing_formals.is_empty() && self.fn_table.unproven_top_level {
+                    if self.fn_table.may_install_bindings || self.fn_table.capture_writes.opaque {
+                        crate::scope::REBIND_OPAQUE
+                    } else {
+                        self.fn_table
+                            .capture_writes
+                            .names
+                            .iter()
+                            .fold(0u8, |mask, name| {
+                                mask | crate::scope::base_apply_rebind_bit(name)
+                            })
+                    }
+                } else {
+                    0
+                };
+            let prior_rebind_possible = scope.uncertainty.effects
+                || ((scope.uncertainty.prior_base_apply_rebinds | top_level_rebinds)
+                    & needed_rebind_mask)
+                    != 0;
+            matches!(
                 self.special_call_provenance_after_effects(
                     name,
                     func,
@@ -247,7 +248,10 @@ impl Checker {
                     prior_rebind_possible,
                 ),
                 crate::resolve::SpecialCallProvenance::Proven
-            );
+            )
+        } else {
+            false
+        };
         CallHead {
             target,
             metadata,

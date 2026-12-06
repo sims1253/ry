@@ -98,6 +98,11 @@ impl Checker {
     /// executing this call (or any callback/helper it invokes) may rebind
     /// before subsequent statements run.
     fn call_outward_rebind_mask(&self, func: &Expr, args: &[Arg], scope: &Scope) -> u8 {
+        if scope.uncertainty.effects
+            || (scope.uncertainty.prior_base_apply_rebinds & crate::scope::REBIND_OPAQUE) != 0
+        {
+            return 0;
+        }
         let mut mask = 0u8;
         let mut direct_writes = crate::collect::WriteSet::default();
         crate::collect::collect_callable_binding_write(func, args, &mut direct_writes);
@@ -125,9 +130,12 @@ impl Checker {
         {
             mask |= crate::scope::REBIND_OPAQUE;
         }
+        if (mask & crate::scope::REBIND_OPAQUE) != 0 {
+            return mask;
+        }
         match func {
             Expr::Function { params, body, .. } => {
-                mask |= self.body_outward_rebind_mask(params, body, 0);
+                mask |= self.body_outward_rebind_mask(params, body);
             }
             _ => match callee_name(func) {
                 None => {
@@ -136,37 +144,42 @@ impl Checker {
                 Some(name) => {
                     let semantic = scope.function_alias(&name).unwrap_or(&name);
                     let bare = crate::semantic_lists::bare_name(semantic);
-                    if let Some(function) = self
-                        .declaration_helper(semantic_argument_name(semantic), scope, span_of(func))
-                        .or_else(|| self.call_head_project_function(semantic, bare, scope))
+                    if let Some(function) = self.declaration_helper(
+                        semantic_argument_name(semantic),
+                        scope,
+                        span_of(func),
+                    ) {
+                        mask |=
+                            self.body_outward_rebind_mask(&function.source_params, &function.body);
+                    } else if self
+                        .call_head_project_function(semantic, bare, scope)
+                        .is_some()
                     {
-                        mask |= self.body_outward_rebind_mask(
-                            &function.source_params,
-                            &function.body,
-                            0,
-                        );
+                        mask |= self.project_fn_outward_rebind_mask(bare);
                     } else if scope.is_lexical_function(&name) || scope.is_parameter(&name) {
                         mask |= self.project_outward_rebind_fallback();
                     }
                 }
             },
         }
+        if (mask & crate::scope::REBIND_OPAQUE) != 0 {
+            return mask;
+        }
         for arg in args {
             match &arg.value {
                 Expr::Function { params, body, .. } => {
-                    mask |= self.body_outward_rebind_mask(params, body, 0);
+                    mask |= self.body_outward_rebind_mask(params, body);
                 }
                 Expr::Ident { name, .. } => {
                     let bare = crate::semantic_lists::bare_name(name);
-                    if let Some(function) = self.fn_table.functions.live_named(bare) {
-                        mask |= self.body_outward_rebind_mask(
-                            &function.source_params,
-                            &function.body,
-                            0,
-                        );
+                    if self.fn_table.functions.live_named(bare).is_some() {
+                        mask |= self.project_fn_outward_rebind_mask(bare);
                     }
                 }
                 _ => {}
+            }
+            if (mask & crate::scope::REBIND_OPAQUE) != 0 {
+                return mask;
             }
         }
         mask
@@ -180,68 +193,69 @@ impl Checker {
         }
     }
 
-    fn body_outward_rebind_mask(&self, params: &[Param], body: &[Stmt], depth: usize) -> u8 {
-        if depth > 4 {
-            return crate::scope::REBIND_OPAQUE;
+    fn body_outward_rebind_mask(&self, params: &[Param], body: &[Stmt]) -> u8 {
+        let (mut mask, callees) = direct_body_outward_rebind(params, body, &self.fn_table);
+        if (mask & crate::scope::REBIND_OPAQUE) != 0 {
+            return mask;
+        }
+        for callee in callees {
+            mask |= self.project_fn_outward_rebind_mask(&callee);
+            if (mask & crate::scope::REBIND_OPAQUE) != 0 {
+                return mask;
+            }
+        }
+        mask
+    }
+
+    fn project_fn_outward_rebind_mask(&self, root: &str) -> u8 {
+        let fn_table_ptr = Arc::as_ptr(&self.fn_table) as usize;
+        let mut cache = self.fn_rebind_cache.borrow_mut();
+        if cache.fn_table_ptr != fn_table_ptr {
+            cache.fn_table_ptr = fn_table_ptr;
+            cache.direct.clear();
+            cache.transitive.clear();
+        }
+        if let Some(&mask) = cache.transitive.get(root) {
+            return mask;
         }
         let mut mask = 0u8;
-        let mut writes = crate::collect::WriteSet::default();
-        let mut inspect_node = |node: AstNode<'_>| {
-            crate::collect::note_outward_write(node, &mut writes);
-            if let AstNode::Stmt(Stmt::Assign { target, .. }) = node {
-                mask |= env_member_target_rebind_bit(target);
-            } else if let AstNode::Expr(Expr::BinOp {
-                op: BinOpKind::Assign | BinOpKind::SuperAssign,
-                lhs,
-                ..
-            }) = node
-            {
-                mask |= env_member_target_rebind_bit(lhs);
+        let mut visited: FxSet<String> = FxSet::default();
+        let mut queue: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+        visited.insert(root.to_string());
+        queue.push_back(root.to_string());
+        while let Some(name) = queue.pop_front() {
+            if let Some(&cached) = cache.transitive.get(&name) {
+                mask |= cached;
+                if (mask & crate::scope::REBIND_OPAQUE) != 0 {
+                    break;
+                }
+                continue;
             }
-            if let AstNode::Expr(Expr::Call { func, args, .. }) = node {
-                let mut call_writes = crate::collect::WriteSet::default();
-                crate::collect::collect_callable_binding_write(func, args, &mut call_writes);
-                if call_writes.names.is_empty()
-                    && !call_writes.opaque
-                    && crate::collect::node_installs_bindings(AstNode::Expr(func))
-                {
-                    mask |= crate::scope::REBIND_OPAQUE;
-                }
-                if let Some(name) = callee_name(func) {
-                    let bare = crate::semantic_lists::bare_name(&name);
-                    if let Some(callee) = self.fn_table.functions.live_named(bare) {
-                        mask |= self.body_outward_rebind_mask(
-                            &callee.source_params,
-                            &callee.body,
-                            depth + 1,
-                        );
-                    }
-                }
-                for arg in args {
-                    if let Expr::Ident { name, .. } = &arg.value {
-                        let bare = crate::semantic_lists::bare_name(name);
-                        if let Some(callback) = self.fn_table.functions.live_named(bare) {
-                            mask |= self.body_outward_rebind_mask(
-                                &callback.source_params,
-                                &callback.body,
-                                depth + 1,
-                            );
-                        }
-                    }
+            let (direct_mask, callees) = if let Some(entry) = cache.direct.get(&name) {
+                entry.clone()
+            } else if let Some(function) = self.fn_table.functions.live_named(&name) {
+                let entry = direct_body_outward_rebind(
+                    &function.source_params,
+                    &function.body,
+                    &self.fn_table,
+                );
+                cache.direct.insert(name.clone(), entry.clone());
+                entry
+            } else {
+                continue;
+            };
+            mask |= direct_mask;
+            if (mask & crate::scope::REBIND_OPAQUE) != 0 {
+                break;
+            }
+            for callee in callees {
+                if visited.insert(callee.clone()) {
+                    queue.push_back(callee);
                 }
             }
-        };
-        for default in params.iter().filter_map(|param| param.default.as_ref()) {
-            let _ = walk_expr(default, Walk::ALL, |node, _| {
-                inspect_node(node);
-                ControlFlow::<(), Descend>::Continue(Descend::Into)
-            });
         }
-        let _ = ry_core::walk::walk_stmts(body, Walk::ALL, |node, _| {
-            inspect_node(node);
-            ControlFlow::<(), Descend>::Continue(Descend::Into)
-        });
-        mask | write_set_rebind_mask(&writes)
+        cache.transitive.insert(root.to_string(), mask);
+        mask
     }
 
     /// The span of the probe argument when this call asserts or catches
@@ -1753,6 +1767,69 @@ fn env_member_target_rebind_bit(target: &Expr) -> u8 {
         (IndexKind::Double | IndexKind::Single, _) => crate::scope::REBIND_OPAQUE,
         _ => 0,
     }
+}
+
+/// Direct outward rebind mask and unique live project callees referenced by a
+/// single function body (and its default parameter expressions).
+fn direct_body_outward_rebind(
+    params: &[Param],
+    body: &[Stmt],
+    fn_table: &FnTable,
+) -> (u8, Vec<String>) {
+    let mut mask = 0u8;
+    let mut writes = crate::collect::WriteSet::default();
+    let mut callees: FxSet<String> = FxSet::default();
+    let mut inspect_node = |node: AstNode<'_>| {
+        crate::collect::note_outward_write(node, &mut writes);
+        if let AstNode::Stmt(Stmt::Assign { target, .. }) = node {
+            mask |= env_member_target_rebind_bit(target);
+        } else if let AstNode::Expr(Expr::BinOp {
+            op: BinOpKind::Assign | BinOpKind::SuperAssign,
+            lhs,
+            ..
+        }) = node
+        {
+            mask |= env_member_target_rebind_bit(lhs);
+        }
+        if let AstNode::Expr(Expr::Call { func, args, .. }) = node {
+            let mut call_writes = crate::collect::WriteSet::default();
+            crate::collect::collect_callable_binding_write(func, args, &mut call_writes);
+            if call_writes.names.is_empty()
+                && !call_writes.opaque
+                && crate::collect::node_installs_bindings(AstNode::Expr(func))
+            {
+                mask |= crate::scope::REBIND_OPAQUE;
+            }
+            if let Some(name) = callee_name(func) {
+                let bare = crate::semantic_lists::bare_name(&name);
+                if fn_table.functions.live_named(bare).is_some() {
+                    callees.insert(bare.to_string());
+                }
+            }
+            for arg in args {
+                if let Expr::Ident { name, .. } = &arg.value {
+                    let bare = crate::semantic_lists::bare_name(name);
+                    if fn_table.functions.live_named(bare).is_some() {
+                        callees.insert(bare.to_string());
+                    }
+                }
+            }
+        }
+    };
+    for default in params.iter().filter_map(|param| param.default.as_ref()) {
+        let _ = walk_expr(default, Walk::ALL, |node, _| {
+            inspect_node(node);
+            ControlFlow::<(), Descend>::Continue(Descend::Into)
+        });
+    }
+    let _ = ry_core::walk::walk_stmts(body, Walk::ALL, |node, _| {
+        inspect_node(node);
+        ControlFlow::<(), Descend>::Continue(Descend::Into)
+    });
+    (
+        mask | write_set_rebind_mask(&writes),
+        callees.into_iter().collect(),
+    )
 }
 
 /// The callee of a direct call, spelled as an identifier or a string

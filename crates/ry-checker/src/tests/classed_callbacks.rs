@@ -354,3 +354,22 @@ fn classless_callback_controls_keep_diagnostics_and_lengths() {
         "{diagnostics:?}"
     );
 }
+
+#[test]
+fn dense_helper_call_chains_memoize_outward_rebind_analysis() {
+    let mut source = String::from("h6 <- function() 1L\n");
+    for i in (1..=5).rev() {
+        source.push_str(&format!("h{i} <- function() {{\n"));
+        for _ in 0..25 {
+            source.push_str(&format!("  h{}()\n", i + 1));
+        }
+        source.push_str("}\n");
+    }
+    source.push_str("h1()\ndf <- data.frame(a = 'x')\nlapply(df, function(v) v + 1L)\n");
+    let diagnostics = check(&source);
+    assert_eq!(
+        diagnostics.iter().filter(|d| d.code == "RY040").count(),
+        1,
+        "{diagnostics:?}"
+    );
+}

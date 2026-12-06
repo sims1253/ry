@@ -6,6 +6,11 @@ All notable changes to ry are documented in this file.
 
 ### Added
 
+- Publish a Draft-07 JSON Schema for `ry.toml` (`ry.schema.json`) generated
+  directly from `ry-config` (with CI drift enforcement, snake_case alias
+  support, and mutual-exclusion checks), wire `contributes.tomlValidation` in
+  the VS Code extension, and document editor setup in `docs/configuration.md`
+  (#1028).
 - Auto-discover `rv` project libraries (`rv/library` beside `rproject.toml` or
   `rv.lock`, preferring the active R minor version), prune `rv/` from default
   source discovery inside R packages or beside `rproject.toml` / `rv.lock`, and

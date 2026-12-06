@@ -1515,13 +1515,21 @@ impl Checker {
                 if masked {
                     return RType::unknown();
                 }
+                // Check local S7 unary dispatch before the `data.frame` shortcut
+                // so a frame subclass (e.g. `c("widget", "data.frame")`) with a
+                // local S7 unary method keeps an unknown return type.
+                if self.s7_operator_may_dispatch(symbol, &[&t], *span)
+                    && !self.specific_s3_operator_beats_s7(symbol, &[&t])
+                {
+                    return RType::unknown();
+                }
                 // Base R's `Math.data.frame`/`Ops.data.frame` apply unary
                 // operators column-wise. Preserve the frame rather than
                 // treating its list storage mode as primitive evidence.
                 if t.class.contains("data.frame") {
                     return t;
                 }
-                if let Some(dispatched) = self.try_s3_unary_dispatch(*op, &t) {
+                if let Some(dispatched) = self.try_s3_unary_dispatch(*op, &t, *span) {
                     return dispatched;
                 }
                 if !matches!(op, UnaryOpKind::Not) && t.class.contains("factor") {
@@ -1562,7 +1570,14 @@ impl Checker {
                             // `-quote(a)` errors in R; not modeled yet.
                             let mut result = RType::unknown();
                             if t.mode.is_unknown() {
-                                self.mark_arithmetic_non_function(&mut result, symbol, scope);
+                                let s7_dispatches =
+                                    self.s7_operator_may_dispatch(symbol, &[&t], *span);
+                                self.mark_arithmetic_non_function(
+                                    &mut result,
+                                    symbol,
+                                    s7_dispatches,
+                                    scope,
+                                );
                             }
                             result
                         } else {

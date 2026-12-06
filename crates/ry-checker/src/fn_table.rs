@@ -183,6 +183,7 @@ pub(crate) struct FnTable {
     // `return_slots` storage as `fns`; lookups during dispatch consult
     // this map for an S3 method before falling back to the generic.
     pub(crate) s3_methods: FxMap<(String, String), usize>,
+    pub(crate) s7_operators: crate::s7::S7Operators,
     // Names an unconditional top-level `registerS3method()`/`.S3method()`
     // registers as S3 methods, whatever their spelling (#348).
     pub(crate) registered_s3_methods: FxSet<String>,
@@ -327,6 +328,7 @@ impl FnTable {
         );
         self.registered_s3_methods
             .extend(collected.registered_s3_methods.iter().cloned());
+        self.s7_operators.extend(&collected.s7_operators);
         self.unrecorded_global_literals
             .extend(collected.unrecorded_global_literals.iter().cloned());
         self.known_vars.extend(collected.known_vars.iter().cloned());

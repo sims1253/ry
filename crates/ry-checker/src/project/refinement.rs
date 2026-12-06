@@ -68,7 +68,7 @@ impl Project {
     /// The function names that need fixpoint refinement, or `None` for
     /// all of them. The set holds dirty-file definitions and their observed
     /// callers, including forwarding and S3 metadata dependencies.
-    fn compute_fixpoint_scope(&self) -> Option<HashSet<String>> {
+    pub(super) fn compute_fixpoint_scope(&self) -> Option<HashSet<String>> {
         if !self.has_prev_emit || self.refinement_discovered_attachments {
             return None;
         }
@@ -86,6 +86,7 @@ impl Project {
         if self.callable_names_changed()
             || prev.callable_vars != self.fn_table.callable_vars
             || prev.s4_inventory != *self.fn_table.functions.s4()
+            || prev.s7_operators != self.fn_table.s7_operators.fingerprint()
             || prev.escaped_operator_names != self.fn_table.has_escaped_operator_names
             || prev.escaped_slot_names != self.fn_table.has_escaped_slot_names
             || prev.may_install_bindings != self.fn_table.may_install_bindings

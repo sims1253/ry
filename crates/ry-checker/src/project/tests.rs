@@ -896,3 +896,332 @@ fn package_r_forwarders_do_not_inherit_quoting_from_outside_r() {
         "{diagnostics:?}"
     );
 }
+
+#[test]
+fn s7_operator_edits_refresh_other_files_and_return_inference() {
+    let mut project = Project::new();
+    project.add_file(
+        "class.R".into(),
+        parse_file("class.R", "class_widget <- S7::new_S3_class('widget')\n"),
+    );
+    let registration = "S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1\n";
+    project.add_file("method.R".into(), parse_file("method.R", registration));
+    project.add_file(
+        "use.R".into(),
+        parse_file(
+            "use.R",
+            "f <- function() structure('x', class = 'widget') + 1\nf()\n",
+        ),
+    );
+    let count = |diags: &[(String, Vec<Diagnostic>)]| {
+        diags
+            .iter()
+            .flat_map(|(_, ds)| ds)
+            .filter(|d| d.code == "RY040")
+            .count()
+    };
+    assert_eq!(count(&project.check()), 0);
+    project.update_file("method.R".into(), parse_file("method.R", "").into());
+    assert_eq!(count(&assert_matches_cold(&mut project)), 1);
+    project.update_file(
+        "method.R".into(),
+        parse_file("method.R", registration).into(),
+    );
+    assert_eq!(count(&assert_matches_cold(&mut project)), 0);
+    project.update_file(
+        "class.R".into(),
+        parse_file("class.R", "class_widget <- S7::new_S3_class('other')\n").into(),
+    );
+    assert_eq!(count(&assert_matches_cold(&mut project)), 1);
+}
+
+#[test]
+fn s7_descriptor_bindings_stay_scoped_to_their_package_namespace() {
+    let mut project = Project::new();
+    project.set_package_facts(
+        [
+            (
+                "p1/R/a.R".to_string(),
+                ry_workspace::PackageFacts {
+                    source_package: Some("p1".into()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "p2/R/a.R".to_string(),
+                ry_workspace::PackageFacts {
+                    source_package: Some("p2".into()),
+                    ..Default::default()
+                },
+            ),
+        ]
+        .into(),
+    );
+    project.add_file(
+        "p1/R/a.R".into(),
+        parse_file(
+            "p1/R/a.R",
+            "A <- S7::new_S3_class('p1_cls')\n\
+             S7::method(`+`, list(A, S7::class_any)) <- function(e1, e2) 1\n\
+             structure('x', class = 'p1_cls') + 1\n",
+        ),
+    );
+    project.add_file(
+        "p2/R/a.R".into(),
+        parse_file(
+            "p2/R/a.R",
+            "A <- S7::new_S3_class('p2_cls')\n\
+             structure('x', class = 'p2_cls') + 1\n",
+        ),
+    );
+    let diagnostics = project.check();
+    let p1_ry040 = diagnostics
+        .iter()
+        .find(|(p, _)| p == "p1/R/a.R")
+        .unwrap()
+        .1
+        .iter()
+        .filter(|d| d.code == "RY040")
+        .count();
+    let p2_ry040 = diagnostics
+        .iter()
+        .find(|(p, _)| p == "p2/R/a.R")
+        .unwrap()
+        .1
+        .iter()
+        .filter(|d| d.code == "RY040")
+        .count();
+    assert_eq!(p1_ry040, 0, "{diagnostics:?}");
+    assert_eq!(p2_ry040, 1, "{diagnostics:?}");
+}
+
+#[test]
+fn s7_deferred_registrar_call_edits_refresh_incremental_diagnostics() {
+    let mut project = Project::new();
+    project.add_file(
+        "reg.R".into(),
+        parse_file(
+            "reg.R",
+            "class_widget <- S7::new_S3_class('widget')\n\
+             register_ops <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\n",
+        ),
+    );
+    project.add_file("boot.R".into(), parse_file("boot.R", ""));
+    project.add_file(
+        "use.R".into(),
+        parse_file("use.R", "structure('x', class = 'widget') + 1\n"),
+    );
+    let count = |diags: &[(String, Vec<Diagnostic>)]| {
+        diags
+            .iter()
+            .flat_map(|(_, ds)| ds)
+            .filter(|d| d.code == "RY040")
+            .count()
+    };
+    assert_eq!(count(&project.check()), 1);
+    project.update_file(
+        "boot.R".into(),
+        parse_file("boot.R", "register_ops()\n").into(),
+    );
+    assert_eq!(count(&assert_matches_cold(&mut project)), 0);
+    project.update_file("boot.R".into(), parse_file("boot.R", "").into());
+    assert_eq!(count(&assert_matches_cold(&mut project)), 1);
+}
+
+#[test]
+fn s7_unrelated_call_edit_keeps_incremental_refinement_path() {
+    let mut project = Project::new();
+    project.add_file("a.R".into(), parse_file("a.R", "f <- function() 1L\n"));
+    project.add_file("b.R".into(), parse_file("b.R", "g <- function() 2L\n"));
+    project.check();
+    let prev_s7 = project.prev_tables.s7_operators.clone();
+    project.update_file(
+        "a.R".into(),
+        parse_file("a.R", "print(1L)\nf <- function() 1L\n").into(),
+    );
+    let collected = project.collect_uncached();
+    project.collected_files.extend(collected);
+    let merged = project.merge_collected(project.cached_in_order());
+    project.fn_table = merged.0;
+    assert_eq!(prev_s7, project.fn_table.s7_operators.fingerprint());
+    assert!(
+        project.compute_fixpoint_scope().is_some(),
+        "adding print() in a non-S7 workspace must not invalidate incremental refinement"
+    );
+    assert_matches_cold(&mut project);
+
+    // S23: Inserting an unrelated `print()` above an existing S7 registration
+    // shifts byte offsets without changing the cross-file fingerprint.
+    let mut s7_proj = Project::new();
+    s7_proj.add_file(
+        "a.R".into(),
+        parse_file(
+            "a.R",
+            "W <- S7::new_S3_class('widget')\nS7::method(`+`, list(W, S7::class_any)) <- function(e1, e2) 1\n",
+        ),
+    );
+    s7_proj.add_file(
+        "b.R".into(),
+        parse_file("b.R", "structure('x', class = 'widget') + 1\n"),
+    );
+    s7_proj.check();
+    let prev_fp = s7_proj.prev_tables.s7_operators.clone();
+    s7_proj.update_file(
+        "a.R".into(),
+        parse_file(
+            "a.R",
+            "print(1L)\nW <- S7::new_S3_class('widget')\nS7::method(`+`, list(W, S7::class_any)) <- function(e1, e2) 1\n",
+        )
+        .into(),
+    );
+    let collected = s7_proj.collect_uncached();
+    s7_proj.collected_files.extend(collected);
+    let merged = s7_proj.merge_collected(s7_proj.cached_in_order());
+    s7_proj.fn_table = merged.0;
+    assert_eq!(prev_fp, s7_proj.fn_table.s7_operators.fingerprint());
+    assert!(s7_proj.compute_fixpoint_scope().is_some());
+    assert_matches_cold(&mut s7_proj);
+
+    // S21 + S29: Keep `Y` defined after `02_x.R`/`03_chain.R` and make `X`
+    // multi-bound so `C6` and `X` remain unexpanded `Named` chains in the
+    // fingerprint, forcing a deep visit of `X` before a shallow revisit.
+    let mut depth_proj = Project::new();
+    depth_proj.add_file(
+        "01_reg.R".into(),
+        parse_file(
+            "01_reg.R",
+            "S7::method(`*`, list(C6, S7::class_any)) <- function(e1, e2) 1\n\
+             S7::method(`+`, list(X, S7::class_any)) <- function(e1, e2) 1\n",
+        ),
+    );
+    depth_proj.add_file(
+        "02_x.R".into(),
+        parse_file(
+            "02_x.R",
+            "X <- Y | S7::class_integer\nX <- Y | S7::class_double\n",
+        ),
+    );
+    depth_proj.add_file(
+        "03_chain.R".into(),
+        parse_file(
+            "03_chain.R",
+            "C1 <- X | S7::class_logical\n\
+             C2 <- C1 | S7::class_logical\n\
+             C3 <- C2 | S7::class_logical\n\
+             C4 <- C3 | S7::class_logical\n\
+             C5 <- C4 | S7::class_logical\n\
+             C6 <- C5 | S7::class_logical\n",
+        ),
+    );
+    depth_proj.add_file(
+        "04_y.R".into(),
+        parse_file("04_y.R", "Y <- S7::new_S3_class('other')\n"),
+    );
+    depth_proj.add_file(
+        "05_use.R".into(),
+        parse_file("05_use.R", "structure('x', class = 'widget') + 1\n"),
+    );
+    let count_ry040 = |diags: &[(String, Vec<Diagnostic>)]| {
+        diags
+            .iter()
+            .flat_map(|(_, ds)| ds)
+            .filter(|d| d.code == "RY040")
+            .count()
+    };
+    assert_eq!(count_ry040(&depth_proj.check()), 1);
+    depth_proj.update_file(
+        "04_y.R".into(),
+        parse_file("04_y.R", "Y <- S7::new_S3_class('widget')\n").into(),
+    );
+    assert_eq!(count_ry040(&assert_matches_cold(&mut depth_proj)), 0);
+
+    // S26 + S32: Cross-file alias `old <- W` captured into `U` keeps `W` even
+    // after `old` is rebound in the same file.
+    let mut alias_proj = Project::new();
+    alias_proj.add_file(
+        "a.R".into(),
+        parse_file("a.R", "W <- S7::new_S3_class('widget')\n"),
+    );
+    alias_proj.add_file(
+        "b.R".into(),
+        parse_file(
+            "b.R",
+            "old <- W\n\
+             U <- old | S7::class_double\n\
+             old <- S7::new_S3_class('replaced')\n\
+             S7::method(`+`, list(U, S7::class_any)) <- function(e1, e2) 1\n\
+             structure('x', class = 'widget') + 1\n\
+             structure('x', class = 'replaced') + 1\n",
+        ),
+    );
+    assert_eq!(count_ry040(&alias_proj.check()), 1);
+
+    // S31: Rebinding a cross-file class between two calls to the same registrar
+    // runs the second registrar call with the rebound class.
+    let mut rebind_call_proj = Project::new();
+    rebind_call_proj.add_file(
+        "a.R".into(),
+        parse_file(
+            "a.R",
+            "W <- S7::new_S3_class('first')\n\
+             install <- function() { S7::method(`+`, list(W, S7::class_any)) <- function(e1, e2) 1 }\n",
+        ),
+    );
+    rebind_call_proj.add_file(
+        "b.R".into(),
+        parse_file(
+            "b.R",
+            "install()\n\
+             W <- S7::new_S3_class('second')\n\
+             install()\n\
+             structure('x', class = 'first') + 1\n\
+             structure('x', class = 'second') + 1\n\
+             structure('x', class = 'other') + 1\n",
+        ),
+    );
+    assert_eq!(count_ry040(&rebind_call_proj.check()), 1);
+
+    // Class edits at/beyond MAX_CLASS_DEPTH still invalidate dependent files.
+    let mut boundary_proj = Project::new();
+    boundary_proj.add_file(
+        "classes.R".into(),
+        parse_file(
+            "classes.R",
+            "if (TRUE) {\n\
+               C4 <- S7::new_S3_class('widget')\n\
+               C3 <- C4 | S7::new_S3_class('widget')\n\
+               C2 <- C3 | S7::class_integer\n\
+               C1 <- C2 | S7::class_integer\n\
+               U <- S7::new_S3_class('widget') | C1\n\
+             }\n",
+        ),
+    );
+    boundary_proj.add_file(
+        "methods.R".into(),
+        parse_file(
+            "methods.R",
+            "S7::method(`+`, list(U, S7::class_any)) <- function(e1, e2) 1\n\
+             S7::method(`+`, list(S7::new_S3_class('widget'), S7::class_any)) <- NULL\n",
+        ),
+    );
+    boundary_proj.add_file(
+        "use.R".into(),
+        parse_file("use.R", "structure('x', class = 'widget') + 1\n"),
+    );
+    let _ = boundary_proj.check();
+    boundary_proj.update_file(
+        "classes.R".into(),
+        parse_file(
+            "classes.R",
+            "if (TRUE) {\n\
+               C4 <- S7::new_S3_class('other')\n\
+               C3 <- C4 | S7::new_S3_class('widget')\n\
+               C2 <- C3 | S7::class_integer\n\
+               C1 <- C2 | S7::class_integer\n\
+               U <- S7::new_S3_class('widget') | C1\n\
+             }\n",
+        )
+        .into(),
+    );
+    let _ = assert_matches_cold(&mut boundary_proj);
+}

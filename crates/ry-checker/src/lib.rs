@@ -33,6 +33,7 @@ pub mod post_process;
 pub mod project;
 mod reference_facts;
 mod resolve;
+mod s7;
 mod scope;
 mod scope_journal;
 pub use reference_facts::{

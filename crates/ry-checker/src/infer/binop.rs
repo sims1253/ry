@@ -23,6 +23,8 @@ impl Checker {
         operand_proof: OperandEvidence,
         scope: &mut Scope,
     ) -> RType {
+        let s7_dispatches =
+            op.is_arithmetic() && self.s7_operator_may_dispatch(op_symbol(op), &[&lt, &rt], span);
         let mut result = self.infer_binop_value(op, lt, rt, span, operand_proof, scope);
         // An arithmetic result is never a function, even when its mode is
         // unknown (#972). Only an arithmetic method could return a closure.
@@ -31,7 +33,7 @@ impl Checker {
         // rebound operator (`` `*` <- function(a, b) identity ``) may return
         // anything.
         if op.is_arithmetic() {
-            self.mark_arithmetic_non_function(&mut result, op_symbol(op), scope);
+            self.mark_arithmetic_non_function(&mut result, op_symbol(op), s7_dispatches, scope);
         }
         result
     }
@@ -40,10 +42,12 @@ impl Checker {
         &self,
         result: &mut RType,
         symbol: &str,
+        s7_dispatches: bool,
         scope: &Scope,
     ) {
         if result.mode.is_unknown()
             && !self.method_screens().arithmetic
+            && !s7_dispatches
             && !ops_chooser::operator_rebound(self, symbol, scope)
         {
             result.value_facts.non_function = true;
@@ -103,6 +107,15 @@ impl Checker {
         if matches!(op, BinOpKind::In) {
             scope.invalidate_ops_environment();
             return RType::new(Mode::Logical, lt.length);
+        }
+        // S7 signatures dispatch on both arguments through the `Ops` bridge.
+        // Keep a specific S3 method (`+.widget`) when its precedence over the
+        // bridge is proven (exact first class, no competing classed counterpart).
+        if self.s7_operator_may_dispatch(op_symbol(op), &[&lt, &rt], span)
+            && !self.specific_s3_operator_beats_s7(op_symbol(op), &[&lt, &rt])
+        {
+            scope.invalidate_ops_environment();
+            return RType::unknown();
         }
         // Base R has no arithmetic `Ops` method for environments or formulas,
         // so `e + 1` and `fm + 1` error with "non-numeric argument to binary
@@ -585,12 +598,51 @@ impl Checker {
         })
     }
 
+    /// Whether a specific S3 operator method (`+.foo`, not group `Ops.foo`)
+    /// provably takes precedence over an S7 `Ops` bridge on these operands.
+    pub(super) fn specific_s3_operator_beats_s7(&self, symbol: &str, operands: &[&RType]) -> bool {
+        fn exact_first_class(ty: &RType) -> Option<&str> {
+            (ty.mode != Mode::Union
+                && ty.class.known
+                && !ty.class.guarded
+                && !ty.class.storage_proxy
+                && ty.class.len > 0)
+                .then(|| ty.class.names[0].as_deref())
+                .flatten()
+                .filter(|cls| *cls != "default")
+        }
+        fn strictly_classless(ty: &RType) -> bool {
+            ty.mode != Mode::Union && ty.class.is_classless() && !ty.class.storage_proxy
+        }
+        match operands {
+            [single] => exact_first_class(single)
+                .is_some_and(|cls| self.s3_lookup_method(symbol, cls).is_some()),
+            [left, right] => match (exact_first_class(left), exact_first_class(right)) {
+                (Some(cls), None) if strictly_classless(right) => {
+                    self.s3_lookup_method(symbol, cls).is_some()
+                }
+                (None, Some(cls)) if strictly_classless(left) => {
+                    self.s3_lookup_method(symbol, cls).is_some()
+                }
+                (Some(lc), Some(rc)) if lc == rc => self.s3_lookup_method(symbol, lc).is_some(),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     pub(crate) fn try_s3_unary_dispatch(
         &mut self,
         op: UnaryOpKind,
         operand: &RType,
+        span: Span,
     ) -> Option<RType> {
         let symbol = op.symbol();
+        if self.s7_operator_may_dispatch(symbol, &[operand], span)
+            && !self.specific_s3_operator_beats_s7(symbol, &[operand])
+        {
+            return Some(RType::unknown());
+        }
         self.s3_dispatch_on_operand(symbol, &[operand], operand)
     }
 

@@ -197,13 +197,19 @@ impl Checker {
         }) {
             return None;
         }
-        // In `pmap_*`, a component named `x` matches the extractor's `x` formal
-        // before positional matching; without an exact `.l` schema, component
-        // names are unknown.
+        // In `pmap_*`, component names match the extractor's `x` formal before
+        // positional matching: a non-`x` named first component binds into `...`
+        // (leaving a later unnamed component or dot to fill `x`), and a later
+        // component named `x` binds directly to `x`. Without an exact `.l`
+        // schema, component names are unknown.
         if spec.callback_args == [CallbackArg::ElementsOfArg0] {
             let outer =
                 matched_argument_type(arg_types, argument_match, 0).and_then(exact_pluck_schema)?;
-            if outer.columns.iter().skip(1).any(|(name, _)| name == "x") {
+            let first_named_non_x = outer
+                .columns
+                .first()
+                .is_some_and(|(name, _)| !name.starts_with("[[") && name != "x");
+            if first_named_non_x || outer.columns.iter().skip(1).any(|(name, _)| name == "x") {
                 return None;
             }
         }

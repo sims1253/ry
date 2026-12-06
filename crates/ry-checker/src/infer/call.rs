@@ -1130,7 +1130,7 @@ impl Checker {
                 && !result.class.contains("data.frame")
                 && !matches!(
                     lookup_name.as_str(),
-                    "identity" | "invisible" | "force" | "return"
+                    "identity" | "invisible" | "force" | "return" | "na.pass"
                 )
             {
                 result.columns = None;

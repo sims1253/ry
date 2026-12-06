@@ -671,38 +671,67 @@ impl Checker {
             ..
         } = base
         {
-            let Expr::Ident {
+            if let Expr::Ident {
                 name: root_name, ..
             } = root.as_ref()
-            else {
-                return false;
-            };
-            let Some(field) = assigned_column_name(*field_kind, field_args) else {
-                return false;
-            };
-            let Some(root_type) = scope.get(root_name).cloned() else {
-                return false;
-            };
-            if root_type.class.contains("data.frame") {
-                if let Some(schema) = &root_type.columns {
-                    if schema.complete
-                        && schema.get(field).is_none()
-                        && schema.names().iter().any(|name| name.starts_with(field))
-                    {
-                        self.emit_undefined_column(field, schema, span, None);
+                && let Some(field) = assigned_column_name(*field_kind, field_args)
+            {
+                let Some(root_type) = scope.get(root_name).cloned() else {
+                    return false;
+                };
+                if root_type.class.contains("data.frame") {
+                    if let Some(schema) = &root_type.columns {
+                        if schema.complete
+                            && schema.get(field).is_none()
+                            && schema.names().iter().any(|name| name.starts_with(field))
+                        {
+                            self.emit_undefined_column(field, schema, span, None);
+                        }
                     }
                 }
+                let mut field_type = root_type
+                    .columns
+                    .as_ref()
+                    .and_then(|schema| schema.get(field))
+                    .unwrap_or_else(|| vt.clone());
+                // Nested subassignment (`l$a[[1]] <- TRUE`, `l$a$k <- ...`)
+                // mutates the child without updating its inner schema, length,
+                // or coerced mode.
+                if field_type.mode == Mode::List {
+                    field_type.columns = None;
+                    field_type.length = Length::Unknown;
+                } else if !root_type.class.contains("data.frame") {
+                    if field_type.mode != vt.mode {
+                        field_type = RType::unknown();
+                    } else {
+                        field_type.length = Length::Unknown;
+                    }
+                }
+                scope.insert(
+                    root_name.clone(),
+                    type_with_assigned_column(root_type, field, field_type),
+                );
+                return true;
             }
-            let field_type = root_type
-                .columns
-                .as_ref()
-                .and_then(|schema| schema.get(field))
-                .unwrap_or(vt);
-            scope.insert(
-                root_name.clone(),
-                type_with_assigned_column(root_type, field, field_type),
-            );
-            return true;
+            // Deeper or positional nested writes (`l[[1]][[1]] <- TRUE`,
+            // `l$a$b[[1]] <- TRUE`) cannot update nested list schemas in place;
+            // invalidate the root plain list's schema so downstream reads do
+            // not keep pre-write child schemas.
+            let mut cursor = root.as_ref();
+            while let Expr::Index { base: inner, .. } = cursor {
+                cursor = inner.as_ref();
+            }
+            if let Expr::Ident {
+                name: root_name, ..
+            } = cursor
+                && let Some(mut root_type) = scope.get(root_name).cloned()
+                && root_type.mode == Mode::List
+                && !root_type.class.contains("data.frame")
+            {
+                root_type.columns = None;
+                scope.insert(root_name.clone(), root_type);
+            }
+            return false;
         }
         let Expr::Ident {
             name: base_name, ..
@@ -786,9 +815,24 @@ impl Checker {
                             crate::NamePresence::Present => {}
                         }
                     }
-                    updated = type_with_assigned_column(updated, &name, vt.clone());
+                    let assigned = if !is_frame
+                        && updated.mode == Mode::List
+                        && (vt.mode == Mode::List || crate::may_delete_element(&vt))
+                    {
+                        RType::unknown()
+                    } else {
+                        vt.clone()
+                    };
+                    updated = type_with_assigned_column(updated, &name, assigned);
                 }
-                if added > 0 || !certain {
+                if !is_frame && updated.mode == Mode::List && crate::may_delete_element(&vt) {
+                    if let Some(schema) = updated.columns.as_ref() {
+                        let mut schema = (**schema).clone();
+                        schema.complete = false;
+                        updated = updated.with_columns(Arc::new(schema));
+                    }
+                    updated.length = Length::Unknown;
+                } else if added > 0 || !certain {
                     let floor = updated.length.min_possible().saturating_add(added);
                     updated.length = if certain {
                         match updated.length.exact() {

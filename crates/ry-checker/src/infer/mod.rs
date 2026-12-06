@@ -44,11 +44,17 @@ mod types;
 pub(crate) mod vacuous;
 mod value_kinds;
 
-/// Parse an R numbered-dot symbol (`..1`, `` `..1` ``, `..01`, etc.) to its
-/// 1-based position (or `Some(0)` for `..0`, which still resolves through `...`
-/// rather than ordinary bindings).
+/// Parse an R numbered-dot symbol (`..1`, `` `..1` ``, `..01`, `` `\x2e\x2e1` ``,
+/// etc.) to its 1-based position (or `Some(0)` for `..0`, which still resolves
+/// through `...` rather than ordinary bindings).
 pub(crate) fn numbered_dot_index(name: &str) -> Option<usize> {
-    let semantic = semantic_argument_name(name);
+    let decoded;
+    let semantic = if name.starts_with('`') && name.ends_with('`') && name.contains('\\') {
+        decoded = ry_core::parser::decode_r_quoted_name(name)?;
+        decoded.as_str()
+    } else {
+        semantic_argument_name(name)
+    };
     let digits = semantic.strip_prefix("..")?;
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;

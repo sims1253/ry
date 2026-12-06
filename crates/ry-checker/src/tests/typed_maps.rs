@@ -325,6 +325,7 @@ fn purrr_formula_callbacks_bind_pronouns_and_check_result_shapes() {
         "map_dbl('text', ~ ..1)",
         "map_dbl('text', ~ ..01)",
         "map_dbl('text', ~ `..1`)",
+        r"map_lgl('bad', ~ `\x2e\x2e1`)",
         "map_dbl(1, ~ ..2, 'text')",
         "map_dbl(1, ~ .y, 'text')",
         "map2_dbl(1, 'text', ~ .y)",
@@ -441,7 +442,10 @@ fn purrr_pluck_callbacks_check_proven_paths_and_defaults() {
         "`[[.widget` <- function(...) TRUE; purrr::map_lgl(structure('bad', class = 'widget'), 1L)",
         "purrr::map_lgl(list(list(a = 'bad')), 'a', x = list(a = TRUE))",
         "purrr::pmap_lgl(list(list(list(a = 'bad')), x = list(list(a = TRUE))), 'a')",
+        "purrr::pmap_lgl(list(other = list(list(a = 'bad')), list(list(a = TRUE))), 'a')",
         "purrr::map_lgl(list(list(TRUE)), c(1L, recursive = 2L))",
+        "l <- list(a = list('bad')); l$a[[1]] <- TRUE; purrr::map_lgl(list(l), list('a', 1L))",
+        "purrr::map_lgl(list(structure(list(TRUE), dim = 1L, dimnames = list('a'))), 'a')",
     ] {
         let diagnostics = check(source);
         assert!(
@@ -449,4 +453,9 @@ fn purrr_pluck_callbacks_check_proven_paths_and_defaults() {
             "{source}: {diagnostics:?}"
         );
     }
+    let diagnostics = check("x <- na.pass(list(a = 'bad')); x$a + 1");
+    assert!(
+        diagnostics.iter().any(|d| d.code == "RY040"),
+        "na.pass preserves list schema: {diagnostics:?}"
+    );
 }

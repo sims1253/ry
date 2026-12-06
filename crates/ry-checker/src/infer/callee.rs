@@ -207,6 +207,14 @@ impl Checker {
             (None, false, Some(signature)) => (CallTarget::Stub, Some(signature)),
             (None, false, None) => (CallTarget::Unknown, None),
         };
+        let prior_rebind_possible = scope.uncertainty.effects
+            || ((scope.uncertainty.prior_outward_call
+                || (!self.enclosing_formals.is_empty() && self.fn_table.unproven_top_level))
+                && (self.fn_table.may_install_bindings
+                    || self.fn_table.capture_writes.may_write(lookup_name)
+                    || (semantic_name.contains("::")
+                        && (self.fn_table.capture_writes.may_write("::")
+                            || self.fn_table.capture_writes.may_write(":::")))));
         let base_list_apply = matches!(target, CallTarget::Stub)
             && matches!(lookup_name, "lapply" | "sapply" | "vapply")
             && matches!(
@@ -217,7 +225,7 @@ impl Checker {
                     lookup_name,
                     "base",
                     scope,
-                    scope.uncertainty.effects || self.fn_table.may_install_bindings,
+                    prior_rebind_possible,
                 ),
                 crate::resolve::SpecialCallProvenance::Proven
             );

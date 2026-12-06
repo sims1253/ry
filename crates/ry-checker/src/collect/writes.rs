@@ -357,7 +357,7 @@ pub(super) fn named_or_first_positional<'a>(args: &'a [Arg], formal: &str) -> Op
         .or_else(|| args.iter().find(|argument| argument.name.is_none()))
 }
 
-pub(super) fn collect_callable_binding_write(func: &Expr, args: &[Arg], writes: &mut WriteSet) {
+pub(crate) fn collect_callable_binding_write(func: &Expr, args: &[Arg], writes: &mut WriteSet) {
     let Expr::Ident { name, .. } = func else {
         return;
     };
@@ -486,7 +486,7 @@ fn installs_bindings(name: &str) -> bool {
 /// one call contracts rely on: a binding installer, called, passed, or named
 /// to `do.call`, or `assign`/`delayedAssign`/`makeActiveBinding`/`rm` with a
 /// computed name.
-pub(super) fn node_installs_bindings(node: AstNode<'_>) -> bool {
+pub(crate) fn node_installs_bindings(node: AstNode<'_>) -> bool {
     match node {
         AstNode::Expr(Expr::Ident { name, .. }) => installs_bindings(name),
         AstNode::Expr(Expr::Call { func, args, .. }) => {

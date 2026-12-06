@@ -151,6 +151,9 @@ pub(crate) struct Uncertainty {
     /// Raw escaped slot names were supplied directly to a scope. This records
     /// possible masks, never absence of dynamically created bindings.
     pub(crate) escaped_slot_names: bool,
+    /// An earlier call on this path may have run a binding installer or
+    /// outward write in this or an enclosing/global frame.
+    pub(crate) prior_outward_call: bool,
 }
 
 impl Uncertainty {
@@ -173,6 +176,7 @@ impl std::ops::BitOr for Uncertainty {
             literal_values: self.literal_values || other.literal_values,
             unseen_rebinds: self.unseen_rebinds || other.unseen_rebinds,
             escaped_slot_names: self.escaped_slot_names || other.escaped_slot_names,
+            prior_outward_call: self.prior_outward_call || other.prior_outward_call,
         }
     }
 }

@@ -125,28 +125,63 @@ fn storage_proxy_inputs_are_treated_as_possibly_dispatching_at_callback_boundary
 
 #[test]
 fn base_list_apply_provenance_tracks_call_head_timing_and_binding_installers() {
-    // Argument evaluation rebinds `lapply` after R has already selected base::lapply.
-    let rebind_in_arg = "df <- data.frame(a='x',b='y')\nlapply({assign('lapply', function(X,FUN,...) FUN(1L)); df}, function(v) v + 1L)";
-    let diagnostics = check(rebind_in_arg);
-    assert!(
-        diagnostics.iter().any(|d| d.code == "RY040"),
-        "{rebind_in_arg}: {diagnostics:?}"
-    );
-    // A subsequent call sees the rebound `lapply` and does not assume base data.frame coercion.
-    let after_rebind = format!("{rebind_in_arg}\nlapply(df, function(v) v + 1L)");
-    let ry040_count = check(&after_rebind)
-        .iter()
-        .filter(|d| d.code == "RY040")
-        .count();
-    assert_eq!(ry040_count, 1, "{after_rebind}");
+    // Argument evaluation rebinds `lapply` (locally or in `.GlobalEnv`) after
+    // R has already selected base::lapply; only subsequent calls see the rebind.
+    for assign_call in [
+        "assign('lapply', function(X,FUN,...) FUN(1L))",
+        "assign('lapply', function(X,FUN,...) FUN(1L), envir=.GlobalEnv)",
+    ] {
+        let rebind_in_arg = format!(
+            "df <- data.frame(a='x',b='y')\nlapply({{{assign_call}; df}}, function(v) v + 1L)"
+        );
+        let diagnostics = check(&rebind_in_arg);
+        assert!(
+            diagnostics.iter().any(|d| d.code == "RY040"),
+            "{rebind_in_arg}: {diagnostics:?}"
+        );
+        let after_rebind = format!("{rebind_in_arg}\nlapply(df, function(v) v + 1L)");
+        let ry040_count = check(&after_rebind)
+            .iter()
+            .filter(|d| d.code == "RY040")
+            .count();
+        assert_eq!(ry040_count, 1, "{after_rebind}");
+    }
 
-    // A helper installing a global `lapply` disables the base exception.
-    let global_install = "df <- data.frame(a='x',b='y')\ninstall <- function() assign('lapply', function(X,FUN,...) FUN(1L), envir=.GlobalEnv)\ninstall()\nlapply(df, function(v) v + 1L)";
-    let diagnostics = check(global_install);
-    assert!(
-        diagnostics.iter().all(|d| d.code != "RY040"),
-        "{global_install}: {diagnostics:?}"
+    // A prior helper installing a global `lapply` (via `envir = .GlobalEnv` or
+    // `pos = 1L`) disables the base exception for subsequent calls.
+    for install_body in [
+        "assign('lapply', function(X,FUN,...) FUN(1L), envir=.GlobalEnv)",
+        "assign('lapply', function(X,FUN,...) FUN(1L), pos=1L)",
+    ] {
+        let global_install = format!(
+            "df <- data.frame(a='x',b='y')\ninstall <- function() {install_body}\ninstall()\nlapply(df, function(v) v + 1L)"
+        );
+        let diagnostics = check(&global_install);
+        assert!(
+            diagnostics.iter().all(|d| d.code != "RY040"),
+            "{global_install}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn custom_tapply_simplify_contract_is_not_gated_by_base_index_guard() {
+    let stub = r#"{
+        "schema_version":"2", "package":"custom", "version":"test",
+        "functions":{"tapply":{
+            "params":["X","options","FUN"],
+            "higher_order":{"callback_param":"FUN","callback_position":2,
+                "callback_args":["element_of_arg0"],
+                "result":{"kind":"simplify"}},
+            "return":{"mode":"opaque","length":"unknown"}
+        }}
+    }"#;
+    let (diagnostics, scope) = check_with_stubs(
+        "z <- custom::tapply(1L, list(), function(v) 1L)",
+        &[("custom.json", stub)],
     );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(scope.get("z").unwrap().mode, Mode::Integer);
 }
 
 #[test]

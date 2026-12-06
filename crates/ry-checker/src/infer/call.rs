@@ -1,3 +1,4 @@
+use super::call_effect::CallEffect;
 use super::callee::{CallHead, CallHeadFunctionEvidence};
 use super::*;
 use crate::definitions::{S4Call, S4Selection};
@@ -60,6 +61,7 @@ impl Checker {
         let call_unseen_nulls = self.unseen_call_exit_nulls(func, scope);
         self.record_shadowed_diverging_call_head(func, scope);
         let effect = self.call_effect(func, args, scope);
+        let may_run_outward_write = self.call_may_run_outward_write(func, args, &effect, scope);
         // Related-location evidence (#672) survives only an audited base
         // call, never an inert user helper or `message()`.
         let keeps_bindings = !(scope.uncertainty.dynamic_bindings
@@ -84,12 +86,41 @@ impl Checker {
         let opacity = self.observe_call_opacity(span, &result);
         self.record_call_result(span_of(func), span, &result, opacity);
         scope.uncertainty.unseen_rebinds |= !keeps_bindings;
+        scope.uncertainty.prior_outward_call |= may_run_outward_write;
         self.apply_call_effect(&effect, scope);
         if !pure {
             scope.invalidate_ops_environment();
         }
         self.tail_unseen_exit_nulls = call_unseen_nulls;
         result
+    }
+
+    /// Whether executing this call may run an outward write or binding
+    /// installer (`assign(..., envir = ...)`, `pos = 1L`, `<<-`, `eval`, etc.)
+    /// that can rebind a callable before subsequent statements run.
+    fn call_may_run_outward_write(
+        &self,
+        func: &Expr,
+        args: &[Arg],
+        effect: &CallEffect,
+        scope: &Scope,
+    ) -> bool {
+        if matches!(effect, CallEffect::Writes(writes) if writes.opaque || !writes.names.is_empty())
+        {
+            return true;
+        }
+        let mut writes = crate::collect::WriteSet::default();
+        crate::collect::collect_callable_binding_write(func, args, &mut writes);
+        if writes.opaque
+            || !writes.names.is_empty()
+            || crate::collect::node_installs_bindings(AstNode::Expr(func))
+        {
+            return true;
+        }
+        match callee_name(func) {
+            None => true,
+            Some(name) => scope.is_lexical_function(&name) || scope.is_parameter(&name),
+        }
     }
 
     /// The span of the probe argument when this call asserts or catches

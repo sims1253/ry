@@ -208,6 +208,8 @@ impl Checker {
             ReturnSpec::Concrete(ty) => json_length_to_length(JsonLength::parse(&ty.length)),
             ReturnSpec::Slot(_) => Length::Unknown,
         };
+        let base_tapply =
+            base_simplification == Some(true) && crate::semantic_lists::bare_name(name) == "tapply";
         Some(self.infer_ho_result(
             name,
             spec,
@@ -221,6 +223,7 @@ impl Checker {
             walked_return,
             signature.is_degraded(),
             base_list_apply,
+            base_tapply,
         ))
     }
 
@@ -244,6 +247,7 @@ impl Checker {
         walked_return: Option<Option<RType>>,
         degraded: bool,
         base_list_apply: bool,
+        base_tapply: bool,
     ) -> RType {
         let inputs =
             self.higher_order_input_types(spec, arg_types, argument_match, base_list_apply);
@@ -362,7 +366,7 @@ impl Checker {
                 // Some contracts (tapply) have no source-length field.
                 // Dispatch on X or INDEX can still skip the callback and return
                 // a default value whose mode differs from the callback's return.
-                let tapply_index_dispatches = crate::semantic_lists::bare_name(name) == "tapply"
+                let tapply_index_dispatches = base_tapply
                     && matched_argument_type(arg_types, argument_match, 1)
                         .is_none_or(tapply_index_may_dispatch);
                 if inputs

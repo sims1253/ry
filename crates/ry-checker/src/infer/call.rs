@@ -810,10 +810,24 @@ impl Checker {
         // unbound name inside it still fires. Must run before the
         // FnTable stage below so a project-local `lapply` wrapper still
         // gets callback inference.
+        let base_list_apply = matches!(lookup_name.as_str(), "lapply" | "sapply" | "vapply")
+            && call.head.selects_stub()
+            && matches!(
+                self.special_call_provenance(
+                    &name,
+                    func,
+                    &semantic_name,
+                    &lookup_name,
+                    "base",
+                    scope,
+                ),
+                crate::resolve::SpecialCallProvenance::Proven
+            );
         if let Some(signature) = call.head.signature()
             && let Some(result) = self.infer_higher_order_call(
                 &semantic_name,
                 signature,
+                base_list_apply,
                 args,
                 &call.arg_types,
                 scope,

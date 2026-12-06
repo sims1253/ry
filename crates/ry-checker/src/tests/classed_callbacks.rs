@@ -1,0 +1,253 @@
+use super::*;
+
+#[test]
+fn classed_callback_sources_do_not_borrow_storage_elements() {
+    for call in [
+        "Filter(function(v) v + 1L > 0L, x)",
+        "Position(function(v) v + 1L > 0L, x, right=TRUE)",
+        "Find(function(v) v + 1L > 0L, x)",
+        "lapply(x, function(v) v + 1L)",
+        "sapply(x, function(v) v + 1L, USE.NAMES=FALSE)",
+        "vapply(x, function(v) v + 1L, integer(1), USE.NAMES=FALSE)",
+        "base::lapply(FUN=function(v) v + 1L, X=x)",
+    ] {
+        let source = format!(
+            "x <- structure(c('a','b'),class='ry_input')\nas.list.ry_input <- function(x,...) list(1L,2L)\n`[[.ry_input` <- function(x,i,...) 1L\n{call}"
+        );
+        let diagnostics = check(&source);
+        assert!(
+            diagnostics.iter().all(|d| d.code != "RY040"),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn empty_classed_storage_does_not_skip_callback_diagnostics() {
+    for call in [
+        "Filter(function(v) 1L + 'bad', x)",
+        "lapply(x, function(v) 1L + 'bad')",
+        "sapply(x, function(v) 1L + 'bad', USE.NAMES=FALSE)",
+        "vapply(x, function(v) 1L + 'bad', integer(1), USE.NAMES=FALSE)",
+    ] {
+        let source = format!(
+            "x <- structure(character(),class='ry_input')\nas.list.ry_input <- function(x,...) list(1L)\n{call}"
+        );
+        let diagnostics = check(&source);
+        assert!(
+            diagnostics.iter().any(|d| d.code == "RY040"),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn classed_coercion_does_not_prove_result_lengths_or_simplification() {
+    for (call, mode) in [
+        ("lapply(x, function(v) 1L)", Mode::List),
+        (
+            "vapply(x, function(v) 1L, integer(1), USE.NAMES=FALSE)",
+            Mode::Integer,
+        ),
+        ("sapply(x, function(v) 1L, USE.NAMES=FALSE)", Mode::Opaque),
+        (
+            "sapply(x, function(v) 1L, simplify=FALSE, USE.NAMES=FALSE)",
+            Mode::List,
+        ),
+    ] {
+        let source = format!(
+            "as.list.ry_empty <- function(x,...) list()\nx <- structure('a',class='ry_empty')\nz <- {call}"
+        );
+        let (diagnostics, scope) = check_with_scope(&source);
+        assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+        let result = scope.get("z").unwrap();
+        assert_eq!(
+            (result.mode, result.length),
+            (mode, Length::Unknown),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn classed_mapply_dots_can_produce_an_empty_list_including_data_frames() {
+    for input in ["structure('a',class='ry_zero')", "data.frame(a='x', b='y')"] {
+        for simplify in ["TRUE", "FALSE"] {
+            let source = format!(
+                "length.ry_zero <- function(x) 0L\nlength.data.frame <- function(x) 0L\nx <- {input}\nz <- mapply(FUN=function(v) 1L, x=x, USE.NAMES=FALSE, SIMPLIFY={simplify})\nz$field"
+            );
+            let (diagnostics, scope) = check_with_scope(&source);
+            assert!(
+                diagnostics.iter().all(|d| d.code != "RY061"),
+                "{source}: {diagnostics:?}"
+            );
+            assert_eq!(
+                scope.get("z").unwrap().mode,
+                if simplify == "TRUE" {
+                    Mode::Opaque
+                } else {
+                    Mode::List
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn classed_grouping_can_skip_the_callback_without_a_result_length_contract() {
+    let (diagnostics, scope) = check_with_scope(
+        "x <- structure('a',class='ry_input'); split.ry_input <- function(x,f,drop=FALSE,...) list(); z <- tapply(x,1L,function(v) 'bad'); z+1L",
+    );
+    assert!(
+        diagnostics.iter().all(|d| d.code != "RY040"),
+        "{diagnostics:?}"
+    );
+    assert_eq!(scope.get("z").unwrap().mode, Mode::Opaque);
+}
+
+#[test]
+fn base_list_apply_keeps_exact_data_frame_columns_and_lengths() {
+    for call in [
+        "lapply(df, function(v) v + 1L)",
+        "base::lapply(FUN=function(v) v + 1L, X=df)",
+        "sapply(df, function(v) v + 1L, USE.NAMES=FALSE)",
+        "vapply(df, function(v) v + 1L, integer(2), USE.NAMES=FALSE)",
+    ] {
+        let source = format!(
+            "df <- data.frame(a=c('x','y'),b=c('z','w'))\nas.list.data.frame <- function(x,...) list(1L)\nlength.data.frame <- function(x) 0L\n`[[.data.frame` <- function(x,i,...) 1L\n{call}"
+        );
+        let diagnostics = check(&source);
+        assert!(
+            diagnostics.iter().any(|d| d.code == "RY040"),
+            "{source}: {diagnostics:?}"
+        );
+    }
+    for call in [
+        "base::lapply(X=df,FUN=function(v) 1L)",
+        "base::sapply(X=df,FUN=function(v) 1L,USE.NAMES=FALSE)",
+        "base::vapply(X=df,FUN=function(v) 1L,FUN.VALUE=integer(1),USE.NAMES=FALSE)",
+    ] {
+        let source = format!("df <- data.frame(a='x',b='y'); z <- {call}");
+        let (_, scope) = check_with_scope(&source);
+        assert_eq!(scope.get("z").unwrap().length, Length::Known(2), "{source}");
+    }
+}
+
+#[test]
+fn data_frame_precision_requires_the_actual_base_operation() {
+    for (setup, call) in [
+        (
+            "lapply <- function(X,FUN,...) FUN(1L)",
+            "lapply(df,function(v) v+1L)",
+        ),
+        ("mapper <- lapply", "mapper(df,function(v) v+1L)"),
+        ("mapper <- base::lapply", "mapper(df,function(v) v+1L)"),
+        (
+            "`[[.data.frame` <- function(x,i,...) 1L",
+            "Position(function(v) v+1L>0L,df,right=TRUE)",
+        ),
+        (
+            "`[[.data.frame` <- function(x,i,...) 1L",
+            "mapply(function(v) v+1L,df,USE.NAMES=FALSE)",
+        ),
+        (
+            "df <- structure(df,class=c('ry_frame','data.frame')); as.list.ry_frame <- function(x,...) list(1L)",
+            "lapply(df,function(v) v+1L)",
+        ),
+    ] {
+        let source = format!("df <- data.frame(a='x',b='y')\n{setup}\n{call}");
+        let diagnostics = check(&source);
+        assert!(
+            diagnostics.iter().all(|d| d.code != "RY040"),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn custom_contracts_do_not_prove_base_data_frame_conversion() {
+    let stub = r#"{
+        "schema_version":"2", "package":"custom", "version":"test",
+        "functions":{"lapply":{
+            "params":["X","FUN","..."],
+            "higher_order":{"callback_param":"FUN","callback_position":1,
+                "callback_args":["element_of_arg0"],
+                "result":{"kind":"list_of_callback_return","length_arg":0}},
+            "return":{"mode":"list","length":"unknown"}
+        }}
+    }"#;
+    for (source, file, contents) in [
+        (
+            "custom::lapply(df,function(v) v+1L)",
+            "custom.json",
+            stub.to_string(),
+        ),
+        (
+            "base::lapply(df,function(v) v+1L)",
+            "base.json",
+            stub.replace("\"custom\"", "\"base\""),
+        ),
+    ] {
+        let source = format!("df <- data.frame(a='x',b='y'); {source}");
+        let diagnostics = check_with_stubs(&source, &[(file, &contents)]).0;
+        assert!(
+            diagnostics.iter().all(|d| d.code != "RY040"),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn classed_union_members_and_pmap_recycling_do_not_borrow_storage() {
+    for source in [
+        "x <- if(flag) structure('a',class='ry_input') else 1L; as.list.ry_input <- function(x,...) list(1L); lapply(x,function(v) v+1L)",
+        "x <- structure('a',class=identity('ry_input')); lapply(x,function(v) v+1L)",
+        "vec_proxy.ry_component <- function(x,...) list(1L); vec_restore.ry_component <- function(x,to,...) x; x <- structure(list('a'),class='ry_component'); purrr::pmap(list(x,1:2),function(v,other) v+other)",
+        "x <- structure(list(),class='ry_component'); vec_proxy.ry_component <- function(x,...) list(1L); vec_restore.ry_component <- function(x,to,...) x; purrr::pmap(list(x,1:2),function(v,other) 1L+'bad')",
+        "x <- structure(list(list('a')),class='ry_outer'); purrr::pmap(x,function(v) v+1L)",
+    ] {
+        let diagnostics = check(source);
+        let should_flag = source.contains("1L+'bad'");
+        assert_eq!(
+            diagnostics.iter().any(|d| d.code == "RY040"),
+            should_flag,
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn classed_pmap_components_do_not_skip_typed_callback_contracts() {
+    let diagnostics = check(
+        "x <- structure(list(),class='ry_component'); vec_proxy.ry_component <- function(x,...) list(1L); vec_restore.ry_component <- function(x,to,...) x; purrr::pmap_dbl(list(x,1:2),function(v,other) 'bad')",
+    );
+    assert!(
+        diagnostics.iter().any(|d| d.code == "RY080"),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn classless_callback_controls_keep_diagnostics_and_lengths() {
+    for source in [
+        "Filter(function(v) v+1L>0L,c('a','b'))",
+        "Position(function(v) v+1L>0L,c('a','b'),right=TRUE)",
+        "purrr::pmap(list(list('a'),1:2),function(v,other) v+other)",
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            diagnostics.iter().any(|d| d.code == "RY040"),
+            "{source}: {diagnostics:?}"
+        );
+    }
+    let (_, scope) = check_with_scope("z <- sapply(c('a','b'),function(v) 1L)");
+    assert_eq!(
+        (scope.get("z").unwrap().mode, scope.get("z").unwrap().length),
+        (Mode::Integer, Length::Known(2))
+    );
+    let diagnostics = check("lapply(character(),function(v) 1L+'bad')");
+    assert!(
+        diagnostics.iter().all(|d| d.code != "RY040"),
+        "{diagnostics:?}"
+    );
+}

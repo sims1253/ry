@@ -209,17 +209,23 @@ fn s7_builtin_signature_may_match_one_union_member() {
 
 #[test]
 fn s7_uncalled_function_and_null_removal_do_not_screen_arithmetic() {
-    // Uncalled function registration does not execute.
-    let uncalled = "class_widget <- S7::new_S3_class('widget')\n\
-                    unused <- function() {\n\
-                      S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1\n\
-                    }\n\
-                    structure('x', class = 'widget') + 1\n";
-    assert_eq!(arithmetic_lines(&check(uncalled)), [4]);
+    // Uncalled function, quoted call, or call inside an uncalled wrapper does not execute.
+    for dead_setup in [
+        "unused <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }",
+        "register_ops <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\nquote(register_ops())",
+        "register_ops <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\nwrapper <- function() register_ops()",
+    ] {
+        let src = format!(
+            "class_widget <- S7::new_S3_class('widget')\n{dead_setup}\nstructure('x', class = 'widget') + 1\n"
+        );
+        let expected_line = src.lines().count() - 1;
+        assert_eq!(arithmetic_lines(&check(&src)), [expected_line], "{src}");
+    }
 
-    // Called helper or `.onLoad` registration does execute.
+    // Called helper (direct or transitive) or `.onLoad` registration does execute.
     for setup in [
         "register <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\nregister()",
+        "register <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\nboot <- function() register()\nboot()",
         ".onLoad <- function(lib, pkg) { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }",
     ] {
         let src = format!(
@@ -228,12 +234,29 @@ fn s7_uncalled_function_and_null_removal_do_not_screen_arithmetic() {
         assert!(arithmetic_lines(&check(&src)).is_empty(), "{src}");
     }
 
-    // Unconditional removal with `<- NULL` cancels an earlier registration in source order.
-    let removed = "class_widget <- S7::new_S3_class('widget')\n\
-                   S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1\n\
-                   S7::method(`+`, list(class_widget, S7::class_any)) <- NULL\n\
-                   structure('x', class = 'widget') + 1\n";
-    assert_eq!(arithmetic_lines(&check(removed)), [3]);
+    // Unconditional removal with `<- NULL` applies only to uses after the removal.
+    let removed_after_use = "class_widget <- S7::new_S3_class('widget')\n\
+                             S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1\n\
+                             structure('x', class = 'widget') + 1\n\
+                             S7::method(`+`, list(class_widget, S7::class_any)) <- NULL\n\
+                             structure('x', class = 'widget') + 1\n";
+    assert_eq!(arithmetic_lines(&check(removed_after_use)), [4]);
+
+    // Removing one member of an expanded union signature keeps the remaining member active.
+    let partial_remove = "class_widget <- S7::new_S3_class('widget')\n\
+                          S7::method(`+`, list(class_widget, S7::class_numeric)) <- function(e1, e2) 1\n\
+                          S7::method(`+`, list(class_widget, S7::class_integer)) <- NULL\n\
+                          w <- structure('x', class = 'widget')\n\
+                          w + 1L\n\
+                          w + 1.5\n";
+    assert_eq!(arithmetic_lines(&check(partial_remove)), [4]);
+
+    // Self-referential union rebinding must not overflow the stack during add/remove.
+    let self_union = "U <- S7::new_union(U, S7::class_double)\n\
+                      S7::method(`+`, list(U, S7::class_any)) <- function(e1, e2) 1\n\
+                      S7::method(`+`, list(U, S7::class_any)) <- NULL\n\
+                      'a' + 1\n";
+    assert_eq!(arithmetic_lines(&check(self_union)), [3]);
 
     // Conditional removal leaves the registration possibly active.
     let cond_removed = "class_widget <- S7::new_S3_class('widget')\n\
@@ -241,6 +264,31 @@ fn s7_uncalled_function_and_null_removal_do_not_screen_arithmetic() {
                         if (flag) S7::method(`+`, list(class_widget, S7::class_any)) <- NULL\n\
                         structure('x', class = 'widget') + 1\n";
     assert!(arithmetic_lines(&check(cond_removed)).is_empty());
+}
+
+#[test]
+fn s7_bridge_and_class_vector_do_not_admit_unbridged_s3_or_quote() {
+    // Neither `'a'` nor `structure(1, class = 'unrelated')` has an S7 operator bridge.
+    let unbridged = "S7::method(`+`, list(S7::class_character, S7::class_any)) <- function(e1, e2) 1\n\
+                     'a' + structure(1, class = 'unrelated')\n\
+                     'a' + structure(1, class = c('foo', 'S7_object'))\n";
+    assert_eq!(arithmetic_lines(&check(unbridged)), [1]);
+
+    // `S7::class_vector` includes `expression`, not `quote(y)` symbols/calls.
+    let file = parse_file(
+        "test.R",
+        "class_widget <- S7::new_S3_class('widget')\n\
+         S7::method(`+`, list(S7::class_vector, class_widget)) <- function(e1, e2) 1\n",
+    );
+    let mut checker = Checker::new("test.R");
+    checker.collect_fns(&file.stmts);
+    let widget = RType::scalar(Mode::Character).with_class(ClassVector::single("widget"));
+    let sym = RType::scalar(Mode::Language);
+    let expr_val = RType::unknown();
+    let list_val = RType::new(Mode::List, Length::One);
+    assert!(!checker.s7_operator_may_dispatch("+", &[&sym, &widget], Span::default()));
+    assert!(checker.s7_operator_may_dispatch("+", &[&expr_val, &widget], Span::default()));
+    assert!(checker.s7_operator_may_dispatch("+", &[&list_val, &widget], Span::default()));
 }
 
 #[test]

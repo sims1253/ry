@@ -31,7 +31,7 @@ impl Checker {
         // rebound operator (`` `*` <- function(a, b) identity ``) may return
         // anything.
         if op.is_arithmetic() {
-            self.mark_arithmetic_non_function(&mut result, op_symbol(op), scope);
+            self.mark_arithmetic_non_function(&mut result, op_symbol(op), span, scope);
         }
         result
     }
@@ -40,11 +40,12 @@ impl Checker {
         &self,
         result: &mut RType,
         symbol: &str,
+        span: Span,
         scope: &Scope,
     ) {
         if result.mode.is_unknown()
             && !self.method_screens().arithmetic
-            && !self.s7_has_active_operator(symbol)
+            && !self.s7_has_active_operator(symbol, span)
             && !ops_chooser::operator_rebound(self, symbol, scope)
         {
             result.value_facts.non_function = true;
@@ -108,7 +109,7 @@ impl Checker {
         // S7 signatures dispatch on both arguments through the `Ops` bridge.
         // Keep a specific S3 method (`+.widget`) when its precedence over the
         // bridge is proven (exact first class, no competing classed counterpart).
-        if self.s7_operator_may_dispatch(op_symbol(op), &[&lt, &rt])
+        if self.s7_operator_may_dispatch(op_symbol(op), &[&lt, &rt], span)
             && !self.specific_s3_operator_beats_s7(op_symbol(op), &[&lt, &rt])
         {
             scope.invalidate_ops_environment();
@@ -632,9 +633,10 @@ impl Checker {
         &mut self,
         op: UnaryOpKind,
         operand: &RType,
+        span: Span,
     ) -> Option<RType> {
         let symbol = op.symbol();
-        if self.s7_operator_may_dispatch(symbol, &[operand])
+        if self.s7_operator_may_dispatch(symbol, &[operand], span)
             && !self.specific_s3_operator_beats_s7(symbol, &[operand])
         {
             return Some(RType::unknown());

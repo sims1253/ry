@@ -1521,7 +1521,7 @@ impl Checker {
                 if t.class.contains("data.frame") {
                     return t;
                 }
-                if let Some(dispatched) = self.try_s3_unary_dispatch(*op, &t) {
+                if let Some(dispatched) = self.try_s3_unary_dispatch(*op, &t, *span) {
                     return dispatched;
                 }
                 if !matches!(op, UnaryOpKind::Not) && t.class.contains("factor") {
@@ -1562,7 +1562,12 @@ impl Checker {
                             // `-quote(a)` errors in R; not modeled yet.
                             let mut result = RType::unknown();
                             if t.mode.is_unknown() {
-                                self.mark_arithmetic_non_function(&mut result, symbol, scope);
+                                self.mark_arithmetic_non_function(
+                                    &mut result,
+                                    symbol,
+                                    *span,
+                                    scope,
+                                );
                             }
                             result
                         } else {

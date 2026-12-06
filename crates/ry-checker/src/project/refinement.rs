@@ -87,11 +87,6 @@ impl Project {
             || prev.callable_vars != self.fn_table.callable_vars
             || prev.s4_inventory != *self.fn_table.functions.s4()
             || prev.s7_operators != self.fn_table.s7_operators
-            || prev.s7_active_deferred
-                != self.fn_table.s7_operators.active_deferred_registrars(
-                    &self.fn_table.call_sites,
-                    &self.fn_table.r6.installers.string_refs,
-                )
             || prev.escaped_operator_names != self.fn_table.has_escaped_operator_names
             || prev.escaped_slot_names != self.fn_table.has_escaped_slot_names
             || prev.may_install_bindings != self.fn_table.may_install_bindings

@@ -864,6 +864,78 @@
       "severity": "warning",
       "message": "parameter `pkg` has a self-referential default that can never evaluate; forcing the promise errors ('promise already under evaluation')"
     },
+    "purrr::RY080::tests/testthat/test-map2.R:28:5": {
+      "package": "purrr",
+      "code": "RY080",
+      "path": "tests/testthat/test-map2.R",
+      "line": 28,
+      "column": 5,
+      "severity": "error",
+      "message": "`map2_int` requires a scalar `integer` callback result, but the callback returns `character<len=1>`; R rejects this result"
+    },
+    "purrr::RY080::tests/testthat/test-map2.R:29:5": {
+      "package": "purrr",
+      "code": "RY080",
+      "path": "tests/testthat/test-map2.R",
+      "line": 29,
+      "column": 5,
+      "severity": "error",
+      "message": "`map2_int` requires a scalar `integer` callback result, but the callback returns `integer<len=2>`; R rejects this result"
+    },
+    "purrr::RY080::tests/testthat/test-parallel.R:235:5": {
+      "package": "purrr",
+      "code": "RY080",
+      "path": "tests/testthat/test-parallel.R",
+      "line": 235,
+      "column": 5,
+      "severity": "error",
+      "message": "`map2_int` requires a scalar `integer` callback result, but the callback returns `character<len=1>`; R rejects this result"
+    },
+    "purrr::RY080::tests/testthat/test-parallel.R:236:5": {
+      "package": "purrr",
+      "code": "RY080",
+      "path": "tests/testthat/test-parallel.R",
+      "line": 236,
+      "column": 5,
+      "severity": "error",
+      "message": "`map2_int` requires a scalar `integer` callback result, but the callback returns `integer<len=2>`; R rejects this result"
+    },
+    "purrr::RY080::tests/testthat/test-parallel.R:324:5": {
+      "package": "purrr",
+      "code": "RY080",
+      "path": "tests/testthat/test-parallel.R",
+      "line": 324,
+      "column": 5,
+      "severity": "error",
+      "message": "`pmap_int` requires a scalar `integer` callback result, but the callback returns `character<len=1>`; R rejects this result"
+    },
+    "purrr::RY080::tests/testthat/test-parallel.R:325:5": {
+      "package": "purrr",
+      "code": "RY080",
+      "path": "tests/testthat/test-parallel.R",
+      "line": 325,
+      "column": 5,
+      "severity": "error",
+      "message": "`pmap_int` requires a scalar `integer` callback result, but the callback returns `integer<len=2>`; R rejects this result"
+    },
+    "purrr::RY080::tests/testthat/test-pmap.R:32:5": {
+      "package": "purrr",
+      "code": "RY080",
+      "path": "tests/testthat/test-pmap.R",
+      "line": 32,
+      "column": 5,
+      "severity": "error",
+      "message": "`pmap_int` requires a scalar `integer` callback result, but the callback returns `character<len=1>`; R rejects this result"
+    },
+    "purrr::RY080::tests/testthat/test-pmap.R:33:5": {
+      "package": "purrr",
+      "code": "RY080",
+      "path": "tests/testthat/test-pmap.R",
+      "line": 33,
+      "column": 5,
+      "severity": "error",
+      "message": "`pmap_int` requires a scalar `integer` callback result, but the callback returns `integer<len=2>`; R rejects this result"
+    },
     "purrr::RY109::R/progress-bars.R:56:16": {
       "package": "purrr",
       "code": "RY109",

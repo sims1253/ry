@@ -92,7 +92,7 @@ determines the verdict.
 | `RY060` undefined-column | 0/5 | yes | `undefined_column_claim.R` | n/a (syntactic) | - | - | keep | Valid claim; 0 TP / 5 FP. Small absolute count. |
 | `RY061` dollar-on-atomic | 0/21 | yes | `dollar_on_atomic.R` | param-unreachable | - | - | keep | Valid claim; 0 TP / 21 FP. Parameter-unreachable for 1:10 defaults. |
 | `RY070` call-non-function | 2/6 | yes | `call_non_function.R` | n/a (syntactic) | - | - | keep | Valid claim; 2 TP / 6 FP. |
-| `RY080` map-return-type-mismatch | 0/2 | yes | `map_return_type_claim.R` | n/a (syntactic) | - | - | keep | Valid claim; 0 TP / 2 FP. Requires purrr typeshed. |
+| `RY080` map-return-type-mismatch | 16/0 | yes | `map_return_type_claim.R` | n/a (syntactic) | - | - | keep | Valid claim; 16 TP / 0 FP across the corpora (8 TP tidyverse + 8 TP posit, all the same eight `expect_snapshot(error = TRUE, ...)` sites in purrr@481e829 `test-map2.R`, `test-pmap.R`, and `test-parallel.R`, added when #365 enabled purrr formula/pluck callback checking; the two earlier NA-widening FPs were removed in #628). Requires purrr typeshed. |
 | `RY090` unknown-argument | 0/4 | yes | `unknown_argument.R` | n/a (syntactic) | - | yes | keep | Valid syntactic claim; 0 TP / 4 FP. |
 | `RY091` missing-required-argument | 7/4 | yes | `missing_required_argument.R` | n/a (syntactic) | - | - | keep | Valid claim; 7 TP / 4 FP. |
 | `RY092` argument-type-mismatch | 0/2 | yes | `argument_type_mismatch.R` | n/a (syntactic) | - | - | keep | Valid claim; 0 TP / 2 FP. |

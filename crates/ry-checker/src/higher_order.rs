@@ -109,15 +109,17 @@ fn simplify_control(
 }
 
 fn callback_result_rejected(actual: &RType, target: &Mode) -> bool {
+    let proven_non_na_logical = actual.value_facts.all_values_known
+        && !actual.value_facts.prior_na
+        && actual.value_facts.new_na == ry_core::types::NewNaProvenance::None;
     (!modes_compatible(&actual.mode, target)
         || matches!(actual.length, Length::Zero | Length::Known(0))
         || actual.length.proven_above_one())
-        // purrr widens a scalar logical NA (including elements extracted from
-        // logical vectors that may contain NA) to the target's NA (#352).
+        // purrr widens a scalar logical NA to the target's NA (#352); reject
+        // a scalar logical for a non-logical target only when proven non-NA.
         && !(actual.mode == Mode::Logical
             && matches!(actual.length, Length::One | Length::Known(1))
-            && (actual.value_facts.prior_na
-                || actual.value_facts.new_na != ry_core::types::NewNaProvenance::None))
+            && !proven_non_na_logical)
 }
 
 fn definitely_nonempty(length: Length) -> bool {

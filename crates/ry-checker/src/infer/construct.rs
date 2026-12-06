@@ -76,8 +76,16 @@ impl Checker {
                     .map(|t| t.value_facts)
                     .reduce(ry_core::types::ValueFacts::merge_vector)
                     .unwrap_or_default();
-            } else if mode == Mode::Logical && arg_types.iter().any(|t| t.value_facts.prior_na) {
-                result.value_facts.prior_na = true;
+            } else if mode == Mode::Logical {
+                if arg_types.iter().any(|t| t.value_facts.prior_na) {
+                    result.value_facts.prior_na = true;
+                }
+                if arg_types
+                    .iter()
+                    .any(|t| t.value_facts.new_na != ry_core::types::NewNaProvenance::None)
+                {
+                    result.value_facts.new_na = ry_core::types::NewNaProvenance::Possible;
+                }
             }
         }
         if mode.is_unknown() {

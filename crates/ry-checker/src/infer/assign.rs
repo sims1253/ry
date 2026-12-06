@@ -621,13 +621,9 @@ impl Checker {
             };
             if field.starts_with("[[") {
                 // Explicit `[[N]]` names collide with synthetic positional keys;
-                // never delete or overwrite a positional slot by name.
+                // clear the schema instead of deleting or overwriting a slot by name.
                 let mut updated = base;
-                if let Some(schema) = updated.columns.as_ref() {
-                    let mut schema = (**schema).clone();
-                    schema.complete = false;
-                    updated = updated.with_columns(Arc::new(schema));
-                }
+                updated.columns = None;
                 updated.length = Length::Unknown;
                 return updated;
             }
@@ -676,7 +672,18 @@ impl Checker {
                 return updated;
             }
             let presence = crate::name_presence(&base, field);
+            let definitely_null = matches!(value.mode, Mode::Null);
             let may_skip_parent = crate::may_delete_element(&value);
+            // In R, `l$a$b <- NULL` does not create `a` when `a` is absent.
+            if definitely_null && matches!(presence, crate::NamePresence::Absent) {
+                return base;
+            }
+            if may_skip_parent && !matches!(presence, crate::NamePresence::Present) {
+                let mut updated = base;
+                updated.columns = None;
+                updated.length = Length::Unknown;
+                return updated;
+            }
             let child = base
                 .columns
                 .as_ref()
@@ -823,10 +830,23 @@ impl Checker {
                         field_type.length = Length::Unknown;
                     }
                 }
-                scope.insert(
-                    root_name.clone(),
-                    type_with_assigned_column(root_type, field, field_type),
-                );
+                let presence = crate::name_presence(&root_type, field);
+                let mut updated = type_with_assigned_column(root_type, field, field_type);
+                if field.starts_with("[[") {
+                    updated.columns = None;
+                    updated.length = Length::Unknown;
+                } else if crate::may_delete_element(&vt) {
+                    updated.length = Length::lower_bound(updated.length.min_possible());
+                } else if matches!(presence, crate::NamePresence::Absent) {
+                    let floor = updated.length.min_possible();
+                    updated.length = match updated.length.exact() {
+                        Some(length) => crate::exact_length(length.saturating_add(1)),
+                        None => Length::lower_bound(floor.saturating_add(1)),
+                    };
+                } else if matches!(presence, crate::NamePresence::Unknown) {
+                    updated.length = Length::lower_bound(updated.length.min_possible());
+                }
+                scope.insert(root_name.clone(), updated);
                 return true;
             }
             // Deeper or positional nested writes (`l[[1]][[1]] <- TRUE`,
@@ -916,22 +936,24 @@ impl Checker {
                 .unwrap_or_default();
             if !names.is_empty() {
                 let mut updated = base_t;
+                let is_frame = updated.class.contains("data.frame");
+                if !is_frame && names.iter().any(|name| name.starts_with("[[")) {
+                    updated.columns = None;
+                    updated.length = Length::Unknown;
+                    scope.insert(base_name.clone(), updated);
+                    return true;
+                }
                 // R resolves a repeated unmatched subscript to its first
                 // occurrence for plain lists and vectors, but not for data
                 // frames or the empty name; those add one entry per
                 // occurrence.
-                let is_frame = updated.class.contains("data.frame");
                 // R dedups a repeated non-empty name to its first occurrence
                 // for plain lists and vectors, but not for data frames; the
                 // empty name is never matched, so it adds every time.
                 let base_snapshot = is_frame.then(|| updated.clone());
                 let mut added = 0;
                 let mut certain = true;
-                let mut explicit_positional_name = false;
                 for name in names {
-                    if name.starts_with("[[") {
-                        explicit_positional_name = true;
-                    }
                     if name.is_empty() {
                         if is_frame {
                             // `df[""] <- v` errors; no length is provable.
@@ -960,11 +982,6 @@ impl Checker {
                         vt.clone()
                     };
                     updated = type_with_assigned_column(updated, &name, assigned);
-                }
-                if explicit_positional_name && let Some(schema) = updated.columns.as_ref() {
-                    let mut schema = (**schema).clone();
-                    schema.complete = false;
-                    updated = updated.with_columns(Arc::new(schema));
                 }
                 if !is_frame && updated.mode == Mode::List && crate::may_delete_element(&vt) {
                     if let Some(schema) = updated.columns.as_ref() {
@@ -1146,6 +1163,11 @@ impl Checker {
                 IndexKind::Dollar | IndexKind::Double | IndexKind::Single
             ) && matches!(base_t.mode, Mode::List | Mode::Null)
             {
+                if !matches!(kind, IndexKind::Dollar) {
+                    for argument in args {
+                        self.infer(&argument.value, scope);
+                    }
+                }
                 let mut schema = base_t
                     .columns
                     .as_ref()
@@ -1186,15 +1208,11 @@ impl Checker {
             }
             return false;
         };
-        // Explicit `[[N]]` names collide with synthetic positional keys; never
-        // delete or overwrite a positional slot by name.
+        // Explicit `[[N]]` names collide with synthetic positional keys; clear
+        // the schema instead of deleting or overwriting a positional slot.
         if col.starts_with("[[") {
             let mut updated = base_t;
-            if let Some(schema) = updated.columns.as_ref() {
-                let mut schema = (**schema).clone();
-                schema.complete = false;
-                updated = updated.with_columns(Arc::new(schema));
-            }
+            updated.columns = None;
             updated.length = Length::Unknown;
             scope.insert(base_name.clone(), updated);
             return true;

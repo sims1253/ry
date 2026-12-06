@@ -1180,4 +1180,48 @@ fn s7_unrelated_call_edit_keeps_incremental_refinement_path() {
         ),
     );
     assert_eq!(count_ry040(&rebind_call_proj.check()), 1);
+
+    // Class edits at/beyond MAX_CLASS_DEPTH still invalidate dependent files.
+    let mut boundary_proj = Project::new();
+    boundary_proj.add_file(
+        "classes.R".into(),
+        parse_file(
+            "classes.R",
+            "if (TRUE) {\n\
+               C4 <- S7::new_S3_class('widget')\n\
+               C3 <- C4 | S7::new_S3_class('widget')\n\
+               C2 <- C3 | S7::class_integer\n\
+               C1 <- C2 | S7::class_integer\n\
+               U <- S7::new_S3_class('widget') | C1\n\
+             }\n",
+        ),
+    );
+    boundary_proj.add_file(
+        "methods.R".into(),
+        parse_file(
+            "methods.R",
+            "S7::method(`+`, list(U, S7::class_any)) <- function(e1, e2) 1\n\
+             S7::method(`+`, list(S7::new_S3_class('widget'), S7::class_any)) <- NULL\n",
+        ),
+    );
+    boundary_proj.add_file(
+        "use.R".into(),
+        parse_file("use.R", "structure('x', class = 'widget') + 1\n"),
+    );
+    let _ = boundary_proj.check();
+    boundary_proj.update_file(
+        "classes.R".into(),
+        parse_file(
+            "classes.R",
+            "if (TRUE) {\n\
+               C4 <- S7::new_S3_class('other')\n\
+               C3 <- C4 | S7::new_S3_class('widget')\n\
+               C2 <- C3 | S7::class_integer\n\
+               C1 <- C2 | S7::class_integer\n\
+               U <- S7::new_S3_class('widget') | C1\n\
+             }\n",
+        )
+        .into(),
+    );
+    let _ = assert_matches_cold(&mut boundary_proj);
 }

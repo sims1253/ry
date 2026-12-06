@@ -93,8 +93,13 @@ fn bare_s7_method_requires_an_import_or_attachment() {
                   method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1\n\
                   structure('x', class = 'widget') + 1\n";
     assert_eq!(arithmetic_lines(&check(source)), [2]);
-    let imported = check_with(source, |checker| {
+    // Bare `method(...) <- ...` requires `method<-` (not the `method` getter).
+    let getter_only = check_with(source, |checker| {
         checker.set_imported_from([("method".into(), "S7".into())].into());
+    });
+    assert_eq!(arithmetic_lines(&getter_only), [2], "{getter_only:?}");
+    let imported = check_with(source, |checker| {
+        checker.set_imported_from([("method<-".into(), "S7".into())].into());
     });
     assert!(arithmetic_lines(&imported).is_empty(), "{imported:?}");
     let namespace = check_with(source, |checker| {
@@ -113,7 +118,7 @@ fn bare_s7_method_requires_an_import_or_attachment() {
     let masked = check_with(
         &format!("`method<-` <- function(...) NULL\n{source}"),
         |checker| {
-            checker.set_imported_from([("method".into(), "S7".into())].into());
+            checker.set_imported_from([("method<-".into(), "S7".into())].into());
         },
     );
     assert_eq!(arithmetic_lines(&masked), [3], "{masked:?}");
@@ -222,17 +227,24 @@ fn s7_uncalled_function_and_null_removal_do_not_screen_arithmetic() {
         assert_eq!(arithmetic_lines(&check(&src)), [expected_line], "{src}");
     }
 
-    // Called helper (direct or transitive) or `.onLoad` registration does execute.
+    // Called helper (direct or transitive) runs at top level.
     for setup in [
         "register <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\nregister()",
         "register <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\nboot <- function() register()\nboot()",
-        ".onLoad <- function(lib, pkg) { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }",
     ] {
         let src = format!(
             "class_widget <- S7::new_S3_class('widget')\n{setup}\nstructure('x', class = 'widget') + 1\n"
         );
         assert!(arithmetic_lines(&check(&src)).is_empty(), "{src}");
     }
+
+    // `.onLoad` runs after top-level source evaluation: function bodies see its
+    // registration, while top-level arithmetic still reports RY040.
+    let onload_src = "class_widget <- S7::new_S3_class('widget')\n\
+                      .onLoad <- function(lib, pkg) { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\n\
+                      use_after_load <- function() structure('x', class = 'widget') + 1\n\
+                      structure('x', class = 'widget') + 1\n";
+    assert_eq!(arithmetic_lines(&check(onload_src)), [3]);
 
     // Unconditional removal with `<- NULL` applies only to uses after the removal.
     let removed_after_use = "class_widget <- S7::new_S3_class('widget')\n\
@@ -292,6 +304,7 @@ fn s7_bridge_and_class_vector_do_not_admit_unbridged_s3_or_quote() {
         line: 0,
         col: 0,
     };
+    assert!(checker.s7_signature_contains_expression("+"));
     assert!(!checker.s7_operator_may_dispatch("+", &[&sym, &widget], after_registration));
     assert!(checker.s7_operator_may_dispatch("+", &[&expr_val, &widget], after_registration));
     assert!(checker.s7_operator_may_dispatch("+", &[&list_val, &widget], after_registration));
@@ -610,4 +623,86 @@ fn s7_r5_regressions_execution_order_setter_eval_large_subset_and_multiclass_ope
          w <- structure('x', class = 'widget')\n\
          w + install()\n";
     assert!(arithmetic_lines(&check(shared_end_operand_call)).is_empty());
+}
+
+#[test]
+fn s7_coderabbit_regressions_dispatch_facts_helpers_returns_and_scoping() {
+    // 1. Binary `+` S7 registration must not suppress non-function fact (RY070) for unary `+mu`.
+    let unary_non_fn = "W <- S7::new_S3_class('widget')\n\
+                        S7::method(`+`, list(W, S7::class_double)) <- function(e1, e2) identity\n\
+                        g <- function(mu) { v <- +mu; v(mu) }\n";
+    let diags = check(unary_non_fn);
+    assert!(
+        diags.iter().any(|d| d.code == "RY070"),
+        "expected RY070 for non-matching unary `+`, got {diags:?}"
+    );
+
+    // 2. Unary S7 method on a data.frame subclass takes precedence over Ops.data.frame.
+    let df_subclass_unary = "W <- S7::new_S3_class('widget')\n\
+                             S7::method(`-`, list(W, S7::class_missing)) <- function(e1, e2) 'str'\n\
+                             df <- structure(data.frame(a = 1), class = c('widget', 'data.frame'))\n\
+                             out <- -df\n";
+    let (_, scope) = check_with_scope(df_subclass_unary);
+    assert!(scope.get("out").unwrap().mode.is_unknown());
+
+    // 3. A later top-level removal must not suppress dispatch inside an earlier function call.
+    let call_before_remove = "W <- S7::new_S3_class('widget')\n\
+                              S7::method(`+`, list(W, S7::class_any)) <- function(e1, e2) 1\n\
+                              f <- function(x) x + 1\n\
+                              f(structure('x', class = 'widget'))\n\
+                              S7::method(`+`, list(W, S7::class_any)) <- NULL\n";
+    assert!(arithmetic_lines(&check(call_before_remove)).is_empty());
+
+    // 4. `base::identity(1)` does not activate a local `identity` registrar.
+    let qualified_other_pkg = "W <- S7::new_S3_class('widget')\n\
+                               identity <- function(x) { S7::method(`+`, list(W, S7::class_any)) <- function(e1, e2) 1; x }\n\
+                               base::identity(1)\n\
+                               structure('x', class = 'widget') + 1\n";
+    assert_eq!(arithmetic_lines(&check(qualified_other_pkg)), [3]);
+
+    // 5. Unconditional removal inside a called helper replays at the call site; uncalled does not.
+    let helper_uninstall = "W <- S7::new_S3_class('widget')\n\
+                            S7::method(`+`, list(W, S7::class_any)) <- function(e1, e2) 1\n\
+                            uninstall <- function() { S7::method(`+`, list(W, S7::class_any)) <- NULL }\n\
+                            uninstall()\n\
+                            structure('x', class = 'widget') + 1\n";
+    assert_eq!(arithmetic_lines(&check(helper_uninstall)), [4]);
+
+    let uncalled_uninstall = "W <- S7::new_S3_class('widget')\n\
+                              S7::method(`+`, list(W, S7::class_any)) <- function(e1, e2) 1\n\
+                              uninstall <- function() { S7::method(`+`, list(W, S7::class_any)) <- NULL }\n\
+                              structure('x', class = 'widget') + 1\n";
+    assert!(arithmetic_lines(&check(uncalled_uninstall)).is_empty());
+
+    // 6. Registrations after an unconditional `base::return(NULL)` are unreachable.
+    let after_return = "W <- S7::new_S3_class('widget')\n\
+                        install <- function() {\n\
+                          base::return(NULL)\n\
+                          S7::method(`+`, list(W, S7::class_any)) <- function(e1, e2) 1\n\
+                        }\n\
+                        install()\n\
+                        structure('x', class = 'widget') + 1\n";
+    assert_eq!(arithmetic_lines(&check(after_return)), [6]);
+
+    // 7. A registrar's local class binding shadows the global class binding of the same name.
+    let local_class_shadow = "W <- S7::new_S3_class('other')\n\
+                              install <- function() {\n\
+                                W <- S7::new_S3_class('widget')\n\
+                                S7::method(`+`, list(W, S7::class_any)) <- function(e1, e2) 1\n\
+                              }\n\
+                              install()\n\
+                              structure('x', class = 'widget') + 1\n\
+                              structure('x', class = 'other') + 1\n";
+    assert_eq!(arithmetic_lines(&check(local_class_shadow)), [7]);
+
+    // 8. A conditional non-function overwrite preserves the nested registrar.
+    let cond_non_fn_overwrite = "W <- S7::new_S3_class('widget')\n\
+                                 run <- function() {\n\
+                                   install <- function() { S7::method(`+`, list(W, S7::class_any)) <- function(e1, e2) 1 }\n\
+                                   if (FALSE) install <- NULL\n\
+                                   install()\n\
+                                 }\n\
+                                 run()\n\
+                                 structure('x', class = 'widget') + 1\n";
+    assert!(arithmetic_lines(&check(cond_non_fn_overwrite)).is_empty());
 }

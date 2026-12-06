@@ -23,6 +23,8 @@ impl Checker {
         operand_proof: OperandEvidence,
         scope: &mut Scope,
     ) -> RType {
+        let s7_dispatches =
+            op.is_arithmetic() && self.s7_operator_may_dispatch(op_symbol(op), &[&lt, &rt], span);
         let mut result = self.infer_binop_value(op, lt, rt, span, operand_proof, scope);
         // An arithmetic result is never a function, even when its mode is
         // unknown (#972). Only an arithmetic method could return a closure.
@@ -31,7 +33,7 @@ impl Checker {
         // rebound operator (`` `*` <- function(a, b) identity ``) may return
         // anything.
         if op.is_arithmetic() {
-            self.mark_arithmetic_non_function(&mut result, op_symbol(op), span, scope);
+            self.mark_arithmetic_non_function(&mut result, op_symbol(op), s7_dispatches, scope);
         }
         result
     }
@@ -40,12 +42,12 @@ impl Checker {
         &self,
         result: &mut RType,
         symbol: &str,
-        span: Span,
+        s7_dispatches: bool,
         scope: &Scope,
     ) {
         if result.mode.is_unknown()
             && !self.method_screens().arithmetic
-            && !self.s7_has_active_operator(symbol, span)
+            && !s7_dispatches
             && !ops_chooser::operator_rebound(self, symbol, scope)
         {
             result.value_facts.non_function = true;
@@ -598,7 +600,7 @@ impl Checker {
 
     /// Whether a specific S3 operator method (`+.foo`, not group `Ops.foo`)
     /// provably takes precedence over an S7 `Ops` bridge on these operands.
-    fn specific_s3_operator_beats_s7(&self, symbol: &str, operands: &[&RType]) -> bool {
+    pub(super) fn specific_s3_operator_beats_s7(&self, symbol: &str, operands: &[&RType]) -> bool {
         fn exact_first_class(ty: &RType) -> Option<&str> {
             (ty.mode != Mode::Union
                 && ty.class.known

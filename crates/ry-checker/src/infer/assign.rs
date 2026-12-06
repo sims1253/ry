@@ -667,6 +667,17 @@ impl Checker {
                     .as_ref()
                     .is_some_and(|schema| schema.unique_prefix_match(field).is_some());
             let existing_field = base.columns.as_ref().and_then(|schema| schema.get(field));
+            // A classed or storage-proxy child setter (`$<-.drop`, `[[<-.foo`)
+            // may return NULL, causing the outer base `$<-` to delete `field`.
+            let child_may_dispatch = existing_field
+                .as_ref()
+                .is_some_and(|ty| !ty.class.is_classless() || ty.class.storage_proxy);
+            if child_may_dispatch {
+                let mut updated = base;
+                updated.columns = None;
+                updated.length = Length::Unknown;
+                return updated;
+            }
             // In R, `l$a$b <- NULL` leaves an absent non-prefix field untouched,
             // deletes `a` if `l$a` is `NULL`, and reads a unique prefix match
             // via `$` before writing to `field`.
@@ -848,6 +859,8 @@ impl Checker {
                             RType::unknown()
                         }
                     });
+                let child_may_dispatch =
+                    !field_type.class.is_classless() || field_type.class.storage_proxy;
                 // Nested subassignment (`l$a[[1]] <- TRUE`, `l$a$k <- ...`)
                 // mutates the child without updating its inner schema, length,
                 // or coerced mode.
@@ -864,8 +877,12 @@ impl Checker {
                     }
                 }
                 let presence = crate::name_presence(&root_type, field);
+                let is_plain_list =
+                    root_type.mode == Mode::List && !root_type.class.contains("data.frame");
                 let mut updated = type_with_assigned_column(root_type, field, field_type);
-                if crate::infer::construct::is_synthesized_list_slot_name(field) {
+                if crate::infer::construct::is_synthesized_list_slot_name(field)
+                    || (is_plain_list && child_may_dispatch)
+                {
                     updated.columns = None;
                     updated.length = Length::Unknown;
                 } else if crate::may_delete_element(&vt) {
@@ -1306,7 +1323,12 @@ impl Checker {
         }
         scope.retain_scalar_assertions(|name| evaluated.scalar_asserted_bindings.contains(name));
         for name in names {
-            if let Some(after) = evaluated.get(&name) {
+            if args.len() > 1 {
+                // A dispatchable or rebound method with multiple subscripts may
+                // force any subset in any order, so bindings mutated across
+                // subscripts cannot retain pre-write or sequential-final types.
+                scope.insert(name, RType::unknown());
+            } else if let Some(after) = evaluated.get(&name) {
                 let joined = match scope.get(&name) {
                     Some(before) => before.clone().join(after.clone()),
                     None => after.clone(),
@@ -1374,7 +1396,10 @@ fn invalidate_nested_plain_list_root(expr: &Expr, scope: &mut Scope) {
 fn remove_column_with_length(updated: &mut RType, field: &str, presence: crate::NamePresence) {
     if let Some(schema) = updated.columns.as_ref() {
         let mut schema = (**schema).clone();
-        schema.columns.retain(|(name, _)| name != field);
+        // Base R `$<- NULL` / `[[<- NULL` removes only the first matching name.
+        if let Some(pos) = schema.columns.iter().position(|(name, _)| name == field) {
+            schema.columns.remove(pos);
+        }
         *updated = std::mem::replace(updated, RType::unknown()).with_columns(Arc::new(schema));
     }
     updated.length = match presence {

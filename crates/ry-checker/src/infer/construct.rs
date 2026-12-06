@@ -198,8 +198,14 @@ impl Checker {
             x_type.columns = None;
         }
         if !matched.is_one_to_one() {
+            let value_facts = if x_type.length.may_be_empty() {
+                ry_core::types::ValueFacts::default()
+            } else {
+                x_type.value_facts
+            };
             return RType {
                 length: Length::Unknown,
+                value_facts,
                 ..x_type
             };
         }
@@ -227,7 +233,20 @@ impl Checker {
                 }
                 _ => Length::Unknown,
             };
-            return RType { length, ..x_type };
+            // Padding a possibly empty vector to a non-zero length introduces `NA`,
+            // so any proven non-NA facts on `x_type` no longer hold.
+            let value_facts = if x_type.length.may_be_empty()
+                && !matches!(length, Length::Zero | Length::Known(0))
+            {
+                ry_core::types::ValueFacts::default()
+            } else {
+                x_type.value_facts
+            };
+            return RType {
+                length,
+                value_facts,
+                ..x_type
+            };
         }
         // Track `times` / `each` as `Option<Option<i64>>`:
         //   * outer None      -> not supplied (use default 1)

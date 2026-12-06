@@ -64,7 +64,7 @@ impl Checker {
     /// as_mapper reads a value, so a named spec must not borrow a function
     /// stub. Base apply's match.fun has different symbol fallback semantics.
     pub(super) fn purrr_callback_has_bound_spec(&self, callback: &Expr, scope: &Scope) -> bool {
-        let Expr::Ident { name, .. } = self.unwrap_callback_identity(callback) else {
+        let Expr::Ident { name, .. } = self.unwrap_callback_identity(callback, scope) else {
             return false;
         };
         let callee = Callee::parse(name);

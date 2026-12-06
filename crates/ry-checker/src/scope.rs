@@ -607,7 +607,12 @@ impl Scope {
         if !self.narrowed_bindings.is_empty() {
             self.narrowed_bindings.remove(&name);
         }
-        if semantic_argument_name(&name) == "..." {
+        let decoded = ry_core::parser::decode_r_quoted_name(&name);
+        if decoded
+            .as_deref()
+            .unwrap_or_else(|| semantic_argument_name(&name))
+            == "..."
+        {
             self.numbered_dots = None;
         }
         self.bindings.insert(name, t);

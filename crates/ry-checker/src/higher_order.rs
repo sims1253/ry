@@ -283,6 +283,18 @@ impl Checker {
             && !inputs.iter().any(|ty| {
                 matches!(ty.length, Length::Zero | Length::Known(0)) || ty.mode == Mode::Function
             });
+        let forwarded_dots = args.iter().any(|argument| self.is_forwarded_dots(argument));
+        let input_from_dots = |formal: usize| {
+            argument_bound_to_formal(args, argument_match, formal)
+                .is_none_or(|arg| self.is_forwarded_dots(arg))
+        };
+        let dots_may_supply_empty_input = forwarded_dots
+            && spec.callback_args.iter().any(|cb_arg| match cb_arg {
+                CallbackArg::ElementOfArg0 | CallbackArg::ElementsOfArg0 => input_from_dots(0),
+                CallbackArg::ElementOfArg1 => input_from_dots(1),
+                CallbackArg::ElementsAfterCallback => true,
+                _ => false,
+            });
         let callback_types = inputs.iter().map(RType::element).collect::<Vec<_>>();
         let callback = argument_bound_to_formal(args, argument_match, spec.callback_position)
             .map(|argument| &argument.value);
@@ -307,7 +319,7 @@ impl Checker {
                 .and_then(|callback| match walked_return {
                     Some(walked) => walked,
                     None => {
-                        let callback = self.unwrap_callback_identity(callback);
+                        let callback = self.unwrap_callback_identity(callback, scope);
                         if self.is_purrr_callback_call(name)
                             && let Some(rhs) = self.purrr_formula_rhs(callback, scope)
                         {
@@ -340,11 +352,12 @@ impl Checker {
                 })
         };
         // A stub degraded for version drift (#811) does not enforce its
-        // callback contract.
+        // callback contract, nor does a call whose unresolved iteration input
+        // may come from forwarded `...` (which can be empty at runtime).
         if let Some(target) = spec
             .callback_return_mode
             .as_deref()
-            .filter(|_| !degraded)
+            .filter(|_| !degraded && !dots_may_supply_empty_input)
             .and_then(concrete_json_mode)
             // Exact outer schemas describe each actual iteration. A proven
             // bad row must not disappear when joined with valid rows.
@@ -548,16 +561,26 @@ impl Checker {
     /// wrapping a function literal or name, return the inner `.f`.
     /// `in_parallel` is type-transparent (purrr >= 1.1.0), so callers
     /// that infer a callback's return type or walk its body should look
-    /// through it. Returns the original expression unchanged otherwise.
-    pub(crate) fn unwrap_callback_identity<'a>(&self, expr: &'a Expr) -> &'a Expr {
+    /// through it. Returns the original expression unchanged otherwise or when
+    /// a local binding masks the wrapper.
+    pub(crate) fn unwrap_callback_identity<'a>(&self, expr: &'a Expr, scope: &Scope) -> &'a Expr {
         if let Expr::Call { func, args, .. } = expr {
             if let Expr::Ident { name, .. } = func.as_ref() {
-                let is_identity = self
-                    .resolve_typeshed_sig(name)
-                    .and_then(|sig| sig.higher_order)
-                    .is_some_and(|spec| {
-                        matches!(spec.result.kind, HigherOrderResultKind::CallbackIdentity)
-                    });
+                let bare = crate::semantic_lists::bare_name(name);
+                let masked = self.call_head_binding(name, bare, scope).is_local()
+                    || (name.contains("::")
+                        && self.literal_bindings_may_be_shadowed(
+                            ["::", "`::`"],
+                            &HashSet::new(),
+                            scope,
+                        ));
+                let is_identity = !masked
+                    && self
+                        .resolve_typeshed_sig(name)
+                        .and_then(|sig| sig.higher_order)
+                        .is_some_and(|spec| {
+                            matches!(spec.result.kind, HigherOrderResultKind::CallbackIdentity)
+                        });
                 if is_identity {
                     if let Some(first) = args.first() {
                         return &first.value;
@@ -656,7 +679,7 @@ impl Checker {
         // Look through a `purrr::in_parallel(.f)` / `in_parallel(.f)`
         // wrapper: it is type-transparent, so the callback's return is
         // the inner function's return.
-        let callback = self.unwrap_callback_identity(callback);
+        let callback = self.unwrap_callback_identity(callback, scope);
         match callback {
             Expr::Function { params, body, .. } => self.callback_literal_return(
                 params,
@@ -844,7 +867,7 @@ impl Checker {
         let cb = &argument_bound_to_formal(args, &argument_match, spec.callback_position)?.value;
         // Look through a `purrr::in_parallel(.f)` wrapper so the inner
         // function's body is walked (in_parallel is type-transparent).
-        let cb = self.unwrap_callback_identity(cb);
+        let cb = self.unwrap_callback_identity(cb, scope);
         let formula_body = self
             .is_purrr_callback_call(name)
             .then(|| self.purrr_formula_rhs(cb, scope))

@@ -488,7 +488,7 @@ fn purrr_pluck_callbacks_check_proven_paths_and_defaults() {
         );
     }
     // Nested complex replacements also invalidate non-list roots (data frames, atomics).
-    let df_mode = check("df <- data.frame(a = 1); mode(df$a) <- 'logical'; df$a + 1");
+    let df_mode = check("df <- data.frame(a = 'TRUE'); mode(df$a) <- 'logical'; df$a + 1");
     assert!(
         df_mode.iter().all(|d| d.code != "RY040"),
         "mode(df$a) <- 'logical' invalidates df schema: {df_mode:?}"
@@ -503,6 +503,48 @@ fn purrr_pluck_callbacks_check_proven_paths_and_defaults() {
         parallel_scope.get("res").unwrap().element().mode,
         Mode::Integer
     );
+    // CodeRabbit regressions:
+    for source in [
+        // Forwarded `...` may supply an empty iteration input.
+        "f <- function(...) purrr::map_lgl(.f = ~ 'bad', ...)",
+        // Masked `in_parallel` is not unwrapped into a formula callback.
+        "library(purrr); in_parallel <- function(.f) function(x) TRUE; purrr::map_lgl(1L, in_parallel(~ 'bad'))",
+        // Dispatchable child setter (`$<-.drop`) may return NULL and empty the outer list.
+        "`$<-.drop` <- function(x, name, value) NULL; l <- list(a = structure(list(b = TRUE), class = 'drop')); l$a$b <- TRUE; purrr::map_lgl(list(l), 'a')",
+        // Dispatchable `[[<-.foo` may return NULL and remove `a` so slot 1 becomes `b`.
+        "`[[<-.foo` <- function(x, i, value) NULL; l <- list(a = structure(list(TRUE), class = 'foo'), b = TRUE); l$a[[1L]] <- TRUE; purrr::map_lgl(list(l), 1L)",
+        // Multi-subscript dispatchable `[<-.foo` may force only `i`, leaving `x` logical.
+        "`[<-.foo` <- function(x, i, j, value) { force(i); x }; x <- 'bad'; l <- structure(list(1), class = 'foo'); l[{ x <- TRUE; 1L }, { x <- 'bad'; 1L }] <- TRUE; purrr::map_lgl(list(x), list())",
+        // Plain-list `$<- NULL` removes only the first matching duplicate name.
+        "l <- list(p = list(a = FALSE, a = TRUE)); l$p$a <- NULL; purrr::map_lgl(1, ~ l$p$a)",
+        // `rep` padding a zero-length logical vector with `length.out` introduces NA.
+        "purrr::map_int(1L, ~ rep(rep(c(TRUE), times = 0), length.out = 1))",
+        // Escaped `...` formal clears outer formula `numbered_dots`.
+        "purrr::map_chr(1, ~ (function(`\\x2e..`) ..1)('ok'))",
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            diagnostics.iter().all(|d| d.code != "RY080"),
+            "{source}: {diagnostics:?}"
+        );
+    }
+    let (_, drop_scope) = check_with_scope(
+        "`$<-.drop` <- function(x, name, value) NULL\nl <- list(a = structure(list(b = TRUE), class = 'drop'))\nl$a$b <- TRUE\n",
+    );
+    let dropped_l = drop_scope.get("l").unwrap();
+    assert_eq!(dropped_l.length, Length::Unknown);
+    assert!(dropped_l.columns.is_none());
+    // Positive controls for forwarded dots (explicit non-empty input) and non-empty `rep`.
+    for source in [
+        "f <- function(...) purrr::map_lgl(1:3, ~ 'bad', ...)",
+        "purrr::map_chr(1L, ~ rep(c(TRUE), length.out = 1))",
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            diagnostics.iter().any(|d| d.code == "RY080"),
+            "{source}: {diagnostics:?}"
+        );
+    }
 }
 
 #[test]

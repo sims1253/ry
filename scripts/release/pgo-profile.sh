@@ -28,15 +28,10 @@ fi
 target=$1
 host=$(rustc -vV | sed -n 's/^host: //p')
 
-# The instrumented binary segfaults on exit on the macos-15 runners,
-# even for `ry --version`, with and without strip and LTO (#854).
-if [[ $target == *-apple-darwin ]]; then
-  echo "Skipping PGO for $target: the instrumented binary crashes on macOS" >&2
-  exit 0
-fi
 # A runner of another architecture cannot run the instrumented binary
-# (dist cross-compiles aarch64-pc-windows-msvc and armv7 on x64 runners).
-if [[ ${target%%-*} != "${host%%-*}" ]]; then
+# (dist cross-compiles aarch64-pc-windows-msvc and armv7 on x64 runners),
+# except x86_64-apple-darwin on arm64 macOS via Rosetta.
+if [[ ${target%%-*} != "${host%%-*}" && ! ($target == x86_64-apple-darwin && $host == aarch64-apple-darwin) ]]; then
   echo "Skipping PGO for $target: cross-compiled on $host, cannot run here" >&2
   exit 0
 fi

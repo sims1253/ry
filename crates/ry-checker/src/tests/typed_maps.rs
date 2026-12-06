@@ -191,6 +191,9 @@ fn typed_callback_contract_is_independent_of_result_length() {
         "pmap_dbl(list(1, 2), function(x, y) 'x')",
         "map_int(1, function(x) c(1L, 2L))",
         "map_lgl(1, function(x) NULL)",
+        "map_lgl(1, ~ NULL)",
+        "map_lgl(list(list()), list('owners', 1, 'me'))",
+        "map_lgl(list(list()), base::list('owners', 1, 'me'))",
     ] {
         for source in [format!("purrr::{call}"), format!("library(purrr)\n{call}")] {
             let diags = check(&source);
@@ -309,4 +312,127 @@ fn recursive_apply_replace_preserves_outer_class_without_element_claims() {
     let result = scope.get("result").unwrap();
     assert!(result.class.contains("widget"));
     assert!(result.columns.is_none());
+}
+
+#[test]
+fn purrr_formula_callbacks_bind_pronouns_and_check_result_shapes() {
+    for call in [
+        "map_dbl(1:3, ~ 'text')",
+        "map_lgl(1:3, ~ NULL)",
+        "map_int(1:3, ~ c(.x, .x))",
+        "map_dbl('text', ~ .x)",
+        "map_dbl('text', ~ .)",
+        "map_dbl('text', ~ ..1)",
+        "map_dbl(1, ~ ..2, 'text')",
+        "map_dbl(1, ~ .y, 'text')",
+        "map2_dbl(1, 'text', ~ .y)",
+        "map2_dbl(1, 'text', ~ ..2)",
+        "pmap_dbl(list(1, 2, 'text'), ~ ..3)",
+        "pmap_dbl(list(.x = 'text', number = 1), ~ .x)",
+        "map_lgl(1, ~ { answer <- NULL; answer })",
+    ] {
+        let source = format!("purrr::{call}");
+        let diagnostics = check(&source);
+        assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+        assert_eq!(diagnostics[0].code, "RY080", "{source}: {diagnostics:?}");
+    }
+    for source in [
+        "purrr::map_int(1:3, ~ .x + 1L)",
+        "purrr::map_int(1:3, ~ . + 1L)",
+        "purrr::map_int(1:3, ~ ..1 + 1L)",
+        "purrr::map2_dbl(1, 2, ~ .x + .y)",
+        "purrr::map_dbl(numeric(0), ~ 'text')",
+        "f <- function(x) purrr::map_lgl(x, ~ .x$me)",
+        "purrr::map_dbl(1, ~ NA)",
+        "purrr::map_chr(NA, ~ .x)",
+        "purrr::map_dbl(1, ~ ..2, 2)",
+        "purrr::pmap_dbl(list(. = 1, text = 'text'), ~ .)",
+        "purrr::pmap_dbl(list(.y = 1, text = 'text'), ~ .y)",
+        "purrr::pmap_dbl(list(.x = 'text', number = 1), ~ ..1)",
+        "f <- function(...) purrr::map_dbl(1, ~ ..2, ...)",
+        "lapply(1, ~ 'text')",
+        "formula <- ~ name_resolved_later",
+        "`~` <- function(...) identity; purrr::map_dbl(1, ~ 'text')",
+    ] {
+        let diagnostics = check(source);
+        assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+    }
+    let diagnostics = check("purrr::map_int(1, ~ unbound_formula_name)");
+    assert_eq!(
+        diagnostics.iter().filter(|d| d.code == "RY010").count(),
+        1,
+        "{diagnostics:?}"
+    );
+    let (_, scope) = check_with_scope("result <- purrr::map(1:3, ~ .x + 1L)");
+    assert_eq!(scope.get("result").unwrap().element().mode, Mode::Integer);
+}
+
+#[test]
+fn purrr_pluck_callbacks_check_proven_paths_and_defaults() {
+    for call in [
+        "map_lgl(list(list()), list('owners', 1, 'me'))",
+        "map_lgl(list(list(owners = list(list(me = NULL)))), list('owners', 1, 'me'))",
+        "map_lgl(list(list(owners = list(list(me = 'yes')))), list('owners', 1, 'me'))",
+        "map_lgl(list(list(other = TRUE)), 'me')",
+        "map_lgl(list(list(me = TRUE), list()), 'me')",
+        "map_lgl(list(list(me = TRUE), list(me = 'text')), 'me')",
+        "map_lgl(list(list(TRUE)), 2L)",
+        "map_lgl(list(list(TRUE)), 2)",
+        "map_lgl(list(list(me = c(TRUE, FALSE))), 'me')",
+        "map_lgl(list(list(me = logical(0))), 'me', .default = FALSE)",
+        "map_dbl(list(list(me = 'text')), 'me', .default = 0)",
+        "map_lgl(list(list()), 'me', .default = 'text')",
+        "map_lgl(list(list()), 'me', .default = NULL)",
+        "map_lgl(list(list()), 'me', .default = logical(0))",
+        "map_lgl(list(list()), 'me', .default = c(TRUE, FALSE))",
+        "map_lgl(list(list(a = list(me = NULL))), c('a', 'me'))",
+        "map_lgl(list(list(list(NULL))), c(1L, 1L))",
+    ] {
+        let source = format!("purrr::{call}");
+        let diagnostics = check(&source);
+        assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+        assert_eq!(diagnostics[0].code, "RY080", "{source}: {diagnostics:?}");
+    }
+    for call in [
+        "map_lgl(list(), 'me')",
+        "map_lgl(list(list()), list('owners', 1, 'me'), .default = FALSE)",
+        "map_lgl(list(list(owners = list(list(me = TRUE)))), list('owners', 1, 'me'))",
+        "map_lgl(list(list(me = TRUE)), 'me')",
+        "map_lgl(list(list(me = NULL)), 'me', .default = FALSE)",
+        "map_lgl(list(c(TRUE, FALSE)), 2L)",
+        "map_lgl(list(list(me = TRUE), list(me = FALSE)), 'me')",
+        "map_lgl(list(list(me = TRUE), list(me = FALSE)), 1L)",
+        "map_dbl(list(list(me = 1L)), 'me')",
+        "map_lgl(list(list(me = NA)), 'me')",
+        "map_lgl(list(list(me = TRUE)), 'me', .default = 'unused')",
+        "map_lgl(list(list()), 'me', .null = FALSE)",
+        "map_lgl(list(structure(list(), class = 'custom')), 'me')",
+        "map_lgl(list(list()), -1L)",
+    ] {
+        let source = format!("purrr::{call}");
+        let diagnostics = check(&source);
+        assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+    }
+    for source in [
+        "f <- function(x) purrr::map_lgl(x, list('owners', 1, 'me'))",
+        "f <- function(x) purrr::map_lgl(x, 'me')",
+        "f <- function(x) purrr::map_lgl(x, 1L)",
+        "f <- function(x, default) purrr::map_lgl(x, 'me', .default = default)",
+        "f <- function(...) purrr::map_lgl(list(list()), 'me', ...)",
+        "f <- function(index) purrr::map_lgl(list(list()), list(index))",
+        "identity <- 'me'; purrr::map_lgl(list(list(me = TRUE)), identity)",
+        "identity <- list('me'); purrr::map_lgl(list(list(me = TRUE)), identity)",
+        "f <- function(list) purrr::map_lgl(1, list('me'))",
+        "f <- function() { list <- getOption('constructor'); purrr::map_lgl(base::list(base::list()), list('me')) }",
+        "x <- purrr::map(1:3, function(x) list(me = TRUE)); purrr::map_lgl(x, 'me')",
+        "f <- function(xs) { x <- purrr::map(xs, function(x) list(me = TRUE)); purrr::map_lgl(x, 'unmodeled') }",
+        "f <- function(...) purrr::map_lgl(list(list(...)), 'me')",
+        "purrr::map_lgl(list(list(`[[1]]` = TRUE)), '[[1]]')",
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            diagnostics.iter().all(|d| d.code != "RY080"),
+            "{source}: {diagnostics:?}"
+        );
+    }
 }

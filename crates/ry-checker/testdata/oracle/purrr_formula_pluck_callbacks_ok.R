@@ -1,0 +1,18 @@
+# oracle: must-pass
+stopifnot(identical(purrr::map_int(1:3, ~ .x + 1L), 2:4))
+stopifnot(identical(purrr::map_int(1:3, ~ . + 1L), 2:4))
+stopifnot(identical(purrr::map2_int(1L, 2L, ~ ..1 + ..2), 3L))
+resources <- list(list(owners = list(list(me = TRUE))))
+stopifnot(identical(purrr::map_lgl(resources, list("owners", 1, "me")), TRUE))
+stopifnot(identical(purrr::map_lgl(list(list()), list("owners", 1, "me"), .default = FALSE), FALSE))
+stopifnot(identical(purrr::map_lgl(list(list(me = NULL)), "me", .default = FALSE), FALSE))
+stopifnot(identical(purrr::map_lgl(list(list(me = TRUE), list(me = FALSE)), "me"), c(TRUE, FALSE)))
+stopifnot(identical(purrr::map_lgl(list(list(me = TRUE), list(me = FALSE)), 1L), c(TRUE, FALSE)))
+stopifnot(identical(purrr::map_lgl(list(list(a = list(me = TRUE))), c("a", "me")), TRUE))
+stopifnot(identical(purrr::pmap_dbl(list(.x = "text", number = 1), ~ ..1), 1))
+stopifnot(identical(purrr::pmap_dbl(list(.y = 1, text = "text"), ~ .y), 1))
+stopifnot(identical(purrr::map_dbl(1, ~ ..2, 2), 2))
+identity <- "me"
+stopifnot(identical(purrr::map_lgl(list(list(me = TRUE)), identity), TRUE))
+identity <- list("me")
+stopifnot(identical(purrr::map_lgl(list(list(me = TRUE)), identity), TRUE))

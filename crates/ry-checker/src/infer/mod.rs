@@ -1048,6 +1048,14 @@ impl Checker {
                 }
             }
             None => {
+                // Numbered dots read a variadic argument, not an ordinary
+                // unbound name. purrr formula inference can bind their types;
+                // other dots frames keep the previous opaque result.
+                if name.strip_prefix("..").is_some_and(|index| {
+                    !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
+                }) {
+                    return RType::unknown();
+                }
                 // A defused/data-mask scope resolves its names against
                 // an environment ry cannot enumerate (a data mask, or
                 // the closure a quoting helper splices the block

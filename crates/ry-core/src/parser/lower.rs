@@ -241,7 +241,7 @@ impl RParser {
             "true" => Some(Expr::Logical(true, self.span(n))),
             "false" => Some(Expr::Logical(false, self.span(n))),
             "null" => Some(Expr::Null(self.span(n))),
-            "identifier" | "dots" => Some(Expr::Ident {
+            "identifier" | "dots" | "dot_dot_i" => Some(Expr::Ident {
                 name: text(n, src)?,
                 span: self.span(n),
             }),
@@ -488,6 +488,22 @@ impl RParser {
             "+" if matches!(expr, Expr::Integer(..) | Expr::Double(..)) => return Some(expr),
             "+" => UnaryOpKind::Pos,
             "!" => UnaryOpKind::Not,
+            // Preserve a one-sided formula's RHS for consumers such as
+            // purrr callbacks. Like binary `~`, it is a quoting call.
+            "~" => {
+                return Some(Expr::Call {
+                    func: Box::new(Expr::Ident {
+                        name: "~".into(),
+                        span: self.span(op_node),
+                    }),
+                    args: vec![Arg {
+                        name: None,
+                        span: self.span(expr_node),
+                        value: expr,
+                    }],
+                    span,
+                });
+            }
             _ => return Some(Expr::Unknown(span)),
         };
         Some(Expr::UnaryOp {

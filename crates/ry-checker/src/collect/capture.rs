@@ -153,9 +153,8 @@ fn mention_step(node: AstNode<'_>, parameter: &str) -> ControlFlow<(), Descend> 
         AstNode::Expr(Expr::Ident { name, .. }) => {
             let name = semantic_argument_name(name);
             name == parameter
-                // `...elt(n)` forces a dots element; bare `..1` lowers to
-                // `Expr::Unknown`, which already counts, but `` `..1` `` is
-                // an identifier.
+                // `...elt(n)` and numbered dots force a dots element.
+                // Both bare and backticked `..1` are identifiers.
                 // An escaped spelling may decode to `..1`.
                 || (parameter == "..."
                     && (bare_name(name) == "...elt"

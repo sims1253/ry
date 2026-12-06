@@ -1,8 +1,30 @@
 {
   "schema_version": "2",
   "package": "S7",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "functions": {
+    ":=": {
+      "params": [
+        {
+          "name": "lhs",
+          "required": true
+        },
+        {
+          "name": "rhs",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "eval": {
+        "lhs": "quoted_symbol",
+        "rhs": "quoted_expression"
+      },
+      "scope_effect": "unknown_bindings"
+    },
     "as_class": {
       "params": [
         {
@@ -24,7 +46,8 @@
           "required": true
         },
         "class",
-        "arg"
+        "arg",
+        "call"
       ],
       "return": {
         "mode": "opaque",
@@ -43,6 +66,89 @@
           "required": true
         },
         "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "convert_lazy": {
+      "params": [
+        {
+          "name": "from",
+          "required": true
+        },
+        {
+          "name": "to",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "deprecated_class": {
+      "params": [
+        {
+          "name": "name",
+          "required": true
+        },
+        "...",
+        {
+          "name": "when",
+          "required": true
+        },
+        "new",
+        "method",
+        "alias"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "deprecated_generic": {
+      "params": [
+        {
+          "name": "name",
+          "required": true
+        },
+        "dispatch_args",
+        "fun",
+        {
+          "name": "when",
+          "required": true
+        },
+        "new",
+        "method",
+        "new_label"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "deprecated_property": {
+      "params": [
+        {
+          "name": "old",
+          "required": true
+        },
+        "new",
+        {
+          "name": "when",
+          "required": true
+        },
+        "method",
+        "class",
+        "default",
+        "validator"
       ],
       "return": {
         "mode": "opaque",
@@ -143,6 +249,24 @@
         }
       ]
     },
+    "new_external_class": {
+      "params": [
+        {
+          "name": "package",
+          "required": true
+        },
+        {
+          "name": "name",
+          "required": true
+        },
+        "version"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "new_external_generic": {
       "params": [
         {
@@ -186,7 +310,7 @@
     "new_object": {
       "params": [
         {
-          "name": ".parent",
+          "name": "_parent",
           "required": true
         },
         "..."
@@ -219,7 +343,9 @@
           "required": true
         },
         "constructor",
-        "validator"
+        "validator",
+        "default",
+        "attributes"
       ],
       "return": {
         "mode": "opaque",
@@ -262,6 +388,19 @@
         },
         {
           "name": "name",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "prop_info": {
+      "params": [
+        {
+          "name": "object",
           "required": true
         }
       ],
@@ -338,6 +477,20 @@
         "na": true
       }
     },
+    "S4_contains": {
+      "params": [
+        {
+          "name": "class",
+          "required": true
+        },
+        "env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "S4_register": {
       "params": [
         {
@@ -358,6 +511,29 @@
           "name": "object",
           "required": true
         }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "S7_class_desc": {
+      "params": [
+        {
+          "name": "class",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "S7_classes": {
+      "params": [
+        "env"
       ],
       "return": {
         "mode": "opaque",
@@ -404,12 +580,52 @@
         "na": true
       }
     },
+    "S7_generic_call": {
+      "params": [
+        "match",
+        "skip"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "S7_generic_fun": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "S7_generics": {
+      "params": [
+        "env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "S7_inherits": {
       "params": [
         {
           "name": "x",
           "required": true
         },
+        "class"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "S7_methods": {
+      "params": [
+        "generic",
         "class"
       ],
       "return": {
@@ -426,10 +642,44 @@
         "na": true
       }
     },
+    "S7_on_build": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "S7_on_load": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "S7_on_unload": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "S7_user_frame": {
+      "params": [
+        "skip"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "set_props": {
       "params": [
         {
-          "name": "object",
+          "name": "_object",
           "required": true
         },
         "...",

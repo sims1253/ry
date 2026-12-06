@@ -1,27 +1,51 @@
 {
   "schema_version": "2",
   "package": "lifecycle",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "functions": {
     "badge": {
       "params": [
-        "stage"
+        {
+          "name": "stage",
+          "required": true
+        }
       ],
       "return": {
-        "mode": "opaque",
-        "length": "unknown",
-        "na": true
+        "mode": "character",
+        "length": "1",
+        "na": false
       }
     },
     "deprecate_soft": {
       "params": [
-        "when",
-        "what",
-        "with",
-        "details",
-        "id",
-        "env",
-        "user_env"
+        {
+          "name": "when",
+          "required": true
+        },
+        {
+          "name": "what",
+          "required": true
+        },
+        {
+          "name": "with",
+          "default": true
+        },
+        {
+          "name": "details",
+          "default": true
+        },
+        {
+          "name": "id",
+          "default": true
+        },
+        {
+          "name": "env",
+          "default": true
+        },
+        {
+          "name": "user_env",
+          "default": true
+        }
       ],
       "return": {
         "mode": "opaque",
@@ -31,12 +55,28 @@
     },
     "deprecate_stop": {
       "params": [
-        "when",
-        "what",
-        "with",
-        "details",
-        "env"
+        {
+          "name": "when",
+          "required": true
+        },
+        {
+          "name": "what",
+          "required": true
+        },
+        {
+          "name": "with",
+          "default": true
+        },
+        {
+          "name": "details",
+          "default": true
+        },
+        {
+          "name": "env",
+          "default": true
+        }
       ],
+      "no_return": true,
       "return": {
         "mode": "opaque",
         "length": "unknown",
@@ -45,14 +85,38 @@
     },
     "deprecate_warn": {
       "params": [
-        "when",
-        "what",
-        "with",
-        "details",
-        "id",
-        "always",
-        "env",
-        "user_env"
+        {
+          "name": "when",
+          "required": true
+        },
+        {
+          "name": "what",
+          "required": true
+        },
+        {
+          "name": "with",
+          "default": true
+        },
+        {
+          "name": "details",
+          "default": true
+        },
+        {
+          "name": "id",
+          "default": true
+        },
+        {
+          "name": "always",
+          "default": true
+        },
+        {
+          "name": "env",
+          "default": true
+        },
+        {
+          "name": "user_env",
+          "default": true
+        }
       ],
       "return": {
         "mode": "opaque",
@@ -70,49 +134,81 @@
     },
     "expect_defunct": {
       "params": [
-        "expr"
+        {
+          "name": "expr",
+          "required": true
+        }
       ],
       "return": {
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "injection": {
+        "expr": "full"
       }
     },
     "expect_deprecated": {
       "params": [
-        "expr",
-        "regexp",
+        {
+          "name": "expr",
+          "required": true
+        },
+        {
+          "name": "regexp",
+          "default": true
+        },
         "..."
       ],
       "return": {
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "injection": {
+        "expr": "full"
       }
     },
     "is_present": {
       "params": [
-        "arg"
+        {
+          "name": "arg",
+          "required": false,
+          "default": false
+        }
       ],
       "return": {
-        "mode": "opaque",
-        "length": "unknown",
-        "na": true
+        "mode": "logical",
+        "length": "1",
+        "na": false
       }
     },
     "last_lifecycle_warnings": {
       "params": [],
       "return": {
-        "mode": "opaque",
+        "mode": "list",
         "length": "unknown",
-        "na": true
+        "na": true,
+        "class": [
+          "lifecycle_warnings",
+          "list"
+        ]
       }
     },
     "lifecycle_linter": {
       "params": [
-        "packages",
-        "which",
-        "symbol_is_undesirable"
+        {
+          "name": "packages",
+          "default": true
+        },
+        {
+          "name": "which",
+          "default": true
+        },
+        {
+          "name": "symbol_is_undesirable",
+          "default": true
+        }
       ],
       "return": {
         "mode": "opaque",
@@ -122,11 +218,26 @@
     },
     "lint_lifecycle": {
       "params": [
-        "packages",
-        "path",
-        "pattern",
-        "which",
-        "symbol_is_undesirable"
+        {
+          "name": "packages",
+          "required": true
+        },
+        {
+          "name": "path",
+          "default": true
+        },
+        {
+          "name": "pattern",
+          "default": true
+        },
+        {
+          "name": "which",
+          "default": true
+        },
+        {
+          "name": "symbol_is_undesirable",
+          "default": true
+        }
       ],
       "return": {
         "mode": "opaque",
@@ -136,10 +247,22 @@
     },
     "lint_tidyverse_lifecycle": {
       "params": [
-        "path",
-        "pattern",
-        "which",
-        "symbol_is_undesirable"
+        {
+          "name": "path",
+          "default": true
+        },
+        {
+          "name": "pattern",
+          "default": true
+        },
+        {
+          "name": "which",
+          "default": true
+        },
+        {
+          "name": "symbol_is_undesirable",
+          "default": true
+        }
       ],
       "return": {
         "mode": "opaque",
@@ -149,45 +272,119 @@
     },
     "pkg_lifecycle_statuses": {
       "params": [
-        "package",
-        "which"
+        {
+          "name": "package",
+          "required": true
+        },
+        {
+          "name": "which",
+          "default": true
+        }
       ],
       "return": {
-        "mode": "opaque",
-        "length": "unknown",
-        "na": true
+        "mode": "list",
+        "length": "3",
+        "na": true,
+        "class": [
+          "data.frame"
+        ],
+        "columns": {
+          "package": {
+            "mode": "character",
+            "length": "unknown",
+            "na": true
+          },
+          "fun": {
+            "mode": "character",
+            "length": "unknown",
+            "na": true
+          },
+          "lifecycle": {
+            "mode": "character",
+            "length": "unknown",
+            "na": true
+          }
+        }
       }
     },
     "signal_experimental": {
       "params": [
-        "when",
-        "what",
-        "env"
+        {
+          "name": "when",
+          "required": true
+        },
+        {
+          "name": "what",
+          "required": true
+        },
+        {
+          "name": "env",
+          "default": true
+        }
       ],
       "return": {
-        "mode": "opaque",
-        "length": "unknown",
-        "na": true
+        "mode": "null",
+        "length": "0",
+        "na": false
       }
     },
     "signal_stage": {
       "params": [
-        "stage",
-        "what",
-        "with",
-        "env"
+        {
+          "name": "stage",
+          "required": true
+        },
+        {
+          "name": "what",
+          "required": true
+        },
+        {
+          "name": "with",
+          "default": true
+        },
+        {
+          "name": "env",
+          "default": true
+        }
       ],
       "return": {
-        "mode": "opaque",
-        "length": "unknown",
-        "na": true
+        "mode": "null",
+        "length": "0",
+        "na": false
       }
     },
     "signal_superseded": {
       "params": [
-        "when",
-        "what",
-        "env"
+        {
+          "name": "when",
+          "required": true
+        },
+        {
+          "name": "what",
+          "required": true
+        },
+        {
+          "name": "env",
+          "default": true
+        }
+      ],
+      "return": {
+        "mode": "null",
+        "length": "0",
+        "na": false
+      }
+    }
+  },
+  "s3_methods": [
+    {
+      "generic": "print",
+      "class": "lifecycle_warnings",
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
       ],
       "return": {
         "mode": "opaque",
@@ -195,5 +392,5 @@
         "na": true
       }
     }
-  }
+  ]
 }

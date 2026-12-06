@@ -509,3 +509,74 @@ fn s7_r4_regressions_return_closure_lexical_scope_operand_eval_aliases_and_union
     let expected_bad_line = repeated.lines().count() - 1;
     assert_eq!(arithmetic_lines(&check(&repeated)), [expected_bad_line]);
 }
+
+#[test]
+fn s7_r5_regressions_execution_order_setter_eval_large_subset_and_multiclass_operands() {
+    // S17: Execution-order shadowing and non-function assignments do not block outer registrars.
+    let call_before_shadow = "class_widget <- S7::new_S3_class('widget')\n\
+         install <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\n\
+         outer <- function() {\n\
+           install()\n\
+           install <- function() NULL\n\
+         }\n\
+         outer()\n\
+         structure('x', class = 'widget') + 1\n";
+    assert!(arithmetic_lines(&check(call_before_shadow)).is_empty());
+
+    let non_function_shadow = "class_widget <- S7::new_S3_class('widget')\n\
+         install <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\n\
+         outer <- function() {\n\
+           install <- NULL\n\
+           install()\n\
+         }\n\
+         outer()\n\
+         structure('x', class = 'widget') + 1\n";
+    assert!(arithmetic_lines(&check(non_function_shadow)).is_empty());
+
+    // S25: Direct `method<-` activates only after its value block finishes evaluating.
+    let eval_in_setter = "W <- S7::new_S3_class('widget')\n\
+         w <- structure('x', class = 'widget')\n\
+         S7::`method<-`(`+`, list(W, S7::class_any), { w + 1; function(e1, e2) 1 })\n\
+         w + 1\n";
+    assert_eq!(arithmetic_lines(&check(eval_in_setter)), [2]);
+
+    // S20 + S27: Removing a 33-class union subset from a 34-class union rejects cls_33,
+    // keeps cls_34 active, and lets multi-class c('cls_33', 'cls_34') dispatch via cls_34.
+    let mut union_34 = String::new();
+    let mut names_33 = Vec::new();
+    let mut names_34 = Vec::new();
+    for i in 1..=34 {
+        union_34.push_str(&format!("c{i} <- S7::new_S3_class('cls_{i}')\n"));
+        if i <= 33 {
+            names_33.push(format!("c{i}"));
+        }
+        names_34.push(format!("c{i}"));
+    }
+    union_34.push_str(&format!("U33 <- S7::new_union({})\n", names_33.join(", ")));
+    union_34.push_str(&format!("U34 <- S7::new_union({})\n", names_34.join(", ")));
+    union_34.push_str("S7::method(`+`, list(U34, S7::class_any)) <- function(e1, e2) 1\n");
+    union_34.push_str("S7::method(`+`, list(U33, S7::class_any)) <- NULL\n");
+    union_34.push_str("structure('x', class = 'cls_34') + 1\n");
+    union_34.push_str("structure('x', class = c('cls_33', 'cls_34')) + 1\n");
+    union_34.push_str("structure('x', class = 'cls_33') + 1\n");
+    let expected_rejected_line = union_34.lines().count() - 1;
+    assert_eq!(
+        arithmetic_lines(&check(&union_34)),
+        [expected_rejected_line]
+    );
+
+    // S28: A user-defined `invisible <- function(f) f()` invokes its closure argument.
+    let custom_invisible = "class_widget <- S7::new_S3_class('widget')\n\
+         install <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\n\
+         invisible <- function(f) f()\n\
+         invisible(function() install())\n\
+         structure('x', class = 'widget') + 1\n";
+    assert!(arithmetic_lines(&check(custom_invisible)).is_empty());
+
+    // S24: Many `v <- lhs | rhs` + `print(v)` calls in a non-S7 script stay fast and small.
+    let mut non_s7 = String::from("a <- TRUE\nb <- FALSE\n");
+    for i in 0..500 {
+        non_s7.push_str(&format!("v{i} <- a | b\nprint(v{i})\n"));
+    }
+    assert!(arithmetic_lines(&check(&non_s7)).is_empty());
+}

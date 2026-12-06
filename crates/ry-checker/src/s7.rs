@@ -81,9 +81,14 @@ enum MethodEvent {
         callee: String,
         file: String,
         offset: Option<usize>,
-        /// Top-level class bindings visible at this call site so deferred
-        /// registrars resolve against the bindings active when they run.
-        bindings: Vec<(BindingKey, Class)>,
+    },
+    Bind {
+        key: BindingKey,
+        class: Option<Class>,
+    },
+    Alias {
+        target: BindingKey,
+        source: BindingKey,
     },
 }
 
@@ -142,10 +147,56 @@ impl S7Operators {
 
     fn rematerialize(&mut self) {
         let mut methods = Vec::new();
+        let mut current_bindings: FxMap<BindingKey, Class> = FxMap::default();
         for event in &self.events {
             match event {
+                MethodEvent::Bind { key, class } => {
+                    if let Some(cls) = class {
+                        let resolved =
+                            resolve_local_class(&current_bindings, cls, &mut FxSet::default(), 0);
+                        current_bindings.insert(key.clone(), resolved);
+                    } else {
+                        current_bindings.remove(key);
+                    }
+                }
+                MethodEvent::Alias { target, source } => {
+                    let resolved = current_bindings.get(source).cloned().or_else(|| {
+                        self.classes
+                            .get(source)
+                            .and_then(|defs| match defs.as_slice() {
+                                [single] => Some(resolve_local_class(
+                                    &current_bindings,
+                                    single,
+                                    &mut FxSet::default(),
+                                    0,
+                                )),
+                                _ => None,
+                            })
+                    });
+                    if let Some(cls) = resolved {
+                        current_bindings.insert(target.clone(), cls);
+                    } else {
+                        current_bindings.remove(target);
+                    }
+                }
                 MethodEvent::Add(operator) => {
-                    for tuple in expand_signature_tuples(&self.classes, &operator.signature) {
+                    let resolved_sig: Vec<Class> = if current_bindings.is_empty() {
+                        operator.signature.clone()
+                    } else {
+                        operator
+                            .signature
+                            .iter()
+                            .map(|slot| {
+                                resolve_local_class(
+                                    &current_bindings,
+                                    slot,
+                                    &mut FxSet::default(),
+                                    0,
+                                )
+                            })
+                            .collect()
+                    };
+                    for tuple in expand_signature_tuples(&self.classes, &resolved_sig) {
                         methods.push(Operator {
                             symbol: operator.symbol.clone(),
                             signature: tuple,
@@ -161,26 +212,23 @@ impl S7Operators {
                     callee,
                     file,
                     offset,
-                    bindings,
                 } => {
                     if self.deferred.is_empty() {
                         continue;
                     }
-                    let call_bindings: FxMap<BindingKey, Class> =
-                        bindings.iter().cloned().collect();
                     let mut reachable = self.reachable_deferred_from(callee);
                     reachable.sort_unstable();
                     for fn_name in reachable {
                         if let Some(ops) = self.deferred.get(fn_name) {
                             for op in ops {
-                                let resolved_sig: Vec<Class> = if call_bindings.is_empty() {
+                                let resolved_sig: Vec<Class> = if current_bindings.is_empty() {
                                     op.signature.clone()
                                 } else {
                                     op.signature
                                         .iter()
                                         .map(|slot| {
                                             resolve_local_class(
-                                                &call_bindings,
+                                                &current_bindings,
                                                 slot,
                                                 &mut FxSet::default(),
                                                 0,
@@ -209,7 +257,22 @@ impl S7Operators {
                     file,
                     offset,
                 } => {
-                    let removed_tuples = expand_signature_tuples(&self.classes, signature);
+                    let resolved_sig: Vec<Class> = if current_bindings.is_empty() {
+                        signature.clone()
+                    } else {
+                        signature
+                            .iter()
+                            .map(|slot| {
+                                resolve_local_class(
+                                    &current_bindings,
+                                    slot,
+                                    &mut FxSet::default(),
+                                    0,
+                                )
+                            })
+                            .collect()
+                    };
+                    let removed_tuples = expand_signature_tuples(&self.classes, &resolved_sig);
                     for existing in &mut methods {
                         if existing.active_until.is_some() || existing.symbol != *symbol {
                             continue;
@@ -221,7 +284,7 @@ impl S7Operators {
                             continue;
                         }
                         for removed in &removed_tuples {
-                            if signature_subsumes(&self.classes, &existing.signature, removed, 0) {
+                            if signature_overlaps(&self.classes, &existing.signature, removed, 0) {
                                 existing
                                     .excluded
                                     .push((removed.clone(), file.clone(), *offset));
@@ -508,34 +571,38 @@ impl S7Operators {
         }
     }
 
-    /// Strict match for subtracted union exclusions: never treats unknown,
-    /// guarded, storage-proxy, or unresolved descriptors as definitely matched.
-    fn matches_definite(&self, class: &Class, operand: &RType, depth: usize) -> bool {
+    /// Collect all concrete alternatives in `class` that match `operand`, so
+    /// subtracted union exclusions reject only removed alternatives while
+    /// preserving dispatch through another matching class on the same operand.
+    fn collect_matching_alternatives<'a>(
+        &'a self,
+        class: &'a Class,
+        operand: &RType,
+        depth: usize,
+        out: &mut Vec<&'a Class>,
+    ) {
         if depth >= MAX_CLASS_DEPTH {
-            return false;
-        }
-        if operand.class.is_unknown() || operand.class.guarded || operand.class.storage_proxy {
-            return false;
+            out.push(class);
+            return;
         }
         match class {
-            Class::Any => true,
-            Class::Missing | Class::Expression => false,
-            Class::Builtin(mode) => {
-                if operand.class.is_classless() {
-                    operand.mode == *mode
-                } else {
-                    operand.class.contains(&mode.to_string())
+            Class::Union(members) => {
+                for member in members {
+                    self.collect_matching_alternatives(member, operand, depth + 1, out);
                 }
             }
-            Class::Descriptor(ClassDescriptor::S3(name)) => operand.class.contains(name),
-            Class::Descriptor(ClassDescriptor::S7(name)) => {
-                operand.class.contains("S7_object") && operand.class.contains(name)
+            Class::Named { .. } => {
+                if let Some(resolved) = resolve_single_binding(&self.classes, class) {
+                    self.collect_matching_alternatives(resolved, operand, depth + 1, out);
+                } else if self.matches(class, operand, depth) {
+                    out.push(class);
+                }
             }
-            Class::Named { .. } => resolve_single_binding(&self.classes, class)
-                .is_some_and(|def| self.matches_definite(def, operand, depth + 1)),
-            Class::Union(members) => members
-                .iter()
-                .any(|member| self.matches_definite(member, operand, depth + 1)),
+            other => {
+                if self.matches(other, operand, depth) {
+                    out.push(other);
+                }
+            }
         }
     }
 }
@@ -680,6 +747,48 @@ fn expand_signature_tuples(
         tuples = next;
     }
     tuples
+}
+
+fn class_overlaps(
+    classes: &FxMap<BindingKey, Vec<Class>>,
+    left: &Class,
+    right: &Class,
+    depth: usize,
+) -> bool {
+    if depth >= MAX_CLASS_DEPTH {
+        return false;
+    }
+    if classes_equivalent(classes, left, right, depth) {
+        return true;
+    }
+    if let Some(resolved) = resolve_single_binding(classes, left) {
+        return class_overlaps(classes, resolved, right, depth + 1);
+    }
+    if let Some(resolved) = resolve_single_binding(classes, right) {
+        return class_overlaps(classes, left, resolved, depth + 1);
+    }
+    match (left, right) {
+        (Class::Union(members), _) => members
+            .iter()
+            .any(|member| class_overlaps(classes, member, right, depth + 1)),
+        (_, Class::Union(members)) => members
+            .iter()
+            .any(|member| class_overlaps(classes, left, member, depth + 1)),
+        _ => false,
+    }
+}
+
+fn signature_overlaps(
+    classes: &FxMap<BindingKey, Vec<Class>>,
+    left: &[Class],
+    right: &[Class],
+    depth: usize,
+) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(a, b)| class_overlaps(classes, a, b, depth))
 }
 
 fn class_subsumes(
@@ -877,38 +986,84 @@ impl Checker {
         at_top_level: bool,
     ) -> bool {
         active.iter().any(|method| {
-            method.symbol == symbol
-                && (!method.bare || !self.fn_table.known_vars.contains("method<-"))
-                && (method.signature.len() == operands.len()
-                    || (operands.len() == 1
-                        && matches!(symbol, "+" | "-")
-                        && matches!(method.signature.as_slice(), [_, Class::Missing])))
-                && method
+            let arity_matches = method.signature.len() == operands.len()
+                || (operands.len() == 1
+                    && matches!(symbol, "+" | "-")
+                    && matches!(method.signature.as_slice(), [_, Class::Missing]));
+            if method.symbol != symbol
+                || (method.bare && self.fn_table.known_vars.contains("method<-"))
+                || !arity_matches
+            {
+                return false;
+            }
+            if method.excluded.is_empty() {
+                return method
                     .signature
                     .iter()
                     .zip(operands)
-                    .all(|(class, operand)| self.fn_table.s7_operators.matches(class, operand, 0))
-                && !method
-                    .excluded
+                    .all(|(class, operand)| self.fn_table.s7_operators.matches(class, operand, 0));
+            }
+            let active_exclusions: Vec<&[Class]> = method
+                .excluded
+                .iter()
+                .filter(|(_, rem_file, rem_offset)| {
+                    removal_active_at(
+                        &method.added_in,
+                        rem_file,
+                        *rem_offset,
+                        &self.path,
+                        span,
+                        at_top_level,
+                    )
+                })
+                .map(|(sig, _, _)| sig.as_slice())
+                .collect();
+            if active_exclusions.is_empty() {
+                return method
+                    .signature
                     .iter()
-                    .any(|(excl_sig, rem_file, rem_offset)| {
-                        removal_active_at(
-                            &method.added_in,
-                            rem_file,
-                            *rem_offset,
-                            &self.path,
-                            span,
-                            at_top_level,
-                        ) && (excl_sig.len() == operands.len()
-                            || (operands.len() == 1
-                                && matches!(symbol, "+" | "-")
-                                && matches!(excl_sig.as_slice(), [_, Class::Missing])))
-                            && excl_sig.iter().zip(operands).all(|(class, operand)| {
-                                self.fn_table
-                                    .s7_operators
-                                    .matches_definite(class, operand, 0)
-                            })
+                    .zip(operands)
+                    .all(|(class, operand)| self.fn_table.s7_operators.matches(class, operand, 0));
+            }
+            // Check per-alternative exclusions so removing `cls_33` still lets
+            // an operand carrying `c("cls_33", "cls_32")` dispatch via `cls_32`.
+            let mut slot_alts: Vec<Vec<&Class>> = Vec::with_capacity(method.signature.len());
+            for (index, slot) in method.signature.iter().enumerate() {
+                if let Some(operand) = operands.get(index) {
+                    let mut alts = Vec::new();
+                    self.fn_table
+                        .s7_operators
+                        .collect_matching_alternatives(slot, operand, 0, &mut alts);
+                    if alts.is_empty() {
+                        return false;
+                    }
+                    slot_alts.push(alts);
+                } else {
+                    slot_alts.push(vec![slot]);
+                }
+            }
+            match slot_alts.as_slice() {
+                [first] => first.iter().any(|a| {
+                    let candidate = [(*a).clone()];
+                    !active_exclusions.iter().any(|excl| {
+                        signature_subsumes(&self.fn_table.s7_operators.classes, excl, &candidate, 0)
                     })
+                }),
+                [first, second] => first.iter().any(|a| {
+                    second.iter().any(|b| {
+                        let candidate = [(*a).clone(), (*b).clone()];
+                        !active_exclusions.iter().any(|excl| {
+                            signature_subsumes(
+                                &self.fn_table.s7_operators.classes,
+                                excl,
+                                &candidate,
+                                0,
+                            )
+                        })
+                    })
+                }),
+                _ => false,
+            }
         })
     }
 
@@ -933,8 +1088,13 @@ impl Checker {
 
 struct FnScopeFrame {
     owner: String,
-    local_fns: FxSet<String>,
-    shadowed: FxSet<String>,
+    /// Functions defined directly in this frame (for nested sibling closures).
+    all_local_fns: FxSet<String>,
+    /// Functions defined so far in execution order.
+    defined_fns: FxSet<String>,
+    /// Callable names (parameters and unconditional function definitions seen
+    /// so far) that shadow enclosing scopes in R's `mode = "function"` lookup.
+    shadowed_fns: FxSet<String>,
 }
 
 struct S7Collector<'a> {
@@ -945,7 +1105,7 @@ struct S7Collector<'a> {
     /// point in source order (for resolving signatures at registration time).
     local_bindings: FxMap<BindingKey, Class>,
     /// Deduplicates repeated top-level calls to the same callee between removals
-    /// or class rebindings.
+    /// or rebindings of existing class bindings.
     seen_top_level_calls: FxSet<(String, bool)>,
     in_load_hook: bool,
     /// Enclosing lexical function scopes for resolving nested helper calls and
@@ -975,13 +1135,19 @@ impl S7Collector<'_> {
                 entry.insert(bare.to_string());
                 return;
             }
-            for frame in self.fn_scopes.iter().rev() {
-                if frame.local_fns.contains(bare) {
+            for (idx, frame) in self.fn_scopes.iter().enumerate().rev() {
+                let is_innermost = idx + 1 == self.fn_scopes.len();
+                let fns = if is_innermost {
+                    &frame.defined_fns
+                } else {
+                    &frame.all_local_fns
+                };
+                if fns.contains(bare) {
                     entry.insert(format!("{}::{bare}", frame.owner));
-                    if frame.shadowed.contains(bare) {
+                    if frame.shadowed_fns.contains(bare) {
                         return;
                     }
-                } else if frame.shadowed.contains(bare) {
+                } else if frame.shadowed_fns.contains(bare) {
                     return;
                 }
             }
@@ -989,20 +1155,34 @@ impl S7Collector<'_> {
         } else {
             let key = (bare.to_string(), self.in_load_hook);
             if self.seen_top_level_calls.insert(key) {
-                let mut bindings: Vec<(BindingKey, Class)> = self
-                    .local_bindings
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
-                bindings.sort_by(|(a, _), (b, _)| a.cmp(b));
                 self.inventory.events.push(MethodEvent::Call {
                     callee: bare.to_string(),
                     file: self.checker.path.clone(),
                     offset: (!self.in_load_hook).then_some(site_offset),
-                    bindings,
                 });
             }
         }
+    }
+
+    fn is_base_non_invoking_wrapper(&self, func: &Expr) -> bool {
+        let Some(raw) = ident_name(func) else {
+            return false;
+        };
+        if let Some((pkg, member)) = crate::resolve::split_qualified(raw) {
+            return pkg == "base"
+                && matches!(semantic_argument_name(member), "return" | "invisible");
+        }
+        let bare = semantic_argument_name(raw);
+        if !matches!(bare, "return" | "invisible") {
+            return false;
+        }
+        if self.checker.fn_table.known_vars.contains(bare) {
+            return false;
+        }
+        !self
+            .fn_scopes
+            .iter()
+            .any(|frame| frame.all_local_fns.contains(bare) || frame.shadowed_fns.contains(bare))
     }
 
     fn s7_name(&self, expr: &Expr, wanted: &str) -> bool {
@@ -1345,8 +1525,45 @@ impl S7Collector<'_> {
             namespace: self.checker.namespace.clone(),
             name: semantic_argument_name(binding).into(),
         };
-        let alias_class = || {
-            let rhs_raw = ident_name(value)?;
+        let direct_class = self
+            .class_constructor(value, 0, false)
+            .or_else(|| self.builtin_class(value))
+            .or_else(|| match value {
+                Expr::BinOp {
+                    op: BinOpKind::Or, ..
+                } => self.descriptor_bounded(value, 0, false),
+                _ => None,
+            });
+        if let Some(class) = direct_class {
+            let resolved =
+                resolve_local_class(&self.local_bindings, &class, &mut FxSet::default(), 0);
+            self.inventory
+                .classes
+                .entry(key.clone())
+                .or_default()
+                .push(resolved.clone());
+            let was_bound = self.local_bindings.contains_key(&key);
+            if conditional {
+                self.local_bindings.remove(&key);
+                self.inventory
+                    .events
+                    .push(MethodEvent::Bind { key, class: None });
+            } else {
+                self.local_bindings.insert(key.clone(), resolved.clone());
+                self.inventory.events.push(MethodEvent::Bind {
+                    key,
+                    class: Some(resolved),
+                });
+            }
+            if was_bound {
+                self.seen_top_level_calls.clear();
+            }
+            return;
+        }
+        // Plain identifier alias (`old <- W`): resolve locally if `W` is
+        // already bound here, or defer resolution to project merge for
+        // cross-file class definitions.
+        if let Some(rhs_raw) = ident_name(value) {
             let rhs_key = if let Some((pkg, member)) = crate::resolve::split_qualified(rhs_raw) {
                 BindingKey {
                     namespace: Some(pkg.into()),
@@ -1358,44 +1575,48 @@ impl S7Collector<'_> {
                     name: semantic_argument_name(rhs_raw).into(),
                 }
             };
-            self.local_bindings.get(&rhs_key).cloned().or_else(|| {
+            let was_bound = self.local_bindings.contains_key(&key);
+            if let Some(bound) = self.local_bindings.get(&rhs_key).cloned() {
                 self.inventory
                     .classes
-                    .contains_key(&rhs_key)
-                    .then_some(Class::Named {
-                        namespace: rhs_key.namespace,
-                        imported_from: None,
-                        name: rhs_key.name,
-                    })
-            })
-        };
-        let Some(class) = self
-            .class_constructor(value, 0, false)
-            .or_else(|| self.builtin_class(value))
-            .or_else(|| match value {
-                Expr::BinOp {
-                    op: BinOpKind::Or, ..
-                } => self.descriptor_bounded(value, 0, false),
-                _ => None,
-            })
-            .or_else(alias_class)
-        else {
-            if self.local_bindings.remove(&key).is_some() {
+                    .entry(key.clone())
+                    .or_default()
+                    .push(bound.clone());
+                if conditional {
+                    self.local_bindings.remove(&key);
+                    self.inventory
+                        .events
+                        .push(MethodEvent::Bind { key, class: None });
+                } else {
+                    self.local_bindings.insert(key.clone(), bound.clone());
+                    self.inventory.events.push(MethodEvent::Bind {
+                        key,
+                        class: Some(bound),
+                    });
+                }
+            } else {
+                self.local_bindings.remove(&key);
+                if !conditional {
+                    self.inventory.events.push(MethodEvent::Alias {
+                        target: key,
+                        source: rhs_key,
+                    });
+                } else {
+                    self.inventory
+                        .events
+                        .push(MethodEvent::Bind { key, class: None });
+                }
+            }
+            if was_bound {
                 self.seen_top_level_calls.clear();
             }
             return;
-        };
-        let resolved = resolve_local_class(&self.local_bindings, &class, &mut FxSet::default(), 0);
-        self.inventory
-            .classes
-            .entry(key.clone())
-            .or_default()
-            .push(resolved.clone());
-        self.seen_top_level_calls.clear();
-        if conditional {
-            self.local_bindings.remove(&key);
-        } else {
-            self.local_bindings.insert(key, resolved);
+        }
+        if self.local_bindings.remove(&key).is_some() {
+            self.inventory
+                .events
+                .push(MethodEvent::Bind { key, class: None });
+            self.seen_top_level_calls.clear();
         }
     }
 
@@ -1424,7 +1645,7 @@ impl S7Collector<'_> {
                     } => rhs.as_ref(),
                     other => other,
                 };
-                self.walk_assignment(target, value, span.start, conditional, current_fn);
+                self.walk_assignment(target, value, span.end, conditional, current_fn);
             }
             Stmt::FunctionDef { .. } => {}
             Stmt::Expr(expr) => self.walk_expr(expr, conditional, current_fn),
@@ -1468,6 +1689,7 @@ impl S7Collector<'_> {
             && self.s7_name(func, "method")
             && let Some((generic, signature)) = registration_arguments(args)
         {
+            self.walk_expr(value, conditional, current_fn);
             self.record_registration(
                 func,
                 generic,
@@ -1487,16 +1709,32 @@ impl S7Collector<'_> {
                 self.walk_stmts(body, false, None);
                 self.in_load_hook = prev;
             } else {
+                if let Some(frame) = self.fn_scopes.last_mut() {
+                    frame.defined_fns.insert(semantic.to_string());
+                    if !conditional {
+                        frame.shadowed_fns.insert(semantic.to_string());
+                    }
+                }
                 let owner = match current_fn {
                     Some(outer) => format!("{outer}::{semantic}"),
                     None => semantic.to_string(),
                 };
                 let frame = scan_fn_scope(&owner, params, body);
                 self.fn_scopes.push(frame);
-                self.walk_stmts(body, true, Some(&owner));
+                self.walk_stmts(body, false, Some(&owner));
                 self.fn_scopes.pop();
             }
             return;
+        }
+        // In R, `install <- NULL` binds a non-function, which `mode = "function"`
+        // lookup skips to find an enclosing function. Clear any prior local
+        // function shadow when a proven non-function overwrites it.
+        if let Some(name) = ident_name(target)
+            && is_proven_non_function(value)
+            && let Some(frame) = self.fn_scopes.last_mut()
+        {
+            let semantic = semantic_argument_name(name);
+            frame.shadowed_fns.remove(semantic);
         }
         self.walk_expr(target, conditional, current_fn);
         self.walk_expr(value, conditional, current_fn);
@@ -1514,7 +1752,7 @@ impl S7Collector<'_> {
                 lhs,
                 rhs,
                 span,
-            } => self.walk_assignment(lhs, rhs, span.start, conditional, current_fn),
+            } => self.walk_assignment(lhs, rhs, span.end, conditional, current_fn),
             Expr::BinOp { op, lhs, rhs, .. } => {
                 self.walk_expr(lhs, conditional, current_fn);
                 let rhs_cond = conditional || matches!(op, BinOpKind::AndAnd | BinOpKind::OrOr);
@@ -1537,25 +1775,26 @@ impl S7Collector<'_> {
                 if self.s7_name(func, "method<-")
                     && let Some((generic, signature, value)) = direct_setter_arguments(args)
                 {
+                    self.walk_expr(value, conditional, current_fn);
                     self.record_registration(
                         func,
                         generic,
                         signature,
                         value,
-                        span.start,
+                        span.end,
                         conditional,
                         current_fn,
                     );
                     return;
                 }
                 if let Some(callee) = ident_name(func) {
-                    self.note_reachable_callee(callee, current_fn, span.start);
+                    self.note_reachable_callee(callee, current_fn, span.end);
                     if crate::semantic_lists::bare_name(callee) == "do.call"
                         && let Some(first) = args.first()
                     {
                         match &first.value {
                             Expr::String(name, _) | Expr::Ident { name, .. } => {
-                                self.note_reachable_callee(name, current_fn, span.start);
+                                self.note_reachable_callee(name, current_fn, span.end);
                             }
                             _ => {}
                         }
@@ -1577,10 +1816,7 @@ impl S7Collector<'_> {
                     ident_name(func).map(crate::semantic_lists::bare_name),
                     Some("local" | "evalqOnLoad" | "on_load")
                 );
-                let non_invoking_wrapper = matches!(
-                    ident_name(func).map(crate::semantic_lists::bare_name),
-                    Some("return" | "invisible")
-                );
+                let non_invoking_wrapper = self.is_base_non_invoking_wrapper(func);
                 let arg_cond = if sequential_block_call {
                     conditional
                 } else {
@@ -1588,10 +1824,10 @@ impl S7Collector<'_> {
                 };
                 for arg in args {
                     if !non_invoking_wrapper && let Expr::Ident { name, .. } = &arg.value {
-                        self.note_reachable_callee(name, current_fn, span.start);
+                        self.note_reachable_callee(name, current_fn, span.end);
                     }
                     // A closure passed as a call argument may be invoked by the
-                    // callee, except for non-invoking return/invisible wrappers.
+                    // callee, except for base return/invisible wrappers.
                     if !non_invoking_wrapper
                         && let Some(arg_body) = unwrap_function_body(&arg.value)
                     {
@@ -1615,38 +1851,42 @@ impl S7Collector<'_> {
     }
 }
 
+fn is_proven_non_function(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Null(_)
+            | Expr::Logical(_, _)
+            | Expr::Integer(_, _)
+            | Expr::Double(_, _)
+            | Expr::String(_, _)
+            | Expr::Na(_, _)
+    )
+}
+
 fn scan_fn_scope(owner: &str, params: &[Param], body: &[Stmt]) -> FnScopeFrame {
-    let mut local_fns = FxSet::default();
-    let mut shadowed = FxSet::default();
+    let mut all_local_fns = FxSet::default();
+    let mut shadowed_fns = FxSet::default();
     for param in params {
         let name = semantic_argument_name(&param.name);
         if !name.is_empty() && name != "..." {
-            shadowed.insert(name.to_string());
+            shadowed_fns.insert(name.to_string());
         }
     }
-    fn scan_stmts(
-        stmts: &[Stmt],
-        conditional: bool,
-        local_fns: &mut FxSet<String>,
-        shadowed: &mut FxSet<String>,
-    ) {
+    fn scan_stmts(stmts: &[Stmt], all_local_fns: &mut FxSet<String>) {
         for stmt in stmts {
             match stmt {
                 Stmt::Assign { target, value, .. } => {
-                    if let Some(name) = ident_name(target) {
+                    if let Some(name) = ident_name(target)
+                        && matches!(value, Expr::Function { .. })
+                    {
                         let semantic = semantic_argument_name(name);
                         if !semantic.is_empty() {
-                            if matches!(value, Expr::Function { .. }) {
-                                local_fns.insert(semantic.to_string());
-                            }
-                            if !conditional {
-                                shadowed.insert(semantic.to_string());
-                            }
+                            all_local_fns.insert(semantic.to_string());
                         }
                     }
                 }
                 Stmt::Expr(Expr::Block { body, .. }) => {
-                    scan_stmts(body, conditional, local_fns, shadowed);
+                    scan_stmts(body, all_local_fns);
                 }
                 Stmt::Expr(Expr::BinOp {
                     op: BinOpKind::Assign,
@@ -1654,36 +1894,34 @@ fn scan_fn_scope(owner: &str, params: &[Param], body: &[Stmt]) -> FnScopeFrame {
                     rhs,
                     ..
                 }) => {
-                    if let Some(name) = ident_name(lhs) {
+                    if let Some(name) = ident_name(lhs)
+                        && matches!(rhs.as_ref(), Expr::Function { .. })
+                    {
                         let semantic = semantic_argument_name(name);
                         if !semantic.is_empty() {
-                            if matches!(rhs.as_ref(), Expr::Function { .. }) {
-                                local_fns.insert(semantic.to_string());
-                            }
-                            if !conditional {
-                                shadowed.insert(semantic.to_string());
-                            }
+                            all_local_fns.insert(semantic.to_string());
                         }
                     }
                 }
                 Stmt::If { then, else_, .. } => {
-                    scan_stmts(then, true, local_fns, shadowed);
+                    scan_stmts(then, all_local_fns);
                     if let Some(else_) = else_ {
-                        scan_stmts(else_, true, local_fns, shadowed);
+                        scan_stmts(else_, all_local_fns);
                     }
                 }
                 Stmt::For { body, .. } | Stmt::While { body, .. } => {
-                    scan_stmts(body, true, local_fns, shadowed);
+                    scan_stmts(body, all_local_fns);
                 }
                 _ => {}
             }
         }
     }
-    scan_stmts(body, false, &mut local_fns, &mut shadowed);
+    scan_stmts(body, &mut all_local_fns);
     FnScopeFrame {
         owner: owner.to_string(),
-        local_fns,
-        shadowed,
+        all_local_fns,
+        defined_fns: FxSet::default(),
+        shadowed_fns,
     }
 }
 

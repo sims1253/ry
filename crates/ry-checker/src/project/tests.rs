@@ -1082,16 +1082,26 @@ fn s7_unrelated_call_edit_keeps_incremental_refinement_path() {
     assert!(s7_proj.compute_fixpoint_scope().is_some());
     assert_matches_cold(&mut s7_proj);
 
-    // S21: Revisiting a class binding at a shallower depth must still record its
-    // transitive class dependencies in the fingerprint.
+    // S21 + S29: Revisiting a cross-file class binding at a shallower depth must
+    // still record its transitive class dependencies in the fingerprint even when
+    // both registrations stay unexpanded.
     let mut depth_proj = Project::new();
     depth_proj.add_file(
-        "defs.R".into(),
+        "01_y.R".into(),
+        parse_file("01_y.R", "Y <- S7::new_S3_class('other')\n"),
+    );
+    depth_proj.add_file(
+        "02_x.R".into(),
         parse_file(
-            "defs.R",
-            "Y <- S7::new_S3_class('other')\n\
-             X <- Y | S7::class_integer\n\
-             C1 <- X | S7::class_logical\n\
+            "02_x.R",
+            "X <- Y | S7::class_integer\nX <- Y | S7::class_double\n",
+        ),
+    );
+    depth_proj.add_file(
+        "03_chain.R".into(),
+        parse_file(
+            "03_chain.R",
+            "C1 <- X | S7::class_logical\n\
              C2 <- C1 | S7::class_logical\n\
              C3 <- C2 | S7::class_logical\n\
              C4 <- C3 | S7::class_logical\n\
@@ -1100,16 +1110,16 @@ fn s7_unrelated_call_edit_keeps_incremental_refinement_path() {
         ),
     );
     depth_proj.add_file(
-        "reg.R".into(),
+        "04_reg.R".into(),
         parse_file(
-            "reg.R",
+            "04_reg.R",
             "S7::method(`*`, list(C6, S7::class_any)) <- function(e1, e2) 1\n\
              S7::method(`+`, list(X, S7::class_any)) <- function(e1, e2) 1\n",
         ),
     );
     depth_proj.add_file(
-        "use.R".into(),
-        parse_file("use.R", "structure('x', class = 'widget') + 1\n"),
+        "05_use.R".into(),
+        parse_file("05_use.R", "structure('x', class = 'widget') + 1\n"),
     );
     let count_ry040 = |diags: &[(String, Vec<Diagnostic>)]| {
         diags
@@ -1120,19 +1130,26 @@ fn s7_unrelated_call_edit_keeps_incremental_refinement_path() {
     };
     assert_eq!(count_ry040(&depth_proj.check()), 1);
     depth_proj.update_file(
-        "defs.R".into(),
-        parse_file(
-            "defs.R",
-            "Y <- S7::new_S3_class('widget')\n\
-             X <- Y | S7::class_integer\n\
-             C1 <- X | S7::class_logical\n\
-             C2 <- C1 | S7::class_logical\n\
-             C3 <- C2 | S7::class_logical\n\
-             C4 <- C3 | S7::class_logical\n\
-             C5 <- C4 | S7::class_logical\n\
-             C6 <- C5 | S7::class_logical\n",
-        )
-        .into(),
+        "01_y.R".into(),
+        parse_file("01_y.R", "Y <- S7::new_S3_class('widget')\n").into(),
     );
     assert_eq!(count_ry040(&assert_matches_cold(&mut depth_proj)), 0);
+
+    // S26: Cross-file alias `old <- W` resolves `W` from the merged class inventory.
+    let mut alias_proj = Project::new();
+    alias_proj.add_file(
+        "a.R".into(),
+        parse_file("a.R", "W <- S7::new_S3_class('widget')\n"),
+    );
+    alias_proj.add_file(
+        "b.R".into(),
+        parse_file(
+            "b.R",
+            "old <- W\n\
+             S7::method(`+`, list(old, S7::class_any)) <- function(e1, e2) 1\n\
+             structure('x', class = 'widget') + 1\n\
+             structure('x', class = 'other') + 1\n",
+        ),
+    );
+    assert_eq!(count_ry040(&alias_proj.check()), 1);
 }

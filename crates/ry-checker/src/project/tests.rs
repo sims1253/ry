@@ -896,3 +896,41 @@ fn package_r_forwarders_do_not_inherit_quoting_from_outside_r() {
         "{diagnostics:?}"
     );
 }
+
+#[test]
+fn s7_operator_edits_refresh_other_files_and_return_inference() {
+    let mut project = Project::new();
+    project.add_file(
+        "class.R".into(),
+        parse_file("class.R", "class_widget <- S7::new_S3_class('widget')\n"),
+    );
+    let registration = "S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1\n";
+    project.add_file("method.R".into(), parse_file("method.R", registration));
+    project.add_file(
+        "use.R".into(),
+        parse_file(
+            "use.R",
+            "f <- function() structure('x', class = 'widget') + 1\nf()\n",
+        ),
+    );
+    let count = |diags: &[(String, Vec<Diagnostic>)]| {
+        diags
+            .iter()
+            .flat_map(|(_, ds)| ds)
+            .filter(|d| d.code == "RY040")
+            .count()
+    };
+    assert_eq!(count(&project.check()), 0);
+    project.update_file("method.R".into(), parse_file("method.R", "").into());
+    assert_eq!(count(&assert_matches_cold(&mut project)), 1);
+    project.update_file(
+        "method.R".into(),
+        parse_file("method.R", registration).into(),
+    );
+    assert_eq!(count(&assert_matches_cold(&mut project)), 0);
+    project.update_file(
+        "class.R".into(),
+        parse_file("class.R", "class_widget <- S7::new_S3_class('other')\n").into(),
+    );
+    assert_eq!(count(&assert_matches_cold(&mut project)), 1);
+}

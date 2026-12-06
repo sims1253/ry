@@ -44,6 +44,7 @@ impl Checker {
     ) {
         if result.mode.is_unknown()
             && !self.method_screens().arithmetic
+            && !self.fn_table.s7_operators.has_operator(symbol)
             && !ops_chooser::operator_rebound(self, symbol, scope)
         {
             result.value_facts.non_function = true;
@@ -103,6 +104,12 @@ impl Checker {
         if matches!(op, BinOpKind::In) {
             scope.invalidate_ops_environment();
             return RType::new(Mode::Logical, lt.length);
+        }
+        // S7 signatures dispatch on both arguments. Keep their registrations
+        // separate from the S3 method chooser and do not infer a body return.
+        if self.s7_operator_may_dispatch(op_symbol(op), &[&lt, &rt]) {
+            scope.invalidate_ops_environment();
+            return RType::unknown();
         }
         // Base R has no arithmetic `Ops` method for environments or formulas,
         // so `e + 1` and `fm + 1` error with "non-numeric argument to binary
@@ -591,6 +598,9 @@ impl Checker {
         operand: &RType,
     ) -> Option<RType> {
         let symbol = op.symbol();
+        if self.s7_operator_may_dispatch(symbol, &[operand]) {
+            return Some(RType::unknown());
+        }
         self.s3_dispatch_on_operand(symbol, &[operand], operand)
     }
 

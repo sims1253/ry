@@ -20,6 +20,7 @@ mod packages_typeshed;
 mod quoting_data_mask;
 mod related_locations;
 mod release_014_regressions;
+mod s7_operators;
 mod scalar_flow;
 mod scope_resolution;
 mod superassignment;

@@ -104,6 +104,7 @@ impl Checker {
         self.collect_r6_name_uses(stmts);
         self.collect_r6_installers(stmts);
         self.collect_s4_classes(stmts);
+        self.collect_s7_operators(stmts);
         let mut registered = FxSet::default();
         s3_registrations(stmts, &mut registered);
         if !registered.is_empty() {
@@ -278,8 +279,8 @@ impl Checker {
             // finds it). We record the body once and share the
             // return slot between both entries.
             //
-            // Group generics are unambiguous and may dispatch through
-            // `...` alone (notably `Summary.foo <- function(...)`).
+            // Group and operator generics are unambiguous, regardless of
+            // formal names (including `...` alone for Summary methods).
             // Other dotted names retain the first-parameter heuristic
             // so ordinary helpers are not misregistered as methods.
             let semantic_name = semantic_argument_name(name);
@@ -290,11 +291,8 @@ impl Checker {
                 })
                 .filter(|(generic, _)| {
                     crate::semantic_lists::is_group_generic(generic)
-                        || params.first().is_some_and(|p| {
-                            p.name == "x"
-                                || (is_operator_generic(generic.as_str())
-                                    && matches!(p.name.as_str(), "e1" | "e2"))
-                        })
+                        || is_operator_generic(generic)
+                        || params.first().is_some_and(|p| p.name == "x")
                 });
             if let Some((generic, class)) = looks_like_s3 {
                 let slot = self.record_fn(name.to_string(), params, body.clone(), *span);

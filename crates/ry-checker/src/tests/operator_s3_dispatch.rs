@@ -846,3 +846,64 @@ fn escaped_slot_flag_survives_branch_merge_without_binding_changes() {
         assert!(checker.has_explicit_operator_mask("@<-", "`@<-`", &scope));
     }
 }
+
+#[test]
+fn same_package_s3_ops_methods_precede_primitive_arithmetic() {
+    for method in ["+.glue", "Ops.glue"] {
+        let (diags, scope) = check_with_scope(&format!(
+            "`{method}` <- function(left, right) 'dispatched'\n\
+             as_glue <- function(x) structure(x, class = 'glue')\n\
+             x <- structure('hello', class = 'glue')\n\
+             empty <- x + NULL\n\
+             left <- x + 1\n\
+             right <- 1 + x\n\
+             structure('x', class = 'other') + 1\n\
+             'x' + 1\n\
+             as_glue('hello') + NULL\n"
+        ));
+        assert_eq!(code_lines(&diags, "RY040"), [6, 7], "{method}: {diags:?}");
+        for binding in ["empty", "left", "right"] {
+            let ty = scope.get(binding).unwrap();
+            assert_eq!(
+                ty.mode,
+                if method == "+.glue" {
+                    Mode::Character
+                } else {
+                    Mode::Opaque
+                },
+                "{method}: {ty:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn local_ops_group_covers_every_arithmetic_operator() {
+    for operator in ["+", "-", "*", "/", "^", "%%", "%/%"] {
+        let source = format!(
+            "Ops.widget <- function(e1, e2) 'dispatched'\n\
+             x <- structure('x', class = 'widget')\n\
+             result <- x {operator} 1\n\
+             structure('x', class = 'other') {operator} 1\n\
+             'x' {operator} 1\n"
+        );
+        let (diags, scope) = check_with_scope(&source);
+        assert_eq!(code_lines(&diags, "RY040"), [3, 4], "{operator}: {diags:?}");
+        assert!(scope.get("result").unwrap().mode.is_unknown());
+    }
+}
+
+#[test]
+fn registered_local_ops_methods_do_not_screen_unrelated_values() {
+    for generic in ["+", "Ops"] {
+        let diags = check_with(
+            "structure('x', class = 'widget') + 1\n\
+             structure('x', class = 'other') + 1\n\
+             'x' + 1\n",
+            |checker| {
+                checker.set_external_s3_methods([(generic.into(), "widget".into())].into());
+            },
+        );
+        assert_eq!(code_lines(&diags, "RY040"), [1, 2], "{generic}: {diags:?}");
+    }
+}

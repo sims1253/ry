@@ -117,7 +117,13 @@ run_with_timeout() {
   elif command -v gtimeout > /dev/null 2>&1; then
     gtimeout "$secs" "$@"
   else
-    python3 -c 'import subprocess, sys; r = subprocess.run(sys.argv[2:], timeout=int(sys.argv[1])).returncode; sys.exit(128 - r if r < 0 else r)' "$secs" "$@"
+    python3 -c 'import subprocess, sys
+try:
+    r = subprocess.run(sys.argv[2:], timeout=int(sys.argv[1])).returncode
+except subprocess.TimeoutExpired:
+    sys.stderr.write(f"pgo-profile.sh: command timed out after {sys.argv[1]}s\n")
+    sys.exit(124)
+sys.exit(128 - r if r < 0 else r)' "$secs" "$@"
   fi
 }
 

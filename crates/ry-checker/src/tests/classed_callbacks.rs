@@ -147,23 +147,29 @@ fn base_list_apply_provenance_tracks_call_head_timing_and_binding_installers() {
         assert_eq!(ry040_count, 1, "{after_rebind}");
     }
 
-    // Unrelated earlier named writes (`assign("other", ..., pos = 1L)`) do not
-    // suppress the call-head proof on the first `lapply`.
-    let unrelated_prior = "df <- data.frame(a='x',b='y')\nassign('other', 1L, pos=1L)\nlapply({assign('lapply', function(X,FUN,...) FUN(1L), envir=.GlobalEnv); df}, function(v) v + 1L)";
-    assert!(
-        check(unrelated_prior).iter().any(|d| d.code == "RY040"),
-        "{unrelated_prior}"
-    );
+    // Unrelated earlier named writes (`assign("other", ..., pos = 1L)`) and
+    // helpers with numeric list subassignments do not suppress the base proof.
+    for clean_prior in [
+        "assign('other', 1L, pos=1L)\nlapply({assign('lapply', function(X,FUN,...) FUN(1L), envir=.GlobalEnv); df}, function(v) v + 1L)",
+        "f <- function() { x <- list('a'); x[[1L]] <- 'b'; x }\nf()\nlapply(df, function(v) v + 1L)",
+    ] {
+        let src = format!("df <- data.frame(a='x',b='y')\n{clean_prior}");
+        assert!(check(&src).iter().any(|d| d.code == "RY040"), "{src}");
+    }
 
-    // A prior helper installing a global `lapply` (directly, inside a reachable
-    // short-circuit RHS, inside a callback, or via environment member write)
+    // A prior helper installing a global `lapply` (directly, via alias, inside
+    // a reachable short-circuit RHS, inside a callback or helper-forwarded
+    // callback, or via environment member write including inside `local()`)
     // disables the bare base exception while keeping `base::lapply` proven.
     for setup in [
         "install <- function() assign('lapply', function(X,FUN,...) FUN(1L), envir=.GlobalEnv)\ninstall()",
         "install <- function() assign('lapply', function(X,FUN,...) FUN(1L), pos=1L)\ninstall()",
+        "put <- base::assign\nput('lapply', function(X,FUN,...) FUN(1L), pos=1L)",
         "install <- function() assign('lapply', function(X,FUN,...) FUN(1L), pos=1L)\nTRUE && { install(); TRUE }",
         "lapply(1L, function(v) evalq(lapply <- function(X,FUN,...) FUN(1L), .GlobalEnv))",
+        "install <- function(v) assign('lapply', function(X,FUN,...) FUN(1L), pos=1L)\nrun <- function() lapply(1L, install)\nrun()",
         "e <- .GlobalEnv\ne$lapply <- function(X,FUN,...) FUN(1L)",
+        "e <- .GlobalEnv\nlocal(e$lapply <- function(X,FUN,...) FUN(1L))",
     ] {
         let bare_call =
             format!("df <- data.frame(a='x',b='y')\n{setup}\nlapply(df, function(v) v + 1L)");

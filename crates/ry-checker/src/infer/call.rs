@@ -101,6 +101,23 @@ impl Checker {
         let mut mask = 0u8;
         let mut direct_writes = crate::collect::WriteSet::default();
         crate::collect::collect_callable_binding_write(func, args, &mut direct_writes);
+        // Also classify an aliased installer head (e.g. `put <- base::assign; put(...)`).
+        if let Some(name) = callee_name(func)
+            && let Some(alias) = scope.function_alias(&name)
+            && alias != name
+        {
+            let aliased = Expr::Ident {
+                name: alias.to_string(),
+                span: span_of(func),
+            };
+            crate::collect::collect_callable_binding_write(&aliased, args, &mut direct_writes);
+            if direct_writes.names.is_empty()
+                && !direct_writes.opaque
+                && crate::collect::node_installs_bindings(AstNode::Expr(&aliased))
+            {
+                mask |= crate::scope::REBIND_OPAQUE;
+            }
+        }
         mask |= write_set_rebind_mask(&direct_writes);
         if direct_writes.names.is_empty()
             && !direct_writes.opaque
@@ -198,6 +215,18 @@ impl Checker {
                             &callee.body,
                             depth + 1,
                         );
+                    }
+                }
+                for arg in args {
+                    if let Expr::Ident { name, .. } = &arg.value {
+                        let bare = crate::semantic_lists::bare_name(name);
+                        if let Some(callback) = self.fn_table.functions.live_named(bare) {
+                            mask |= self.body_outward_rebind_mask(
+                                &callback.source_params,
+                                &callback.body,
+                                depth + 1,
+                            );
+                        }
                     }
                 }
             }
@@ -1716,6 +1745,11 @@ fn env_member_target_rebind_bit(target: &Expr) -> u8 {
             IndexKind::Dollar | IndexKind::Double | IndexKind::Single,
             Some(Expr::String(name, _)),
         ) => crate::scope::base_apply_rebind_bit(name),
+        // Environments cannot be indexed by numeric or logical literals in R.
+        (
+            IndexKind::Double | IndexKind::Single,
+            Some(Expr::Integer(..) | Expr::Double(..) | Expr::Logical(..)),
+        ) => 0,
         (IndexKind::Double | IndexKind::Single, _) => crate::scope::REBIND_OPAQUE,
         _ => 0,
     }

@@ -50,15 +50,12 @@ fn exact_pluck_schema(input: &RType) -> Option<&ColumnSchema> {
 }
 
 impl Checker {
-    /// Compare the selected declaration, so importFrom/import/library share
-    /// provenance and an unrelated package's same-spelled map stays ordinary.
+    /// Compare the selected declaration's owning package, so importFrom/import/
+    /// library share provenance and an unrelated package's same-spelled map
+    /// stays ordinary.
     pub(super) fn is_purrr_callback_call(&self, name: &str) -> bool {
-        let Some(selected) = self.resolve_typeshed_sig_ref(name) else {
-            return false;
-        };
-        self.package_typeshed("purrr")
-            .and_then(|stub| stub.functions.get(crate::semantic_lists::bare_name(name)))
-            .is_some_and(|signature| std::ptr::eq(selected, signature))
+        self.resolve_typeshed_sig_with_package(name)
+            .is_some_and(|(_, package)| package == Some("purrr"))
     }
 
     /// as_mapper reads a value, so a named spec must not borrow a function

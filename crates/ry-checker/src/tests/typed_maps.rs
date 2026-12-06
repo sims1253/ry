@@ -564,3 +564,96 @@ fn na_pass_preserves_list_schema() {
         "na.pass preserves list schema: {diagnostics:?}"
     );
 }
+
+#[test]
+fn in_parallel_package_ownership_and_masking() {
+    let check_pkg = |pkg: &str, files: &[(&str, &str)]| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("DESCRIPTION"), format!("Package: {pkg}\n")).unwrap();
+        let mut parsed_files = Vec::new();
+        for (rel, src) in files {
+            let full = dir.path().join(rel);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(&full, src).unwrap();
+            let path = full.to_string_lossy().to_string();
+            parsed_files.push((path.clone(), parse_file(&path, src)));
+        }
+        let stubs = Default::default();
+        let ws = ry_workspace::resolve_workspace_context(
+            dir.path(),
+            &ry_config::Config::default(),
+            parsed_files.iter().map(|(_, f)| f).collect(),
+            &stubs,
+        )
+        .unwrap();
+        let mut project = Project::new();
+        for (path, parsed) in parsed_files {
+            project.add_file(path, parsed);
+        }
+        crate::frontend::set_workspace_context(&mut project, ws);
+        project.check()
+    };
+
+    // Inside purrr itself, R/parallelization.R's definition of `in_parallel`
+    // is the wrapper rather than a masking user function, while a local
+    // rebinding inside a test still masks it.
+    let purrr_diags = check_pkg(
+        "purrr",
+        &[
+            (
+                "R/parallelization.R",
+                "in_parallel <- function(.f, ...) .f\n",
+            ),
+            (
+                "tests/testthat/test-parallel.R",
+                "map2_int(1, 1, in_parallel(~ 'x'))\npmap_int(list(1), in_parallel(~ 1:2))\nlocal({\n  in_parallel <- function(.f) function(x) 1L\n  map_int(1L, in_parallel(~ 'x'))\n})\n",
+            ),
+        ],
+    );
+    let test_diags: Vec<_> = purrr_diags
+        .iter()
+        .find(|(path, _)| path.ends_with("test-parallel.R"))
+        .map(|(_, diags)| diags.iter().filter(|d| d.code == "RY080").collect())
+        .unwrap();
+    assert_eq!(
+        test_diags.len(),
+        2,
+        "expected RY080 on the two unmasked in_parallel calls in purrr tests, got {test_diags:?}"
+    );
+
+    // Another package defining `in_parallel` in R/ masks purrr::in_parallel.
+    let other_diags = check_pkg(
+        "otherpkg",
+        &[
+            (
+                "R/helpers.R",
+                "in_parallel <- function(.f) function(x) TRUE\n",
+            ),
+            (
+                "R/caller.R",
+                "f <- function() purrr::map_lgl(1L, in_parallel(~ 'bad'))\n",
+            ),
+        ],
+    );
+    let caller_ry080: Vec<_> = other_diags
+        .iter()
+        .find(|(path, _)| path.ends_with("caller.R"))
+        .map(|(_, diags)| diags.iter().filter(|d| d.code == "RY080").collect())
+        .unwrap();
+    assert!(
+        caller_ry080.is_empty(),
+        "project-level in_parallel in another package must mask purrr::in_parallel: {caller_ry080:?}"
+    );
+
+    // Named `.f` unwraps; unrelated named argument does not.
+    assert!(
+        check("purrr::map_lgl(1L, purrr::in_parallel(x = 1, .f = ~ 'bad'))")
+            .iter()
+            .any(|d| d.code == "RY080")
+    );
+    assert!(
+        check("purrr::map_lgl(1L, purrr::in_parallel(other = ~ 'bad'))")
+            .iter()
+            .all(|d| d.code != "RY080")
+    );
+}

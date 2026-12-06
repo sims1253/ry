@@ -564,31 +564,60 @@ impl Checker {
     /// through it. Returns the original expression unchanged otherwise or when
     /// a local binding masks the wrapper.
     pub(crate) fn unwrap_callback_identity<'a>(&self, expr: &'a Expr, scope: &Scope) -> &'a Expr {
-        if let Expr::Call { func, args, .. } = expr {
-            if let Expr::Ident { name, .. } = func.as_ref() {
-                let bare = crate::semantic_lists::bare_name(name);
-                let masked = self.call_head_binding(name, bare, scope).is_local()
-                    || (name.contains("::")
-                        && self.literal_bindings_may_be_shadowed(
-                            ["::", "`::`"],
-                            &HashSet::new(),
-                            scope,
-                        ));
-                let is_identity = !masked
-                    && self
-                        .resolve_typeshed_sig(name)
-                        .and_then(|sig| sig.higher_order)
-                        .is_some_and(|spec| {
-                            matches!(spec.result.kind, HigherOrderResultKind::CallbackIdentity)
-                        });
-                if is_identity {
-                    if let Some(first) = args.first() {
-                        return &first.value;
-                    }
-                }
-            }
+        let Expr::Call { func, args, .. } = expr else {
+            return expr;
+        };
+        let Expr::Ident { name, .. } = func.as_ref() else {
+            return expr;
+        };
+        let Some((sig, owner_package)) = self.resolve_typeshed_sig_with_package(name) else {
+            return expr;
+        };
+        let Some(spec) = sig.higher_order.as_ref() else {
+            return expr;
+        };
+        if !matches!(spec.result.kind, HigherOrderResultKind::CallbackIdentity) {
+            return expr;
         }
-        expr
+        let bare = crate::semantic_lists::bare_name(name);
+        let masked = if name.contains(":::") {
+            self.literal_bindings_may_be_shadowed([":::", "`:::`"], &HashSet::new(), scope)
+        } else if name.contains("::") {
+            self.literal_bindings_may_be_shadowed(["::", "`::`"], &HashSet::new(), scope)
+        } else {
+            let plain = bare.trim_matches('`');
+            let quoted = format!("`{plain}`");
+            let lexical = scope.is_lexical_function(plain)
+                || scope.binding_may_be_callee(plain)
+                || scope.is_lexical_function(&quoted)
+                || scope.binding_may_be_callee(&quoted);
+            let imported_elsewhere = self
+                .imported_from
+                .get(plain)
+                .is_some_and(|pkg| Some(pkg.as_str()) != owner_package);
+            // Inside the package that defines the wrapper itself (e.g. purrr's
+            // own tests calling `in_parallel`), the single package-source
+            // definition is the wrapper rather than a masking user function.
+            let project_masks = |raw: &str| {
+                self.fn_table.functions.binds(raw)
+                    && !(owner_package.is_some()
+                        && self.fn_table.functions.has_single_definition(raw)
+                        && self.fn_table.functions.has_single_contract(raw)
+                        && self
+                            .fn_table
+                            .functions
+                            .live_named(raw)
+                            .is_some_and(|f| f.source_package.as_deref() == owner_package))
+            };
+            lexical || imported_elsewhere || project_masks(plain) || project_masks(&quoted)
+        };
+        if masked {
+            return expr;
+        }
+        let argument_match = match_params(&sig.params, args);
+        argument_bound_to_formal(args, &argument_match, spec.callback_position)
+            .map(|arg| &arg.value)
+            .unwrap_or(expr)
     }
 
     /// `purrr::in_parallel(.f)`: a type-transparent wrapper (purrr >=

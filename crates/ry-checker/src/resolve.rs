@@ -206,9 +206,12 @@ impl Checker {
             .into_iter()
             .flatten()
             .chain(
-                open.then(|| self.open_stubs(member, lookup))
-                    .into_iter()
-                    .flatten(),
+                open.then(|| {
+                    self.open_stubs(member, lookup)
+                        .map(|(typeshed, provider, _)| (typeshed, provider))
+                })
+                .into_iter()
+                .flatten(),
             )
             .map(move |(typeshed, provider)| (typeshed, member, provider))
     }
@@ -222,7 +225,7 @@ impl Checker {
         &'s self,
         name: &'n str,
         lookup: StubLookup,
-    ) -> impl Iterator<Item = (&'s Typeshed, SchemaProvider)> + use<'s, 'n> {
+    ) -> impl Iterator<Item = (&'s Typeshed, SchemaProvider, Option<&'s str>)> + use<'s, 'n> {
         let attached = if lookup == StubLookup::Schema {
             &self.loaded
         } else {
@@ -252,9 +255,9 @@ impl Checker {
         };
         let excluded_namespace_only =
             move |package: &&str| self.excluded_namespace_import(package, name);
-        let stub = |package: &str| {
+        let stub = |package: &'s str| {
             self.package_typeshed(package)
-                .map(|typeshed| (typeshed, SchemaProvider::Package))
+                .map(move |typeshed| (typeshed, SchemaProvider::Package, Some(package)))
         };
         self.search_path(attached)
             .filter(masks_base)
@@ -262,6 +265,7 @@ impl Checker {
             .chain(std::iter::once((
                 self.typeshed.as_ref(),
                 SchemaProvider::Base,
+                None,
             )))
             .chain(
                 self.search_path(attached)
@@ -384,7 +388,7 @@ impl Checker {
         // cannot count twice.
         let mut predicates = self
             .open_stubs(name, StubLookup::Ordinary)
-            .filter_map(|(typeshed, _)| typeshed.functions.get(name))
+            .filter_map(|(typeshed, _, _)| typeshed.functions.get(name))
             .filter(is_predicate);
         let first = predicates.next()?;
         predicates.next().is_none().then(|| first.clone())
@@ -410,6 +414,44 @@ impl Checker {
     pub(crate) fn resolve_typeshed_sig_ref<'s>(&'s self, name: &str) -> Option<&'s FunctionSig> {
         self.stub_ladder(name, StubLookup::Ordinary)
             .find_map(|(typeshed, member, _)| typeshed.functions.get(member))
+    }
+
+    /// Resolve a function signature together with the package stub that owns
+    /// it (`None` for the shared base database).
+    pub(crate) fn resolve_typeshed_sig_with_package<'a>(
+        &'a self,
+        name: &'a str,
+    ) -> Option<(&'a FunctionSig, Option<&'a str>)> {
+        let exact_rungs = |pkg: &'a str| {
+            let package = self
+                .package_typeshed(pkg)
+                .map(|typeshed| (typeshed, Some(pkg)));
+            let base = BASE_DATABASE_PACKAGES
+                .contains(&pkg)
+                .then_some((self.typeshed.as_ref(), None));
+            [package, base]
+        };
+        let (member, exact, open) = match split_qualified(name) {
+            Some((pkg, member)) => (member, exact_rungs(pkg), false),
+            None => {
+                let import = self.imported_from.get(name).map(String::as_str);
+                (name, import.map_or([None, None], exact_rungs), true)
+            }
+        };
+        exact
+            .into_iter()
+            .flatten()
+            .chain(
+                open.then(|| {
+                    self.open_stubs(member, StubLookup::Ordinary)
+                        .map(|(typeshed, _, package)| (typeshed, package))
+                })
+                .into_iter()
+                .flatten(),
+            )
+            .find_map(|(typeshed, package)| {
+                typeshed.functions.get(member).map(|sig| (sig, package))
+            })
     }
 
     /// Inherit declarative NSE metadata when a source package defines an S3
@@ -472,7 +514,7 @@ impl Checker {
             || self.external_bindings.contains(name)
             || self
                 .open_stubs(name, StubLookup::Ordinary)
-                .any(|(typeshed, _)| typeshed.functions.contains_key(name))
+                .any(|(typeshed, _, _)| typeshed.functions.contains_key(name))
     }
 
     pub(crate) fn resolves_user_s3_dispatch(&self, generic: &str, first: &RType) -> bool {

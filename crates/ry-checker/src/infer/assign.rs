@@ -53,7 +53,8 @@ impl Checker {
                 Expr::Ident { name, .. } => scope.get(name).cloned().unwrap_or_else(RType::unknown),
                 _ => RType::unknown(),
             };
-            if matches!(base_ty.mode, Mode::Environment | Mode::Opaque | Mode::Union) {
+            if base_ty.mode.is_unknown() || matches!(base_ty.mode, Mode::Environment | Mode::Union)
+            {
                 let bit = match (kind, args.first().map(|a| &a.value)) {
                     (IndexKind::Dollar, Some(Expr::Ident { name, .. })) => {
                         crate::scope::base_apply_rebind_bit(name)

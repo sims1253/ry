@@ -307,6 +307,7 @@ impl Checker {
                 .and_then(|callback| match walked_return {
                     Some(walked) => walked,
                     None => {
+                        let callback = self.unwrap_callback_identity(callback);
                         if self.is_purrr_callback_call(name)
                             && let Some(rhs) = self.purrr_formula_rhs(callback, scope)
                         {
@@ -849,33 +850,31 @@ impl Checker {
             .then(|| self.purrr_formula_rhs(cb, scope))
             .flatten()
             .map(|rhs| vec![Stmt::Expr(rhs.clone())]);
-        let (params, body, captured_scope) = if let Expr::Function { params, body, .. } = cb {
-            (params.as_slice(), body.as_slice(), scope.clone())
+        let (params, body, mut fn_scope) = if let Expr::Function { params, body, .. } = cb {
+            let mut fn_scope = scope.function_execution_scope();
+            for (i, p) in params.iter().enumerate() {
+                let t = elem_types.get(i).cloned().unwrap_or(RType::unknown());
+                fn_scope.insert(p.name.clone(), t);
+            }
+            (params.as_slice(), body.as_slice(), fn_scope)
         } else if let Some(body) = &formula_body {
             let purrr_types = inputs
                 .iter()
                 .map(purrr::purrr_callback_element_type)
                 .collect::<Vec<_>>();
-            (
-                &[][..],
-                body.as_slice(),
-                self.purrr_formula_scope(
-                    scope,
-                    &purrr_types,
-                    spec,
-                    args,
-                    arg_types,
-                    &argument_match,
-                ),
-            )
+            // `purrr_formula_scope` already enters the execution frame.
+            let fn_scope = self.purrr_formula_scope(
+                scope,
+                &purrr_types,
+                spec,
+                args,
+                arg_types,
+                &argument_match,
+            );
+            (&[][..], body.as_slice(), fn_scope)
         } else {
             return None;
         };
-        let mut fn_scope = captured_scope.function_execution_scope();
-        for (i, p) in params.iter().enumerate() {
-            let t = elem_types.get(i).cloned().unwrap_or(RType::unknown());
-            fn_scope.insert(p.name.clone(), t);
-        }
         let mut returns = Vec::new();
         let saved_executed_attachments = self.executed_attachments.clone();
         let frame_tainted = self.frame_has_installer_write(params, body);

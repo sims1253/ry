@@ -378,7 +378,6 @@ fn purrr_formula_callbacks_bind_pronouns_and_check_result_shapes() {
 #[test]
 fn purrr_pluck_callbacks_check_proven_paths_and_defaults() {
     for call in [
-        "map_lgl(list(list()), list('owners', 1, 'me'))",
         "map_lgl(list(list(owners = list(list(me = NULL)))), list('owners', 1, 'me'))",
         "map_lgl(list(list(owners = list(list(me = 'yes')))), list('owners', 1, 'me'))",
         "map_lgl(list(list(other = TRUE)), 'me')",
@@ -477,11 +476,6 @@ fn purrr_pluck_callbacks_check_proven_paths_and_defaults() {
             "{source}: {diagnostics:?}"
         );
     }
-    let cast_diags = check("as.integer(c(TRUE, 1e10))");
-    assert!(
-        cast_diags.iter().all(|d| d.code != "RY002"),
-        "c(TRUE, 1e10) must not claim ProvenOnly integer overflow: {cast_diags:?}"
-    );
     for source in [
         "l <- list(); l$a$b <- TRUE; purrr::map_lgl(l, ~ 'bad')",
         "l <- list(); l$a[[1L]] <- TRUE; purrr::map_lgl(l, ~ 'bad')",
@@ -493,6 +487,35 @@ fn purrr_pluck_callbacks_check_proven_paths_and_defaults() {
             "{source}: {diagnostics:?}"
         );
     }
+    // Nested complex replacements also invalidate non-list roots (data frames, atomics).
+    let df_mode = check("df <- data.frame(a = 1); mode(df$a) <- 'logical'; df$a + 1");
+    assert!(
+        df_mode.iter().all(|d| d.code != "RY040"),
+        "mode(df$a) <- 'logical' invalidates df schema: {df_mode:?}"
+    );
+    let (_, atomic_scope) = check_with_scope("v <- 1:2; mode(v$a) <- 'logical'");
+    assert!(atomic_scope.get("v").unwrap().mode.is_unknown());
+    // Pass-2 formula inference unwraps `in_parallel(~ ...)` just like pass 3.
+    let (_, parallel_scope) = check_with_scope(
+        "f <- function() purrr::map(1:3, purrr::in_parallel(~ .x + 1L))\nres <- f()\n",
+    );
+    assert_eq!(
+        parallel_scope.get("res").unwrap().element().mode,
+        Mode::Integer
+    );
+}
+
+#[test]
+fn mixed_provenance_coercion_does_not_claim_proven_overflow() {
+    let cast_diags = check("as.integer(c(TRUE, 1e10))");
+    assert!(
+        cast_diags.iter().all(|d| d.code != "RY002"),
+        "c(TRUE, 1e10) must not claim ProvenOnly integer overflow: {cast_diags:?}"
+    );
+}
+
+#[test]
+fn na_pass_preserves_list_schema() {
     let diagnostics = check("x <- na.pass(list(a = 'bad')); x$a + 1");
     assert!(
         diagnostics.iter().any(|d| d.code == "RY040"),

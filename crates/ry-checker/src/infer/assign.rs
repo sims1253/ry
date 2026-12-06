@@ -242,13 +242,14 @@ impl Checker {
                             if scope.get(name).is_some_and(|ty| *ty != RType::unknown()) {
                                 scope.insert(name.clone(), RType::unknown());
                             }
-                        } else if let Some(mut root_type) = scope.get(name).cloned()
-                            && root_type.mode == Mode::List
-                            && !root_type.class.contains("data.frame")
-                        {
-                            root_type.columns = None;
-                            root_type.length = Length::Unknown;
-                            scope.insert(name.clone(), root_type);
+                        } else if let Some(mut root_type) = scope.get(name).cloned() {
+                            if root_type.mode == Mode::List {
+                                root_type.columns = None;
+                                root_type.length = Length::Unknown;
+                                scope.insert(name.clone(), root_type);
+                            } else if root_type != RType::unknown() {
+                                scope.insert(name.clone(), RType::unknown());
+                            }
                         }
                     }
                 }
@@ -633,23 +634,7 @@ impl Checker {
                 let may_be_null = crate::may_delete_element(&value);
                 let mut updated = base;
                 if definitely_null {
-                    if let Some(schema) = updated.columns.as_ref() {
-                        let mut schema = (**schema).clone();
-                        schema.columns.retain(|(name, _)| name != field);
-                        updated = updated.with_columns(Arc::new(schema));
-                    }
-                    updated.length = match presence {
-                        crate::NamePresence::Present => match updated.length.exact() {
-                            Some(length) => crate::exact_length(length.saturating_sub(1)),
-                            None => {
-                                Length::lower_bound(updated.length.min_possible().saturating_sub(1))
-                            }
-                        },
-                        crate::NamePresence::Absent => updated.length,
-                        crate::NamePresence::Unknown => {
-                            Length::lower_bound(updated.length.min_possible().saturating_sub(1))
-                        }
-                    };
+                    remove_column_with_length(&mut updated, field, presence);
                     return updated;
                 }
                 updated = type_with_assigned_column(updated, field, value);
@@ -660,14 +645,8 @@ impl Checker {
                         updated = updated.with_columns(Arc::new(schema));
                     }
                     updated.length = Length::Unknown;
-                } else if matches!(presence, crate::NamePresence::Absent) {
-                    let floor = updated.length.min_possible();
-                    updated.length = match updated.length.exact() {
-                        Some(length) => crate::exact_length(length.saturating_add(1)),
-                        None => Length::lower_bound(floor.saturating_add(1)),
-                    };
-                } else if matches!(presence, crate::NamePresence::Unknown) {
-                    updated.length = Length::lower_bound(updated.length.min_possible());
+                } else {
+                    extend_length_for_new_name(&mut updated, presence);
                 }
                 return updated;
             }
@@ -694,23 +673,7 @@ impl Checker {
                     .is_some_and(|ty| ty.mode == Mode::Null)
             {
                 let mut updated = base;
-                if let Some(schema) = updated.columns.as_ref() {
-                    let mut schema = (**schema).clone();
-                    schema.columns.retain(|(name, _)| name != field);
-                    updated = updated.with_columns(Arc::new(schema));
-                }
-                updated.length = match presence {
-                    crate::NamePresence::Present => match updated.length.exact() {
-                        Some(length) => crate::exact_length(length.saturating_sub(1)),
-                        None => {
-                            Length::lower_bound(updated.length.min_possible().saturating_sub(1))
-                        }
-                    },
-                    crate::NamePresence::Absent => updated.length,
-                    crate::NamePresence::Unknown => {
-                        Length::lower_bound(updated.length.min_possible().saturating_sub(1))
-                    }
-                };
+                remove_column_with_length(&mut updated, field, presence);
                 return updated;
             }
             if partial_match
@@ -738,14 +701,8 @@ impl Checker {
             let mut updated = type_with_assigned_column(base, field, child);
             if may_skip_parent {
                 updated.length = Length::lower_bound(updated.length.min_possible());
-            } else if matches!(presence, crate::NamePresence::Absent) {
-                let floor = updated.length.min_possible();
-                updated.length = match updated.length.exact() {
-                    Some(length) => crate::exact_length(length.saturating_add(1)),
-                    None => Length::lower_bound(floor.saturating_add(1)),
-                };
-            } else if matches!(presence, crate::NamePresence::Unknown) {
-                updated.length = Length::lower_bound(updated.length.min_possible());
+            } else {
+                extend_length_for_new_name(&mut updated, presence);
             }
             updated
         }
@@ -889,11 +846,13 @@ impl Checker {
                 if field_type.mode == Mode::List {
                     field_type.columns = None;
                     field_type.length = Length::Unknown;
+                    field_type.value_facts = ry_core::types::ValueFacts::default();
                 } else if !root_type.class.contains("data.frame") {
                     if field_type.mode != vt.mode {
                         field_type = RType::unknown();
                     } else {
                         field_type.length = Length::Unknown;
+                        field_type.value_facts = ry_core::types::ValueFacts::default();
                     }
                 }
                 let presence = crate::name_presence(&root_type, field);
@@ -903,14 +862,8 @@ impl Checker {
                     updated.length = Length::Unknown;
                 } else if crate::may_delete_element(&vt) {
                     updated.length = Length::lower_bound(updated.length.min_possible());
-                } else if matches!(presence, crate::NamePresence::Absent) {
-                    let floor = updated.length.min_possible();
-                    updated.length = match updated.length.exact() {
-                        Some(length) => crate::exact_length(length.saturating_add(1)),
-                        None => Length::lower_bound(floor.saturating_add(1)),
-                    };
-                } else if matches!(presence, crate::NamePresence::Unknown) {
-                    updated.length = Length::lower_bound(updated.length.min_possible());
+                } else {
+                    extend_length_for_new_name(&mut updated, presence);
                 }
                 scope.insert(root_name.clone(), updated);
                 return true;
@@ -977,9 +930,7 @@ impl Checker {
                 || ops_chooser::operator_rebound(self, operator, scope))
         {
             if !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
-                for arg in args {
-                    self.infer(&arg.value, scope);
-                }
+                self.infer_subscript_args(args, false, scope);
             }
             scope.insert(base_name.clone(), RType::unknown());
             return true;
@@ -1301,27 +1252,12 @@ impl Checker {
         let definitely_null = matches!(vt.mode, Mode::Null);
         let mut updated = base_t;
         if definitely_null {
-            if let Some(schema) = updated.columns.as_ref() {
-                let mut schema = (**schema).clone();
-                schema.columns.retain(|(name, _)| name != col);
-                updated = updated.with_columns(Arc::new(schema));
-            }
-            updated.length = match presence {
-                crate::NamePresence::Present => match updated.length.exact() {
-                    Some(length) => crate::exact_length(length.saturating_sub(1)),
-                    None => Length::lower_bound(updated.length.min_possible().saturating_sub(1)),
-                },
-                crate::NamePresence::Absent => updated.length,
-                // The name may exist, so the removal may or may not happen.
-                crate::NamePresence::Unknown => {
-                    Length::lower_bound(updated.length.min_possible().saturating_sub(1))
-                }
-            };
+            remove_column_with_length(&mut updated, col, presence);
         } else {
             updated = type_with_assigned_column(updated, col, vt);
             let absent = matches!(presence, crate::NamePresence::Absent);
             let floor = updated.length.min_possible();
-            updated.length = if may_be_null {
+            if may_be_null {
                 // A NULL branch would remove the field instead; an absent
                 // name makes that a no-op.
                 let floor = if absent {
@@ -1329,18 +1265,10 @@ impl Checker {
                 } else {
                     floor.saturating_sub(1)
                 };
-                Length::lower_bound(floor)
+                updated.length = Length::lower_bound(floor);
             } else {
-                match presence {
-                    crate::NamePresence::Absent => match updated.length.exact() {
-                        Some(length) => crate::exact_length(length.saturating_add(1)),
-                        None => Length::lower_bound(floor.saturating_add(1)),
-                    },
-                    crate::NamePresence::Present => updated.length,
-                    // The name may exist, so the length may stay or grow.
-                    crate::NamePresence::Unknown => Length::lower_bound(floor),
-                }
-            };
+                extend_length_for_new_name(&mut updated, presence);
+            }
         }
         scope.insert(base_name.clone(), updated);
         true
@@ -1368,6 +1296,12 @@ impl Checker {
         }
         scope.uncertainty.effects |= evaluated.uncertainty.effects;
         scope.uncertainty.unseen_rebinds |= evaluated.uncertainty.unseen_rebinds;
+        // An unforced subscript may still run and swap bindings, dropping
+        // scalar facts the frame asserted before the write.
+        if evaluated.uncertainty.dynamic_bindings && !scope.uncertainty.dynamic_bindings {
+            scope.invalidate_scalar_assertions();
+        }
+        scope.retain_scalar_assertions(|name| evaluated.scalar_asserted_bindings.contains(name));
         for name in names {
             if let Some(after) = evaluated.get(&name) {
                 let joined = match scope.get(&name) {
@@ -1432,6 +1366,38 @@ fn invalidate_nested_plain_list_root(expr: &Expr, scope: &mut Scope) {
         root_type.length = Length::Unknown;
         scope.insert(name.clone(), root_type);
     }
+}
+
+fn remove_column_with_length(updated: &mut RType, field: &str, presence: crate::NamePresence) {
+    if let Some(schema) = updated.columns.as_ref() {
+        let mut schema = (**schema).clone();
+        schema.columns.retain(|(name, _)| name != field);
+        *updated = std::mem::replace(updated, RType::unknown()).with_columns(Arc::new(schema));
+    }
+    updated.length = match presence {
+        crate::NamePresence::Present => match updated.length.exact() {
+            Some(length) => crate::exact_length(length.saturating_sub(1)),
+            None => Length::lower_bound(updated.length.min_possible().saturating_sub(1)),
+        },
+        crate::NamePresence::Absent => updated.length,
+        // The name may exist, so the removal may or may not happen.
+        crate::NamePresence::Unknown => {
+            Length::lower_bound(updated.length.min_possible().saturating_sub(1))
+        }
+    };
+}
+
+fn extend_length_for_new_name(updated: &mut RType, presence: crate::NamePresence) {
+    let floor = updated.length.min_possible();
+    updated.length = match presence {
+        crate::NamePresence::Absent => match updated.length.exact() {
+            Some(length) => crate::exact_length(length.saturating_add(1)),
+            None => Length::lower_bound(floor.saturating_add(1)),
+        },
+        crate::NamePresence::Present => updated.length,
+        // The name may exist, so the length may stay or grow.
+        crate::NamePresence::Unknown => Length::lower_bound(floor),
+    };
 }
 
 /// Whether a language value occurs anywhere in the type: the value itself, a

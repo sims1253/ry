@@ -460,16 +460,28 @@ fn purrr_pluck_callbacks_check_proven_paths_and_defaults() {
         "purrr::map_chr(list(c(as.logical('bad'), TRUE)), 1L)",
         "l <- list(a = 'x', b = 'y'); l[c('a', 'b')] <- c(NA, NA); purrr::map_chr(list(l), 'a')",
         "l <- list(); l$a$b <- NULL; purrr::map_lgl(list(l$a), list(), .default = TRUE)",
+        "l <- list(a = NULL); l$a$b <- NULL; purrr::map_lgl(l, ~ 'bad')",
         "l <- list('[[1]]' = 'bad', TRUE); l[['[[1]]']] <- NULL; purrr::map_lgl(list(l[[1L]]), list())",
+        "d <- data.frame(`[[2]]` = TRUE, check.names = FALSE); d['[[1]]'] <- 'bad'; purrr::map_lgl(list(d[[1L]]), list())",
+        "l <- list(); l$a[[1L]] <- TRUE; purrr::map_lgl(l, ~ is.null(.x$b))",
+        "x <- 'bad'; l <- list(a = list()); l$a[[{ x <- TRUE; 1L }]] <- TRUE; purrr::map_lgl(list(x), list())",
+        "`[<-.foo` <- function(x, i, value) x; x <- TRUE; l <- structure(list(1), class = 'foo'); l[{ x <- 'bad'; 1L }] <- TRUE; purrr::map_lgl(list(x), list())",
         "x <- 'bad'; l <- list(); l[c('a', { x <- TRUE; 'b' })] <- TRUE; purrr::map_lgl(list(x), list())",
         "purrr::map_lgl(list(structure(list(TRUE), dim = 1L, dimnames = list('a'))), 'a')",
     ] {
         let diagnostics = check(source);
         assert!(
-            diagnostics.iter().all(|d| d.code != "RY080"),
+            diagnostics
+                .iter()
+                .all(|d| d.code != "RY080" && d.code != "RY061"),
             "{source}: {diagnostics:?}"
         );
     }
+    let cast_diags = check("as.integer(c(TRUE, 1e10))");
+    assert!(
+        cast_diags.iter().all(|d| d.code != "RY002"),
+        "c(TRUE, 1e10) must not claim ProvenOnly integer overflow: {cast_diags:?}"
+    );
     for source in [
         "l <- list(); l$a$b <- TRUE; purrr::map_lgl(l, ~ 'bad')",
         "l <- list(); l$a[[1L]] <- TRUE; purrr::map_lgl(l, ~ 'bad')",

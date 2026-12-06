@@ -11,6 +11,57 @@ fn matched_argument_type<'a>(
         .and_then(|index| arg_types.get(index))
 }
 
+/// Coercion, extraction, and recycling may dispatch before the callback.
+/// The exception describes only base lapply/sapply/vapply's X argument:
+/// their lexical as.list.data.frame conversion drops the outer class before
+/// iteration. It says nothing about length.data.frame or [[.data.frame.
+fn callback_input_may_dispatch(ty: &RType, base_list_apply: bool) -> bool {
+    let exact_data_frame = base_list_apply
+        && ty.mode == Mode::List
+        && ty.class.known
+        && !ty.class.guarded
+        && !ty.class.storage_proxy
+        && ty.class.len == 1
+        && ty.class.contains("data.frame");
+    let classless = ty.class.is_classless() && !ty.class.storage_proxy;
+    (!classless && !exact_data_frame)
+        || (ty.mode == Mode::Union
+            && ty.members.as_ref().is_none_or(|members| {
+                members
+                    .iter()
+                    .any(|member| callback_input_may_dispatch(member, base_list_apply))
+            }))
+}
+
+fn tapply_index_may_dispatch(ty: &RType) -> bool {
+    if callback_input_may_dispatch(ty, false) {
+        return true;
+    }
+    match ty.mode {
+        Mode::List => ty.columns.as_ref().is_none_or(|schema| {
+            !schema.complete
+                || schema.columns.is_empty()
+                || schema
+                    .columns
+                    .iter()
+                    .any(|(_, column)| tapply_index_may_dispatch(column))
+        }),
+        Mode::Union => ty
+            .members
+            .as_ref()
+            .is_none_or(|members| members.iter().any(tapply_index_may_dispatch)),
+        _ => false,
+    }
+}
+
+fn callback_input_type(ty: &RType, base_list_apply: bool) -> RType {
+    if callback_input_may_dispatch(ty, base_list_apply) {
+        RType::unknown()
+    } else {
+        ty.clone()
+    }
+}
+
 fn argument_bound_to_formal<'a>(
     args: &'a [Arg],
     argument_match: &ArgumentMatch,
@@ -61,8 +112,7 @@ fn definitely_nonempty(length: Length) -> bool {
 
 fn result_may_be_empty(
     spec: &HigherOrderSpec,
-    arg_types: &[RType],
-    argument_match: &ArgumentMatch,
+    result_length: Option<Length>,
     inputs: &[RType],
 ) -> bool {
     if spec.callback_args == [CallbackArg::ElementsAfterCallback] {
@@ -71,11 +121,7 @@ fn result_may_be_empty(
                 .iter()
                 .any(|input| !definitely_nonempty(input.length));
     }
-    let Some(length_arg) = spec.result.length_arg else {
-        return false;
-    };
-    !matched_argument_type(arg_types, argument_match, length_arg)
-        .is_some_and(|input| definitely_nonempty(input.length))
+    spec.result.length_arg.is_some() && !result_length.is_some_and(definitely_nonempty)
 }
 
 /// With a `...` formal, every unmatched actual is part of dots (one
@@ -101,10 +147,12 @@ fn arguments_bound_to_dots<'a>(
 }
 
 impl Checker {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn infer_higher_order_call(
         &mut self,
         name: &str,
         signature: &FunctionSig,
+        base_list_apply: bool,
         args: &[Arg],
         arg_types: &[RType],
         scope: &mut Scope,
@@ -136,7 +184,7 @@ impl Checker {
         let walked_return = if self.discarding {
             None
         } else {
-            self.walk_callback_for_diagnostics(signature, args, arg_types, scope)
+            self.walk_callback_for_diagnostics(signature, base_list_apply, args, arg_types, scope)
         };
         // A fold's initializer describes only the first invocation. Later
         // accumulators are callback results, and zero iterations return the
@@ -160,6 +208,8 @@ impl Checker {
             ReturnSpec::Concrete(ty) => json_length_to_length(JsonLength::parse(&ty.length)),
             ReturnSpec::Slot(_) => Length::Unknown,
         };
+        let base_tapply =
+            base_simplification == Some(true) && crate::semantic_lists::bare_name(name) == "tapply";
         Some(self.infer_ho_result(
             name,
             spec,
@@ -172,6 +222,8 @@ impl Checker {
             simplify,
             walked_return,
             signature.is_degraded(),
+            base_list_apply,
+            base_tapply,
         ))
     }
 
@@ -194,8 +246,16 @@ impl Checker {
         simplify: Option<bool>,
         walked_return: Option<Option<RType>>,
         degraded: bool,
+        base_list_apply: bool,
+        base_tapply: bool,
     ) -> RType {
-        let inputs = self.higher_order_input_types(spec, arg_types, argument_match);
+        let inputs =
+            self.higher_order_input_types(spec, arg_types, argument_match, base_list_apply);
+        let result_length = spec
+            .result
+            .length_arg
+            .and_then(|i| matched_argument_type(arg_types, argument_match, i))
+            .map(|ty| callback_input_type(ty, base_list_apply).length);
         let callback_runs = !inputs.is_empty()
             && !inputs.iter().any(|ty| {
                 matches!(ty.length, Length::Zero | Length::Known(0)) || ty.mode == Mode::Function
@@ -234,12 +294,7 @@ impl Checker {
         }
         match spec.result.kind {
             HigherOrderResultKind::ListOfCallbackReturn => {
-                let length = spec
-                    .result
-                    .length_arg
-                    .and_then(|i| matched_argument_type(arg_types, argument_match, i))
-                    .map(|ty| ty.length)
-                    .unwrap_or(Length::Unknown);
+                let length = result_length.unwrap_or(Length::Unknown);
                 let mut result = RType::new(Mode::List, length);
                 if spec.result.include_callback_schema {
                     if let Some(element_type) = callback_return
@@ -265,12 +320,7 @@ impl Checker {
                 if mode.is_unknown() {
                     return RType::unknown();
                 }
-                let length = spec
-                    .result
-                    .length_arg
-                    .and_then(|i| matched_argument_type(arg_types, argument_match, i))
-                    .map(|ty| ty.length)
-                    .unwrap_or(declared_length);
+                let length = result_length.unwrap_or(declared_length);
                 RType::new(mode, length)
             }
             HigherOrderResultKind::SameAsArg0 => {
@@ -313,7 +363,18 @@ impl Checker {
                         RType::unknown()
                     };
                 }
-                if result_may_be_empty(spec, arg_types, argument_match, &inputs) {
+                // Some contracts (tapply) have no source-length field.
+                // Dispatch on X or INDEX can still skip the callback and return
+                // a default value whose mode differs from the callback's return.
+                let tapply_index_dispatches = base_tapply
+                    && matched_argument_type(arg_types, argument_match, 1)
+                        .is_none_or(tapply_index_may_dispatch);
+                if inputs
+                    .iter()
+                    .any(|input| callback_input_may_dispatch(input, base_list_apply))
+                    || tapply_index_dispatches
+                    || result_may_be_empty(spec, result_length, &inputs)
+                {
                     return RType::unknown();
                 }
                 match callback_return {
@@ -322,12 +383,7 @@ impl Checker {
                             && !ty.mode.is_unknown_or_non_vector()
                             && !matches!(ty.mode, Mode::List | Mode::Union) =>
                     {
-                        let length = spec
-                            .result
-                            .length_arg
-                            .and_then(|i| matched_argument_type(arg_types, argument_match, i))
-                            .map(|ty| ty.length)
-                            .unwrap_or(Length::Unknown);
+                        let length = result_length.unwrap_or(Length::Unknown);
                         RType::new(ty.mode, length)
                     }
                     _ => RType::unknown(),
@@ -347,11 +403,7 @@ impl Checker {
                     template.mode
                 };
                 let length = if matches!(template.length, Length::One) {
-                    spec.result
-                        .length_arg
-                        .and_then(|i| matched_argument_type(arg_types, argument_match, i))
-                        .map(|ty| ty.length)
-                        .unwrap_or(Length::Unknown)
+                    result_length.unwrap_or(Length::Unknown)
                 } else {
                     Length::Unknown
                 };
@@ -368,31 +420,41 @@ impl Checker {
         spec: &HigherOrderSpec,
         arg_types: &[RType],
         argument_match: &ArgumentMatch,
+        base_list_apply: bool,
     ) -> Vec<RType> {
         let mut types = Vec::new();
         for callback_arg in &spec.callback_args {
             match callback_arg {
                 CallbackArg::ElementOfArg0 => types.push(
                     matched_argument_type(arg_types, argument_match, 0)
-                        .cloned()
+                        .map(|ty| callback_input_type(ty, base_list_apply))
                         .unwrap_or_else(RType::unknown),
                 ),
                 CallbackArg::ElementOfArg1 => types.push(
                     matched_argument_type(arg_types, argument_match, 1)
-                        .cloned()
+                        .map(|ty| callback_input_type(ty, false))
                         .unwrap_or_else(RType::unknown),
                 ),
                 CallbackArg::ElementsOfArg0 => {
-                    if matched_argument_type(arg_types, argument_match, 0)
+                    let input = matched_argument_type(arg_types, argument_match, 0)
+                        .map(|ty| callback_input_type(ty, false));
+                    if input
+                        .as_ref()
                         .is_some_and(|ty| matches!(ty.length, Length::Zero | Length::Known(0)))
                     {
                         continue;
                     }
-                    if let Some(schema) = matched_argument_type(arg_types, argument_match, 0)
+                    if let Some(schema) = input
+                        .as_ref()
                         .and_then(|ty| ty.columns.as_ref())
                         .filter(|schema| schema.complete)
                     {
-                        types.extend(schema.columns.iter().map(|(_, ty)| ty.clone()));
+                        types.extend(
+                            schema
+                                .columns
+                                .iter()
+                                .map(|(_, ty)| callback_input_type(ty, false)),
+                        );
                     } else {
                         types.push(RType::unknown());
                     }
@@ -401,9 +463,10 @@ impl Checker {
                 CallbackArg::AccumulatorAndElement => {
                     types.extend([RType::unknown(), RType::unknown()]);
                 }
-                CallbackArg::ElementsAfterCallback => {
-                    types.extend(arguments_bound_to_dots(arg_types, argument_match).cloned())
-                }
+                CallbackArg::ElementsAfterCallback => types.extend(
+                    arguments_bound_to_dots(arg_types, argument_match)
+                        .map(|ty| callback_input_type(ty, false)),
+                ),
             }
         }
         types
@@ -647,7 +710,7 @@ impl Checker {
         else {
             return unknown();
         };
-        if input.class.is_unknown() || input.class.has_known_class() {
+        if callback_input_may_dispatch(input, false) {
             return unknown();
         }
         let init_missing = init.is_none_or(|arg| matches!(arg.value, Expr::Missing(_)));
@@ -682,6 +745,7 @@ impl Checker {
     fn walk_callback_for_diagnostics(
         &mut self,
         signature: &FunctionSig,
+        base_list_apply: bool,
         args: &[Arg],
         arg_types: &[RType],
         scope: &mut Scope,
@@ -694,7 +758,7 @@ impl Checker {
         let inputs = if spec.callback_args == [CallbackArg::AccumulatorAndElement] {
             Self::fold_callback_inputs(signature, args, arg_types, &argument_match)
         } else {
-            self.higher_order_input_types(spec, arg_types, &argument_match)
+            self.higher_order_input_types(spec, arg_types, &argument_match, base_list_apply)
         };
         if inputs.is_empty()
             || inputs.iter().any(|ty| {

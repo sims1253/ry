@@ -151,6 +151,27 @@ pub(crate) struct Uncertainty {
     /// Raw escaped slot names were supplied directly to a scope. This records
     /// possible masks, never absence of dynamically created bindings.
     pub(crate) escaped_slot_names: bool,
+    /// Bitmask of base list-apply / namespace bindings (`REBIND_*`) that an
+    /// earlier call or environment member write on this path may have rebound.
+    pub(crate) prior_base_apply_rebinds: u8,
+}
+
+pub(crate) const REBIND_LAPPLY: u8 = 1 << 0;
+pub(crate) const REBIND_SAPPLY: u8 = 1 << 1;
+pub(crate) const REBIND_VAPPLY: u8 = 1 << 2;
+pub(crate) const REBIND_COLON2: u8 = 1 << 3;
+pub(crate) const REBIND_COLON3: u8 = 1 << 4;
+pub(crate) const REBIND_OPAQUE: u8 = 1 << 5;
+
+pub(crate) fn base_apply_rebind_bit(name: &str) -> u8 {
+    match crate::infer::semantic_argument_name(name) {
+        "lapply" => REBIND_LAPPLY,
+        "sapply" => REBIND_SAPPLY,
+        "vapply" => REBIND_VAPPLY,
+        "::" => REBIND_COLON2,
+        ":::" => REBIND_COLON3,
+        _ => 0,
+    }
 }
 
 impl Uncertainty {
@@ -173,6 +194,8 @@ impl std::ops::BitOr for Uncertainty {
             literal_values: self.literal_values || other.literal_values,
             unseen_rebinds: self.unseen_rebinds || other.unseen_rebinds,
             escaped_slot_names: self.escaped_slot_names || other.escaped_slot_names,
+            prior_base_apply_rebinds: self.prior_base_apply_rebinds
+                | other.prior_base_apply_rebinds,
         }
     }
 }

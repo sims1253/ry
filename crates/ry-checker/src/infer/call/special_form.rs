@@ -54,6 +54,7 @@ impl Checker {
         }
         let effects_were_unknown = child.uncertainty.effects;
         let result = self.infer(block, &mut child);
+        scope.uncertainty.prior_base_apply_rebinds |= child.uncertainty.prior_base_apply_rebinds;
         if child.uncertainty.effects && !effects_were_unknown {
             // Eager nonlocal writes can reach the caller from this child.
             scope.invalidate_unknown_effects();

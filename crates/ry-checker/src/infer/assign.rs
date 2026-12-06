@@ -39,6 +39,33 @@ impl Checker {
             scope.invalidate_literal_values();
             scope.invalidate_ops_environment();
         }
+        // An environment member assignment (`e$lapply <- ...`, `e[["lapply"]] <- ...`)
+        // can rebind a callable in `.GlobalEnv` or an enclosing frame.
+        if let Expr::Index {
+            base, kind, args, ..
+        } = target
+            && matches!(
+                kind,
+                IndexKind::Dollar | IndexKind::Double | IndexKind::Single
+            )
+        {
+            let base_ty = match base.as_ref() {
+                Expr::Ident { name, .. } => scope.get(name).cloned().unwrap_or_else(RType::unknown),
+                _ => RType::unknown(),
+            };
+            if base_ty.mode.is_unknown() || matches!(base_ty.mode, Mode::Environment | Mode::Union)
+            {
+                let bit = match (kind, args.first().map(|a| &a.value)) {
+                    (IndexKind::Dollar, Some(Expr::Ident { name, .. })) => {
+                        crate::scope::base_apply_rebind_bit(name)
+                    }
+                    (_, Some(Expr::String(name, _))) => crate::scope::base_apply_rebind_bit(name),
+                    (IndexKind::Double | IndexKind::Single, _) => crate::scope::REBIND_OPAQUE,
+                    _ => 0,
+                };
+                scope.uncertainty.prior_base_apply_rebinds |= bit;
+            }
+        }
         // A replacement call may attach a class to a language value nested
         // in a union member or a record field, where the precise forms below
         // cannot follow it. Its root loses every classless-language proof.

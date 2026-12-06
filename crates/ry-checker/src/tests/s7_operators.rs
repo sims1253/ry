@@ -286,9 +286,15 @@ fn s7_bridge_and_class_vector_do_not_admit_unbridged_s3_or_quote() {
     let sym = RType::scalar(Mode::Language);
     let expr_val = RType::unknown();
     let list_val = RType::new(Mode::List, Length::One);
-    assert!(!checker.s7_operator_may_dispatch("+", &[&sym, &widget], Span::default()));
-    assert!(checker.s7_operator_may_dispatch("+", &[&expr_val, &widget], Span::default()));
-    assert!(checker.s7_operator_may_dispatch("+", &[&list_val, &widget], Span::default()));
+    let after_registration = Span {
+        start: usize::MAX,
+        end: usize::MAX,
+        line: 0,
+        col: 0,
+    };
+    assert!(!checker.s7_operator_may_dispatch("+", &[&sym, &widget], after_registration));
+    assert!(checker.s7_operator_may_dispatch("+", &[&expr_val, &widget], after_registration));
+    assert!(checker.s7_operator_may_dispatch("+", &[&list_val, &widget], after_registration));
 }
 
 #[test]
@@ -347,4 +353,75 @@ fn s7_direct_method_setter_and_base_qualified_generic_register_operator() {
                structure('x', class = 'widget') + 1\n\
                structure('x', class = 'other') + 1\n";
     assert_eq!(arithmetic_lines(&check(src)), [3]);
+}
+
+#[test]
+fn s7_r3_regressions_source_order_bridges_rebinding_unions_and_long_or_chains() {
+    // S10: A 12,000-term `x | x | ...` assignment in a non-S7 file must not overflow the stack.
+    let mut long_or = String::from("x <- TRUE\nanswer <- x");
+    for _ in 0..12_000 {
+        long_or.push_str(" | x");
+    }
+    long_or.push('\n');
+    assert!(arithmetic_lines(&check(&long_or)).is_empty());
+
+    // S2: Calling a wrapper that only returns a closure does not activate the registrar inside it.
+    let returned_closure = "class_widget <- S7::new_S3_class('widget')\n\
+                            register_ops <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\n\
+                            wrapper <- function() function() register_ops()\n\
+                            wrapper()\n\
+                            structure('x', class = 'widget') + 1\n";
+    assert_eq!(arithmetic_lines(&check(returned_closure)), [4]);
+
+    // S11: `register -> remove -> use -> re-register` flags the intervening use,
+    // and top-level removal removes methods installed by an earlier registrar call.
+    let reregister = "class_widget <- S7::new_S3_class('widget')\n\
+                      S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1\n\
+                      structure('x', class = 'widget') + 1\n\
+                      S7::method(`+`, list(class_widget, S7::class_any)) <- NULL\n\
+                      structure('x', class = 'widget') + 1\n\
+                      S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1\n\
+                      structure('x', class = 'widget') + 1\n";
+    assert_eq!(arithmetic_lines(&check(reregister)), [4]);
+
+    let remove_called_registrar = "class_widget <- S7::new_S3_class('widget')\n\
+         register_ops <- function() { S7::method(`+`, list(class_widget, S7::class_any)) <- function(e1, e2) 1 }\n\
+         register_ops()\n\
+         structure('x', class = 'widget') + 1\n\
+         S7::method(`+`, list(class_widget, S7::class_any)) <- NULL\n\
+         structure('x', class = 'widget') + 1\n";
+    assert_eq!(arithmetic_lines(&check(remove_called_registrar)), [5]);
+
+    // S12: Installing and removing `*` for an S3 class leaves its S7 Ops bridge installed in S7 1.0.0.
+    let persisted_bridge = "S7::method(`*`, list(S7::new_S3_class('widget'), S7::class_any)) <- function(e1, e2) 1\n\
+         S7::method(`*`, list(S7::new_S3_class('widget'), S7::class_any)) <- NULL\n\
+         S7::method(`+`, list(S7::class_character, S7::class_any)) <- function(e1, e2) 1\n\
+         'x' + structure(1, class = 'widget')\n\
+         'x' + structure(1, class = 'unrelated')\n";
+    assert_eq!(arithmetic_lines(&check(persisted_bridge)), [4]);
+
+    // S13: Rebinding `U` after registration/removal must not defeat earlier union expansion.
+    let rebind_after_remove = "W <- S7::new_S3_class('widget')\n\
+         U <- S7::class_numeric\n\
+         S7::method(`+`, list(W, U)) <- function(e1, e2) 1\n\
+         S7::method(`+`, list(W, S7::class_integer)) <- NULL\n\
+         U <- S7::class_vector\n\
+         w <- structure('x', class = 'widget')\n\
+         w + 1L\n\
+         w + 1.5\n";
+    assert_eq!(arithmetic_lines(&check(rebind_after_remove)), [6]);
+
+    // S14: A union with 33 distinct classes must not silently drop member 33 during expansion.
+    let mut union_33 = String::new();
+    let mut names = Vec::new();
+    for i in 1..=33 {
+        union_33.push_str(&format!("c{i} <- S7::new_S3_class('cls_{i}')\n"));
+        names.push(format!("c{i}"));
+    }
+    union_33.push_str(&format!("U <- S7::new_union({})\n", names.join(", ")));
+    union_33.push_str("S7::method(`+`, list(U, S7::class_any)) <- function(e1, e2) 1\n");
+    union_33.push_str("structure('x', class = 'cls_33') + 1\n");
+    union_33.push_str("structure('x', class = 'cls_other') + 1\n");
+    let expected_last_line = union_33.lines().count() - 1;
+    assert_eq!(arithmetic_lines(&check(&union_33)), [expected_last_line]);
 }

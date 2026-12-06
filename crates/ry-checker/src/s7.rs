@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 
 const MAX_CLASS_DEPTH: usize = 8;
 const MAX_EXPANDED_TUPLES: usize = 32;
+const MAX_UNION_TERMS: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum ClassDescriptor {
@@ -13,7 +14,7 @@ enum ClassDescriptor {
     S7(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct BindingKey {
     namespace: Option<String>,
     name: String,
@@ -25,12 +26,16 @@ pub(crate) struct S7Operators {
     events: Vec<MethodEvent>,
     methods: Vec<Operator>,
     deferred: FxMap<String, Vec<Operator>>,
-    /// Function names invoked or passed as values from executable top-level /
-    /// `.onLoad` / `.onAttach` sites (excluding quoted expressions and uncalled
-    /// function bodies).
-    root_calls: FxSet<String>,
     /// Directed call/reference edges from a named function body to callees.
     fn_calls: FxMap<String, FxSet<String>>,
+}
+
+/// Effective S7 state used for incremental project refinement snapshots so
+/// unrelated call or non-S7 edits do not invalidate the incremental path.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct S7OperatorsFingerprint {
+    methods: Vec<Operator>,
+    referenced_classes: Vec<(BindingKey, Vec<Class>)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,6 +44,9 @@ struct Operator {
     signature: Vec<Class>,
     bare: bool,
     added_in: String,
+    /// Top-level `(file, byte_offset)` where this registration runs (`None`
+    /// for package load hooks `.onLoad`/`.onAttach`).
+    active_from: Option<(String, usize)>,
     /// When unconditionally removed later in source order, records the
     /// `(file, byte_offset)` where removal occurs so earlier top-level uses in
     /// that file stay active while later uses see the removal.
@@ -53,6 +61,11 @@ enum MethodEvent {
         signature: Vec<Class>,
         file: String,
         offset: usize,
+    },
+    Call {
+        callee: String,
+        file: String,
+        offset: Option<usize>,
     },
 }
 
@@ -87,62 +100,110 @@ impl S7Operators {
                 .or_default()
                 .extend(ops.iter().cloned());
         }
-        self.root_calls.extend(other.root_calls.iter().cloned());
         for (caller, callees) in &other.fn_calls {
             self.fn_calls
                 .entry(caller.clone())
                 .or_default()
                 .extend(callees.iter().cloned());
         }
-        for event in &other.events {
-            self.events.push(event.clone());
-            self.apply_event(event);
+        self.events.extend(other.events.iter().cloned());
+        if self.has_any_registration() {
+            self.rematerialize();
+        } else {
+            self.methods.clear();
         }
     }
 
-    fn apply_event(&mut self, event: &MethodEvent) {
-        match event {
-            MethodEvent::Add(operator) => {
-                for tuple in expand_signature_tuples(&self.classes, &operator.signature) {
-                    self.methods.push(Operator {
-                        symbol: operator.symbol.clone(),
-                        signature: tuple,
-                        bare: operator.bare,
-                        added_in: operator.added_in.clone(),
-                        active_until: None,
-                    });
+    fn has_any_registration(&self) -> bool {
+        !self.deferred.is_empty()
+            || self
+                .events
+                .iter()
+                .any(|event| matches!(event, MethodEvent::Add(_)))
+    }
+
+    fn rematerialize(&mut self) {
+        let mut methods = Vec::new();
+        for event in &self.events {
+            match event {
+                MethodEvent::Add(operator) => {
+                    for tuple in expand_signature_tuples(&self.classes, &operator.signature) {
+                        methods.push(Operator {
+                            symbol: operator.symbol.clone(),
+                            signature: tuple,
+                            bare: operator.bare,
+                            added_in: operator.added_in.clone(),
+                            active_from: operator.active_from.clone(),
+                            active_until: None,
+                        });
+                    }
                 }
-            }
-            MethodEvent::Remove {
-                symbol,
-                signature,
-                file,
-                offset,
-            } => {
-                let removed_tuples = expand_signature_tuples(&self.classes, signature);
-                for existing in &mut self.methods {
-                    if existing.active_until.is_none()
-                        && existing.symbol == *symbol
-                        && removed_tuples.iter().any(|removed| {
-                            signatures_equivalent(&self.classes, &existing.signature, removed, 0)
-                        })
-                    {
-                        existing.active_until = Some((file.clone(), *offset));
+                MethodEvent::Call {
+                    callee,
+                    file,
+                    offset,
+                } => {
+                    if self.deferred.is_empty() {
+                        continue;
+                    }
+                    let mut reachable = self.reachable_deferred_from(callee);
+                    reachable.sort_unstable();
+                    for fn_name in reachable {
+                        if let Some(ops) = self.deferred.get(fn_name) {
+                            for op in ops {
+                                for tuple in expand_signature_tuples(&self.classes, &op.signature) {
+                                    methods.push(Operator {
+                                        symbol: op.symbol.clone(),
+                                        signature: tuple,
+                                        bare: op.bare,
+                                        added_in: file.clone(),
+                                        active_from: offset.map(|off| (file.clone(), off)),
+                                        active_until: None,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                MethodEvent::Remove {
+                    symbol,
+                    signature,
+                    file,
+                    offset,
+                } => {
+                    let removed_tuples = expand_signature_tuples(&self.classes, signature);
+                    for existing in &mut methods {
+                        if existing.active_until.is_none()
+                            && existing.symbol == *symbol
+                            && removed_tuples.iter().any(|removed| {
+                                signatures_equivalent(
+                                    &self.classes,
+                                    &existing.signature,
+                                    removed,
+                                    0,
+                                )
+                            })
+                        {
+                            existing.active_until = Some((file.clone(), *offset));
+                        }
                     }
                 }
             }
         }
+        self.methods = methods;
     }
 
-    fn reachable_deferred(&self) -> FxSet<&str> {
-        let mut visited: FxSet<&str> = FxSet::default();
-        if self.deferred.is_empty() {
-            return visited;
-        }
-        let mut queue: VecDeque<&str> = self.root_calls.iter().map(String::as_str).collect();
+    fn reachable_deferred_from<'a>(&'a self, root: &'a str) -> Vec<&'a str> {
+        let mut visited: FxSet<&'a str> = FxSet::default();
+        let mut queue: VecDeque<&'a str> = VecDeque::new();
+        queue.push_back(root);
+        let mut out = Vec::new();
         while let Some(name) = queue.pop_front() {
             if !visited.insert(name) {
                 continue;
+            }
+            if self.deferred.contains_key(name) {
+                out.push(name);
             }
             if let Some(callees) = self.fn_calls.get(name) {
                 for callee in callees {
@@ -152,7 +213,85 @@ impl S7Operators {
                 }
             }
         }
-        visited
+        out
+    }
+
+    pub(crate) fn fingerprint(&self) -> S7OperatorsFingerprint {
+        if self.methods.is_empty() {
+            return S7OperatorsFingerprint::default();
+        }
+        let mut referenced: FxSet<BindingKey> = FxSet::default();
+        for method in &self.methods {
+            for class in &method.signature {
+                self.collect_referenced_keys(class, 0, &mut referenced);
+            }
+        }
+        let mut referenced_classes: Vec<(BindingKey, Vec<Class>)> = referenced
+            .into_iter()
+            .filter_map(|key| self.classes.get(&key).map(|defs| (key, defs.clone())))
+            .collect();
+        referenced_classes.sort_by(|(a, _), (b, _)| a.cmp(b));
+        S7OperatorsFingerprint {
+            methods: self.methods.clone(),
+            referenced_classes,
+        }
+    }
+
+    fn collect_referenced_keys(&self, class: &Class, depth: usize, out: &mut FxSet<BindingKey>) {
+        if depth >= MAX_CLASS_DEPTH {
+            return;
+        }
+        match class {
+            Class::Named {
+                namespace,
+                imported_from,
+                name,
+            } => {
+                let own = BindingKey {
+                    namespace: namespace.clone(),
+                    name: name.clone(),
+                };
+                if self.classes.contains_key(&own) {
+                    if out.insert(own.clone())
+                        && let Some(defs) = self.classes.get(&own)
+                    {
+                        for def in defs {
+                            self.collect_referenced_keys(def, depth + 1, out);
+                        }
+                    }
+                } else if let Some(pkg) = imported_from {
+                    let imported = BindingKey {
+                        namespace: Some(pkg.clone()),
+                        name: name.clone(),
+                    };
+                    if out.insert(imported.clone())
+                        && let Some(defs) = self.classes.get(&imported)
+                    {
+                        for def in defs {
+                            self.collect_referenced_keys(def, depth + 1, out);
+                        }
+                    }
+                }
+            }
+            Class::Union(members) => {
+                for member in members {
+                    self.collect_referenced_keys(member, depth + 1, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn started_methods_at<'a>(
+        &'a self,
+        path: &'a str,
+        span: Span,
+        at_top_level: bool,
+    ) -> Vec<&'a Operator> {
+        self.methods
+            .iter()
+            .filter(|op| operator_started_at(op, path, span, at_top_level))
+            .collect()
     }
 
     fn active_methods_at<'a>(
@@ -161,20 +300,10 @@ impl S7Operators {
         span: Span,
         at_top_level: bool,
     ) -> Vec<&'a Operator> {
-        let mut active: Vec<&'a Operator> = self
-            .methods
+        self.methods
             .iter()
             .filter(|op| operator_active_at(op, path, span, at_top_level))
-            .collect();
-        if !self.deferred.is_empty() {
-            let reachable = self.reachable_deferred();
-            for (fn_name, ops) in &self.deferred {
-                if reachable.contains(fn_name.as_str()) {
-                    active.extend(ops.iter());
-                }
-            }
-        }
-        active
+            .collect()
     }
 
     pub(crate) fn has_active_operator(
@@ -308,7 +437,20 @@ impl S7Operators {
     }
 }
 
+fn operator_started_at(op: &Operator, path: &str, span: Span, at_top_level: bool) -> bool {
+    if !at_top_level {
+        return true;
+    }
+    match &op.active_from {
+        Some((add_file, add_offset)) if path == add_file => span.start > *add_offset,
+        _ => true,
+    }
+}
+
 fn operator_active_at(op: &Operator, path: &str, span: Span, at_top_level: bool) -> bool {
+    if !operator_started_at(op, path, span, at_top_level) {
+        return false;
+    }
     let Some((rem_file, rem_offset)) = &op.active_until else {
         return true;
     };
@@ -357,28 +499,37 @@ fn expand_class_alternatives(
     class: &Class,
     depth: usize,
     out: &mut Vec<Class>,
-) {
-    if depth >= MAX_CLASS_DEPTH || out.len() >= MAX_EXPANDED_TUPLES {
-        out.push(class.clone());
-        return;
+) -> bool {
+    if depth >= MAX_CLASS_DEPTH {
+        return false;
     }
     match class {
         Class::Union(members) => {
             for member in members {
-                if out.len() >= MAX_EXPANDED_TUPLES {
-                    break;
+                if !expand_class_alternatives(classes, member, depth + 1, out) {
+                    return false;
                 }
-                expand_class_alternatives(classes, member, depth + 1, out);
             }
+            true
         }
         Class::Named { .. } => {
             if let Some(resolved) = resolve_single_binding(classes, class) {
-                expand_class_alternatives(classes, resolved, depth + 1, out);
+                expand_class_alternatives(classes, resolved, depth + 1, out)
             } else {
+                if out.len() >= MAX_EXPANDED_TUPLES {
+                    return false;
+                }
                 out.push(class.clone());
+                true
             }
         }
-        other => out.push(other.clone()),
+        other => {
+            if out.len() >= MAX_EXPANDED_TUPLES {
+                return false;
+            }
+            out.push(other.clone());
+            true
+        }
     }
 }
 
@@ -389,8 +540,7 @@ fn expand_signature_tuples(
     let mut tuples: Vec<Vec<Class>> = vec![Vec::with_capacity(signature.len())];
     for slot in signature {
         let mut alts = Vec::new();
-        expand_class_alternatives(classes, slot, 0, &mut alts);
-        if alts.is_empty() {
+        if !expand_class_alternatives(classes, slot, 0, &mut alts) || alts.is_empty() {
             return vec![signature.to_vec()];
         }
         if tuples.len().saturating_mul(alts.len()) > MAX_EXPANDED_TUPLES {
@@ -503,16 +653,24 @@ impl Checker {
         operands: &[&RType],
         span: Span,
     ) -> bool {
-        let active = self.fn_table.s7_operators.active_methods_at(
-            &self.path,
-            span,
-            self.enclosing_formals.is_empty(),
-        );
+        let at_top_level = self.enclosing_formals.is_empty();
+        let active = self
+            .fn_table
+            .s7_operators
+            .active_methods_at(&self.path, span, at_top_level);
         if active.is_empty() {
             return false;
         }
+        // S7 1.0.0 installs an S3 `Ops` bridge when a method is registered for
+        // an S3 class and leaves that bridge installed even after method
+        // removal (`method(...) <- NULL`), so bridge eligibility consults all
+        // methods started by this point regardless of subsequent removal.
+        let started = self
+            .fn_table
+            .s7_operators
+            .started_methods_at(&self.path, span, at_top_level);
         let (bridged_s3, any_unresolved_s3) =
-            self.fn_table.s7_operators.collect_s3_bridges(&active);
+            self.fn_table.s7_operators.collect_s3_bridges(&started);
         // Check S7 bridge eligibility and signature compatibility on the same
         // concrete union member tuple so neither classless operands nor
         // unbridged S3 classes suppress RY040.
@@ -564,6 +722,9 @@ impl Checker {
             checker: self,
             attached,
             inventory: S7Operators::default(),
+            local_bindings: FxMap::default(),
+            seen_top_level_calls: FxSet::default(),
+            in_load_hook: false,
         };
         collector.walk_stmts(stmts, false, None);
         let inventory = collector.inventory;
@@ -577,22 +738,42 @@ struct S7Collector<'a> {
     checker: &'a Checker,
     attached: Vec<String>,
     inventory: S7Operators,
+    /// Most recent unconditional top-level class binding visible at the current
+    /// point in source order (for resolving signatures at registration time).
+    local_bindings: FxMap<BindingKey, Class>,
+    /// Deduplicates repeated top-level calls to the same callee between removals.
+    seen_top_level_calls: FxSet<(String, bool)>,
+    in_load_hook: bool,
 }
 
 impl S7Collector<'_> {
-    fn note_reachable_callee(&mut self, callee: &str, current_fn: Option<&str>) {
+    fn note_reachable_callee(
+        &mut self,
+        callee: &str,
+        current_fn: Option<&str>,
+        site_offset: usize,
+    ) {
         let bare = semantic_argument_name(crate::semantic_lists::bare_name(callee));
         if bare.is_empty() {
             return;
         }
         if let Some(caller) = current_fn {
-            self.inventory
+            let entry = self
+                .inventory
                 .fn_calls
                 .entry(caller.to_string())
-                .or_default()
-                .insert(bare.to_string());
+                .or_default();
+            entry.insert(bare.to_string());
+            entry.insert(format!("{caller}::{bare}"));
         } else {
-            self.inventory.root_calls.insert(bare.to_string());
+            let key = (bare.to_string(), self.in_load_hook);
+            if self.seen_top_level_calls.insert(key) {
+                self.inventory.events.push(MethodEvent::Call {
+                    callee: bare.to_string(),
+                    file: self.checker.path.clone(),
+                    offset: (!self.in_load_hook).then_some(site_offset),
+                });
+            }
         }
     }
 
@@ -641,16 +822,29 @@ impl S7Collector<'_> {
                 || self.attached.iter().any(|pkg| pkg == "S7"))
     }
 
-    fn class_constructor(&self, expr: &Expr) -> Option<Class> {
+    fn class_constructor(&self, expr: &Expr, depth: usize, cap_as_any: bool) -> Option<Class> {
+        if depth >= MAX_CLASS_DEPTH {
+            return cap_as_any.then_some(Class::Any);
+        }
         let Expr::Call { func, args, .. } = expr else {
             return None;
         };
         if self.s7_name(func, "new_union") {
-            let members = args
-                .iter()
-                .map(|arg| self.descriptor(&arg.value))
-                .collect::<Option<Vec<_>>>()?;
-            return (!members.is_empty()).then_some(Class::Union(members));
+            let mut members = Vec::with_capacity(args.len());
+            for arg in args {
+                if members.len() >= MAX_UNION_TERMS {
+                    return cap_as_any.then_some(Class::Any);
+                }
+                let member = self.descriptor_bounded(&arg.value, depth + 1, cap_as_any)?;
+                if !members.contains(&member) {
+                    members.push(member);
+                }
+            }
+            return match members.len() {
+                0 => None,
+                1 => members.into_iter().next(),
+                _ => Some(Class::Union(members)),
+            };
         }
         let s3 = self.s7_name(func, "new_S3_class");
         if !s3 && !self.s7_name(func, "new_class") {
@@ -770,11 +964,14 @@ impl S7Collector<'_> {
         None
     }
 
-    fn descriptor(&self, expr: &Expr) -> Option<Class> {
+    fn descriptor_bounded(&self, expr: &Expr, depth: usize, cap_as_any: bool) -> Option<Class> {
+        if depth >= MAX_CLASS_DEPTH {
+            return cap_as_any.then_some(Class::Any);
+        }
         if let Some(builtin) = self.builtin_class(expr) {
             return Some(builtin);
         }
-        if let Some(constructed) = self.class_constructor(expr) {
+        if let Some(constructed) = self.class_constructor(expr, depth, cap_as_any) {
             return Some(constructed);
         }
         if let Expr::BinOp {
@@ -784,10 +981,42 @@ impl S7Collector<'_> {
             ..
         } = expr
         {
-            return Some(Class::Union(vec![
-                self.descriptor(lhs)?,
-                self.descriptor(rhs)?,
-            ]));
+            // Flatten `a | b | c | ...` iteratively so arbitrarily long boolean
+            // `|` chains in non-S7 code stay stack-safe on parse, clone, and drop.
+            let mut work = vec![rhs.as_ref(), lhs.as_ref()];
+            let mut terms: Vec<&Expr> = Vec::new();
+            while let Some(node) = work.pop() {
+                if let Expr::BinOp {
+                    op: BinOpKind::Or,
+                    lhs,
+                    rhs,
+                    ..
+                } = node
+                {
+                    if terms.len() + work.len() >= MAX_UNION_TERMS {
+                        return cap_as_any.then_some(Class::Any);
+                    }
+                    work.push(rhs.as_ref());
+                    work.push(lhs.as_ref());
+                } else {
+                    terms.push(node);
+                    if terms.len() > MAX_UNION_TERMS {
+                        return cap_as_any.then_some(Class::Any);
+                    }
+                }
+            }
+            let mut members = Vec::with_capacity(terms.len());
+            for term in terms {
+                let member = self.descriptor_bounded(term, depth + 1, cap_as_any)?;
+                if !members.contains(&member) {
+                    members.push(member);
+                }
+            }
+            return match members.len() {
+                0 => None,
+                1 => members.into_iter().next(),
+                _ => Some(Class::Union(members)),
+            };
         }
         let raw = ident_name(expr)?;
         if let Some((pkg, member)) = crate::resolve::split_qualified(raw) {
@@ -812,10 +1041,12 @@ impl S7Collector<'_> {
                     .is_some_and(|n| matches!(n, "list" | "base::list" | "base:::list")) =>
             {
                 args.iter()
-                    .map(|arg| self.descriptor(&arg.value))
+                    .map(|arg| self.descriptor_bounded(&arg.value, 0, true))
                     .collect::<Option<Vec<_>>>()
             }
-            other => self.descriptor(other).map(|class| vec![class]),
+            other => self
+                .descriptor_bounded(other, 0, true)
+                .map(|class| vec![class]),
         }
     }
 
@@ -833,22 +1064,29 @@ impl S7Collector<'_> {
         let Some(symbol) = operator_generic_symbol(generic) else {
             return;
         };
-        let Some(signature) = self.parse_signature(signature) else {
+        let Some(mut signature) = self.parse_signature(signature) else {
             return;
         };
         if signature.len() != if symbol == "!" { 1 } else { 2 } {
             return;
         }
+        if current_fn.is_none() {
+            signature = signature
+                .into_iter()
+                .map(|slot| {
+                    resolve_local_class(&self.local_bindings, &slot, &mut FxSet::default(), 0)
+                })
+                .collect();
+        }
         if matches!(value, Expr::Null(_)) {
             if !conditional && current_fn.is_none() {
-                let event = MethodEvent::Remove {
+                self.seen_top_level_calls.clear();
+                self.inventory.events.push(MethodEvent::Remove {
                     symbol: symbol.into(),
                     signature,
                     file: self.checker.path.clone(),
                     offset: site_offset,
-                };
-                self.inventory.events.push(event.clone());
-                self.inventory.apply_event(&event);
+                });
             }
             return;
         }
@@ -857,50 +1095,53 @@ impl S7Collector<'_> {
             signature,
             bare: ident_name(func).is_some_and(|name| !name.contains("::")),
             added_in: self.checker.path.clone(),
+            active_from: (!self.in_load_hook && current_fn.is_none())
+                .then(|| (self.checker.path.clone(), site_offset)),
             active_until: None,
         };
         if let Some(fn_name) = current_fn {
-            for tuple in expand_signature_tuples(&self.inventory.classes, &operator.signature) {
-                self.inventory
-                    .deferred
-                    .entry(fn_name.to_string())
-                    .or_default()
-                    .push(Operator {
-                        symbol: operator.symbol.clone(),
-                        signature: tuple,
-                        bare: operator.bare,
-                        added_in: operator.added_in.clone(),
-                        active_until: None,
-                    });
-            }
+            self.inventory
+                .deferred
+                .entry(fn_name.to_string())
+                .or_default()
+                .push(operator);
         } else {
-            let event = MethodEvent::Add(operator);
-            self.inventory.events.push(event.clone());
-            self.inventory.apply_event(&event);
+            self.inventory.events.push(MethodEvent::Add(operator));
         }
     }
 
-    fn record_class_binding(&mut self, target: &Expr, value: &Expr) {
+    fn record_class_binding(&mut self, target: &Expr, value: &Expr, conditional: bool) {
         let Some(binding) = ident_name(target) else {
-            return;
-        };
-        let Some(class) = self
-            .class_constructor(value)
-            .or_else(|| self.builtin_class(value))
-            .or_else(|| match value {
-                Expr::BinOp {
-                    op: BinOpKind::Or, ..
-                } => self.descriptor(value),
-                _ => None,
-            })
-        else {
             return;
         };
         let key = BindingKey {
             namespace: self.checker.namespace.clone(),
             name: semantic_argument_name(binding).into(),
         };
-        self.inventory.classes.entry(key).or_default().push(class);
+        let Some(class) = self
+            .class_constructor(value, 0, false)
+            .or_else(|| self.builtin_class(value))
+            .or_else(|| match value {
+                Expr::BinOp {
+                    op: BinOpKind::Or, ..
+                } => self.descriptor_bounded(value, 0, false),
+                _ => None,
+            })
+        else {
+            self.local_bindings.remove(&key);
+            return;
+        };
+        let resolved = resolve_local_class(&self.local_bindings, &class, &mut FxSet::default(), 0);
+        self.inventory
+            .classes
+            .entry(key.clone())
+            .or_default()
+            .push(resolved.clone());
+        if conditional {
+            self.local_bindings.remove(&key);
+        } else {
+            self.local_bindings.insert(key, resolved);
+        }
     }
 
     fn walk_stmts(&mut self, stmts: &[Stmt], conditional: bool, current_fn: Option<&str>) {
@@ -966,7 +1207,7 @@ impl S7Collector<'_> {
         current_fn: Option<&str>,
     ) {
         if current_fn.is_none() {
-            self.record_class_binding(target, value);
+            self.record_class_binding(target, value, conditional);
         }
         if let Expr::Call { func, args, .. } = target
             && self.s7_name(func, "method")
@@ -986,10 +1227,16 @@ impl S7Collector<'_> {
         if let (Some(name), Expr::Function { body, .. }) = (ident_name(target), value) {
             let semantic = semantic_argument_name(name);
             if current_fn.is_none() && matches!(semantic, ".onLoad" | ".onAttach") {
+                let prev = self.in_load_hook;
+                self.in_load_hook = true;
                 self.walk_stmts(body, false, None);
+                self.in_load_hook = prev;
             } else {
-                let owner = current_fn.unwrap_or(semantic);
-                self.walk_stmts(body, true, Some(owner));
+                let owner = match current_fn {
+                    Some(outer) => format!("{outer}::{semantic}"),
+                    None => semantic.to_string(),
+                };
+                self.walk_stmts(body, true, Some(&owner));
             }
             return;
         }
@@ -1044,22 +1291,26 @@ impl S7Collector<'_> {
                     return;
                 }
                 if let Some(callee) = ident_name(func) {
-                    self.note_reachable_callee(callee, current_fn);
+                    self.note_reachable_callee(callee, current_fn, span.start);
                     if crate::semantic_lists::bare_name(callee) == "do.call"
                         && let Some(first) = args.first()
                     {
                         match &first.value {
                             Expr::String(name, _) | Expr::Ident { name, .. } => {
-                                self.note_reachable_callee(name, current_fn);
+                                self.note_reachable_callee(name, current_fn, span.start);
                             }
                             _ => {}
                         }
                     }
                 }
-                if let Expr::Function { body, .. } = func.as_ref() {
+                if let Some(body) = unwrap_function_body(func) {
                     self.walk_stmts(body, conditional, current_fn);
                     for arg in args {
-                        self.walk_expr(&arg.value, true, current_fn);
+                        if let Some(arg_body) = unwrap_function_body(&arg.value) {
+                            self.walk_stmts(arg_body, true, current_fn);
+                        } else {
+                            self.walk_expr(&arg.value, true, current_fn);
+                        }
                     }
                     return;
                 }
@@ -1075,9 +1326,14 @@ impl S7Collector<'_> {
                 };
                 for arg in args {
                     if let Expr::Ident { name, .. } = &arg.value {
-                        self.note_reachable_callee(name, current_fn);
+                        self.note_reachable_callee(name, current_fn, span.start);
                     }
-                    self.walk_expr(&arg.value, arg_cond, current_fn);
+                    // A closure passed as a call argument may be invoked by the callee.
+                    if let Some(arg_body) = unwrap_function_body(&arg.value) {
+                        self.walk_stmts(arg_body, true, current_fn);
+                    } else {
+                        self.walk_expr(&arg.value, arg_cond, current_fn);
+                    }
                 }
             }
             Expr::If {
@@ -1089,11 +1345,55 @@ impl S7Collector<'_> {
                     self.walk_expr(else_, true, current_fn);
                 }
             }
-            Expr::Function { body, .. } if conditional || current_fn.is_some() => {
-                self.walk_stmts(body, true, current_fn);
-            }
             _ => {}
         }
+    }
+}
+
+fn unwrap_function_body(expr: &Expr) -> Option<&[Stmt]> {
+    match expr {
+        Expr::Function { body, .. } => Some(body),
+        Expr::Block { body, .. } if body.len() == 1 => match &body[0] {
+            Stmt::Expr(inner) => unwrap_function_body(inner),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn resolve_local_class(
+    bindings: &FxMap<BindingKey, Class>,
+    class: &Class,
+    visited: &mut FxSet<BindingKey>,
+    depth: usize,
+) -> Class {
+    if depth >= MAX_CLASS_DEPTH {
+        return class.clone();
+    }
+    match class {
+        Class::Named {
+            namespace, name, ..
+        } => {
+            let key = BindingKey {
+                namespace: namespace.clone(),
+                name: name.clone(),
+            };
+            if let Some(bound) = bindings.get(&key)
+                && visited.insert(key.clone())
+            {
+                let resolved = resolve_local_class(bindings, bound, visited, depth + 1);
+                visited.remove(&key);
+                return resolved;
+            }
+            class.clone()
+        }
+        Class::Union(members) => Class::Union(
+            members
+                .iter()
+                .map(|member| resolve_local_class(bindings, member, visited, depth + 1))
+                .collect(),
+        ),
+        other => other.clone(),
     }
 }
 

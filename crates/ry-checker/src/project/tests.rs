@@ -1027,3 +1027,26 @@ fn s7_deferred_registrar_call_edits_refresh_incremental_diagnostics() {
     project.update_file("boot.R".into(), parse_file("boot.R", "").into());
     assert_eq!(count(&assert_matches_cold(&mut project)), 1);
 }
+
+#[test]
+fn s7_unrelated_call_edit_keeps_incremental_refinement_path() {
+    let mut project = Project::new();
+    project.add_file("a.R".into(), parse_file("a.R", "f <- function() 1L\n"));
+    project.add_file("b.R".into(), parse_file("b.R", "g <- function() 2L\n"));
+    project.check();
+    let prev_s7 = project.prev_tables.s7_operators.clone();
+    project.update_file(
+        "a.R".into(),
+        parse_file("a.R", "print(1L)\nf <- function() 1L\n").into(),
+    );
+    let collected = project.collect_uncached();
+    project.collected_files.extend(collected);
+    let merged = project.merge_collected(project.cached_in_order());
+    project.fn_table = merged.0;
+    assert_eq!(prev_s7, project.fn_table.s7_operators.fingerprint());
+    assert!(
+        project.compute_fixpoint_scope().is_some(),
+        "adding print() in a non-S7 workspace must not invalidate incremental refinement"
+    );
+    assert_matches_cold(&mut project);
+}

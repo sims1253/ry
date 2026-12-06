@@ -372,4 +372,16 @@ fn dense_helper_call_chains_memoize_outward_rebind_analysis() {
         1,
         "{diagnostics:?}"
     );
+
+    // Callback arguments passed via local function alias propagate outward rebinds.
+    let aliased_cb = "helper <- function(v) { assign('lapply', function(X, FUN, ...) FUN(1L), pos = 1L); v }\n\
+                      cb <- helper\n\
+                      lapply(1L, cb)\n\
+                      df <- data.frame(a = 'x')\n\
+                      lapply(df, function(v) v + 1L)\n";
+    let diagnostics = check(aliased_cb);
+    assert!(
+        diagnostics.iter().all(|d| d.code != "RY040"),
+        "aliased callback helper must propagate lapply rebind: {diagnostics:?}"
+    );
 }

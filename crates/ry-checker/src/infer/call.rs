@@ -97,7 +97,7 @@ impl Checker {
     /// Bitmask of base list-apply / namespace bindings (`REBIND_*`) that
     /// executing this call (or any callback/helper it invokes) may rebind
     /// before subsequent statements run.
-    fn call_outward_rebind_mask(&self, func: &Expr, args: &[Arg], scope: &Scope) -> u8 {
+    fn call_outward_rebind_mask(&mut self, func: &Expr, args: &[Arg], scope: &Scope) -> u8 {
         if scope.uncertainty.effects
             || (scope.uncertainty.prior_base_apply_rebinds & crate::scope::REBIND_OPAQUE) != 0
         {
@@ -144,11 +144,10 @@ impl Checker {
                 Some(name) => {
                     let semantic = scope.function_alias(&name).unwrap_or(&name);
                     let bare = crate::semantic_lists::bare_name(semantic);
-                    if let Some(function) = self.declaration_helper(
-                        semantic_argument_name(semantic),
-                        scope,
-                        span_of(func),
-                    ) {
+                    if let Some(function) = self
+                        .declaration_helper(semantic_argument_name(semantic), scope, span_of(func))
+                        .cloned()
+                    {
                         mask |=
                             self.body_outward_rebind_mask(&function.source_params, &function.body);
                     } else if self
@@ -171,9 +170,15 @@ impl Checker {
                     mask |= self.body_outward_rebind_mask(params, body);
                 }
                 Expr::Ident { name, .. } => {
-                    let bare = crate::semantic_lists::bare_name(name);
+                    let semantic = scope.function_alias(name).unwrap_or(name);
+                    let bare = crate::semantic_lists::bare_name(semantic);
                     if self.fn_table.functions.live_named(bare).is_some() {
                         mask |= self.project_fn_outward_rebind_mask(bare);
+                    } else if scope.is_lexical_function(name)
+                        || scope.is_parameter(name)
+                        || scope.get(name).is_some_and(|ty| ty.mode == Mode::Function)
+                    {
+                        mask |= self.project_outward_rebind_fallback();
                     }
                 }
                 _ => {}
@@ -193,12 +198,13 @@ impl Checker {
         }
     }
 
-    fn body_outward_rebind_mask(&self, params: &[Param], body: &[Stmt]) -> u8 {
-        let (mut mask, callees) = direct_body_outward_rebind(params, body, &self.fn_table);
+    fn body_outward_rebind_mask(&mut self, params: &[Param], body: &[Stmt]) -> u8 {
+        let direct = direct_body_outward_rebind(params, body, &self.fn_table);
+        let mut mask = direct.mask;
         if (mask & crate::scope::REBIND_OPAQUE) != 0 {
             return mask;
         }
-        for callee in callees {
+        for callee in direct.callees {
             mask |= self.project_fn_outward_rebind_mask(&callee);
             if (mask & crate::scope::REBIND_OPAQUE) != 0 {
                 return mask;
@@ -207,15 +213,10 @@ impl Checker {
         mask
     }
 
-    fn project_fn_outward_rebind_mask(&self, root: &str) -> u8 {
-        let fn_table_ptr = Arc::as_ptr(&self.fn_table) as usize;
-        let mut cache = self.fn_rebind_cache.borrow_mut();
-        if cache.fn_table_ptr != fn_table_ptr {
-            cache.fn_table_ptr = fn_table_ptr;
-            cache.direct.clear();
-            cache.transitive.clear();
-        }
-        if let Some(&mask) = cache.transitive.get(root) {
+    fn project_fn_outward_rebind_mask(&mut self, root: &str) -> u8 {
+        self.fn_rebind_cache
+            .sync_table(Arc::as_ptr(&self.fn_table) as usize);
+        if let Some(&mask) = self.fn_rebind_cache.transitive.get(root) {
             return mask;
         }
         let mut mask = 0u8;
@@ -224,14 +225,14 @@ impl Checker {
         visited.insert(root.to_string());
         queue.push_back(root.to_string());
         while let Some(name) = queue.pop_front() {
-            if let Some(&cached) = cache.transitive.get(&name) {
+            if let Some(&cached) = self.fn_rebind_cache.transitive.get(&name) {
                 mask |= cached;
                 if (mask & crate::scope::REBIND_OPAQUE) != 0 {
                     break;
                 }
                 continue;
             }
-            let (direct_mask, callees) = if let Some(entry) = cache.direct.get(&name) {
+            let direct = if let Some(entry) = self.fn_rebind_cache.direct.get(&name) {
                 entry.clone()
             } else if let Some(function) = self.fn_table.functions.live_named(&name) {
                 let entry = direct_body_outward_rebind(
@@ -239,22 +240,26 @@ impl Checker {
                     &function.body,
                     &self.fn_table,
                 );
-                cache.direct.insert(name.clone(), entry.clone());
+                self.fn_rebind_cache
+                    .direct
+                    .insert(name.clone(), entry.clone());
                 entry
             } else {
                 continue;
             };
-            mask |= direct_mask;
+            mask |= direct.mask;
             if (mask & crate::scope::REBIND_OPAQUE) != 0 {
                 break;
             }
-            for callee in callees {
+            for callee in direct.callees {
                 if visited.insert(callee.clone()) {
                     queue.push_back(callee);
                 }
             }
         }
-        cache.transitive.insert(root.to_string(), mask);
+        self.fn_rebind_cache
+            .transitive
+            .insert(root.to_string(), mask);
         mask
     }
 
@@ -1771,11 +1776,7 @@ fn env_member_target_rebind_bit(target: &Expr) -> u8 {
 
 /// Direct outward rebind mask and unique live project callees referenced by a
 /// single function body (and its default parameter expressions).
-fn direct_body_outward_rebind(
-    params: &[Param],
-    body: &[Stmt],
-    fn_table: &FnTable,
-) -> (u8, Vec<String>) {
+fn direct_body_outward_rebind(params: &[Param], body: &[Stmt], fn_table: &FnTable) -> DirectRebind {
     let mut mask = 0u8;
     let mut writes = crate::collect::WriteSet::default();
     let mut callees: FxSet<String> = FxSet::default();
@@ -1826,10 +1827,10 @@ fn direct_body_outward_rebind(
         inspect_node(node);
         ControlFlow::<(), Descend>::Continue(Descend::Into)
     });
-    (
-        mask | write_set_rebind_mask(&writes),
-        callees.into_iter().collect(),
-    )
+    DirectRebind {
+        mask: mask | write_set_rebind_mask(&writes),
+        callees: callees.into_iter().collect(),
+    }
 }
 
 /// The callee of a direct call, spelled as an identifier or a string

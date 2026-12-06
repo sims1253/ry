@@ -1,7 +1,7 @@
 {
   "schema_version": "2",
   "package": "lifecycle",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "functions": {
     "badge": {
       "params": [
@@ -311,11 +311,13 @@
       "params": [
         {
           "name": "when",
-          "required": true
+          "required": false,
+          "default": false
         },
         {
           "name": "what",
-          "required": true
+          "required": false,
+          "default": false
         },
         {
           "name": "env",
@@ -332,11 +334,13 @@
       "params": [
         {
           "name": "stage",
-          "required": true
+          "required": false,
+          "default": false
         },
         {
           "name": "what",
-          "required": true
+          "required": false,
+          "default": false
         },
         {
           "name": "with",
@@ -357,11 +361,13 @@
       "params": [
         {
           "name": "when",
-          "required": true
+          "required": false,
+          "default": false
         },
         {
           "name": "what",
-          "required": true
+          "required": false,
+          "default": false
         },
         {
           "name": "env",

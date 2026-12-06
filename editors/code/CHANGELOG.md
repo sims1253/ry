@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-06
+
+- Bundle ry 0.15.1 with `r-typeshed` 0.8.1, fixing false-positive RY091 warnings
+  on `lifecycle::signal_stage()`, `signal_experimental()`, and
+  `signal_superseded()` while keeping RY090 checks active. See the core
+  `CHANGELOG.md`.
+
 ## [0.15.0] - 2026-12-06
 
 - Bundle ry 0.15.0 with `purrr` formula/pluck RY080 checks, S4/R6 and S3/S7

@@ -108,12 +108,25 @@ CARGO_ENCODED_RUSTFLAGS="$(join_encoded_flags "${gen_flags[@]}")" CARGO_TARGET_D
   cargo build --profile dist --locked -p ry-cli --target "$target"
 ry=$work/target/$target/dist/ry$exe
 
+# macOS runners do not ship GNU `timeout`; fall back to `gtimeout` or Python.
+run_with_timeout() {
+  local secs=$1
+  shift
+  if command -v timeout > /dev/null 2>&1; then
+    timeout "$secs" "$@"
+  elif command -v gtimeout > /dev/null 2>&1; then
+    gtimeout "$secs" "$@"
+  else
+    python3 -c 'import subprocess, sys; r = subprocess.run(sys.argv[2:], timeout=int(sys.argv[1])).returncode; sys.exit(128 - r if r < 0 else r)' "$secs" "$@"
+  fi
+}
+
 # One run per package, so each is checked with its DESCRIPTION and
 # NAMESPACE; then the loose scripts. --exit-zero: findings are expected,
-# a crash is not. A run takes seconds; `timeout` stops a hung one from
+# a crash is not. A run takes seconds; a timeout stops a hung one from
 # holding the release (dist 0.32 drops a setup step's timeout-minutes).
 train() {
-  RY_NO_INSTALLED_LIBRARIES=1 timeout 600 "$ry" check --exit-zero --output-format concise "$@" > /dev/null
+  RY_NO_INSTALLED_LIBRARIES=1 run_with_timeout 600 "$ry" check --exit-zero --output-format concise "$@" > /dev/null
 }
 testdata=crates/ry-checker/testdata
 for pkg in "$testdata"/vendor/*/; do

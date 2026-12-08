@@ -7,6 +7,10 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    ignore:
+      # Pinned on purpose (see Cargo.toml): 0.96+ replaces `url::Url` with
+      # `fluent_uri::Uri`, a port of the whole LSP crate. Bump it by hand.
+      - dependency-name: lsp-types
     groups:
       cargo-dependencies:
         patterns:

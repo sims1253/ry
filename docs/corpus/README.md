@@ -30,6 +30,14 @@ and its allocation measurements.
 The [scope storage experiments](scope-journal-experiment.md) record journal
 tradeoffs and persistent-map measurements for issue #130.
 
+## OOPSLA'20 contract-failure audit
+
+[`oopsla20-contract-audit.md`](oopsla20-contract-audit.md) audits `RY092`,
+`RY090`/`RY091`, `RY061`, and `RY114` against the empirical R contract-failure
+classes from Turcotte et al. (OOPSLA 2020) — matrix/vector, scalar/vector,
+`NULL`, `tbl_df`/`data.frame`, `factor`/`character`, and `integer`/`double` —
+and records the coercion/inheritance rules guiding #818 and #1018.
+
 ## Parser invariant evidence
 
 [`parser-option-audit-0.9.md`](parser-option-audit-0.9.md) records the complete

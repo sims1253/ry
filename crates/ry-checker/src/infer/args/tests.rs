@@ -132,6 +132,90 @@ mod argument_matching_tests {
         );
         assert_eq!(closest_parameter("unrelated", &["length", "x"]), None);
     }
+
+    #[test]
+    fn factor_character_coercion_and_union_dispatch_guard_stay_quiet() {
+        let stub_json = r#"{
+            "package": "demo",
+            "version": "0.1.0",
+            "functions": {
+                "nullable_char": {
+                    "params": [
+                        {
+                            "name": "x",
+                            "type": { "mode": "union", "length": "unknown", "members": ["character", "null"] },
+                            "required": false,
+                            "default": true
+                        }
+                    ],
+                    "return": { "mode": "character", "length": "1", "na": false }
+                },
+                "req_char": {
+                    "params": [
+                        {
+                            "name": "x",
+                            "type": { "mode": "character", "length": "unknown", "na": false },
+                            "required": true
+                        }
+                    ],
+                    "return": { "mode": "character", "length": "unknown", "na": false }
+                }
+            }
+        }"#;
+        let stub: ry_typeshed::Typeshed = serde_json::from_str(stub_json).expect("valid stub");
+        let stubs = Arc::new(std::collections::BTreeMap::from([(
+            "demo".to_string(),
+            stub,
+        )]));
+        let run = |src: &str| {
+            let file = crate::tests::parse_file("oopsla.R", src);
+            let mut checker = Checker::new("oopsla.R");
+            checker.set_user_stubs(Arc::clone(&stubs));
+            checker.check(&file);
+            checker.take_diagnostics()
+        };
+        // Nullable union stub param accepts NULL without RY092, still flags integer.
+        assert!(
+            run("demo::nullable_char(NULL)")
+                .iter()
+                .all(|d| d.code != "RY092"),
+            "nullable union stub param must accept NULL"
+        );
+        assert!(
+            run("demo::nullable_char(1L)")
+                .iter()
+                .any(|d| d.code == "RY092"),
+            "nullable union stub param must still flag incompatible integer"
+        );
+        // Required character param rejects NULL and plain integer, accepts factor.
+        assert!(
+            run("demo::req_char(NULL)")
+                .iter()
+                .any(|d| d.code == "RY092"),
+            "required character param must still flag NULL"
+        );
+        assert!(
+            run("f <- factor(c('a', 'b'))\ndemo::req_char(f)")
+                .iter()
+                .all(|d| d.code != "RY092"),
+            "factor passed to ordinary character param must stay quiet"
+        );
+        assert!(
+            run("demo::req_char(1L)").iter().any(|d| d.code == "RY092"),
+            "plain integer passed to character param must flag RY092"
+        );
+        // Generic dispatch guard also applies when NULL or a classed value sits inside a union.
+        let union_null = RType::union(Arc::from(vec![
+            RType::new(Mode::Null, Length::Zero),
+            RType::scalar(Mode::Character),
+        ]));
+        let base_globals = Checker::new("oopsla.R").typeshed.globals.clone();
+        assert!(generic_argument_may_dispatch(
+            &base_globals,
+            "mean",
+            &union_null
+        ));
+    }
 }
 
 mod constant_shadowing_tests {

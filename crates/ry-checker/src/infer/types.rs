@@ -208,6 +208,22 @@ pub(crate) fn parse_class_literal(e: &Expr) -> ClassLiteral {
     }
 }
 
+/// Whether `ty` (or any member of a union) represents a `factor` (integer
+/// storage with `"factor"` in its class vector). Many non-generic R string
+/// functions (`toupper`, `grep`, `gsub`, `substr`, `paste`) coerce factors
+/// via `as.character()`, so ordinary argument-mode checking treats factors
+/// as compatible with `character`; strict runtime assertions (`standalone_check_provably_rejects`)
+/// keep exact mode checks because `rlang::check_string(factor("a"))` errors.
+fn has_factor_member(ty: &RType) -> bool {
+    if ty.mode == Mode::Union {
+        ty.members
+            .as_deref()
+            .is_some_and(|members| members.iter().any(has_factor_member))
+    } else {
+        ty.mode == Mode::Integer && ty.class.contains("factor")
+    }
+}
+
 pub(crate) fn types_provably_incompatible(actual: &RType, expected: &RType) -> bool {
     let Some(actual_modes) = mode_set(actual) else {
         return false;
@@ -215,6 +231,9 @@ pub(crate) fn types_provably_incompatible(actual: &RType, expected: &RType) -> b
     let Some(expected_modes) = mode_set(expected) else {
         return false;
     };
+    if expected_modes.contains(&Mode::Character) && has_factor_member(actual) {
+        return false;
+    }
     !actual_modes.iter().any(|actual_mode| {
         expected_modes
             .iter()
@@ -578,6 +597,14 @@ mod mode_union_set_pins {
     fn types_provably_incompatible_pins_argument_checking() {
         let double = RType::scalar(Mode::Double);
         let character = RType::scalar(Mode::Character);
+        let factor =
+            RType::new(Mode::Integer, Length::Nonempty).with_class(ClassVector::single("factor"));
+        let matrix_expected = RType::new(Mode::Double, Length::Unknown)
+            .with_class(ClassVector::from_slice(&["matrix", "array"]));
+        let tibble = RType::new(Mode::List, Length::Unknown)
+            .with_class(ClassVector::from_slice(&["tbl_df", "tbl", "data.frame"]));
+        let df_expected =
+            RType::new(Mode::List, Length::Unknown).with_class(ClassVector::single("data.frame"));
         for (actual, expected, incompatible) in [
             (&character, &double, true),
             (&RType::scalar(Mode::Integer), &double, false),
@@ -591,6 +618,24 @@ mod mode_union_set_pins {
             // A union with any compatible member passes.
             (&union(&[Mode::Character, Mode::Double]), &double, false),
             (&RType::scalar(Mode::List), &double, true),
+            // OOPSLA'20 coercion & inheritance classes (#819):
+            // plain numeric vector into matrix-classed param stays quiet,
+            // tibble into data.frame param stays quiet,
+            // factor (integer storage) into character param stays quiet.
+            (
+                &RType::new(Mode::Double, Length::Known(4)),
+                &matrix_expected,
+                false,
+            ),
+            (&tibble, &df_expected, false),
+            (&factor, &character, false),
+            (
+                &RType::union(Arc::from(vec![factor.clone(), RType::scalar(Mode::Null)])),
+                &character,
+                false,
+            ),
+            // Plain unclassed integer into character is still incompatible.
+            (&RType::scalar(Mode::Integer), &character, true),
         ] {
             assert_eq!(
                 types_provably_incompatible(actual, expected),
@@ -598,6 +643,14 @@ mod mode_union_set_pins {
                 "{actual:?} vs {expected:?}"
             );
         }
+        // Strict standalone assertions keep exact checks for factor and matrix,
+        // while allowing tibble subclasses of data.frame.
+        assert!(standalone_check_provably_rejects(&factor, &character));
+        assert!(standalone_check_provably_rejects(
+            &RType::new(Mode::Double, Length::Known(4)),
+            &matrix_expected,
+        ));
+        assert!(!standalone_check_provably_rejects(&tibble, &df_expected));
     }
 
     #[test]

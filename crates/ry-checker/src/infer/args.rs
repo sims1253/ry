@@ -124,15 +124,25 @@ pub(crate) fn omits_forcing_default(
         })
 }
 
+fn type_may_dispatch_or_null(ty: &RType) -> bool {
+    ty.class.has_known_class()
+        || ty.mode == Mode::Null
+        || (ty.mode == Mode::Union
+            && ty
+                .members
+                .as_deref()
+                .is_some_and(|members| members.iter().any(type_may_dispatch_or_null)))
+}
+
 /// Whether RY092 should defer its argument mode check: a classed or NULL
-/// actual may dispatch to a method that accepts it.
+/// actual (including inside a union) may dispatch to a method that accepts it.
 pub(crate) fn generic_argument_may_dispatch(
     globals: &ry_typeshed::Globals,
     function_name: &str,
     actual: &RType,
 ) -> bool {
     let generic = crate::higher_order::is_dispatch_capable_generic(globals, function_name);
-    generic && (actual.class.has_known_class() || actual.mode == Mode::Null)
+    generic && type_may_dispatch_or_null(actual)
 }
 
 /// Eval mode declared for the argument at `index`.

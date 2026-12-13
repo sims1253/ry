@@ -475,6 +475,96 @@ fn every_rule_has_a_probe_or_documented_exclusion() {
     }
 }
 
+/// OOPSLA'20 contract-failure quiet controls (#819): verify that ry stays
+/// silent on the coercive/inheritance idioms that accounted for the vast
+/// majority of runtime contract failures in Turcotte et al. (2020), while
+/// preserving genuine error diagnostics (RY061 on atomic `$`, RY092 on
+/// strict standalone assertions and non-generic NULL/mode errors).
+#[test]
+fn oopsla20_contract_failure_quiet_controls() {
+    let quiet_cases = [
+        (
+            "matrix/vector: plain numeric vector into matrix-accepting base calls",
+            "v <- c(1, 2, 3, 4)\nt(v)\ndiag(v)\ncrossprod(v)\nnrow(v)\n",
+        ),
+        (
+            "scalar/vector: vector passed to vectorized math/string calls",
+            "v <- 1:5\nsqrt(v)\nlog(v)\nexp(v)\nround(v)\nmean(v)\nnchar(c(\"a\", \"bb\"))\n",
+        ),
+        (
+            "NULL: generic dispatch, `$` on NULL, `+` on NULL, string coercions",
+            "mean(NULL)\nNULL$a\nNULL + 1L\ntoupper(NULL)\npaste(NULL, \"a\")\ngrep(\"a\", NULL)\n",
+        ),
+        (
+            "NULL: union containing NULL passed to S3 generic",
+            "x <- if (runif(1) > 0.5) NULL else \"a\"\nmean(x)\n",
+        ),
+        (
+            "NULL: default-NULL parameter inside function body with standalone check",
+            "f <- function(x = NULL) {\n  rlang::check_string(x)\n  x\n}\n",
+        ),
+        (
+            "tibble/data.frame: tbl_df subclass satisfies data.frame checks and `$`",
+            "tb <- structure(list(a = 1:2), class = c(\"tbl_df\", \"tbl\", \"data.frame\"))\nrlang::check_data_frame(tb)\ntb$a\nnrow(tb)\n",
+        ),
+        (
+            "factor/character: factor into string coercions and S3 generics",
+            "f <- factor(c(\"a\", \"b\"))\ntoupper(f)\ngrep(\"a\", f)\ngsub(\"a\", \"z\", f)\npaste0(f, \"!\")\nmean(f)\n",
+        ),
+        (
+            "integer/logical/double: silent numeric coercion family",
+            "sqrt(1L)\nsqrt(TRUE)\nexp(1L)\nround(1L)\nlog(TRUE)\nrlang::check_number_decimal(1L)\nrlang::check_number_decimal(1.5)\n",
+        ),
+    ];
+    for (label, src) in quiet_cases {
+        let codes: Vec<&str> = run(src).into_iter().map(|(c, _)| c).collect();
+        let bad: Vec<&str> = codes
+            .into_iter()
+            .filter(|c| matches!(*c, "RY090" | "RY091" | "RY092" | "RY061"))
+            .collect();
+        assert!(
+            bad.is_empty(),
+            "OOPSLA'20 quiet control `{label}` unexpectedly fired: {bad:?}"
+        );
+    }
+
+    // Positive controls that R genuinely rejects:
+    let must_fire = [
+        (
+            "transposed data.frame (atomic matrix) `$` errors in R (RY061)",
+            "t(data.frame(a = 1:2))$a\n",
+            "RY061",
+        ),
+        (
+            "factor `$` errors in R (RY061)",
+            "factor(c(\"a\", \"b\"))$a\n",
+            "RY061",
+        ),
+        (
+            "strict standalone string assertion rejects NULL (RY092)",
+            "x <- NULL\nrlang::check_string(x)\n",
+            "RY092",
+        ),
+        (
+            "strict standalone string assertion rejects factor (RY092)",
+            "f <- factor(\"a\")\nrlang::check_string(f)\n",
+            "RY092",
+        ),
+        (
+            "strict standalone scalar assertion rejects length-2 vector (RY092)",
+            "v <- c(\"a\", \"b\")\nrlang::check_string(v)\n",
+            "RY092",
+        ),
+    ];
+    for (label, src, expected) in must_fire {
+        let codes: Vec<&str> = run(src).into_iter().map(|(c, _)| c).collect();
+        assert!(
+            codes.contains(&expected),
+            "OOPSLA'20 positive control `{label}` did not emit {expected} — got {codes:?}"
+        );
+    }
+}
+
 /// Print the probe matrix as a table. Run with
 /// `cargo test probes_table -- --ignored --nocapture`.
 #[test]

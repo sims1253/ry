@@ -1,13 +1,366 @@
 {
   "schema_version": "2",
   "package": "bayesplot",
-  "version": "0.0.1",
-  "partial": true,
+  "version": "0.0.2",
   "functions": {
+    "abline_01": {
+      "params": [
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "available_mcmc": {
+      "params": [
+        "pattern",
+        "fixed",
+        "invert",
+        "plots_only"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "available_ppc": {
+      "params": [
+        "pattern",
+        "fixed",
+        "invert",
+        "plots_only"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "available_ppd": {
+      "params": [
+        "pattern",
+        "fixed",
+        "invert",
+        "plots_only"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bayesplot_grid": {
+      "params": [
+        "...",
+        "plots",
+        "xlim",
+        "ylim",
+        "grid_args",
+        "titles",
+        "subtitles",
+        "legends",
+        "save_gg_objects"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bayesplot_theme_get": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bayesplot_theme_replace": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bayesplot_theme_set": {
+      "params": [
+        "new"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bayesplot_theme_update": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "color_scheme_get": {
+      "params": [
+        "scheme",
+        "i"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "color_scheme_set": {
+      "params": [
+        "scheme"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "color_scheme_view": {
+      "params": [
+        "scheme"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "example_group_data": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "example_mcmc_draws": {
+      "params": [
+        "chains",
+        "params"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "example_x_data": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "example_y_data": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "example_yrep_draws": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "facet_bg": {
+      "params": [
+        "on",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "facet_text": {
+      "params": [
+        "on",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "grid_lines": {
+      "params": [
+        "color",
+        "linewidth",
+        "size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "hline_0": {
+      "params": [
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "hline_at": {
+      "params": [
+        {
+          "name": "v",
+          "required": true
+        },
+        {
+          "name": "fun",
+          "required": true
+        },
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lbub": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        "med"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "legend_move": {
+      "params": [
+        "position"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "legend_none": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "legend_text": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "log_posterior": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_acf": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "...",
+        "facet_args",
+        "lags",
+        "size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_acf_bar": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "...",
+        "facet_args",
+        "lags"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "mcmc_areas": {
       "params": [
-        "x",
-        "..."
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "area_method",
+        "prob",
+        "prob_outer",
+        "point_est",
+        "rhat",
+        "border_size",
+        "bw",
+        "adjust",
+        "kernel",
+        "n_dens",
+        "bounds"
       ],
       "return": {
         "mode": "opaque",
@@ -17,12 +370,118 @@
           "gg",
           "ggplot"
         ]
+      }
+    },
+    "mcmc_areas_data": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "prob",
+        "prob_outer",
+        "point_est",
+        "rhat",
+        "bw",
+        "adjust",
+        "kernel",
+        "n_dens",
+        "bounds"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_areas_ridges": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "prob_outer",
+        "prob",
+        "border_size",
+        "bw",
+        "adjust",
+        "kernel",
+        "n_dens",
+        "bounds"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_areas_ridges_data": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "prob_outer",
+        "prob",
+        "bw",
+        "adjust",
+        "kernel",
+        "n_dens",
+        "bounds"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_combo": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "combo",
+        "...",
+        "widths",
+        "gg_theme"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "mcmc_dens": {
       "params": [
-        "x",
-        "..."
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "facet_args",
+        "trim",
+        "bw",
+        "adjust",
+        "kernel",
+        "n_dens",
+        "bounds",
+        "alpha"
       ],
       "return": {
         "mode": "opaque",
@@ -32,12 +491,155 @@
           "gg",
           "ggplot"
         ]
+      }
+    },
+    "mcmc_dens_chains": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "color_chains",
+        "bw",
+        "adjust",
+        "kernel",
+        "n_dens",
+        "bounds"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_dens_chains_data": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "bw",
+        "adjust",
+        "kernel",
+        "n_dens",
+        "bounds"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_dens_overlay": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "facet_args",
+        "color_chains",
+        "trim",
+        "bw",
+        "adjust",
+        "kernel",
+        "n_dens",
+        "bounds"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_dots": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "facet_args",
+        "binwidth",
+        "alpha",
+        "quantiles"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_dots_by_chain": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "facet_args",
+        "binwidth",
+        "alpha",
+        "quantiles"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_hex": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "bins",
+        "binwidth"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "mcmc_hist": {
       "params": [
-        "x",
-        "..."
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "facet_args",
+        "binwidth",
+        "bins",
+        "breaks",
+        "freq",
+        "alpha"
       ],
       "return": {
         "mode": "opaque",
@@ -47,12 +649,505 @@
           "gg",
           "ggplot"
         ]
+      }
+    },
+    "mcmc_hist_by_chain": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "facet_args",
+        "binwidth",
+        "bins",
+        "freq",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_intervals": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "prob",
+        "prob_outer",
+        "point_est",
+        "outer_size",
+        "inner_size",
+        "point_size",
+        "rhat"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_intervals_data": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "prob",
+        "prob_outer",
+        "point_est",
+        "rhat"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_neff": {
+      "params": [
+        {
+          "name": "ratio",
+          "required": true
+        },
+        "...",
+        "size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_neff_data": {
+      "params": [
+        {
+          "name": "ratio",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_neff_hist": {
+      "params": [
+        {
+          "name": "ratio",
+          "required": true
+        },
+        "...",
+        "binwidth",
+        "bins",
+        "breaks"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_nuts_acceptance": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "lp",
+          "required": true
+        },
+        "chain",
+        "...",
+        "binwidth",
+        "bins",
+        "breaks"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_nuts_divergence": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "lp",
+          "required": true
+        },
+        "chain",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_nuts_energy": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "binwidth",
+        "bins",
+        "breaks",
+        "alpha",
+        "merge_chains"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_nuts_stepsize": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "lp",
+          "required": true
+        },
+        "chain",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_nuts_treedepth": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "lp",
+          "required": true
+        },
+        "chain",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_pairs": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "diag_fun",
+        "off_diag_fun",
+        "diag_args",
+        "off_diag_args",
+        "condition",
+        "lp",
+        "np",
+        "np_style",
+        "max_treedepth",
+        "grid_args",
+        "save_gg_objects"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_parcoord": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "size",
+        "alpha",
+        "np",
+        "np_style"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_parcoord_data": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "np"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_rank_ecdf": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "K",
+        "facet_args",
+        "prob",
+        "plot_diff",
+        "interpolate_adj"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_rank_hist": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "facet_args",
+        "n_bins",
+        "ref_line"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_rank_overlay": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "facet_args",
+        "...",
+        "n_bins",
+        "ref_line"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_recover_hist": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "true",
+          "required": true
+        },
+        "...",
+        "facet_args",
+        "binwidth",
+        "bins",
+        "breaks"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_recover_intervals": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "true",
+          "required": true
+        },
+        "batch",
+        "...",
+        "facet_args",
+        "prob",
+        "prob_outer",
+        "point_est",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_recover_scatter": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "true",
+          "required": true
+        },
+        "batch",
+        "...",
+        "facet_args",
+        "point_est",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_rhat": {
+      "params": [
+        {
+          "name": "rhat",
+          "required": true
+        },
+        "...",
+        "size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_rhat_data": {
+      "params": [
+        {
+          "name": "rhat",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_rhat_hist": {
+      "params": [
+        {
+          "name": "rhat",
+          "required": true
+        },
+        "...",
+        "binwidth",
+        "bins",
+        "breaks"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_scatter": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "shape",
+        "size",
+        "alpha",
+        "np",
+        "np_style"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "mcmc_trace": {
       "params": [
-        "x",
-        "..."
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "facet_args",
+        "n_warmup",
+        "iter1",
+        "window",
+        "size",
+        "alpha",
+        "highlight",
+        "np",
+        "np_style",
+        "divergences"
       ],
       "return": {
         "mode": "opaque",
@@ -62,13 +1157,489 @@
           "gg",
           "ggplot"
         ]
+      }
+    },
+    "mcmc_trace_data": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "highlight",
+        "n_warmup",
+        "iter1"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_trace_highlight": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "facet_args",
+        "n_warmup",
+        "window",
+        "size",
+        "alpha",
+        "highlight"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_violin": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "regex_pars",
+        "transformations",
+        "...",
+        "facet_args",
+        "probs"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "neff_ratio": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "nuts_params": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "overlay_function": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pairs_condition": {
+      "params": [
+        "chains",
+        "draws",
+        "nuts"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pairs_style_np": {
+      "params": [
+        "div_color",
+        "div_shape",
+        "div_size",
+        "div_alpha",
+        "td_color",
+        "td_shape",
+        "td_size",
+        "td_alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "panel_bg": {
+      "params": [
+        "on",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "param_glue": {
+      "params": [
+        {
+          "name": "pattern",
+          "required": true
+        },
+        "...",
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "param_range": {
+      "params": [
+        {
+          "name": "prefix",
+          "required": true
+        },
+        {
+          "name": "range",
+          "required": true
+        },
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "parcoord_style_np": {
+      "params": [
+        "div_color",
+        "div_size",
+        "div_alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "plot_bg": {
+      "params": [
+        "on",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pp_check": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_bars": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "...",
+        "prob",
+        "width",
+        "size",
+        "fatten",
+        "linewidth",
+        "freq"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_bars_data": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "group",
+        "prob",
+        "freq"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_bars_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "...",
+        "facet_args",
+        "prob",
+        "width",
+        "size",
+        "fatten",
+        "linewidth",
+        "freq"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_boxplot": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "...",
+        "notch",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_calibration": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        "prep",
+        "yrep",
+        "prob",
+        "interval",
+        "help_text",
+        "B",
+        "show_mean",
+        "show_qdots",
+        "qdots_quantiles",
+        "...",
+        "linewidth",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_calibration_data": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        "prep",
+        "yrep",
+        "group",
+        "type",
+        "prob",
+        "interval",
+        "B"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_calibration_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        "yrep",
+        "prep",
+        {
+          "name": "group",
+          "required": true
+        },
+        "prob",
+        "interval",
+        "help_text",
+        "B",
+        "show_mean",
+        "show_qdots",
+        "qdots_quantiles",
+        "...",
+        "linewidth",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_calibration_overlay": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "prep",
+          "required": true
+        },
+        "...",
+        "linewidth",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_calibration_overlay_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "prep",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "...",
+        "linewidth",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_data": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "group"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_dens": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "...",
+        "trim",
+        "size",
+        "alpha",
+        "bounds"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "ppc_dens_overlay": {
       "params": [
-        "y",
-        "yrep",
-        "..."
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "...",
+        "size",
+        "alpha",
+        "trim",
+        "bw",
+        "adjust",
+        "kernel",
+        "bounds",
+        "n_dens"
       ],
       "return": {
         "mode": "opaque",
@@ -78,13 +1649,357 @@
           "gg",
           "ggplot"
         ]
+      }
+    },
+    "ppc_dens_overlay_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "...",
+        "size",
+        "alpha",
+        "trim",
+        "bw",
+        "adjust",
+        "kernel",
+        "bounds",
+        "n_dens"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_dots": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "...",
+        "binwidth",
+        "quantiles",
+        "freq"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_ecdf_overlay": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "...",
+        "discrete",
+        "pad",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_ecdf_overlay_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "...",
+        "discrete",
+        "pad",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_error_binned": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "x",
+        "...",
+        "facet_args",
+        "bins",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_error_data": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "group"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_error_hist": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "...",
+        "facet_args",
+        "binwidth",
+        "bins",
+        "breaks",
+        "freq"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_error_hist_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "...",
+        "facet_args",
+        "binwidth",
+        "bins",
+        "breaks",
+        "freq"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_error_scatter": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "...",
+        "facet_args",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_error_scatter_avg": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "x",
+        "...",
+        "stat",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_error_scatter_avg_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "...",
+        "stat",
+        "facet_args",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_error_scatter_avg_vs_x": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "stat",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_freqpoly": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "...",
+        "binwidth",
+        "bins",
+        "freq",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_freqpoly_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "...",
+        "binwidth",
+        "bins",
+        "freq",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "ppc_hist": {
       "params": [
-        "y",
-        "yrep",
-        "..."
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "...",
+        "binwidth",
+        "bins",
+        "breaks",
+        "freq"
       ],
       "return": {
         "mode": "opaque",
@@ -94,13 +2009,623 @@
           "gg",
           "ggplot"
         ]
+      }
+    },
+    "ppc_intervals": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "x",
+        "...",
+        "prob",
+        "prob_outer",
+        "alpha",
+        "size",
+        "fatten",
+        "linewidth"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_intervals_data": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "x",
+        "group",
+        "...",
+        "prob",
+        "prob_outer"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_intervals_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "x",
+        {
+          "name": "group",
+          "required": true
+        },
+        "...",
+        "facet_args",
+        "prob",
+        "prob_outer",
+        "alpha",
+        "size",
+        "fatten",
+        "linewidth"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_km_overlay": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "...",
+        {
+          "name": "status_y",
+          "required": true
+        },
+        "left_truncation_y",
+        "extrapolation_factor",
+        "y_draw",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_km_overlay_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "...",
+        {
+          "name": "status_y",
+          "required": true
+        },
+        "left_truncation_y",
+        "extrapolation_factor",
+        "y_draw",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_loo_calibration": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "lw",
+        "psis_object",
+        "prob",
+        "interval",
+        "help_text",
+        "B",
+        "show_mean",
+        "show_qdots",
+        "qdots_quantiles",
+        "...",
+        "linewidth",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_loo_calibration_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "lw",
+        "psis_object",
+        {
+          "name": "group",
+          "required": true
+        },
+        "prob",
+        "interval",
+        "help_text",
+        "B",
+        "show_mean",
+        "show_qdots",
+        "qdots_quantiles",
+        "...",
+        "linewidth",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_loo_intervals": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        {
+          "name": "psis_object",
+          "required": true
+        },
+        "...",
+        "subset",
+        "intervals",
+        "prob",
+        "prob_outer",
+        "alpha",
+        "size",
+        "fatten",
+        "linewidth",
+        "order"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_loo_pit": {
+      "params": [
+        {
+          "name": "y",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "yrep",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "lw",
+          "required": false,
+          "default": false
+        },
+        "pit",
+        "compare",
+        "...",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_loo_pit_data": {
+      "params": [
+        {
+          "name": "y",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "yrep",
+          "required": false,
+          "default": false
+        },
+        "lw",
+        "...",
+        "psis_object",
+        "pit",
+        "samples",
+        "bw",
+        "boundary_correction",
+        "grid_len"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_loo_pit_ecdf": {
+      "params": [
+        {
+          "name": "y",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "yrep",
+          "required": false,
+          "default": false
+        },
+        "lw",
+        "...",
+        "psis_object",
+        "pit",
+        "K",
+        "prob",
+        "plot_diff",
+        "interpolate_adj",
+        "method",
+        "test",
+        "gamma",
+        "linewidth",
+        "color",
+        "help_text",
+        "pareto_pit",
+        "help_text_shrinkage"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_loo_pit_overlay": {
+      "params": [
+        {
+          "name": "y",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "yrep",
+          "required": false,
+          "default": false
+        },
+        "lw",
+        "...",
+        "psis_object",
+        "pit",
+        "samples",
+        "size",
+        "alpha",
+        "boundary_correction",
+        "grid_len",
+        "bw",
+        "trim",
+        "adjust",
+        "kernel",
+        "n_dens"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_loo_pit_qq": {
+      "params": [
+        {
+          "name": "y",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "yrep",
+          "required": false,
+          "default": false
+        },
+        "lw",
+        "...",
+        "psis_object",
+        "pit",
+        "compare",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_loo_ribbon": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        {
+          "name": "psis_object",
+          "required": true
+        },
+        "...",
+        "subset",
+        "intervals",
+        "prob",
+        "prob_outer",
+        "alpha",
+        "size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_pit_ecdf": {
+      "params": [
+        {
+          "name": "y",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "yrep",
+          "required": false,
+          "default": false
+        },
+        "...",
+        "pit",
+        "K",
+        "prob",
+        "plot_diff",
+        "interpolate_adj",
+        "method",
+        "test",
+        "gamma",
+        "linewidth",
+        "color",
+        "help_text",
+        "pareto_pit",
+        "help_text_shrinkage"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_pit_ecdf_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "yrep",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "...",
+        "K",
+        "pit",
+        "prob",
+        "plot_diff",
+        "interpolate_adj",
+        "method",
+        "test",
+        "gamma",
+        "linewidth",
+        "color",
+        "help_text",
+        "pareto_pit",
+        "help_text_shrinkage"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_ribbon": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "x",
+        "...",
+        "prob",
+        "prob_outer",
+        "alpha",
+        "size",
+        "y_draw"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_ribbon_data": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "x",
+        "group",
+        "...",
+        "prob",
+        "prob_outer"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_ribbon_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "x",
+        {
+          "name": "group",
+          "required": true
+        },
+        "...",
+        "facet_args",
+        "prob",
+        "prob_outer",
+        "alpha",
+        "size",
+        "y_draw"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_rootogram": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "style",
+        "...",
+        "prob",
+        "size",
+        "bound_distinct"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_rootogram_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "style",
+        "...",
+        "facet_args",
+        "prob",
+        "size",
+        "bound_distinct"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "ppc_scatter": {
       "params": [
-        "y",
-        "yrep",
-        "..."
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "...",
+        "facet_args",
+        "size",
+        "alpha",
+        "ref_line"
       ],
       "return": {
         "mode": "opaque",
@@ -112,11 +2637,108 @@
         ]
       }
     },
+    "ppc_scatter_avg": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "...",
+        "stat",
+        "size",
+        "alpha",
+        "ref_line"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_scatter_avg_data": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "group",
+        "stat"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_scatter_avg_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "...",
+        "stat",
+        "facet_args",
+        "size",
+        "alpha",
+        "ref_line"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_scatter_data": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "ppc_stat": {
       "params": [
-        "y",
-        "yrep",
-        "..."
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "stat",
+        "...",
+        "discrete",
+        "binwidth",
+        "bins",
+        "breaks",
+        "freq"
       ],
       "return": {
         "mode": "opaque",
@@ -126,6 +2748,741 @@
           "gg",
           "ggplot"
         ]
+      }
+    },
+    "ppc_stat_2d": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "stat",
+        "...",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_stat_data": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "group",
+        {
+          "name": "stat",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_stat_freqpoly": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        "stat",
+        "...",
+        "facet_args",
+        "binwidth",
+        "bins",
+        "freq"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_stat_freqpoly_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "stat",
+        "...",
+        "facet_args",
+        "binwidth",
+        "bins",
+        "freq"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_stat_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "stat",
+        "...",
+        "discrete",
+        "facet_args",
+        "binwidth",
+        "bins",
+        "breaks",
+        "freq"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppc_violin_grouped": {
+      "params": [
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "yrep",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "...",
+        "probs",
+        "size",
+        "alpha",
+        "y_draw",
+        "y_size",
+        "y_alpha",
+        "y_jitter"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_boxplot": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "show_marginal",
+        "...",
+        "notch",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_data": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "group"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_dens": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "show_marginal",
+        "...",
+        "trim",
+        "size",
+        "alpha",
+        "bounds"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_dens_overlay": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "show_marginal",
+        "...",
+        "size",
+        "alpha",
+        "trim",
+        "bw",
+        "adjust",
+        "kernel",
+        "bounds",
+        "n_dens"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_dots": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "show_marginal",
+        "...",
+        "binwidth",
+        "quantiles",
+        "freq"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_ecdf_overlay": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "show_marginal",
+        "...",
+        "discrete",
+        "pad",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_freqpoly": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "show_marginal",
+        "...",
+        "binwidth",
+        "bins",
+        "freq",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_freqpoly_grouped": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "show_marginal",
+        "...",
+        "binwidth",
+        "bins",
+        "freq",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_hist": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "show_marginal",
+        "...",
+        "binwidth",
+        "bins",
+        "breaks",
+        "freq"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_intervals": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "x",
+        "...",
+        "prob",
+        "prob_outer",
+        "alpha",
+        "size",
+        "fatten",
+        "linewidth"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_intervals_data": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "x",
+        "group",
+        "...",
+        "prob",
+        "prob_outer"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_intervals_grouped": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "x",
+        {
+          "name": "group",
+          "required": true
+        },
+        "...",
+        "facet_args",
+        "prob",
+        "prob_outer",
+        "alpha",
+        "size",
+        "fatten",
+        "linewidth"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_ribbon": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "x",
+        "...",
+        "prob",
+        "prob_outer",
+        "alpha",
+        "size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_ribbon_data": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "x",
+        "group",
+        "...",
+        "prob",
+        "prob_outer"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_ribbon_grouped": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "x",
+        {
+          "name": "group",
+          "required": true
+        },
+        "...",
+        "facet_args",
+        "prob",
+        "prob_outer",
+        "alpha",
+        "size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_stat": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "stat",
+        "show_marginal",
+        "...",
+        "discrete",
+        "binwidth",
+        "bins",
+        "breaks",
+        "freq"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_stat_2d": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "stat",
+        "show_marginal",
+        "...",
+        "size",
+        "alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_stat_data": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "group",
+        {
+          "name": "stat",
+          "required": true
+        },
+        "show_marginal"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_stat_freqpoly": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        "stat",
+        "show_marginal",
+        "...",
+        "facet_args",
+        "binwidth",
+        "bins",
+        "freq"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_stat_freqpoly_grouped": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "stat",
+        "show_marginal",
+        "...",
+        "facet_args",
+        "binwidth",
+        "bins",
+        "freq"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ppd_stat_grouped": {
+      "params": [
+        {
+          "name": "ypred",
+          "required": true
+        },
+        {
+          "name": "group",
+          "required": true
+        },
+        "stat",
+        "show_marginal",
+        "...",
+        "discrete",
+        "facet_args",
+        "binwidth",
+        "bins",
+        "breaks",
+        "freq"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rhat": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "scatter_style_np": {
+      "params": [
+        "div_color",
+        "div_shape",
+        "div_size",
+        "div_alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "theme_default": {
+      "params": [
+        "base_size",
+        "base_family"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "trace_style_np": {
+      "params": [
+        "div_color",
+        "div_size",
+        "div_alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vars": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vline_0": {
+      "params": [
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vline_at": {
+      "params": [
+        {
+          "name": "v",
+          "required": true
+        },
+        {
+          "name": "fun",
+          "required": true
+        },
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "xaxis_text": {
+      "params": [
+        "on",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "xaxis_ticks": {
+      "params": [
+        "on",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "xaxis_title": {
+      "params": [
+        "on",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "yaxis_text": {
+      "params": [
+        "on",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "yaxis_ticks": {
+      "params": [
+        "on",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "yaxis_title": {
+      "params": [
+        "on",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     }
   }

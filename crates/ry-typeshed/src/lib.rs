@@ -939,6 +939,11 @@ pub struct Typeshed {
     /// Omitted means `authored`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<ProvenanceTier>,
+    /// Whether this stub's combined `functions` (+ `aliases`) and `datasets`
+    /// have been audited as a complete export + lazydata inventory (#1063),
+    /// enabling missing-export diagnostics (`RY118`) for `box::use()`.
+    #[serde(default)]
+    pub exports_complete: bool,
     pub functions: std::collections::BTreeMap<String, FunctionSig>,
     /// Optional checker-wide name and S3 metadata. This normally comes
     /// from the base stub and is replaced with it by runtime overrides.
@@ -1128,6 +1133,8 @@ struct RawFile {
     partial: bool,
     #[serde(default)]
     provenance: Option<ProvenanceTier>,
+    #[serde(default)]
+    exports_complete: bool,
     functions: RawFunctions,
     #[serde(default)]
     globals: Globals,
@@ -1171,6 +1178,7 @@ fn parse_typeshed(json: &str, path: &Path) -> Result<Typeshed, TypeshedError> {
         version: raw.version,
         partial: raw.partial,
         provenance: raw.provenance,
+        exports_complete: raw.exports_complete,
         functions: raw.functions.0,
         globals: raw.globals,
         datasets: raw.datasets,
@@ -1494,6 +1502,14 @@ fn validate_stub_file(path: &Path, report: &mut ValidationReport) {
             format!("package `{actual}` does not match file name `{expected}.json`"),
         ),
         _ => {}
+    }
+
+    if typeshed.partial && typeshed.exports_complete {
+        validation_error(
+            report,
+            path,
+            "`exports_complete: true` cannot be combined with `partial: true`",
+        );
     }
 
     for (index, attached) in typeshed.attaches.iter().enumerate() {

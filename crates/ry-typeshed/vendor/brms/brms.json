@@ -1,13 +1,499 @@
 {
   "schema_version": "2",
   "package": "brms",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "partial": true,
   "functions": {
+    "Beta": {
+      "params": [
+        "link",
+        "link_phi"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "LOO": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "R2D2": {
+      "params": [
+        "mean_R2",
+        "prec_R2",
+        "cons_D2",
+        "autoscale",
+        "main"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "VarCorr": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "sigma",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "WAIC": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "acat": {
+      "params": [
+        "link",
+        "link_disc",
+        "threshold"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "acformula": {
+      "params": [
+        {
+          "name": "autocor",
+          "required": true
+        },
+        "resp"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "add_criterion": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "add_ic": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "add_ic<-": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        {
+          "name": "value",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "add_loo": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "model_name",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "add_rstan_model": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "overwrite"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "add_waic": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "model_name",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ar": {
+      "params": [
+        "time",
+        "gr",
+        "p",
+        "cov"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "arma": {
+      "params": [
+        "time",
+        "gr",
+        "p",
+        "q",
+        "cov"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as.brmsprior": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as.mcmc": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_draws": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_draws_array": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_draws_df": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_draws_list": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_draws_matrix": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_draws_rvars": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "asym_laplace": {
+      "params": [
+        "link",
+        "link_sigma",
+        "link_quantile"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "autocor": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bayes_R2": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bayes_factor": {
+      "params": [
+        {
+          "name": "x1",
+          "required": true
+        },
+        {
+          "name": "x2",
+          "required": true
+        },
+        "log",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bernoulli": {
+      "params": [
+        "link"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "beta_binomial": {
+      "params": [
+        "link",
+        "link_phi"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bf": {
+      "params": [
+        {
+          "name": "formula",
+          "required": true
+        },
+        "...",
+        "flist",
+        "family",
+        "autocor",
+        "nl",
+        "loop",
+        "center",
+        "cmc",
+        "sparse",
+        "decomp"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bridge_sampler": {
+      "params": [
+        {
+          "name": "samples",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "brm": {
       "params": [
-        "formula",
-        "data",
+        {
+          "name": "formula",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "data",
+          "required": false,
+          "default": false
+        },
+        "family",
+        "prior",
+        "autocor",
+        "data2",
+        "cov_ranef",
+        "sample_prior",
+        "sparse",
+        "knots",
+        "drop_unused_levels",
+        "stanvars",
+        "stan_funs",
+        "fit",
+        "save_pars",
+        "save_ranef",
+        "save_mevars",
+        "save_all_pars",
+        "init",
+        "inits",
+        "chains",
+        "iter",
+        "warmup",
+        "thin",
+        "cores",
+        "threads",
+        "opencl",
+        "normalize",
+        "control",
+        "algorithm",
+        "backend",
+        "future",
+        "silent",
+        "seed",
+        "save_model",
+        "stan_model_args",
+        "file",
+        "file_compress",
+        "file_refit",
+        "empty",
+        "rename",
         "..."
       ],
       "return": {
@@ -19,15 +505,2711 @@
         ]
       }
     },
-    "fitted.brmsfit": {
+    "brm_multiple": {
       "params": [
-        "object",
+        {
+          "name": "formula",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "data",
+          "required": false,
+          "default": false
+        },
+        "family",
+        "prior",
+        "data2",
+        "autocor",
+        "cov_ranef",
+        "sample_prior",
+        "sparse",
+        "knots",
+        "stanvars",
+        "stan_funs",
+        "silent",
+        "recompile",
+        "combine",
+        "fit",
+        "algorithm",
+        "seed",
+        "file",
+        "file_compress",
+        "file_refit",
         "..."
       ],
       "return": {
         "mode": "opaque",
         "length": "unknown",
-        "na": false
+        "na": true
+      }
+    },
+    "brmsfamily": {
+      "params": [
+        {
+          "name": "family",
+          "required": true
+        },
+        "link",
+        "link_sigma",
+        "link_shape",
+        "link_nu",
+        "link_phi",
+        "link_kappa",
+        "link_beta",
+        "link_zi",
+        "link_hu",
+        "link_zoi",
+        "link_coi",
+        "link_disc",
+        "link_bs",
+        "link_ndt",
+        "link_bias",
+        "link_xi",
+        "link_alpha",
+        "link_quantile",
+        "threshold",
+        "refcat"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "brmsfit_needs_refit": {
+      "params": [
+        {
+          "name": "fit",
+          "required": true
+        },
+        "sdata",
+        "scode",
+        "data",
+        "algorithm",
+        "silent",
+        "verbose"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "brmsformula": {
+      "params": [
+        {
+          "name": "formula",
+          "required": true
+        },
+        "...",
+        "flist",
+        "family",
+        "autocor",
+        "nl",
+        "loop",
+        "center",
+        "cmc",
+        "sparse",
+        "decomp",
+        "unused"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "brmsterms": {
+      "params": [
+        {
+          "name": "formula",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "car": {
+      "params": [
+        "M",
+        "gr",
+        "type"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "categorical": {
+      "params": [
+        "link",
+        "refcat"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "combine_models": {
+      "params": [
+        "...",
+        "mlist",
+        "check_data"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "compare_ic": {
+      "params": [
+        "...",
+        "x",
+        "ic"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "conditional_effects": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "conditional_smooths": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "constant": {
+      "params": [
+        {
+          "name": "const",
+          "required": false,
+          "default": false
+        },
+        "broadcast"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "control_params": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cor_ar": {
+      "params": [
+        "formula",
+        "p",
+        "cov"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cor_arma": {
+      "params": [
+        "formula",
+        "p",
+        "q",
+        "r",
+        "cov"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cor_arr": {
+      "params": [
+        "formula",
+        "r"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cor_bsts": {
+      "params": [
+        "formula"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cor_car": {
+      "params": [
+        {
+          "name": "W",
+          "required": true
+        },
+        "formula",
+        "type"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cor_cosy": {
+      "params": [
+        "formula"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cor_errorsar": {
+      "params": [
+        {
+          "name": "W",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cor_fixed": {
+      "params": [
+        {
+          "name": "V",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cor_icar": {
+      "params": [
+        {
+          "name": "W",
+          "required": true
+        },
+        "formula"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cor_lagsar": {
+      "params": [
+        {
+          "name": "W",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cor_ma": {
+      "params": [
+        "formula",
+        "q",
+        "cov"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cor_sar": {
+      "params": [
+        {
+          "name": "W",
+          "required": true
+        },
+        "type"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cosy": {
+      "params": [
+        "time",
+        "gr"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cox": {
+      "params": [
+        "link"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cratio": {
+      "params": [
+        "link",
+        "link_disc",
+        "threshold"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cs": {
+      "params": [
+        {
+          "name": "expr",
+          "required": false,
+          "default": false
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cse": {
+      "params": [
+        {
+          "name": "expr",
+          "required": false,
+          "default": false
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cumulative": {
+      "params": [
+        "link",
+        "link_disc",
+        "threshold"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "custom_family": {
+      "params": [
+        {
+          "name": "name",
+          "required": true
+        },
+        "dpars",
+        "links",
+        "type",
+        "lb",
+        "ub",
+        "vars",
+        "loop",
+        "specials",
+        "threshold",
+        "log_lik",
+        "posterior_predict",
+        "posterior_epred",
+        "predict",
+        "fitted",
+        "env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dasym_laplace": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "quantile",
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "data_predictor": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "data_response": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dbeta_binomial": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "size",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "phi",
+          "required": true
+        },
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ddirichlet": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "alpha",
+          "required": true
+        },
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "default_prior": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "density_ratio": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "y",
+        "point",
+        "n",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dexgaussian": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "sigma",
+          "required": true
+        },
+        {
+          "name": "beta",
+          "required": true
+        },
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dfrechet": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "loc",
+        "scale",
+        "shape",
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dgen_extreme_value": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "xi",
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dhurdle_gamma": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "shape",
+          "required": true
+        },
+        {
+          "name": "scale",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        },
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dhurdle_lognormal": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "sigma",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        },
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dhurdle_negbinomial": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "shape",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        },
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dhurdle_poisson": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "lambda",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        },
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dinv_gaussian": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "mu",
+        "shape",
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dirichlet": {
+      "params": [
+        "link",
+        "link_phi",
+        "refcat"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dirichlet_multinomial": {
+      "params": [
+        "link",
+        "link_phi",
+        "refcat"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dlogistic_normal": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "Sigma",
+          "required": true
+        },
+        "refcat",
+        "log",
+        "check"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dmulti_normal": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "Sigma",
+          "required": true
+        },
+        "log",
+        "check"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dmulti_student_t": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "df",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "Sigma",
+          "required": true
+        },
+        "log",
+        "check"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "do_call": {
+      "params": [
+        {
+          "name": "what",
+          "required": true
+        },
+        {
+          "name": "args",
+          "required": true
+        },
+        "pkg",
+        "envir"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dordbeta": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "phi",
+          "required": true
+        },
+        {
+          "name": "xi",
+          "required": true
+        },
+        {
+          "name": "kappa",
+          "required": true
+        },
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dshifted_lnorm": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "meanlog",
+        "sdlog",
+        "shift",
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dskew_normal": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "alpha",
+        "xi",
+        "omega",
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dstudent_t": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "df",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dvon_mises": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "kappa",
+          "required": true
+        },
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dwiener": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "alpha",
+          "required": true
+        },
+        {
+          "name": "tau",
+          "required": true
+        },
+        {
+          "name": "beta",
+          "required": true
+        },
+        {
+          "name": "delta",
+          "required": true
+        },
+        "resp",
+        "log",
+        "backend"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dzero_inflated_beta": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "shape1",
+          "required": true
+        },
+        {
+          "name": "shape2",
+          "required": true
+        },
+        {
+          "name": "zi",
+          "required": true
+        },
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dzero_inflated_beta_binomial": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "size",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "phi",
+          "required": true
+        },
+        {
+          "name": "zi",
+          "required": true
+        },
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dzero_inflated_binomial": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "size",
+          "required": true
+        },
+        {
+          "name": "prob",
+          "required": true
+        },
+        {
+          "name": "zi",
+          "required": true
+        },
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dzero_inflated_negbinomial": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "shape",
+          "required": true
+        },
+        {
+          "name": "zi",
+          "required": true
+        },
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dzero_inflated_poisson": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "lambda",
+          "required": true
+        },
+        {
+          "name": "zi",
+          "required": true
+        },
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dzero_one_inflated_beta": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "shape1",
+          "required": true
+        },
+        {
+          "name": "shape2",
+          "required": true
+        },
+        {
+          "name": "zoi",
+          "required": true
+        },
+        {
+          "name": "coi",
+          "required": true
+        },
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "empty_prior": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "exgaussian": {
+      "params": [
+        "link",
+        "link_sigma",
+        "link_beta"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "exponential": {
+      "params": [
+        "link"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "expose_functions": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "expp1": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "extract_draws": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "fcor": {
+      "params": [
+        "M"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "fixef": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "frechet": {
+      "params": [
+        "link",
+        "link_nu"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "gen_extreme_value": {
+      "params": [
+        "link",
+        "link_sigma",
+        "link_xi"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "geometric": {
+      "params": [
+        "link"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "get_dpar": {
+      "params": [
+        {
+          "name": "prep",
+          "required": true
+        },
+        {
+          "name": "dpar",
+          "required": true
+        },
+        "i",
+        "inv_link"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "get_prior": {
+      "params": [
+        {
+          "name": "formula",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "get_y": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "resp",
+        "sort",
+        "warn",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "gp": {
+      "params": [
+        "...",
+        "by",
+        "k",
+        "cov",
+        "iso",
+        "gr",
+        "cmc",
+        "scale",
+        "c"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "gr": {
+      "params": [
+        "...",
+        "by",
+        "cor",
+        "id",
+        "pw",
+        "cov",
+        "dist"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "horseshoe": {
+      "params": [
+        "df",
+        "scale_global",
+        "df_global",
+        "scale_slab",
+        "df_slab",
+        "par_ratio",
+        "autoscale",
+        "main"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "hurdle_cumulative": {
+      "params": [
+        "link",
+        "link_hu",
+        "link_disc",
+        "threshold"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "hurdle_gamma": {
+      "params": [
+        "link",
+        "link_shape",
+        "link_hu"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "hurdle_lognormal": {
+      "params": [
+        "link",
+        "link_sigma",
+        "link_hu"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "hurdle_negbinomial": {
+      "params": [
+        "link",
+        "link_shape",
+        "link_hu"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "hurdle_poisson": {
+      "params": [
+        "link",
+        "link_hu"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "hypothesis": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "inits": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "inv_logit_scaled": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "lb",
+        "ub"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.brmsfit": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.brmsfit_multiple": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.brmsformula": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.brmsprior": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.brmsterms": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.cor_arma": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.cor_brms": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.cor_car": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.cor_cosy": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.cor_fixed": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.cor_sar": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.mvbrmsformula": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.mvbrmsterms": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "kfold": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "kfold_predict": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "method",
+        "resp",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lasso": {
+      "params": [
+        "df",
+        "scale"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lf": {
+      "params": [
+        "...",
+        "flist",
+        "dpar",
+        "resp",
+        "center",
+        "cmc",
+        "sparse",
+        "decomp"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "log_lik": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "log_posterior": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "logistic_normal": {
+      "params": [
+        "link",
+        "link_sigma",
+        "refcat"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "logit_scaled": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "lb",
+        "ub"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "logm1": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "base"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lognormal": {
+      "params": [
+        "link",
+        "link_sigma"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "loo": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "loo_R2": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "loo_compare": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "loo_epred": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "loo_linpred": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "loo_model_weights": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "loo_moment_match": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "loo_predict": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "loo_predictive_interval": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "loo_subsample": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ma": {
+      "params": [
+        "time",
+        "gr",
+        "q",
+        "cov"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "make_conditions": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "make_stancode": {
+      "params": [
+        {
+          "name": "formula",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "make_standata": {
+      "params": [
+        {
+          "name": "formula",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "marginal_effects": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "marginal_smooths": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcmc_plot": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "me": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "sdx",
+          "required": false,
+          "default": false
+        },
+        "gr"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mi": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "idx"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mixture": {
+      "params": [
+        "...",
+        "flist",
+        "nmix",
+        "order",
+        "refcat"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mm": {
+      "params": [
+        "...",
+        "weights",
+        "scale",
+        "by",
+        "cor",
+        "id",
+        "pw",
+        "cov",
+        "dist"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mmc": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mo": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        },
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "model_weights": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "multinomial": {
+      "params": [
+        "link",
+        "refcat"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mvbf": {
+      "params": [
+        "...",
+        "flist",
+        "rescor"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mvbind": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mvbrmsformula": {
+      "params": [
+        "...",
+        "flist",
+        "rescor"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "nchains": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ndraws": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "neff_ratio": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "negbinomial": {
+      "params": [
+        "link",
+        "link_shape"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ngrps": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "niterations": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "nlf": {
+      "params": [
+        {
+          "name": "formula",
+          "required": true
+        },
+        "...",
+        "flist",
+        "dpar",
+        "resp",
+        "loop"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "nsamples": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "nuts_params": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "nvariables": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "opencl": {
+      "params": [
+        "ids"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ordbeta": {
+      "params": [
+        "link",
+        "link_phi",
+        "link_xi",
+        "link_kappa"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "parnames": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "parse_bf": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pasym_laplace": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "quantile",
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pbeta_binomial": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        {
+          "name": "size",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "phi",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pexgaussian": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "sigma",
+          "required": true
+        },
+        {
+          "name": "beta",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pfrechet": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        "loc",
+        "scale",
+        "shape",
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pgen_extreme_value": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "xi",
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "phurdle_gamma": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        {
+          "name": "shape",
+          "required": true
+        },
+        {
+          "name": "scale",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "phurdle_lognormal": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "sigma",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "phurdle_negbinomial": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "shape",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "phurdle_poisson": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        {
+          "name": "lambda",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pinv_gaussian": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        "mu",
+        "shape",
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pordbeta": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "phi",
+          "required": true
+        },
+        {
+          "name": "xi",
+          "required": true
+        },
+        {
+          "name": "kappa",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "post_prob": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "prior_prob",
+        "model_names"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "posterior_average": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "posterior_epred": {
@@ -41,9 +3223,24 @@
         "na": false
       }
     },
+    "posterior_interval": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "posterior_linpred": {
       "params": [
         "object",
+        "transform",
         "..."
       ],
       "return": {
@@ -61,6 +3258,161 @@
         "mode": "opaque",
         "length": "unknown",
         "na": false
+      }
+    },
+    "posterior_samples": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "pars",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "posterior_smooths": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "posterior_summary": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "posterior_table": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "levels"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pp_average": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pp_check": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pp_expect": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pp_mixture": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "predictive_error": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "predictive_interval": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "prepare_predictions": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "prior": {
@@ -82,6 +3434,2086 @@
           "data.frame"
         ]
       }
+    },
+    "prior_": {
+      "params": [
+        {
+          "name": "prior",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "prior_draws": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "prior_samples": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "prior_string": {
+      "params": [
+        {
+          "name": "prior",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "prior_summary": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pshifted_lnorm": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        "meanlog",
+        "sdlog",
+        "shift",
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "psis": {
+      "params": [
+        {
+          "name": "log_ratios",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pskew_normal": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "alpha",
+        "xi",
+        "omega",
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pstudent_t": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        {
+          "name": "df",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pvon_mises": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "kappa",
+          "required": true
+        },
+        "lower.tail",
+        "log.p",
+        "acc"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pzero_inflated_beta": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        {
+          "name": "shape1",
+          "required": true
+        },
+        {
+          "name": "shape2",
+          "required": true
+        },
+        {
+          "name": "zi",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pzero_inflated_beta_binomial": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        {
+          "name": "size",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "phi",
+          "required": true
+        },
+        {
+          "name": "zi",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pzero_inflated_binomial": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        {
+          "name": "size",
+          "required": true
+        },
+        {
+          "name": "prob",
+          "required": true
+        },
+        {
+          "name": "zi",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pzero_inflated_negbinomial": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "shape",
+          "required": true
+        },
+        {
+          "name": "zi",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pzero_inflated_poisson": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        {
+          "name": "lambda",
+          "required": true
+        },
+        {
+          "name": "zi",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pzero_one_inflated_beta": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        {
+          "name": "shape1",
+          "required": true
+        },
+        {
+          "name": "shape2",
+          "required": true
+        },
+        {
+          "name": "zoi",
+          "required": true
+        },
+        {
+          "name": "coi",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qasym_laplace": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "quantile",
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qbeta_binomial": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        {
+          "name": "size",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "phi",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qexgaussian": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "sigma",
+          "required": true
+        },
+        {
+          "name": "beta",
+          "required": true
+        },
+        "lower.tail",
+        "log.p",
+        "tol"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qfrechet": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        "loc",
+        "scale",
+        "shape",
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qgen_extreme_value": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "xi",
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qhurdle_gamma": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        {
+          "name": "shape",
+          "required": true
+        },
+        {
+          "name": "scale",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qhurdle_lognormal": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "sigma",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qhurdle_negbinomial": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "shape",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qhurdle_poisson": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        {
+          "name": "lambda",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qinv_gaussian": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        "mu",
+        "shape",
+        "lower.tail",
+        "log.p",
+        "tol"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qordbeta": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "phi",
+          "required": true
+        },
+        {
+          "name": "xi",
+          "required": true
+        },
+        {
+          "name": "kappa",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qshifted_lnorm": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        "meanlog",
+        "sdlog",
+        "shift",
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qskew_normal": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "alpha",
+        "xi",
+        "omega",
+        "lower.tail",
+        "log.p",
+        "tol"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qstudent_t": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        {
+          "name": "df",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qvon_mises": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "kappa",
+          "required": true
+        },
+        "lower.tail",
+        "log.p",
+        "acc",
+        "tol"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qzero_inflated_beta": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        {
+          "name": "shape1",
+          "required": true
+        },
+        {
+          "name": "shape2",
+          "required": true
+        },
+        {
+          "name": "zi",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qzero_inflated_beta_binomial": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        {
+          "name": "size",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "phi",
+          "required": true
+        },
+        {
+          "name": "zi",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qzero_inflated_binomial": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        {
+          "name": "size",
+          "required": true
+        },
+        {
+          "name": "prob",
+          "required": true
+        },
+        {
+          "name": "zi",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qzero_inflated_negbinomial": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "shape",
+          "required": true
+        },
+        {
+          "name": "zi",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qzero_inflated_poisson": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        {
+          "name": "lambda",
+          "required": true
+        },
+        {
+          "name": "zi",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qzero_one_inflated_beta": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        {
+          "name": "shape1",
+          "required": true
+        },
+        {
+          "name": "shape2",
+          "required": true
+        },
+        {
+          "name": "zoi",
+          "required": true
+        },
+        {
+          "name": "coi",
+          "required": true
+        },
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ranef": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rasym_laplace": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "quantile"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rbeta_binomial": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "size",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "phi",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rdirichlet": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "alpha",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "read_csv_as_stanfit": {
+      "params": [
+        {
+          "name": "files",
+          "required": true
+        },
+        "variables",
+        "sampler_diagnostics",
+        "model",
+        "exclude",
+        "algorithm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "recompile_model": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "recompile"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "reloo": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rename_pars": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resp_bhaz": {
+      "params": [
+        "gr",
+        "df",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resp_cat": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resp_cens": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        },
+        "y2"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resp_dec": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resp_index": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resp_mi": {
+      "params": [
+        "sdy"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resp_rate": {
+      "params": [
+        {
+          "name": "denom",
+          "required": false,
+          "default": false
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resp_se": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        },
+        "sigma"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resp_subset": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resp_thres": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        },
+        "gr"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resp_trials": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resp_trunc": {
+      "params": [
+        "lb",
+        "ub"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resp_vint": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resp_vreal": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resp_weights": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        },
+        "scale"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "restructure": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rexgaussian": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "sigma",
+          "required": true
+        },
+        {
+          "name": "beta",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rfrechet": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        "loc",
+        "scale",
+        "shape"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rgen_extreme_value": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "xi"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rhat": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rhurdle_gamma": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "shape",
+          "required": true
+        },
+        {
+          "name": "scale",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rhurdle_lognormal": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "sigma",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rhurdle_negbinomial": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "shape",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rhurdle_poisson": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "lambda",
+          "required": true
+        },
+        {
+          "name": "hu",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rinv_gaussian": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        "mu",
+        "shape"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rlogistic_normal": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "Sigma",
+          "required": true
+        },
+        "refcat",
+        "check"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rmulti_normal": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "Sigma",
+          "required": true
+        },
+        "check"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rmulti_student_t": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "df",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "Sigma",
+          "required": true
+        },
+        "check"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rordbeta": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "phi",
+          "required": true
+        },
+        {
+          "name": "xi",
+          "required": true
+        },
+        {
+          "name": "kappa",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rows2labels": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "digits",
+        "sep",
+        "incl_vars",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rshifted_lnorm": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        "meanlog",
+        "sdlog",
+        "shift"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rskew_normal": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "alpha",
+        "xi",
+        "omega"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rstudent_t": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "df",
+          "required": true
+        },
+        "mu",
+        "sigma"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvon_mises": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "mu",
+          "required": true
+        },
+        {
+          "name": "kappa",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rwiener": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "alpha",
+          "required": true
+        },
+        {
+          "name": "tau",
+          "required": true
+        },
+        {
+          "name": "beta",
+          "required": true
+        },
+        {
+          "name": "delta",
+          "required": true
+        },
+        "types",
+        "backend"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "s": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sar": {
+      "params": [
+        "M",
+        "type"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "save_pars": {
+      "params": [
+        "group",
+        "latent",
+        "all",
+        "manual"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "set_mecor": {
+      "params": [
+        "mecor"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "set_nl": {
+      "params": [
+        "nl",
+        "dpar",
+        "resp"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "set_prior": {
+      "params": [
+        {
+          "name": "prior",
+          "required": true
+        },
+        "class",
+        "coef",
+        "group",
+        "resp",
+        "dpar",
+        "nlpar",
+        "lb",
+        "ub",
+        "tag",
+        "check"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "set_rescor": {
+      "params": [
+        "rescor"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "shifted_lognormal": {
+      "params": [
+        "link",
+        "link_sigma",
+        "link_ndt"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "skew_normal": {
+      "params": [
+        "link",
+        "link_sigma",
+        "link_alpha"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sratio": {
+      "params": [
+        "link",
+        "link_disc",
+        "threshold"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "stancode": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "standata": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "stanplot": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "stanvar": {
+      "params": [
+        "x",
+        "name",
+        "scode",
+        "block",
+        "position",
+        "pll_args"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "student": {
+      "params": [
+        "link",
+        "link_sigma",
+        "link_nu"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "t2": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "theme_black": {
+      "params": [
+        "base_size",
+        "base_family"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "theme_default": {
+      "params": [
+        "base_size",
+        "base_family"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "threading": {
+      "params": [
+        "threads",
+        "grainsize",
+        "static",
+        "force"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "unstr": {
+      "params": [
+        {
+          "name": "time",
+          "required": true
+        },
+        {
+          "name": "gr",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "update_adterms": {
+      "params": [
+        {
+          "name": "formula",
+          "required": true
+        },
+        {
+          "name": "adform",
+          "required": true
+        },
+        "action"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "validate_newdata": {
+      "params": [
+        {
+          "name": "newdata",
+          "required": true
+        },
+        {
+          "name": "object",
+          "required": true
+        },
+        "re_formula",
+        "allow_new_levels",
+        "newdata2",
+        "resp",
+        "check_response",
+        "incl_autocor",
+        "group_vars",
+        "req_vars",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "validate_prior": {
+      "params": [
+        {
+          "name": "prior",
+          "required": true
+        },
+        {
+          "name": "formula",
+          "required": true
+        },
+        {
+          "name": "data",
+          "required": true
+        },
+        "family",
+        "sample_prior",
+        "data2",
+        "knots",
+        "drop_unused_levels",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "variables": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "von_mises": {
+      "params": [
+        "link",
+        "link_kappa"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "waic": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "weibull": {
+      "params": [
+        "link",
+        "link_shape"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "wiener": {
+      "params": [
+        "link",
+        "link_bs",
+        "link_ndt",
+        "link_bias"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "xbeta": {
+      "params": [
+        "link",
+        "link_phi",
+        "link_kappa"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "zero_inflated_beta": {
+      "params": [
+        "link",
+        "link_phi",
+        "link_zi"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "zero_inflated_beta_binomial": {
+      "params": [
+        "link",
+        "link_phi",
+        "link_zi"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "zero_inflated_binomial": {
+      "params": [
+        "link",
+        "link_zi"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "zero_inflated_negbinomial": {
+      "params": [
+        "link",
+        "link_shape",
+        "link_zi"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "zero_inflated_poisson": {
+      "params": [
+        "link",
+        "link_zi"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "zero_one_inflated_beta": {
+      "params": [
+        "link",
+        "link_phi",
+        "link_zoi",
+        "link_coi"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     }
-  }
+  },
+  "s3_methods": [
+    {
+      "generic": "fitted",
+      "class": "brmsfit",
+      "params": [
+        "object",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": false
+      }
+    }
+  ]
 }

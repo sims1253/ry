@@ -91,6 +91,11 @@ pub struct NamespaceMetadata {
     pub exports: HashSet<String>,
     /// Whether `exportPattern()` may make names public beyond `exports`.
     pub export_patterns: bool,
+    /// Whether `NAMESPACE` contains constructs whose full export set cannot be
+    /// enumerated statically (`exportClasses`, `exportClassPattern`,
+    /// `exportMethods`, non-literal `export(...)`, or conditional top-level
+    /// statements such as `if (...)`).
+    pub dynamic_exports: bool,
     /// Explicit `(generic, class)` registrations from `S3method()`.
     pub s3_methods: HashSet<(String, String)>,
     /// Custom function names from 3-argument `S3method(generic, class, fun)`.
@@ -100,15 +105,31 @@ pub struct NamespaceMetadata {
 /// Extract the directives relevant to static binding resolution.
 pub fn namespace_metadata(file: &SourceFile) -> NamespaceMetadata {
     let mut metadata = NamespaceMetadata::default();
+    if !file.parse_errors.is_empty() {
+        metadata.dynamic_exports = true;
+    }
     let mut unknown_imports: BTreeSet<String> = BTreeSet::new();
     for stmt in &file.stmts {
         let Stmt::Expr(Expr::Call { func, args, .. }) = stmt else {
+            metadata.dynamic_exports = true;
             continue;
         };
         let Expr::Ident { name, .. } = func.as_ref() else {
+            metadata.dynamic_exports = true;
             continue;
         };
-        match name.as_str() {
+        let directive = if name.starts_with('`') {
+            match ry_core::parser::decode_r_quoted_name(name) {
+                Some(decoded) => decoded,
+                None => {
+                    metadata.dynamic_exports = true;
+                    continue;
+                }
+            }
+        } else {
+            name.clone()
+        };
+        match directive.as_str() {
             "useDynLib" => {
                 metadata.native_routine_prefixes.extend(
                     args.iter()
@@ -198,11 +219,34 @@ pub fn namespace_metadata(file: &SourceFile) -> NamespaceMetadata {
                 metadata.imported_packages.extend(packages);
             }
             "export" => {
-                metadata
-                    .exports
-                    .extend(args.iter().filter_map(|arg| static_name(&arg.value)));
+                for arg in args {
+                    if arg.name.is_some() {
+                        metadata.dynamic_exports = true;
+                        continue;
+                    }
+                    let decoded = match &arg.value {
+                        Expr::Ident { name, .. } if name.starts_with('`') => {
+                            ry_core::parser::decode_r_quoted_name(name)
+                        }
+                        Expr::Ident { name, .. } | Expr::String(name, _) => Some(name.clone()),
+                        _ => None,
+                    };
+                    match decoded {
+                        Some(name) => {
+                            metadata.exports.insert(name);
+                        }
+                        None => metadata.dynamic_exports = true,
+                    }
+                }
             }
-            "exportPattern" => metadata.export_patterns = true,
+            "exportPattern" => {
+                metadata.export_patterns = true;
+                metadata.dynamic_exports = true;
+            }
+            "exportClass" | "exportClasses" | "exportClassPattern" | "exportMethods" => {
+                metadata.dynamic_exports = true;
+            }
+            "importClassesFrom" | "importMethodsFrom" => {}
             "S3method" => {
                 let generic = args.first().and_then(|arg| static_name(&arg.value));
                 if let (Some(generic), Some(class)) = (
@@ -224,7 +268,9 @@ pub fn namespace_metadata(file: &SourceFile) -> NamespaceMetadata {
                     }
                 }
             }
-            _ => {}
+            _ => {
+                metadata.dynamic_exports = true;
+            }
         }
     }
     metadata

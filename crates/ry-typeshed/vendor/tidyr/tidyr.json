@@ -1,8 +1,70 @@
 {
   "schema_version": "2",
   "package": "tidyr",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "functions": {
+    "%>%": {
+      "params": [
+        {
+          "name": "lhs",
+          "required": true
+        },
+        {
+          "name": "rhs",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_of": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "any_of": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_tibble": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        ".rows",
+        ".name_repair",
+        "rownames"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "build_longer_spec": {
       "params": [
         "data",
@@ -24,7 +86,9 @@
       "eval": {
         "cols": "tidy_select"
       },
-      "injection": {"cols": "full"}
+      "injection": {
+        "cols": "full"
+      }
     },
     "build_wider_spec": {
       "params": [
@@ -48,7 +112,24 @@
         "names_from": "tidy_select",
         "values_from": "tidy_select"
       },
-      "injection": {"names_from": "full", "values_from": "full"}
+      "injection": {
+        "names_from": "full",
+        "values_from": "full"
+      }
+    },
+    "check_pivot_spec": {
+      "params": [
+        {
+          "name": "spec",
+          "required": true
+        },
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "chop": {
       "params": [
@@ -67,7 +148,9 @@
           "data.frame"
         ]
       },
-      "injection": {"cols": "full"}
+      "injection": {
+        "cols": "full"
+      }
     },
     "complete": {
       "params": [
@@ -86,7 +169,9 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
     },
     "complete_": {
       "params": [
@@ -102,7 +187,24 @@
       "eval": {
         "...": "data_mask"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "contains": {
+      "params": [
+        {
+          "name": "match",
+          "required": true
+        },
+        "ignore.case",
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "crossing": {
       "params": [
@@ -116,7 +218,22 @@
       "eval": {
         "...": "data_mask"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "crossing_": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "drop_na": {
       "params": [
@@ -130,7 +247,51 @@
       "eval": {
         "...": "tidy_select"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "drop_na_": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ends_with": {
+      "params": [
+        {
+          "name": "match",
+          "required": true
+        },
+        "ignore.case",
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "everything": {
+      "params": [
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "expand": {
       "params": [
@@ -148,7 +309,9 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
     },
     "expand_": {
       "params": [
@@ -163,7 +326,21 @@
       "eval": {
         "...": "data_mask"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "expand_grid": {
+      "params": [
+        "...",
+        ".name_repair",
+        ".vary"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "extract": {
       "params": [
@@ -182,7 +359,9 @@
       "eval": {
         "col": "tidy_select"
       },
-      "injection": {"col": "full"}
+      "injection": {
+        "col": "full"
+      }
     },
     "extract_": {
       "params": [
@@ -201,7 +380,22 @@
       "eval": {
         "...": "data_mask"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "extract_numeric": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "fill": {
       "params": [
@@ -218,7 +412,46 @@
         "...": "tidy_select",
         ".by": "tidy_select"
       },
-      "injection": {"...": "full", ".by": "full"}
+      "injection": {
+        "...": "full",
+        ".by": "full"
+      }
+    },
+    "fill_": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "fill_cols",
+          "required": true
+        },
+        ".direction"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "full_seq": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "period",
+          "required": true
+        },
+        "tol"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "gather": {
       "params": [
@@ -239,7 +472,37 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "gather_": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "key_col",
+          "required": true
+        },
+        {
+          "name": "value_col",
+          "required": true
+        },
+        {
+          "name": "gather_cols",
+          "required": true
+        },
+        "na.rm",
+        "convert",
+        "factor_key"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "hoist": {
       "params": [
@@ -261,7 +524,36 @@
           "data.frame"
         ]
       },
-      "injection": {".col": "full"}
+      "injection": {
+        ".col": "full"
+      }
+    },
+    "last_col": {
+      "params": [
+        "offset",
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "matches": {
+      "params": [
+        {
+          "name": "match",
+          "required": true
+        },
+        "ignore.case",
+        "perl",
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "nest": {
       "params": [
@@ -282,7 +574,10 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full", ".by": "full"}
+      "injection": {
+        "...": "full",
+        ".by": "full"
+      }
     },
     "nest_": {
       "params": [
@@ -295,7 +590,24 @@
       "eval": {
         "...": "data_mask"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "nest_legacy": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        "...",
+        ".key"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "nesting": {
       "params": [
@@ -309,7 +621,53 @@
       "eval": {
         "...": "data_mask"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "nesting_": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "num_range": {
+      "params": [
+        {
+          "name": "prefix",
+          "required": true
+        },
+        {
+          "name": "range",
+          "required": true
+        },
+        "suffix",
+        "width",
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "one_of": {
+      "params": [
+        "...",
+        ".vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "pack": {
       "params": [
@@ -325,7 +683,9 @@
       "eval": {
         "...": "tidy_select"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
     },
     "pivot_longer": {
       "params": [
@@ -356,7 +716,33 @@
           "data.frame"
         ]
       },
-      "injection": {"cols": "full"}
+      "injection": {
+        "cols": "full"
+      }
+    },
+    "pivot_longer_spec": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "spec",
+          "required": true
+        },
+        "...",
+        "cols_vary",
+        "names_repair",
+        "values_drop_na",
+        "values_ptypes",
+        "values_transform",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "pivot_wider": {
       "params": [
@@ -390,7 +776,11 @@
           "data.frame"
         ]
       },
-      "injection": {"id_cols": "full", "names_from": "full", "values_from": "full"}
+      "injection": {
+        "id_cols": "full",
+        "names_from": "full",
+        "values_from": "full"
+      }
     },
     "pivot_wider_spec": {
       "params": [
@@ -412,7 +802,27 @@
       "eval": {
         "id_cols": "tidy_select"
       },
-      "injection": {"id_cols": "full"}
+      "injection": {
+        "id_cols": "full"
+      }
+    },
+    "replace_na": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "replace",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "separate": {
       "params": [
@@ -436,7 +846,9 @@
           "data.frame"
         ]
       },
-      "injection": {"col": "full"}
+      "injection": {
+        "col": "full"
+      }
     },
     "separate_": {
       "params": [
@@ -457,7 +869,9 @@
       "eval": {
         "...": "data_mask"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
     },
     "separate_longer_delim": {
       "params": [
@@ -476,7 +890,9 @@
           "data.frame"
         ]
       },
-      "injection": {"cols": "full"}
+      "injection": {
+        "cols": "full"
+      }
     },
     "separate_longer_position": {
       "params": [
@@ -493,7 +909,9 @@
       "eval": {
         "cols": "tidy_select"
       },
-      "injection": {"cols": "full"}
+      "injection": {
+        "cols": "full"
+      }
     },
     "separate_rows": {
       "params": [
@@ -509,7 +927,28 @@
       "eval": {
         "...": "tidy_select"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "separate_rows_": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "cols",
+          "required": true
+        },
+        "sep",
+        "convert"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "separate_wider_delim": {
       "params": [
@@ -534,7 +973,9 @@
           "data.frame"
         ]
       },
-      "injection": {"cols": "full"}
+      "injection": {
+        "cols": "full"
+      }
     },
     "separate_wider_position": {
       "params": [
@@ -555,7 +996,9 @@
       "eval": {
         "cols": "tidy_select"
       },
-      "injection": {"cols": "full"}
+      "injection": {
+        "cols": "full"
+      }
     },
     "separate_wider_regex": {
       "params": [
@@ -575,7 +1018,9 @@
       "eval": {
         "cols": "tidy_select"
       },
-      "injection": {"cols": "full"}
+      "injection": {
+        "cols": "full"
+      }
     },
     "spread": {
       "params": [
@@ -600,6 +1045,86 @@
         ]
       }
     },
+    "spread_": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "key_col",
+          "required": true
+        },
+        {
+          "name": "value_col",
+          "required": true
+        },
+        "fill",
+        "convert",
+        "drop",
+        "sep"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "starts_with": {
+      "params": [
+        {
+          "name": "match",
+          "required": true
+        },
+        "ignore.case",
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tibble": {
+      "params": [
+        "...",
+        ".rows",
+        ".name_repair"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "full"
+      }
+    },
+    "tidyr_legacy": {
+      "params": [
+        {
+          "name": "nms",
+          "required": true
+        },
+        "prefix",
+        "sep"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tribble": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "unchop": {
       "params": [
         "data",
@@ -619,7 +1144,29 @@
           "data.frame"
         ]
       },
-      "injection": {"cols": "full"}
+      "injection": {
+        "cols": "full"
+      }
+    },
+    "uncount": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "weights",
+          "required": true
+        },
+        "...",
+        ".remove",
+        ".id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "unite": {
       "params": [
@@ -641,7 +1188,32 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "unite_": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "col",
+          "required": true
+        },
+        {
+          "name": "from",
+          "required": true
+        },
+        "sep",
+        "remove"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "unnest": {
       "params": [
@@ -667,7 +1239,9 @@
           "data.frame"
         ]
       },
-      "injection": {"cols": "full"}
+      "injection": {
+        "cols": "full"
+      }
     },
     "unnest_": {
       "params": [
@@ -680,7 +1254,9 @@
       "eval": {
         "...": "data_mask"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
     },
     "unnest_auto": {
       "params": [
@@ -694,7 +1270,27 @@
       "eval": {
         "col": "tidy_select"
       },
-      "injection": {"col": "full"}
+      "injection": {
+        "col": "full"
+      }
+    },
+    "unnest_legacy": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        "...",
+        ".drop",
+        ".id",
+        ".sep",
+        ".preserve"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "unnest_longer": {
       "params": [
@@ -720,7 +1316,9 @@
           "data.frame"
         ]
       },
-      "injection": {"col": "full"}
+      "injection": {
+        "col": "full"
+      }
     },
     "unnest_wider": {
       "params": [
@@ -744,7 +1342,9 @@
           "data.frame"
         ]
       },
-      "injection": {"col": "full"}
+      "injection": {
+        "col": "full"
+      }
     },
     "unpack": {
       "params": [
@@ -763,7 +1363,107 @@
         "...": "tidy_select",
         "cols": "tidy_select"
       },
-      "injection": {"...": "full", "cols": "full"}
+      "injection": {
+        "...": "full",
+        "cols": "full"
+      }
+    }
+  },
+  "datasets": {
+    "billboard": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "cms_patient_care": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "cms_patient_experience": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "construction": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "fish_encounters": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "household": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "population": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "relig_income": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "smiths": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "table1": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "table2": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "table3": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "table4a": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "table4b": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "table5": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "us_rent_income": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "who": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "who2": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "world_bank_pop": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
     }
   }
 }

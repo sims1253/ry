@@ -1,7 +1,7 @@
 {
   "schema_version": "2",
   "package": "curl",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "functions": {
     "curl": {
       "params": [
@@ -164,6 +164,19 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      }
+    },
+    "curl_ready": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "logical",
+        "length": "1",
+        "na": false
       }
     },
     "curl_symbols": {

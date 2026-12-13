@@ -1,7 +1,7 @@
 {
   "schema_version": "2",
   "package": "covr",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "functions": {
     "annotate_coverage": {
       "params": [
@@ -33,6 +33,55 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      }
+    },
+    "base_r_code_coverage": {
+      "params": [
+        {
+          "name": "trace_dir",
+          "required": true
+        },
+        {
+          "name": "source_dir",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "base_r_compiled_coverage": {
+      "params": [
+        {
+          "name": "build_dir",
+          "required": true
+        },
+        {
+          "name": "source_dir",
+          "required": true
+        },
+        "exclude",
+        "cores",
+        "batch_size",
+        "quiet",
+        "gcov_path",
+        "gcov_args"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "base_r_exclusions": {
+      "params": [],
+      "return": {
+        "mode": "list",
+        "length": "3",
+        "na": false,
+        "note": "Named list(base, methods, stats) of character vectors of function names. Source: covr 4.1.0 base_r_exclusions() body."
       }
     },
     "cobertura": {
@@ -243,6 +292,42 @@
         "na": false
       }
     },
+    "instrument_base_r": {
+      "params": [
+        {
+          "name": "source_dir",
+          "required": true
+        },
+        "lib",
+        "trace_dir",
+        "packages",
+        "exclusions",
+        "cores"
+      ],
+      "return": {
+        "mode": "list",
+        "length": "4",
+        "na": false,
+        "note": "Invisible list(packages, excluded, no_srcref, uncompiled). Source: covr 4.1.0 instrument_base_r() body."
+      }
+    },
+    "instrument_packages": {
+      "params": [
+        {
+          "name": "packages",
+          "required": true
+        },
+        "lib",
+        "trace_dir",
+        "cores"
+      ],
+      "return": {
+        "mode": "logical",
+        "length": "arg0",
+        "na": false,
+        "note": "Invisible logical vector named by `packages`, one element per package, TRUE when its counters were instrumented ahead of time. Source: covr 4.1.0 instrument_packages() and instrument_library_packages() bodies."
+      }
+    },
     "lcov": {
       "params": [
         {
@@ -255,6 +340,24 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      }
+    },
+    "local_instrumented_packages": {
+      "params": [
+        {
+          "name": "packages",
+          "required": true
+        },
+        "lib",
+        "trace_dir",
+        "cores",
+        ".local_envir"
+      ],
+      "return": {
+        "mode": "logical",
+        "length": "arg0",
+        "na": false,
+        "note": "Invisible logical vector named by `packages`, one element per package, TRUE when its counters were instrumented ahead of time. Source: covr 4.1.0 local_instrumented_packages() and instrument_library_packages() bodies."
       }
     },
     "package_coverage": {
@@ -401,6 +504,44 @@
         "length": "unknown",
         "na": true
       }
+    },
+    "trace_coverage": {
+      "params": [
+        "trace_dir",
+        "lib",
+        "packages",
+        "paths",
+        "relative_path",
+        "line_exclusions",
+        "function_exclusions"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "uninstrument_base_r": {
+      "params": [
+        "lib",
+        "packages"
+      ],
+      "return": {
+        "mode": "null",
+        "length": "0",
+        "na": false,
+        "note": "invisible(). Source: covr 4.1.0 uninstrument_base_r() body."
+      }
+    },
+    "uninstrument_packages": {
+      "params": [
+        {
+          "name": "packages",
+          "required": true
+        },
+        "lib"
+      ],
+      "return": "arg0"
     },
     "value": {
       "params": [

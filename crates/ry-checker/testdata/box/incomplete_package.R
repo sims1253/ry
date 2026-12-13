@@ -1,5 +1,5 @@
 # no-diag
-# The package inventory cannot prove that a name is missing.
-box::use(dplyr[filtr])
-box::use(dplyr)
-dplyr$filtr()
+# An unknown package has no complete export inventory, so missing names stay silent.
+box::use(unknownpkg[filtr])
+box::use(unknownpkg)
+unknownpkg$filtr()

@@ -14,7 +14,7 @@ use crate::support::{check, install_namespace};
 /// and its only formal is `x`, so `bogus =` is RY090.
 const SOURCE: &str = "library(vctrs)\nn <- vec_size(1:3)\nn()\nvec_size(1:3, bogus = 1)\n";
 
-/// A library holding vctrs at `version` (audited: 0.7.3), or a vctrs with
+/// A library holding vctrs at `version` (audited: 0.7.4), or a vctrs with
 /// no DESCRIPTION when `version` is `None`.
 fn library(root: &Path, version: Option<&str>) -> std::path::PathBuf {
     let library = root.join("library");
@@ -48,12 +48,12 @@ fn run(version: Option<&str>, config: Option<&str>) -> Vec<String> {
 #[test]
 fn major_drift_drops_return_types_but_keeps_formals() {
     // The fixtures below sit around this release; move them with it.
-    assert_eq!(ry_typeshed_audited("vctrs"), "0.7.3");
+    assert_eq!(ry_typeshed_audited("vctrs"), "0.7.4");
     let trusted = ["RY070", "RY090"];
     // Audited release, a patch or minor away, and unreadable versions keep
     // the stub's types.
     for version in [
-        Some("0.7.3"),
+        Some("0.7.4"),
         Some("0.7.9"),
         Some("0.8.0"),
         Some("dev"),

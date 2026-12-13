@@ -1,9 +1,84 @@
 {
   "schema_version": "2",
   "package": "posterior",
-  "version": "0.0.1",
-  "partial": true,
+  "version": "0.0.2",
   "functions": {
+    "%**%": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "%in%": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "E": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "Pr": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_draws": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "as_draws_array": {
       "params": [
         "x",
@@ -21,7 +96,10 @@
     },
     "as_draws_df": {
       "params": [
-        ".x",
+        {
+          "name": "x",
+          "required": true
+        },
         "..."
       ],
       "return": {
@@ -33,6 +111,20 @@
           "draws",
           "data.frame"
         ]
+      }
+    },
+    "as_draws_list": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "as_draws_matrix": {
@@ -65,10 +157,495 @@
         ]
       }
     },
-    "extract_variable": {
+    "as_rvar": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "dim",
+        "dimnames",
+        "nchains"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_rvar_factor": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "dim",
+        "dimnames",
+        "nchains",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_rvar_integer": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "dim",
+        "dimnames",
+        "nchains"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_rvar_logical": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "dim",
+        "dimnames",
+        "nchains"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_rvar_numeric": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "dim",
+        "dimnames",
+        "nchains"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_rvar_ordered": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "dim",
+        "dimnames",
+        "nchains",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "autocorrelation": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "autocovariance": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bind_draws": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cdf": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "q",
+          "required": true
+        },
+        "...",
+        "log"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "chain_ids": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "default_convergence_measures": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "default_mcse_measures": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "default_summary_measures": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "diag": {
       "params": [
         "x",
-        "variable"
+        {
+          "name": "nrow",
+          "required": true
+        },
+        {
+          "name": "ncol",
+          "required": true
+        },
+        "names"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dissent": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "draw_ids": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "draws_array": {
+      "params": [
+        "...",
+        ".nchains"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "draws_df": {
+      "params": [
+        "...",
+        ".nchains"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "draws_list": {
+      "params": [
+        "...",
+        ".nchains"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "draws_matrix": {
+      "params": [
+        "...",
+        ".nchains"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "draws_of": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "with_chains"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "draws_of<-": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "with_chains",
+        {
+          "name": "value",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "draws_rvars": {
+      "params": [
+        "...",
+        ".nchains"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "drop": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "entropy": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ess_basic": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ess_bulk": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ess_mean": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ess_median": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ess_quantile": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "probs",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ess_sd": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ess_tail": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "example_draws": {
+      "params": [
+        "example"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "extract_list_of_variable_arrays": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "variables",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "extract_variable": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "variable",
+          "required": true
+        },
+        "..."
       ],
       "return": {
         "mode": "opaque",
@@ -76,10 +653,36 @@
         "na": false
       }
     },
+    "extract_variable_array": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "variable",
+          "required": true
+        },
+        "with_chains",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "extract_variable_matrix": {
       "params": [
-        "x",
-        "variable"
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "variable",
+          "required": true
+        },
+        "..."
       ],
       "return": {
         "mode": "opaque",
@@ -97,6 +700,284 @@
       },
       "return": "arg0"
     },
+    "gpdfit": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "wip",
+        "min_grid_pts",
+        "sort_x",
+        "weights"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_constant": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "tol"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_draws": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_draws_array": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_draws_df": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_draws_list": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_draws_matrix": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_draws_rvars": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_rvar": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_rvar_factor": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_rvar_ordered": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "iteration_ids": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mad": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "match": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcse_mean": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcse_median": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcse_quantile": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "probs",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mcse_sd": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "merge_chains": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "modal_category": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "mutate_variables": {
       "params": [
         ".x",
@@ -112,8 +993,12 @@
         "x"
       ],
       "return": {
-        "mode": "integer",
+        "mode": "union",
         "length": "1",
+        "members": [
+          "integer",
+          "double"
+        ],
         "na": false
       }
     },
@@ -122,8 +1007,12 @@
         "x"
       ],
       "return": {
-        "mode": "integer",
+        "mode": "union",
         "length": "1",
+        "members": [
+          "integer",
+          "double"
+        ],
         "na": false
       }
     },
@@ -132,19 +1021,347 @@
         "x"
       ],
       "return": {
-        "mode": "integer",
+        "mode": "union",
         "length": "1",
+        "members": [
+          "integer",
+          "double"
+        ],
         "na": false
       }
     },
     "nvariables": {
       "params": [
-        "x"
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        },
+        "..."
       ],
       "return": {
-        "mode": "integer",
+        "mode": "union",
         "length": "1",
+        "members": [
+          "integer",
+          "double"
+        ],
         "na": false
+      }
+    },
+    "order_draws": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pareto_convergence_rate": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pareto_diags": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pareto_khat": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pareto_khat_threshold": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pareto_min_ss": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pareto_pit": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pareto_smooth": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pgeneralized_pareto": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "k",
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pit": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ps_convergence_rate": {
+      "params": [
+        {
+          "name": "k",
+          "required": true
+        },
+        {
+          "name": "ndraws",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ps_khat_threshold": {
+      "params": [
+        {
+          "name": "ndraws",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ps_min_ss": {
+      "params": [
+        {
+          "name": "k",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ps_tail": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "ndraws_tail",
+          "required": true
+        },
+        "smooth_draws",
+        "tail",
+        "are_log_weights",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ps_tail_length": {
+      "params": [
+        {
+          "name": "ndraws",
+          "required": true
+        },
+        "r_eff",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ps_tail_sorted_log_ratios": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "cutoff",
+          "required": true
+        },
+        "smooth_draws",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "qgeneralized_pareto": {
+      "params": [
+        {
+          "name": "p",
+          "required": true
+        },
+        "mu",
+        "sigma",
+        "k",
+        "lower.tail",
+        "log.p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "quantile2": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "probs",
+        "na.rm",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "r_scale": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rdo": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        },
+        "dim",
+        "ndraws"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "rename_variables": {
@@ -157,9 +1374,501 @@
       },
       "return": "arg0"
     },
-    "summarise_draws": {
+    "repair_draws": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "order",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resample_draws": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "reserved_variables": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rfun": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        },
+        "rvar_args",
+        "rvar_dots",
+        "ndraws"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rhat": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rhat_basic": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rhat_nested": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rstar": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "split",
+        "uncertainty",
+        "method",
+        "hyperparameters",
+        "training_proportion",
+        "nsimulations",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar": {
       "params": [
         "x",
+        "dim",
+        "dimnames",
+        "nchains",
+        "with_chains"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_all": {
+      "params": [
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_any": {
+      "params": [
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_apply": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".margin",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_factor": {
+      "params": [
+        "x",
+        "dim",
+        "dimnames",
+        "nchains",
+        "with_chains",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_ifelse": {
+      "params": [
+        {
+          "name": "test",
+          "required": true
+        },
+        {
+          "name": "yes",
+          "required": true
+        },
+        {
+          "name": "no",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_is_finite": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_is_infinite": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_is_na": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_is_nan": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_mad": {
+      "params": [
+        "...",
+        "constant",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_max": {
+      "params": [
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_mean": {
+      "params": [
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_median": {
+      "params": [
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_min": {
+      "params": [
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_ordered": {
+      "params": [
+        "x",
+        "dim",
+        "dimnames",
+        "nchains",
+        "with_chains",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_prod": {
+      "params": [
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_quantile": {
+      "params": [
+        "...",
+        {
+          "name": "probs",
+          "required": true
+        },
+        "names",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_range": {
+      "params": [
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_rng": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        },
+        {
+          "name": "n",
+          "required": true
+        },
+        "...",
+        "ndraws"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_sd": {
+      "params": [
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_sum": {
+      "params": [
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rvar_var": {
+      "params": [
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sd": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "set_variables": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "variables",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "split_chains": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "subset_draws": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "summarise_draws": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
         "..."
       ],
       "return": {
@@ -173,7 +1882,10 @@
     },
     "summarize_draws": {
       "params": [
-        "x",
+        {
+          "name": ".x",
+          "required": true
+        },
         "..."
       ],
       "return": {
@@ -185,15 +1897,161 @@
         ]
       }
     },
-    "variables": {
+    "thin_draws": {
       "params": [
-        "x"
+        {
+          "name": "x",
+          "required": true
+        },
+        "thin",
+        "..."
       ],
       "return": {
-        "mode": "character",
+        "mode": "opaque",
         "length": "unknown",
+        "na": true
+      }
+    },
+    "u_scale": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "c"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "uniformity_test": {
+      "params": [
+        {
+          "name": "pit",
+          "required": true
+        },
+        {
+          "name": "test",
+          "required": true
+        },
+        "truncate"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "var": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "variables": {
+      "params": [
+        {
+          "name": "x",
+          "required": false,
+          "default": false
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "union",
+        "length": "unknown",
+        "members": [
+          "character",
+          "null"
+        ],
         "na": false
       }
+    },
+    "variables<-": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        {
+          "name": "value",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "variance": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "weight_draws": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "weights",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "z_scale": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "c"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    }
+  },
+  "datasets": {
+    ".__T__diag:base": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    ".__T__drop:base": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
     }
   }
 }

@@ -1,8 +1,100 @@
 {
   "schema_version": "2",
   "package": "recipes",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "functions": {
+    "%>%": {
+      "params": [
+        {
+          "name": "lhs",
+          "required": true
+        },
+        {
+          "name": "rhs",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    ".get_data_types": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    ".recipes_estimate_sparsity": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    ".recipes_preserve_sparsity": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    ".recipes_toggle_sparse_args": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "choice",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "add_check": {
+      "params": [
+        {
+          "name": "rec",
+          "required": true
+        },
+        {
+          "name": "object",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "add_role": {
       "params": [
         "recipe",
@@ -12,6 +104,244 @@
         "...": "tidy_select"
       },
       "return": "arg0"
+    },
+    "add_step": {
+      "params": [
+        {
+          "name": "rec",
+          "required": true
+        },
+        {
+          "name": "object",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_date": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_date_predictors": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_datetime": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_datetime_predictors": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_double": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_double_predictors": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_factor": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_factor_predictors": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_integer": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_integer_predictors": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_logical": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_logical_predictors": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_nominal": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_nominal_predictors": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_numeric": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_numeric_predictors": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_ordered": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_ordered_predictors": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_outcomes": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_predictors": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_string": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_string_predictors": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_unordered": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_unordered_predictors": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "are_weights_used": {
+      "params": [
+        {
+          "name": "wts",
+          "required": true
+        },
+        "unsupervised"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "averages": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "wts",
+        "na_rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "bake": {
       "params": [
@@ -25,6 +355,22 @@
       "return": {
         "mode": "opaque",
         "length": "unknown"
+      }
+    },
+    "check": {
+      "params": [
+        {
+          "name": "subclass",
+          "required": true
+        },
+        "...",
+        ".prefix",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "check_class": {
@@ -66,6 +412,51 @@
         "length": "1"
       }
     },
+    "check_name": {
+      "params": [
+        {
+          "name": "res",
+          "required": true
+        },
+        {
+          "name": "new_data",
+          "required": true
+        },
+        {
+          "name": "object",
+          "required": true
+        },
+        "newname",
+        "names",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "check_new_data": {
+      "params": [
+        {
+          "name": "req",
+          "required": true
+        },
+        {
+          "name": "object",
+          "required": true
+        },
+        {
+          "name": "new_data",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "check_new_values": {
       "params": [
         "x",
@@ -77,6 +468,22 @@
       "return": {
         "mode": "logical",
         "length": "1"
+      }
+    },
+    "check_options": {
+      "params": [
+        {
+          "name": "options",
+          "required": true
+        },
+        "exclude",
+        "include",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "check_range": {
@@ -92,6 +499,62 @@
         "length": "1"
       }
     },
+    "check_type": {
+      "params": [
+        {
+          "name": "dat",
+          "required": true
+        },
+        "quant",
+        "types",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "correlations": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "wts",
+        "use",
+        "method"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "covariances": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "wts",
+        "use",
+        "method"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "current_info": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "denom_vars": {
       "params": [
         "..."
@@ -104,6 +567,272 @@
         "length": "unknown"
       }
     },
+    "detect_step": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        {
+          "name": "name",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "discretize": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dummy_extract_names": {
+      "params": [
+        {
+          "name": "var",
+          "required": true
+        },
+        {
+          "name": "lvl",
+          "required": true
+        },
+        "ordinal",
+        "sep"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dummy_names": {
+      "params": [
+        {
+          "name": "var",
+          "required": true
+        },
+        {
+          "name": "lvl",
+          "required": true
+        },
+        "ordinal",
+        "sep"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ellipse_check": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "estimate_yj": {
+      "params": [
+        {
+          "name": "dat",
+          "required": true
+        },
+        "limits",
+        "num_unique",
+        "na_rm",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "extract_fit_time": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "extract_parameter_dials": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "extract_parameter_set_dials": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "fixed": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "pct",
+          "required": true
+        },
+        {
+          "name": "index",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "format_ch_vec": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "sep",
+        "width"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "format_selectors": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "width"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "frequency_weights": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "fully_trained": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "get_case_weights": {
+      "params": [
+        {
+          "name": "info",
+          "required": true
+        },
+        {
+          "name": ".data",
+          "required": true
+        },
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "get_keep_original_cols": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "has_role": {
+      "params": [
+        "match"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "has_type": {
+      "params": [
+        "match"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "imp_vars": {
       "params": [
         "..."
@@ -114,6 +843,32 @@
       "return": {
         "mode": "opaque",
         "length": "unknown"
+      }
+    },
+    "importance_weights": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_trained": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "juice": {
@@ -129,6 +884,363 @@
         "length": "unknown"
       }
     },
+    "medians": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "wts"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "names0": {
+      "params": [
+        {
+          "name": "num",
+          "required": true
+        },
+        "prefix",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pca_wts": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "wts"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "prep": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "prepare": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "prepper": {
+      "params": [
+        {
+          "name": "split_obj",
+          "required": true
+        },
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "print_step": {
+      "params": [
+        "tr_obj",
+        "untr_obj",
+        "trained",
+        "title",
+        "width",
+        "case_weights"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "printer": {
+      "params": [
+        "tr_obj",
+        "untr_obj",
+        "trained",
+        "width"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "prof": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "grid",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rand_id": {
+      "params": [
+        "prefix",
+        "len"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "recipe": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "recipes_argument_select": {
+      "params": [
+        {
+          "name": "quos",
+          "required": true
+        },
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "info",
+          "required": true
+        },
+        "single",
+        "arg_name",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "recipes_eval_select": {
+      "params": [
+        {
+          "name": "quos",
+          "required": true
+        },
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "info",
+          "required": true
+        },
+        "...",
+        "allow_rename",
+        "check_case_weights",
+        "strict",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "recipes_extension_check": {
+      "params": [
+        {
+          "name": "pkg",
+          "required": true
+        },
+        "exclude_steps",
+        "exclude_methods"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "recipes_map_cols": {
+      "params": [
+        {
+          "name": "new_data",
+          "required": true
+        },
+        {
+          "name": "col_names",
+          "required": true
+        },
+        {
+          "name": "fn",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "recipes_names_outcomes": {
+      "params": [
+        {
+          "name": "info",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "recipes_names_predictors": {
+      "params": [
+        {
+          "name": "info",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "recipes_pkg_check": {
+      "params": [
+        "pkg",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "recipes_ptype": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "stage"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "recipes_ptype_validate": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "new_data",
+          "required": true
+        },
+        "...",
+        "stage",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "recipes_remove_cols": {
+      "params": [
+        {
+          "name": "new_data",
+          "required": true
+        },
+        {
+          "name": "object",
+          "required": true
+        },
+        "col_names"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "remove_original_cols": {
+      "params": [
+        {
+          "name": "new_data",
+          "required": true
+        },
+        {
+          "name": "object",
+          "required": true
+        },
+        {
+          "name": "col_names",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "remove_role": {
       "params": [
         "recipe",
@@ -138,6 +1250,49 @@
         "...": "tidy_select"
       },
       "return": "arg0"
+    },
+    "required_pkgs": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sel2char": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "step": {
+      "params": [
+        {
+          "name": "subclass",
+          "required": true
+        },
+        "...",
+        ".prefix",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "step_BoxCox": {
       "params": [
@@ -168,6 +1323,29 @@
         "...": "data_mask"
       },
       "return": "arg0"
+    },
+    "step_bagimpute": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        "role",
+        "trained",
+        "impute_with",
+        "trees",
+        "models",
+        "options",
+        "seed_val",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "step_bin2factor": {
       "params": [
@@ -222,6 +1400,28 @@
         "class": "tidy_select"
       },
       "return": "arg0"
+    },
+    "step_corr": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        "role",
+        "trained",
+        "threshold",
+        "use",
+        "method",
+        "removals",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "step_count": {
       "params": [
@@ -324,6 +1524,26 @@
         "...": "data_mask"
       },
       "return": "arg0"
+    },
+    "step_filter_missing": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        "role",
+        "trained",
+        "threshold",
+        "removals",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "step_geodist": {
       "params": [
@@ -482,6 +1702,50 @@
       },
       "return": "arg0"
     },
+    "step_interact": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        {
+          "name": "terms",
+          "required": true
+        },
+        "role",
+        "trained",
+        "objects",
+        "sep",
+        "keep_original_cols",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "step_intercept": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        "role",
+        "trained",
+        "name",
+        "value",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "step_inverse": {
       "params": [
         "recipe",
@@ -511,6 +1775,29 @@
         "...": "tidy_select"
       },
       "return": "arg0"
+    },
+    "step_knnimpute": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        "role",
+        "trained",
+        "neighbors",
+        "impute_with",
+        "options",
+        "ref_data",
+        "columns",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "step_kpca": {
       "params": [
@@ -552,6 +1839,26 @@
       },
       "return": "arg0"
     },
+    "step_lincomb": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        "role",
+        "trained",
+        "max_steps",
+        "removals",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "step_log": {
       "params": [
         "recipe",
@@ -572,6 +1879,84 @@
       },
       "return": "arg0"
     },
+    "step_lowerimpute": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        "role",
+        "trained",
+        "threshold",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "step_meanimpute": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        "role",
+        "trained",
+        "means",
+        "trim",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "step_medianimpute": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        "role",
+        "trained",
+        "medians",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "step_modeimpute": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        "role",
+        "trained",
+        "modes",
+        "ptype",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "step_mutate": {
       "params": [
         "recipe",
@@ -582,6 +1967,29 @@
       },
       "return": "arg0"
     },
+    "step_mutate_at": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        {
+          "name": "fn",
+          "required": true
+        },
+        "role",
+        "trained",
+        "inputs",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "step_naomit": {
       "params": [
         "recipe",
@@ -591,6 +1999,32 @@
         "...": "tidy_select"
       },
       "return": "arg0"
+    },
+    "step_nnmf": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        "role",
+        "trained",
+        "num_comp",
+        "num_run",
+        "options",
+        "res",
+        "columns",
+        "prefix",
+        "seed",
+        "keep_original_cols",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "step_nnmf_sparse": {
       "params": [
@@ -611,6 +2045,26 @@
         "...": "tidy_select"
       },
       "return": "arg0"
+    },
+    "step_novel": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        "role",
+        "trained",
+        "new_level",
+        "objects",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "step_ns": {
       "params": [
@@ -788,6 +2242,29 @@
       },
       "return": "arg0"
     },
+    "step_rename_at": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        {
+          "name": "fn",
+          "required": true
+        },
+        "role",
+        "trained",
+        "inputs",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "step_rm": {
       "params": [
         "recipe",
@@ -797,6 +2274,47 @@
         "...": "tidy_select"
       },
       "return": "arg0"
+    },
+    "step_rollimpute": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        "role",
+        "trained",
+        "columns",
+        "statistic",
+        "window",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "step_sample": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        "role",
+        "trained",
+        "size",
+        "replace",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "step_scale": {
       "params": [
@@ -827,6 +2345,25 @@
         "...": "tidy_select"
       },
       "return": "arg0"
+    },
+    "step_slice": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        "...",
+        "role",
+        "trained",
+        "inputs",
+        "skip",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "step_spatialsign": {
       "params": [
@@ -958,6 +2495,80 @@
       },
       "return": "arg0"
     },
+    "terms_select": {
+      "params": [
+        {
+          "name": "terms",
+          "required": true
+        },
+        {
+          "name": "info",
+          "required": true
+        },
+        "empty_fun"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tidy": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tunable": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tune_args": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "update": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "update_role": {
       "params": [
         "recipe",
@@ -967,6 +2578,59 @@
         "...": "tidy_select"
       },
       "return": "arg0"
+    },
+    "update_role_requirements": {
+      "params": [
+        {
+          "name": "recipe",
+          "required": true
+        },
+        {
+          "name": "role",
+          "required": true
+        },
+        "...",
+        "bake"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "variances": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "wts",
+        "na_rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "yj_transform": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "lambda",
+          "required": true
+        },
+        "ind_neg",
+        "eps"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     }
   }
 }

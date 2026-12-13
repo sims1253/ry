@@ -26,7 +26,7 @@
       "repo": "tidyverse/dplyr",
       "stars": 5054,
       "commit": "d5e94e7fa8fd4a5f79c1a707d1842216bb4c691f",
-      "diagnostics": 8
+      "diagnostics": 14
     },
     {
       "name": "gt",
@@ -124,7 +124,7 @@
       "repo": "r-lib/usethis",
       "stars": 919,
       "commit": "5f60819dc5dee7071d6e67cfa1fd934bb665466c",
-      "diagnostics": 4
+      "diagnostics": 5
     },
     {
       "name": "keras3",
@@ -334,7 +334,7 @@
       "repo": "rstudio/shinydashboard",
       "stars": 927,
       "commit": "b6d9ca7fb0d9572cd91a8e97f513ee66d610f9af",
-      "diagnostics": 0
+      "diagnostics": 1
     },
     {
       "name": "leaflet",
@@ -383,7 +383,7 @@
       "repo": "tidyverse/dtplyr",
       "stars": 676,
       "commit": "bffe46e664d62021e47251c158c9f02c4cd30400",
-      "diagnostics": 3
+      "diagnostics": 4
     },
     {
       "name": "stringr",
@@ -444,1392 +444,1473 @@
   ],
   "findings": [
     {
-      "package": "broom",
+      "audit_group": "upstream-package",
       "code": "RY010",
-      "path": "R/mass-rlm.R",
-      "line": 49,
       "column": 16,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 49,
+      "package": "broom",
+      "path": "R/mass-rlm.R"
     },
     {
-      "package": "bslib",
+      "audit_group": "ry001-null-union",
       "code": "RY001",
-      "path": "R/navs-legacy.R",
-      "line": 241,
       "column": 27,
       "label": "true_positive",
-      "audit_group": "ry001-null-union"
+      "line": 241,
+      "package": "bslib",
+      "path": "R/navs-legacy.R"
     },
     {
-      "package": "cli",
+      "audit_group": "upstream-package",
       "code": "RY010",
-      "path": "R/vt.R",
-      "line": 79,
       "column": 29,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 79,
+      "package": "cli",
+      "path": "R/vt.R"
     },
     {
-      "package": "cli",
+      "audit_group": "test-fixture",
       "code": "RY040",
-      "path": "tests/testthat/test-defer.R",
-      "line": 4,
       "column": 11,
       "label": "false_positive",
-      "audit_group": "test-fixture"
+      "line": 4,
+      "package": "cli",
+      "path": "tests/testthat/test-defer.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/query-join.R",
-      "line": 164,
       "column": 49,
       "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "line": 164,
+      "package": "dbplyr",
+      "path": "R/query-join.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/query-join.R",
+      "column": 53,
+      "label": "true_positive",
       "line": 167,
-      "column": 53,
-      "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "package": "dbplyr",
+      "path": "R/query-join.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/query-rf-join.R",
+      "column": 54,
+      "label": "true_positive",
       "line": 114,
-      "column": 54,
-      "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "package": "dbplyr",
+      "path": "R/query-rf-join.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/query-rf-join.R",
+      "column": 54,
+      "label": "true_positive",
       "line": 115,
-      "column": 54,
-      "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "package": "dbplyr",
+      "path": "R/query-rf-join.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/query-semi-join.R",
+      "column": 54,
+      "label": "true_positive",
       "line": 126,
-      "column": 54,
-      "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "package": "dbplyr",
+      "path": "R/query-semi-join.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/query-semi-join.R",
+      "column": 54,
+      "label": "true_positive",
       "line": 127,
-      "column": 54,
-      "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "package": "dbplyr",
+      "path": "R/query-semi-join.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/query-set-op.R",
+      "column": 54,
+      "label": "true_positive",
       "line": 54,
-      "column": 54,
-      "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "package": "dbplyr",
+      "path": "R/query-set-op.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/query-set-op.R",
+      "column": 54,
+      "label": "true_positive",
       "line": 55,
-      "column": 54,
-      "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "package": "dbplyr",
+      "path": "R/query-set-op.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/query-union.R",
+      "column": 54,
+      "label": "true_positive",
       "line": 58,
-      "column": 54,
-      "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "package": "dbplyr",
+      "path": "R/query-union.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/query-union.R",
-      "line": 62,
       "column": 53,
       "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "line": 62,
+      "package": "dbplyr",
+      "path": "R/query-union.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/verb-distinct.R",
+      "column": 16,
+      "label": "true_positive",
       "line": 61,
-      "column": 16,
-      "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "package": "dbplyr",
+      "path": "R/verb-distinct.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "test-fixture",
       "code": "RY091",
-      "path": "tests/testthat/test-backend-.R",
-      "line": 110,
       "column": 36,
       "label": "true_positive",
-      "audit_group": "test-fixture"
+      "line": 110,
+      "package": "dbplyr",
+      "path": "tests/testthat/test-backend-.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "test-fixture",
       "code": "RY091",
-      "path": "tests/testthat/test-backend-.R",
-      "line": 110,
       "column": 36,
       "label": "true_positive",
-      "audit_group": "test-fixture"
+      "line": 110,
+      "package": "dbplyr",
+      "path": "tests/testthat/test-backend-.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "test-fixture",
       "code": "RY091",
-      "path": "tests/testthat/test-backend-.R",
+      "column": 36,
+      "label": "true_positive",
       "line": 111,
-      "column": 36,
-      "label": "true_positive",
-      "audit_group": "test-fixture"
+      "package": "dbplyr",
+      "path": "tests/testthat/test-backend-.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "test-fixture",
       "code": "RY091",
-      "path": "tests/testthat/test-translate-sql-string.R",
+      "column": 36,
+      "label": "true_positive",
       "line": 13,
-      "column": 36,
-      "label": "true_positive",
-      "audit_group": "test-fixture"
+      "package": "dbplyr",
+      "path": "tests/testthat/test-translate-sql-string.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "test-fixture",
       "code": "RY091",
-      "path": "tests/testthat/test-translate-sql-string.R",
+      "column": 36,
+      "label": "true_positive",
       "line": 13,
-      "column": 36,
-      "label": "true_positive",
-      "audit_group": "test-fixture"
+      "package": "dbplyr",
+      "path": "tests/testthat/test-translate-sql-string.R"
     },
     {
-      "package": "dbplyr",
+      "audit_group": "test-fixture",
       "code": "RY091",
-      "path": "tests/testthat/test-translate-sql-string.R",
+      "column": 36,
+      "label": "true_positive",
       "line": 14,
-      "column": 36,
-      "label": "true_positive",
-      "audit_group": "test-fixture"
+      "package": "dbplyr",
+      "path": "tests/testthat/test-translate-sql-string.R"
     },
     {
-      "package": "dplyr",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/distinct.R",
-      "line": 81,
       "column": 16,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 81,
+      "package": "dplyr",
+      "path": "R/distinct.R"
     },
     {
-      "package": "dplyr",
+      "audit_group": "test-fixture",
       "code": "RY040",
-      "path": "tests/testthat/test-conditions.R",
+      "column": 20,
+      "label": "false_positive",
       "line": 8,
-      "column": 20,
-      "label": "false_positive",
-      "audit_group": "test-fixture"
+      "package": "dplyr",
+      "path": "tests/testthat/test-conditions.R"
     },
     {
-      "package": "dplyr",
+      "audit_group": "test-fixture",
       "code": "RY040",
-      "path": "tests/testthat/test-conditions.R",
+      "column": 20,
+      "label": "false_positive",
       "line": 10,
-      "column": 20,
-      "label": "false_positive",
-      "audit_group": "test-fixture"
+      "package": "dplyr",
+      "path": "tests/testthat/test-conditions.R"
     },
     {
-      "package": "dplyr",
+      "audit_group": "test-fixture",
       "code": "RY040",
-      "path": "tests/testthat/test-conditions.R",
-      "line": 11,
       "column": 19,
       "label": "false_positive",
-      "audit_group": "test-fixture"
+      "line": 11,
+      "package": "dplyr",
+      "path": "tests/testthat/test-conditions.R"
     },
     {
-      "package": "dplyr",
+      "audit_group": "test-fixture",
       "code": "RY040",
-      "path": "tests/testthat/test-conditions.R",
-      "line": 21,
       "column": 21,
       "label": "false_positive",
-      "audit_group": "test-fixture"
+      "line": 21,
+      "package": "dplyr",
+      "path": "tests/testthat/test-conditions.R"
     },
     {
+      "audit_group": "test-fixture",
+      "code": "RY091",
+      "column": 5,
+      "label": "false_positive",
+      "line": 7,
       "package": "dplyr",
+      "path": "tests/testthat/test-defunct-each.R"
+    },
+    {
+      "audit_group": "test-fixture",
+      "code": "RY091",
+      "column": 5,
+      "label": "false_positive",
+      "line": 7,
+      "package": "dplyr",
+      "path": "tests/testthat/test-defunct-each.R"
+    },
+    {
+      "audit_group": "test-fixture",
+      "code": "RY091",
+      "column": 5,
+      "label": "false_positive",
+      "line": 8,
+      "package": "dplyr",
+      "path": "tests/testthat/test-defunct-each.R"
+    },
+    {
+      "audit_group": "test-fixture",
+      "code": "RY091",
+      "column": 5,
+      "label": "false_positive",
+      "line": 8,
+      "package": "dplyr",
+      "path": "tests/testthat/test-defunct-each.R"
+    },
+    {
+      "audit_group": "test-fixture",
+      "code": "RY091",
+      "column": 5,
+      "label": "false_positive",
+      "line": 8,
+      "package": "dplyr",
+      "path": "tests/testthat/test-defunct-each.R"
+    },
+    {
+      "audit_group": "test-fixture",
+      "code": "RY091",
+      "column": 5,
+      "label": "false_positive",
+      "line": 20,
+      "package": "dplyr",
+      "path": "tests/testthat/test-defunct-lazyeval.R"
+    },
+    {
+      "audit_group": "test-fixture",
       "code": "RY040",
-      "path": "tests/testthat/test-select.R",
-      "line": 167,
       "column": 34,
       "label": "false_positive",
-      "audit_group": "test-fixture"
+      "line": 167,
+      "package": "dplyr",
+      "path": "tests/testthat/test-select.R"
     },
     {
-      "package": "dplyr",
+      "audit_group": "test-fixture",
       "code": "RY040",
-      "path": "tests/testthat/test-slice.R",
-      "line": 94,
       "column": 15,
       "label": "false_positive",
-      "audit_group": "test-fixture"
+      "line": 94,
+      "package": "dplyr",
+      "path": "tests/testthat/test-slice.R"
     },
     {
-      "package": "dplyr",
+      "audit_group": "test-fixture",
       "code": "RY040",
-      "path": "tests/testthat/test-slice.R",
-      "line": 95,
       "column": 28,
       "label": "false_positive",
-      "audit_group": "test-fixture"
+      "line": 95,
+      "package": "dplyr",
+      "path": "tests/testthat/test-slice.R"
     },
     {
-      "package": "dtplyr",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/step-join.R",
-      "line": 162,
       "column": 43,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 162,
+      "package": "dtplyr",
+      "path": "R/step-join.R"
     },
     {
-      "package": "dtplyr",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/tidyeval-across.R",
-      "line": 6,
       "column": 51,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 6,
+      "package": "dtplyr",
+      "path": "R/tidyeval-across.R"
     },
     {
-      "package": "dtplyr",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/tidyeval-across.R",
-      "line": 20,
       "column": 47,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 20,
+      "package": "dtplyr",
+      "path": "R/tidyeval-across.R"
     },
     {
-      "package": "ellmer",
+      "audit_group": "manual-audit",
+      "code": "RY091",
+      "column": 18,
+      "label": "false_positive",
+      "line": 6,
+      "package": "dtplyr",
+      "path": "tests/testthat/test-replace_na.R"
+    },
+    {
+      "audit_group": "ry132-undeclared-package-deps",
       "code": "RY132",
-      "path": "R/content.R",
-      "line": 123,
       "column": 3,
       "label": "true_positive",
-      "audit_group": "ry132-undeclared-package-deps"
+      "line": 123,
+      "package": "ellmer",
+      "path": "R/content.R"
     },
     {
-      "package": "ellmer",
+      "audit_group": "ry132-undeclared-package-deps",
       "code": "RY132",
-      "path": "R/content.R",
-      "line": 424,
       "column": 5,
       "label": "true_positive",
-      "audit_group": "ry132-undeclared-package-deps"
+      "line": 424,
+      "package": "ellmer",
+      "path": "R/content.R"
     },
     {
-      "package": "ellmer",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/provider-claude-files.R",
-      "line": 149,
       "column": 36,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 149,
+      "package": "ellmer",
+      "path": "R/provider-claude-files.R"
     },
     {
-      "package": "ggplot2",
+      "audit_group": "manual-audit",
       "code": "RY010",
-      "path": "R/plot-render.R",
+      "column": 12,
+      "label": "false_positive",
       "line": 64,
-      "column": 12,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
+      "package": "ggplot2",
+      "path": "R/plot-render.R"
     },
     {
-      "package": "ggplot2",
+      "audit_group": "manual-audit",
       "code": "RY010",
-      "path": "R/plot-render.R",
+      "column": 12,
+      "label": "false_positive",
       "line": 65,
-      "column": 12,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
+      "package": "ggplot2",
+      "path": "R/plot-render.R"
     },
     {
-      "package": "ggplot2",
+      "audit_group": "manual-audit",
       "code": "RY010",
-      "path": "R/plot-render.R",
+      "column": 46,
+      "label": "false_positive",
       "line": 82,
-      "column": 46,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
+      "package": "ggplot2",
+      "path": "R/plot-render.R"
     },
     {
-      "package": "ggplot2",
+      "audit_group": "manual-audit",
       "code": "RY010",
-      "path": "R/plot-render.R",
+      "column": 46,
+      "label": "false_positive",
       "line": 83,
-      "column": 46,
-      "label": "false_positive",
-      "audit_group": "manual-audit"
+      "package": "ggplot2",
+      "path": "R/plot-render.R"
     },
     {
-      "package": "ggplot2",
+      "audit_group": "manual-audit",
       "code": "RY010",
-      "path": "R/plot-render.R",
-      "line": 297,
       "column": 19,
       "label": "false_positive",
-      "audit_group": "manual-audit"
+      "line": 297,
+      "package": "ggplot2",
+      "path": "R/plot-render.R"
     },
     {
-      "package": "ggplot2",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/stat-bindot.R",
-      "line": 133,
       "column": 68,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 133,
+      "package": "ggplot2",
+      "path": "R/stat-bindot.R"
     },
     {
-      "package": "ggplot2",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/stat-quantilemethods.R",
-      "line": 81,
       "column": 38,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 81,
+      "package": "ggplot2",
+      "path": "R/stat-quantilemethods.R"
     },
     {
-      "package": "ggplot2",
+      "audit_group": "upstream-package",
       "code": "RY100",
-      "path": "tests/testthat/test-axis-secondary.R",
+      "column": 23,
+      "label": "true_positive",
       "line": 36,
-      "column": 23,
-      "label": "true_positive",
-      "audit_group": "upstream-package"
+      "package": "ggplot2",
+      "path": "tests/testthat/test-axis-secondary.R"
     },
     {
-      "package": "ggplot2",
+      "audit_group": "upstream-package",
       "code": "RY100",
-      "path": "tests/testthat/test-axis-secondary.R",
+      "column": 23,
+      "label": "true_positive",
       "line": 37,
-      "column": 23,
-      "label": "true_positive",
-      "audit_group": "upstream-package"
+      "package": "ggplot2",
+      "path": "tests/testthat/test-axis-secondary.R"
     },
     {
-      "package": "ggplot2",
+      "audit_group": "upstream-package",
       "code": "RY100",
-      "path": "tests/testthat/test-axis-secondary.R",
+      "column": 23,
+      "label": "true_positive",
       "line": 56,
-      "column": 23,
-      "label": "true_positive",
-      "audit_group": "upstream-package"
+      "package": "ggplot2",
+      "path": "tests/testthat/test-axis-secondary.R"
     },
     {
-      "package": "ggplot2",
+      "audit_group": "upstream-package",
       "code": "RY100",
-      "path": "tests/testthat/test-axis-secondary.R",
-      "line": 57,
       "column": 23,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 57,
+      "package": "ggplot2",
+      "path": "tests/testthat/test-axis-secondary.R"
     },
     {
-      "package": "ggplot2",
+      "audit_group": "test-fixture",
       "code": "RY091",
-      "path": "tests/testthat/test-utilities.R",
-      "line": 108,
       "column": 25,
       "label": "true_positive",
-      "audit_group": "test-fixture"
+      "line": 108,
+      "package": "ggplot2",
+      "path": "tests/testthat/test-utilities.R"
     },
     {
-      "package": "glue",
+      "audit_group": "upstream-package",
       "code": "RY107",
-      "path": "R/utils.R",
-      "line": 32,
       "column": 7,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 32,
+      "package": "glue",
+      "path": "R/utils.R"
     },
     {
-      "package": "gt",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/cols_align.R",
-      "line": 197,
       "column": 14,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 197,
+      "package": "gt",
+      "path": "R/cols_align.R"
     },
     {
-      "package": "gt",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/cols_align.R",
-      "line": 198,
       "column": 17,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 198,
+      "package": "gt",
+      "path": "R/cols_align.R"
     },
     {
-      "package": "gt",
+      "audit_group": "type-narrowing",
       "code": "RY010",
-      "path": "R/dt_summary.R",
-      "line": 176,
       "column": 59,
       "label": "false_positive",
-      "audit_group": "type-narrowing"
+      "line": 176,
+      "package": "gt",
+      "path": "R/dt_summary.R"
     },
     {
-      "package": "gt",
+      "audit_group": "ifelse-mode",
       "code": "RY106",
-      "path": "R/format_data.R",
-      "line": 4057,
       "column": 3,
       "label": "true_positive",
-      "audit_group": "ifelse-mode"
+      "line": 4057,
+      "package": "gt",
+      "path": "R/format_data.R"
     },
     {
-      "package": "gt",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/utils_render_grid.R",
-      "line": 421,
       "column": 37,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 421,
+      "package": "gt",
+      "path": "R/utils_render_grid.R"
     },
     {
-      "package": "gt",
+      "audit_group": "ifelse-mode",
       "code": "RY106",
-      "path": "R/utils_render_latex.R",
-      "line": 69,
       "column": 3,
       "label": "true_positive",
-      "audit_group": "ifelse-mode"
+      "line": 69,
+      "package": "gt",
+      "path": "R/utils_render_latex.R"
     },
     {
-      "package": "gt",
+      "audit_group": "ifelse-mode",
       "code": "RY106",
-      "path": "R/z_utils_render_footnotes.R",
-      "line": 418,
       "column": 18,
       "label": "true_positive",
-      "audit_group": "ifelse-mode"
+      "line": 418,
+      "package": "gt",
+      "path": "R/z_utils_render_footnotes.R"
     },
     {
-      "package": "gt",
+      "audit_group": "test-fixture",
       "code": "RY111",
-      "path": "tests/testthat/helper.R",
+      "column": 11,
+      "label": "false_positive",
       "line": 48,
-      "column": 11,
-      "label": "false_positive",
-      "audit_group": "test-fixture"
+      "package": "gt",
+      "path": "tests/testthat/helper.R"
     },
     {
-      "package": "gt",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "tests/testthat/helper.R",
+      "column": 12,
+      "label": "true_positive",
       "line": 49,
-      "column": 12,
-      "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "package": "gt",
+      "path": "tests/testthat/helper.R"
     },
     {
-      "package": "gt",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "tests/testthat/helper.R",
-      "line": 50,
       "column": 13,
       "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "line": 50,
+      "package": "gt",
+      "path": "tests/testthat/helper.R"
     },
     {
-      "package": "gt",
+      "audit_group": "test-fixture",
       "code": "RY111",
-      "path": "tests/testthat/helper.R",
-      "line": 129,
       "column": 11,
       "label": "false_positive",
-      "audit_group": "test-fixture"
+      "line": 129,
+      "package": "gt",
+      "path": "tests/testthat/helper.R"
     },
     {
-      "package": "gt",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "tests/testthat/helper.R",
-      "line": 130,
       "column": 12,
       "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "line": 130,
+      "package": "gt",
+      "path": "tests/testthat/helper.R"
     },
     {
-      "package": "gt",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "tests/testthat/helper.R",
-      "line": 131,
       "column": 13,
       "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "line": 131,
+      "package": "gt",
+      "path": "tests/testthat/helper.R"
     },
     {
-      "package": "gt",
+      "audit_group": "upstream-package",
       "code": "RY090",
-      "path": "tests/testthat/test-fmt.R",
-      "line": 549,
       "column": 41,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 549,
+      "package": "gt",
+      "path": "tests/testthat/test-fmt.R"
     },
     {
-      "package": "gt",
+      "audit_group": "upstream-package",
       "code": "RY090",
-      "path": "tests/testthat/test-fmt.R",
-      "line": 551,
       "column": 52,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 551,
+      "package": "gt",
+      "path": "tests/testthat/test-fmt.R"
     },
     {
-      "package": "httr",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/config.r",
-      "line": 189,
       "column": 34,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 189,
+      "package": "httr",
+      "path": "R/config.r"
     },
     {
-      "package": "infer",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/calculate.R",
-      "line": 741,
       "column": 42,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 741,
+      "package": "infer",
+      "path": "R/calculate.R"
     },
     {
-      "package": "infer",
+      "audit_group": "test-fixture",
       "code": "RY090",
-      "path": "tests/testthat/test-hypothesize.R",
-      "line": 164,
       "column": 53,
       "label": "true_positive",
-      "audit_group": "test-fixture"
+      "line": 164,
+      "package": "infer",
+      "path": "tests/testthat/test-hypothesize.R"
     },
     {
-      "package": "infer",
+      "audit_group": "test-fixture",
       "code": "RY090",
-      "path": "tests/testthat/test-hypothesize.R",
-      "line": 219,
       "column": 59,
       "label": "true_positive",
-      "audit_group": "test-fixture"
+      "line": 219,
+      "package": "infer",
+      "path": "tests/testthat/test-hypothesize.R"
     },
     {
-      "package": "keras3",
+      "audit_group": "upstream-package",
       "code": "RY091",
-      "path": "R/applications.R",
-      "line": 4055,
       "column": 34,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 4055,
+      "package": "keras3",
+      "path": "R/applications.R"
     },
     {
-      "package": "keras3",
+      "audit_group": "upstream-package",
       "code": "RY091",
-      "path": "R/applications.R",
-      "line": 4085,
       "column": 36,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 4085,
+      "package": "keras3",
+      "path": "R/applications.R"
     },
     {
-      "package": "lintr",
+      "audit_group": "upstream-package",
       "code": "RY000",
-      "path": "inst/example/bad.R",
+      "column": 1,
+      "label": "true_positive",
       "line": 11,
-      "column": 1,
-      "label": "true_positive",
-      "audit_group": "upstream-package"
+      "package": "lintr",
+      "path": "inst/example/bad.R"
     },
     {
-      "package": "lintr",
+      "audit_group": "upstream-package",
       "code": "RY000",
-      "path": "tests/testthat/dummy_packages/RConfigInvalid/lintr_test_config.R",
+      "column": 1,
+      "label": "true_positive",
       "line": 3,
-      "column": 1,
-      "label": "true_positive",
-      "audit_group": "upstream-package"
+      "package": "lintr",
+      "path": "tests/testthat/dummy_packages/RConfigInvalid/lintr_test_config.R"
     },
     {
-      "package": "lintr",
+      "audit_group": "test-fixture",
       "code": "RY000",
-      "path": "tests/testthat/dummy_packages/cp1252/R/cp1252.R",
-      "line": 4,
       "column": 1,
       "label": "true_positive",
-      "audit_group": "test-fixture"
+      "line": 4,
+      "package": "lintr",
+      "path": "tests/testthat/dummy_packages/cp1252/R/cp1252.R"
     },
     {
-      "package": "lintr",
+      "audit_group": "upstream-package",
       "code": "RY034",
-      "path": "tests/testthat/dummy_packages/package/R/default_linter_testcode.R",
-      "line": 25,
       "column": 73,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 25,
+      "package": "lintr",
+      "path": "tests/testthat/dummy_packages/package/R/default_linter_testcode.R"
     },
     {
-      "package": "lintr",
+      "audit_group": "upstream-package",
       "code": "RY034",
-      "path": "tests/testthat/dummy_packages/package/data-raw/default_linter_testcode.R",
-      "line": 25,
       "column": 73,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 25,
+      "package": "lintr",
+      "path": "tests/testthat/dummy_packages/package/data-raw/default_linter_testcode.R"
     },
     {
-      "package": "lintr",
+      "audit_group": "upstream-package",
       "code": "RY034",
-      "path": "tests/testthat/dummy_packages/package/inst/data-raw/default_linter_testcode.R",
-      "line": 25,
       "column": 73,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 25,
+      "package": "lintr",
+      "path": "tests/testthat/dummy_packages/package/inst/data-raw/default_linter_testcode.R"
     },
     {
-      "package": "lintr",
+      "audit_group": "test-fixture",
       "code": "RY090",
-      "path": "tests/testthat/test-methods.R",
-      "line": 27,
       "column": 21,
       "label": "true_positive",
-      "audit_group": "test-fixture"
+      "line": 27,
+      "package": "lintr",
+      "path": "tests/testthat/test-methods.R"
     },
     {
-      "package": "lintr",
+      "audit_group": "test-fixture",
       "code": "RY091",
-      "path": "tests/testthat/test-with.R",
-      "line": 3,
       "column": 5,
       "label": "true_positive",
-      "audit_group": "test-fixture"
+      "line": 3,
+      "package": "lintr",
+      "path": "tests/testthat/test-with.R"
     },
     {
-      "package": "lubridate",
+      "audit_group": "ry001-null-union",
       "code": "RY001",
-      "path": "R/accessors-day.r",
-      "line": 98,
       "column": 7,
       "label": "true_positive",
-      "audit_group": "ry001-null-union"
+      "line": 98,
+      "package": "lubridate",
+      "path": "R/accessors-day.r"
     },
     {
-      "package": "lubridate",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/guess.r",
-      "line": 265,
       "column": 64,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 265,
+      "package": "lubridate",
+      "path": "R/guess.r"
     },
     {
-      "package": "lubridate",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/parse.r",
-      "line": 975,
       "column": 32,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 975,
+      "package": "lubridate",
+      "path": "R/parse.r"
     },
     {
-      "package": "pagedown",
+      "audit_group": "ry132-undeclared-package-deps",
       "code": "RY132",
-      "path": "R/utils.R",
-      "line": 35,
       "column": 9,
       "label": "true_positive",
-      "audit_group": "ry132-undeclared-package-deps"
+      "line": 35,
+      "package": "pagedown",
+      "path": "R/utils.R"
     },
     {
-      "package": "pak",
+      "audit_group": "manual-audit",
       "code": "RY105",
-      "path": "R/confirmation.R",
-      "line": 42,
       "column": 14,
       "label": "true_positive",
-      "audit_group": "manual-audit"
+      "line": 42,
+      "package": "pak",
+      "path": "R/confirmation.R"
     },
     {
-      "package": "pak",
+      "audit_group": "upstream-package",
       "code": "RY093",
-      "path": "R/deps-explain.R",
+      "column": 20,
+      "label": "true_positive",
       "line": 30,
-      "column": 20,
-      "label": "true_positive",
-      "audit_group": "upstream-package"
+      "package": "pak",
+      "path": "R/deps-explain.R"
     },
     {
-      "package": "pak",
+      "audit_group": "upstream-package",
       "code": "RY093",
-      "path": "R/package.R",
+      "column": 20,
+      "label": "true_positive",
       "line": 176,
-      "column": 20,
-      "label": "true_positive",
-      "audit_group": "upstream-package"
+      "package": "pak",
+      "path": "R/package.R"
     },
     {
-      "package": "pak",
+      "audit_group": "upstream-package",
       "code": "RY093",
-      "path": "R/package.R",
-      "line": 293,
       "column": 20,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 293,
+      "package": "pak",
+      "path": "R/package.R"
     },
     {
-      "package": "pak",
+      "audit_group": "local-closure-forward-ref",
       "code": "RY010",
-      "path": "R/pak-sitrep-data.R",
-      "line": 27,
       "column": 20,
       "label": "false_positive",
-      "audit_group": "local-closure-forward-ref"
+      "line": 27,
+      "package": "pak",
+      "path": "R/pak-sitrep-data.R"
     },
     {
-      "package": "pak",
+      "audit_group": "type-narrowing",
       "code": "RY010",
-      "path": "R/pak-sitrep-data.R",
+      "column": 7,
+      "label": "false_positive",
       "line": 28,
-      "column": 7,
-      "label": "false_positive",
-      "audit_group": "type-narrowing"
+      "package": "pak",
+      "path": "R/pak-sitrep-data.R"
     },
     {
-      "package": "pak",
+      "audit_group": "type-narrowing",
       "code": "RY010",
-      "path": "R/pak-sitrep-data.R",
+      "column": 26,
+      "label": "false_positive",
       "line": 32,
-      "column": 26,
-      "label": "false_positive",
-      "audit_group": "type-narrowing"
+      "package": "pak",
+      "path": "R/pak-sitrep-data.R"
     },
     {
-      "package": "pak",
+      "audit_group": "type-narrowing",
       "code": "RY010",
-      "path": "R/pak-sitrep-data.R",
-      "line": 33,
       "column": 7,
       "label": "false_positive",
-      "audit_group": "type-narrowing"
+      "line": 33,
+      "package": "pak",
+      "path": "R/pak-sitrep-data.R"
     },
     {
-      "package": "pak",
+      "audit_group": "type-narrowing",
       "code": "RY010",
-      "path": "R/pak-sitrep-data.R",
-      "line": 37,
       "column": 26,
       "label": "false_positive",
-      "audit_group": "type-narrowing"
+      "line": 37,
+      "package": "pak",
+      "path": "R/pak-sitrep-data.R"
     },
     {
-      "package": "pak",
+      "audit_group": "type-narrowing",
       "code": "RY010",
-      "path": "R/pak-sitrep-data.R",
-      "line": 38,
       "column": 27,
       "label": "false_positive",
-      "audit_group": "type-narrowing"
+      "line": 38,
+      "package": "pak",
+      "path": "R/pak-sitrep-data.R"
     },
     {
-      "package": "pak",
+      "audit_group": "manual-audit",
       "code": "RY102",
-      "path": "R/pak-sitrep-data.R",
-      "line": 41,
       "column": 5,
       "label": "true_positive",
-      "audit_group": "manual-audit"
+      "line": 41,
+      "package": "pak",
+      "path": "R/pak-sitrep-data.R"
     },
     {
-      "package": "parsnip",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/aaa_models.R",
-      "line": 483,
       "column": 43,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 483,
+      "package": "parsnip",
+      "path": "R/aaa_models.R"
     },
     {
-      "package": "pkgdown",
+      "audit_group": "manual-audit",
       "code": "RY105",
-      "path": "R/render.R",
-      "line": 219,
       "column": 7,
       "label": "false_positive",
-      "audit_group": "manual-audit"
+      "line": 219,
+      "package": "pkgdown",
+      "path": "R/render.R"
     },
     {
-      "package": "pkgdown",
+      "audit_group": "manual-audit",
       "code": "RY070",
-      "path": "R/templates.R",
-      "line": 57,
       "column": 5,
       "label": "false_positive",
-      "audit_group": "manual-audit"
+      "line": 57,
+      "package": "pkgdown",
+      "path": "R/templates.R"
     },
     {
-      "package": "pkgdown",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/topics.R",
-      "line": 271,
       "column": 16,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 271,
+      "package": "pkgdown",
+      "path": "R/topics.R"
     },
     {
-      "package": "pkgdown",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/tweak-navbar.R",
-      "line": 32,
       "column": 41,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 32,
+      "package": "pkgdown",
+      "path": "R/tweak-navbar.R"
     },
     {
-      "package": "purrr",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/progress-bars.R",
-      "line": 56,
       "column": 16,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 56,
+      "package": "purrr",
+      "path": "R/progress-bars.R"
     },
     {
-      "package": "purrr",
+      "audit_group": "test-fixture",
       "code": "RY080",
-      "path": "tests/testthat/test-map2.R",
+      "column": 5,
+      "label": "true_positive",
       "line": 28,
-      "column": 5,
-      "label": "true_positive",
-      "audit_group": "test-fixture"
+      "package": "purrr",
+      "path": "tests/testthat/test-map2.R"
     },
     {
-      "package": "purrr",
+      "audit_group": "test-fixture",
       "code": "RY080",
-      "path": "tests/testthat/test-map2.R",
+      "column": 5,
+      "label": "true_positive",
       "line": 29,
-      "column": 5,
-      "label": "true_positive",
-      "audit_group": "test-fixture"
+      "package": "purrr",
+      "path": "tests/testthat/test-map2.R"
     },
     {
-      "package": "purrr",
+      "audit_group": "test-fixture",
       "code": "RY080",
-      "path": "tests/testthat/test-parallel.R",
+      "column": 5,
+      "label": "true_positive",
       "line": 235,
-      "column": 5,
-      "label": "true_positive",
-      "audit_group": "test-fixture"
+      "package": "purrr",
+      "path": "tests/testthat/test-parallel.R"
     },
     {
-      "package": "purrr",
+      "audit_group": "test-fixture",
       "code": "RY080",
-      "path": "tests/testthat/test-parallel.R",
+      "column": 5,
+      "label": "true_positive",
       "line": 236,
-      "column": 5,
-      "label": "true_positive",
-      "audit_group": "test-fixture"
+      "package": "purrr",
+      "path": "tests/testthat/test-parallel.R"
     },
     {
-      "package": "purrr",
+      "audit_group": "test-fixture",
       "code": "RY080",
-      "path": "tests/testthat/test-parallel.R",
+      "column": 5,
+      "label": "true_positive",
       "line": 324,
-      "column": 5,
-      "label": "true_positive",
-      "audit_group": "test-fixture"
+      "package": "purrr",
+      "path": "tests/testthat/test-parallel.R"
     },
     {
-      "package": "purrr",
+      "audit_group": "test-fixture",
       "code": "RY080",
-      "path": "tests/testthat/test-parallel.R",
+      "column": 5,
+      "label": "true_positive",
       "line": 325,
-      "column": 5,
-      "label": "true_positive",
-      "audit_group": "test-fixture"
+      "package": "purrr",
+      "path": "tests/testthat/test-parallel.R"
     },
     {
-      "package": "purrr",
+      "audit_group": "test-fixture",
       "code": "RY080",
-      "path": "tests/testthat/test-pmap.R",
+      "column": 5,
+      "label": "true_positive",
       "line": 32,
-      "column": 5,
-      "label": "true_positive",
-      "audit_group": "test-fixture"
-    },
-    {
       "package": "purrr",
-      "code": "RY080",
-      "path": "tests/testthat/test-pmap.R",
-      "line": 33,
-      "column": 5,
-      "label": "true_positive",
-      "audit_group": "test-fixture"
+      "path": "tests/testthat/test-pmap.R"
     },
     {
-      "package": "recipes",
+      "audit_group": "test-fixture",
+      "code": "RY080",
+      "column": 5,
+      "label": "true_positive",
+      "line": 33,
+      "package": "purrr",
+      "path": "tests/testthat/test-pmap.R"
+    },
+    {
+      "audit_group": "test-fixture",
       "code": "RY091",
-      "path": "tests/testthat/test-roles.R",
-      "line": 254,
       "column": 40,
       "label": "true_positive",
-      "audit_group": "test-fixture"
+      "line": 254,
+      "package": "recipes",
+      "path": "tests/testthat/test-roles.R"
     },
     {
-      "package": "renv",
+      "audit_group": "numeric-if-idiom",
       "code": "RY001",
-      "path": "R/parse.R",
-      "line": 3,
       "column": 7,
       "label": "false_positive",
-      "audit_group": "numeric-if-idiom"
+      "line": 3,
+      "package": "renv",
+      "path": "R/parse.R"
     },
     {
-      "package": "renv",
+      "audit_group": "type-narrowing",
       "code": "RY031",
-      "path": "R/sandbox.R",
+      "column": 11,
+      "label": "false_positive",
       "line": 244,
-      "column": 11,
-      "label": "false_positive",
-      "audit_group": "type-narrowing"
+      "package": "renv",
+      "path": "R/sandbox.R"
     },
     {
-      "package": "renv",
+      "audit_group": "type-narrowing",
       "code": "RY031",
-      "path": "R/sandbox.R",
-      "line": 255,
       "column": 11,
       "label": "false_positive",
-      "audit_group": "type-narrowing"
+      "line": 255,
+      "package": "renv",
+      "path": "R/sandbox.R"
     },
     {
-      "package": "renv",
+      "audit_group": "delayed-assign",
       "code": "RY001",
-      "path": "R/utils.R",
-      "line": 90,
       "column": 9,
       "label": "false_positive",
-      "audit_group": "delayed-assign"
+      "line": 90,
+      "package": "renv",
+      "path": "R/utils.R"
     },
     {
-      "package": "renv",
+      "audit_group": "test-fixture",
       "code": "RY131",
-      "path": "tests/testthat/resources/box.R",
-      "line": 1,
       "column": 10,
       "label": "true_positive",
-      "audit_group": "test-fixture"
+      "line": 1,
+      "package": "renv",
+      "path": "tests/testthat/resources/box.R"
     },
     {
-      "package": "reticulate",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/conversion.R",
-      "line": 78,
       "column": 67,
       "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "line": 78,
+      "package": "reticulate",
+      "path": "R/conversion.R"
     },
     {
-      "package": "reticulate",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/conversion.R",
-      "line": 84,
       "column": 42,
       "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "line": 84,
+      "package": "reticulate",
+      "path": "R/conversion.R"
     },
     {
-      "package": "reticulate",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/conversion.R",
-      "line": 88,
       "column": 44,
       "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "line": 88,
+      "package": "reticulate",
+      "path": "R/conversion.R"
     },
     {
-      "package": "reticulate",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/conversion.R",
-      "line": 95,
       "column": 17,
       "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "line": 95,
+      "package": "reticulate",
+      "path": "R/conversion.R"
     },
     {
-      "package": "reticulate",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/conversion.R",
-      "line": 618,
       "column": 36,
       "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "line": 618,
+      "package": "reticulate",
+      "path": "R/conversion.R"
     },
     {
-      "package": "reticulate",
+      "audit_group": "reassign-scope",
       "code": "RY010",
-      "path": "R/wrapper.R",
-      "line": 89,
       "column": 9,
       "label": "false_positive",
-      "audit_group": "reassign-scope"
+      "line": 89,
+      "package": "reticulate",
+      "path": "R/wrapper.R"
     },
     {
-      "package": "reticulate",
+      "audit_group": "reassign-scope",
       "code": "RY010",
-      "path": "R/wrapper.R",
-      "line": 90,
       "column": 3,
       "label": "false_positive",
-      "audit_group": "reassign-scope"
+      "line": 90,
+      "package": "reticulate",
+      "path": "R/wrapper.R"
     },
     {
-      "package": "rlang",
+      "audit_group": "test-fixture",
       "code": "RY040",
-      "path": "tests/testthat/test-cnd-entrace.R",
-      "line": 284,
       "column": 28,
       "label": "false_positive",
-      "audit_group": "test-fixture"
+      "line": 284,
+      "package": "rlang",
+      "path": "tests/testthat/test-cnd-entrace.R"
     },
     {
-      "package": "rlang",
+      "audit_group": "test-fixture",
       "code": "RY040",
-      "path": "tests/testthat/test-cnd-message.R",
-      "line": 481,
       "column": 8,
       "label": "false_positive",
-      "audit_group": "test-fixture"
+      "line": 481,
+      "package": "rlang",
+      "path": "tests/testthat/test-cnd-message.R"
     },
     {
-      "package": "rlang",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "tests/testthat/test-nse-defuse.R",
+      "column": 22,
+      "label": "false_positive",
       "line": 329,
-      "column": 22,
-      "label": "false_positive",
-      "audit_group": "ry109-self-defaults"
+      "package": "rlang",
+      "path": "tests/testthat/test-nse-defuse.R"
     },
     {
-      "package": "rlang",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "tests/testthat/test-nse-defuse.R",
-      "line": 334,
       "column": 22,
       "label": "false_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 334,
+      "package": "rlang",
+      "path": "tests/testthat/test-nse-defuse.R"
     },
     {
-      "package": "rlang",
+      "audit_group": "type-narrowing",
       "code": "RY091",
-      "path": "tests/testthat/test-trace.R",
-      "line": 325,
       "column": 5,
       "label": "false_positive",
-      "audit_group": "type-narrowing"
+      "line": 325,
+      "package": "rlang",
+      "path": "tests/testthat/test-trace.R"
     },
     {
-      "package": "rlang",
+      "audit_group": "test-fixture",
       "code": "RY040",
-      "path": "tests/testthat/test-trace.R",
-      "line": 587,
       "column": 28,
       "label": "false_positive",
-      "audit_group": "test-fixture"
+      "line": 587,
+      "package": "rlang",
+      "path": "tests/testthat/test-trace.R"
     },
     {
-      "package": "shiny-r",
+      "audit_group": "upstream-package",
       "code": "RY093",
-      "path": "R/bookmark-state.R",
-      "line": 138,
       "column": 18,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 138,
+      "package": "shiny-r",
+      "path": "R/bookmark-state.R"
     },
     {
-      "package": "shiny-r",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/bootstrap-layout.R",
-      "line": 609,
       "column": 52,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 609,
+      "package": "shiny-r",
+      "path": "R/bootstrap-layout.R"
     },
     {
-      "package": "shiny-r",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/bootstrap-layout.R",
-      "line": 609,
       "column": 68,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 609,
+      "package": "shiny-r",
+      "path": "R/bootstrap-layout.R"
     },
     {
-      "package": "shiny-r",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/reactives.R",
-      "line": 2669,
       "column": 21,
       "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "line": 2669,
+      "package": "shiny-r",
+      "path": "R/reactives.R"
     },
     {
-      "package": "shiny-r",
+      "audit_group": "test-fixture",
       "code": "RY000",
-      "path": "inst/app_template/app.R",
+      "column": 3,
+      "label": "false_positive",
       "line": 15,
-      "column": 3,
-      "label": "false_positive",
-      "audit_group": "test-fixture"
+      "package": "shiny-r",
+      "path": "inst/app_template/app.R"
     },
     {
-      "package": "shiny-r",
+      "audit_group": "test-fixture",
       "code": "RY000",
-      "path": "inst/app_template/app.R",
+      "column": 3,
+      "label": "false_positive",
       "line": 25,
-      "column": 3,
-      "label": "false_positive",
-      "audit_group": "test-fixture"
+      "package": "shiny-r",
+      "path": "inst/app_template/app.R"
     },
     {
-      "package": "shiny-r",
+      "audit_group": "test-fixture",
       "code": "RY000",
-      "path": "inst/app_template/app.R",
+      "column": 3,
+      "label": "false_positive",
       "line": 27,
-      "column": 3,
-      "label": "false_positive",
-      "audit_group": "test-fixture"
-    },
-    {
       "package": "shiny-r",
+      "path": "inst/app_template/app.R"
+    },
+    {
+      "audit_group": "test-fixture",
       "code": "RY000",
-      "path": "inst/app_template/tests/testthat/test-shinytest2.R",
-      "line": 6,
       "column": 3,
       "label": "true_positive",
-      "audit_group": "test-fixture"
+      "line": 6,
+      "package": "shiny-r",
+      "path": "inst/app_template/tests/testthat/test-shinytest2.R"
     },
     {
-      "package": "sparklyr",
+      "audit_group": "upstream-package",
+      "code": "RY090",
+      "column": 38,
+      "label": "true_positive",
+      "line": 169,
+      "package": "shinydashboard",
+      "path": "R/menuOutput.R"
+    },
+    {
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/connection_test.R",
+      "column": 12,
+      "label": "true_positive",
       "line": 2,
-      "column": 12,
-      "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "package": "sparklyr",
+      "path": "R/connection_test.R"
     },
     {
-      "package": "sparklyr",
+      "audit_group": "ry109-self-defaults",
       "code": "RY109",
-      "path": "R/connection_test.R",
-      "line": 3,
       "column": 12,
       "label": "true_positive",
-      "audit_group": "ry109-self-defaults"
+      "line": 3,
+      "package": "sparklyr",
+      "path": "R/connection_test.R"
     },
     {
-      "package": "sparklyr",
+      "audit_group": "upstream-package",
       "code": "RY001",
-      "path": "R/ml_utils.R",
-      "line": 181,
       "column": 13,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 181,
+      "package": "sparklyr",
+      "path": "R/ml_utils.R"
     },
     {
-      "package": "sparklyr",
+      "audit_group": "manual-audit",
       "code": "RY111",
-      "path": "R/stream_data.R",
-      "line": 360,
       "column": 15,
       "label": "false_positive",
-      "audit_group": "manual-audit"
+      "line": 360,
+      "package": "sparklyr",
+      "path": "R/stream_data.R"
     },
     {
-      "package": "sparklyr",
+      "audit_group": "manual-audit",
       "code": "RY103",
-      "path": "R/worker_apply.R",
+      "column": 40,
+      "label": "true_positive",
       "line": 522,
-      "column": 40,
-      "label": "true_positive",
-      "audit_group": "manual-audit"
-    },
-    {
       "package": "sparklyr",
-      "code": "RY103",
-      "path": "java/embedded_sources.R",
-      "line": 2334,
-      "column": 40,
-      "label": "true_positive",
-      "audit_group": "manual-audit"
+      "path": "R/worker_apply.R"
     },
     {
-      "package": "testthat",
+      "audit_group": "manual-audit",
+      "code": "RY103",
+      "column": 40,
+      "label": "true_positive",
+      "line": 2334,
+      "package": "sparklyr",
+      "path": "java/embedded_sources.R"
+    },
+    {
+      "audit_group": "test-fixture",
       "code": "RY000",
-      "path": "tests/testthat/test-parallel/syntax-error/tests/testthat/test-error-1.R",
-      "line": 6,
       "column": 1,
       "label": "false_positive",
-      "audit_group": "test-fixture"
+      "line": 6,
+      "package": "testthat",
+      "path": "tests/testthat/test-parallel/syntax-error/tests/testthat/test-error-1.R"
     },
     {
-      "package": "tidyr",
+      "audit_group": "upstream-package",
       "code": "RY090",
-      "path": "R/dep-lazyeval.R",
-      "line": 184,
       "column": 59,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 184,
+      "package": "tidyr",
+      "path": "R/dep-lazyeval.R"
     },
     {
-      "package": "torch",
+      "audit_group": "upstream-package",
       "code": "RY010",
-      "path": "R/codegen-utils.R",
-      "line": 12,
       "column": 21,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 12,
+      "package": "torch",
+      "path": "R/codegen-utils.R"
     },
     {
-      "package": "torch",
+      "audit_group": "upstream-package",
       "code": "RY010",
-      "path": "R/distributions-categorical.R",
-      "line": 56,
       "column": 50,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 56,
+      "package": "torch",
+      "path": "R/distributions-categorical.R"
     },
     {
-      "package": "torch",
+      "audit_group": "upstream-package",
       "code": "RY010",
-      "path": "R/distributions-constraints.R",
-      "line": 220,
       "column": 27,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 220,
+      "package": "torch",
+      "path": "R/distributions-constraints.R"
     },
     {
-      "package": "torch",
+      "audit_group": "upstream-package",
       "code": "RY010",
-      "path": "R/distributions-constraints.R",
-      "line": 272,
       "column": 8,
       "label": "true_positive",
-      "audit_group": "upstream-package"
+      "line": 272,
+      "package": "torch",
+      "path": "R/distributions-constraints.R"
     },
     {
-      "package": "torch",
+      "audit_group": "ry111-constant-shadowing",
       "code": "RY111",
-      "path": "R/nnf-activation.R",
-      "line": 384,
       "column": 45,
       "label": "true_positive",
-      "audit_group": "ry111-constant-shadowing"
+      "line": 384,
+      "package": "torch",
+      "path": "R/nnf-activation.R"
     },
     {
-      "package": "torch",
+      "audit_group": "ry132-undeclared-package-deps",
       "code": "RY132",
-      "path": "R/utils-data-dataloader.R",
-      "line": 804,
       "column": 22,
       "label": "true_positive",
-      "audit_group": "ry132-undeclared-package-deps"
+      "line": 804,
+      "package": "torch",
+      "path": "R/utils-data-dataloader.R"
     },
     {
-      "package": "torch",
+      "audit_group": "ry001-null-union",
       "code": "RY001",
-      "path": "tools/torchgen/R/cpp.R",
-      "line": 747,
       "column": 9,
       "label": "true_positive",
-      "audit_group": "ry001-null-union"
+      "line": 747,
+      "package": "torch",
+      "path": "tools/torchgen/R/cpp.R"
     },
     {
-      "package": "usethis",
+      "audit_group": "manual-audit",
       "code": "RY010",
-      "path": "R/course.R",
-      "line": 532,
       "column": 5,
       "label": "false_positive",
-      "audit_group": "manual-audit"
+      "line": 532,
+      "package": "usethis",
+      "path": "R/course.R"
     },
     {
-      "package": "usethis",
+      "audit_group": "manual-audit",
       "code": "RY010",
-      "path": "R/git-default-branch.R",
-      "line": 675,
       "column": 13,
       "label": "false_positive",
-      "audit_group": "manual-audit"
+      "line": 675,
+      "package": "usethis",
+      "path": "R/git-default-branch.R"
     },
     {
-      "package": "usethis",
+      "audit_group": "manual-audit",
       "code": "RY010",
-      "path": "R/lifecycle.R",
-      "line": 37,
       "column": 28,
       "label": "false_positive",
-      "audit_group": "manual-audit"
+      "line": 37,
+      "package": "usethis",
+      "path": "R/lifecycle.R"
     },
     {
-      "package": "usethis",
+      "audit_group": "manual-audit",
       "code": "RY010",
-      "path": "R/use_standalone.R",
-      "line": 79,
       "column": 50,
       "label": "false_positive",
-      "audit_group": "manual-audit"
+      "line": 79,
+      "package": "usethis",
+      "path": "R/use_standalone.R"
+    },
+    {
+      "audit_group": "manual-audit",
+      "code": "RY010",
+      "column": 44,
+      "label": "false_positive",
+      "line": 7,
+      "package": "usethis",
+      "path": "R/vscode.R"
     }
   ],
   "classification": {
-    "true_positive": 107,
-    "false_positive": 45
+    "true_positive": 108,
+    "false_positive": 53
   },
   "audit_group_counts": {
     "delayed-assign": 1,
     "ifelse-mode": 3,
     "local-closure-forward-ref": 1,
-    "manual-audit": 16,
+    "manual-audit": 18,
     "numeric-if-idiom": 1,
     "reassign-scope": 2,
     "ry001-null-union": 3,
     "ry109-self-defaults": 25,
     "ry111-constant-shadowing": 21,
     "ry132-undeclared-package-deps": 4,
-    "test-fixture": 40,
+    "test-fixture": 46,
     "type-narrowing": 9,
-    "upstream-package": 26
+    "upstream-package": 27
   },
   "notes": [
     "testthat block scoping (#368) makes sibling blocks reachable after a mid-test `return()`, surfacing two reviewed rlang RY040 false positives previously hidden by the flattened-scope unreachability: tests/testthat/test-cnd-message.R:481:8 quotes its operand through `enexpr()` and never forces the promise, and tests/testthat/test-trace.R:587:28 is a deliberate caught-error fixture (`identity(1 + \"\")` on the error path under `catch_cnd`). Both are test-fixture false positives; all 37 true positives are retained.",
@@ -1840,13 +1921,13 @@
     "The RY032 cleanup produced a zero diagnostic identity delta from the measured starting-tree baseline. Later intentional behavior changes must update this ledger with a reviewed identity diff.",
     "Every identity has a retained or manually audited label; this strict ledger is a CI gate, not an audit transcript.",
     "The sole force-contract identity delta removes gt RY098 at R/cols_align.R:198:17, retaining its existing reviewed false-positive classification. This is a conservative coverage reduction for the col_classes default after opaque names()/index selection, not a runtime disproof of recursion when that default is omitted. Full hermetic regeneration preserves every other finding; stale per-package summary counts were recomputed from the same reports.",
-    "Constructor provenance guards remove four previously reviewed RY061 false positives in rlang tests/testthat/test-nse-defuse.R:829–832. The custom S3 result stays unknown when the class constructor cannot be proved; the rest of the CI identity set is unchanged.",
+    "Constructor provenance guards remove four previously reviewed RY061 false positives in rlang tests/testthat/test-nse-defuse.R:829\u2013832. The custom S3 result stays unknown when the class constructor cannot be proved; the rest of the CI identity set is unchanged.",
     "The grid export inventory removes four ggplot2 RY010 false positives: is.unit at R/guide-axis-stack.R:35:25 and R/guide-custom.R:44:23 and :45:24, and is.grob at R/guide-custom.R:43:22. These callback names resolve through the package NAMESPACE import(grid). All other reviewed identities, including all 43 true positives, are unchanged.",
     "Unproven factor/new calls now discard downstream facts because the callee or skipped arguments may change caller bindings. This reduces coverage by ten previously audited dplyr identities: RY002 test-mutate.R:793 and test-summarise.R:321/331; RY040 test-count-tally.R:139/173/214/245 and test-mutate.R:408/410; RY060 test-mutate.R:794 (all under tests/testthat/). These are conservative coverage losses after uncertain bare factor calls, not ten individually corrected false positives. Their existing false-positive labels are unchanged; all 43 required true positives remain covered.",
     "Conservative switch provenance and selected-effect handling removes 31 previously audited false-positive identities: bslib 12, cli 6, shinydashboard 5, pak 3, rlang 3, gt 1, and rmarkdown 1. These are coverage changes where switch selection or caller effects cannot be proved, not 31 individually established semantic corrections. The exact pinned 62-package parent comparison adds no findings and preserves all 43 required true positives.",
     "Registered S3 methods no longer lend return types to receivers without a matching class; uncertain registered dispatch stays opaque instead of falling through to a scalar default. The full pinned comparison removes three previously reviewed false-positive identities: broom RY061 at R/gmm.R:96:11 and lintr RY060 at tests/testthat/test-linter_tags.R:172:24 and :178:15. No identities are added and all 43 true positives remain. The existing rlang RY001 at R/trace.R:531:7 retains its identity with an opaque rather than logical condition mode in its message.",
     "Truthful polymorphic regmatches returns remove seven reviewed RY105 false positives: bookdown R/html.R:878:9, :965:9, :1069:9, :1138:9 and R/utils.R:441:9; flexdashboard R/flex_dashboard.R:633:9; rmarkdown R/html_dependencies.R:245:9. These guards inspect variable-length character vectors from gregexpr/regexec match lists, not known scalar strings. Runtime oracle controls cover empty and multiple-match elements; all required true positives remain covered.",
-    "The verified grep contract removes 29 reviewed RY033 false positives: recipes tests/testthat/test-skipping.R lines 43–55 and 58–72, and styler R/roxygen-examples-add-remove.R:57:25. Each compares character values returned by grep(value = TRUE). The full pinned comparison adds no identities and retains all 43 true positives. The same source sync includes truthful fold and confint contracts and ggplot2 injection metadata, which add no other Posit identity changes.",
+    "The verified grep contract removes 29 reviewed RY033 false positives: recipes tests/testthat/test-skipping.R lines 43\u201355 and 58\u201372, and styler R/roxygen-examples-add-remove.R:57:25. Each compares character values returned by grep(value = TRUE). The full pinned comparison adds no identities and retains all 43 true positives. The same source sync includes truthful fold and confint contracts and ggplot2 injection metadata, which add no other Posit identity changes.",
     "Verified htmltools tags and the identical shiny re-export remove 87 RY010 false positives under explicit namespace/import lookup: bslib 53, shinydashboard 31, shiny-r 2, and flexdashboard 1. The source values are lists of tag constructors; no ambient global or constructor-result schema is added. The full pinned comparison adds no findings and preserves all 43 true positives.",
     "The condition-coercion audit corrects four renv RY001 identities previously labeled true_positive in upstream-package: R/bootstrap.R:800:7, R/cache.R:538:7, and inst/resources/activate.R:16:7 and :960:9, at pin a3f8952cf8f4b9cd6e676805431cb81ca5a24b64. Each tests a scalar Sys.getenv result with unset=\"FALSE\" or \"TRUE\". R accepts these strings in if conditions; an unknown user value is not proof of an invalid condition. Exact pinned assignment/condition probes accept defaults and TRUE/FALSE while garbage raises the expected error. The four labels were therefore false positives under the uncertainty policy, not unconditional runtime errors. This rule does not guarantee arbitrary environment values are valid. Full pinned comparison removes exactly these four identities, adds none, and retains every other finding. Proven invalid literals remain tested by the condition-coercion fixtures.",
     "The bounded default-parameter false-branch refinement removes two reviewed ggplot2 RY061 false positives at R/geom-boxplot.R:164:19 and :166:7. Only a default-derived type wholly excluded by a false mode predicate is relaxed; explicit class predicates are excluded and reassignment clears the marker. The pinned corpus comparison removes exactly these two identities and adds none; all true-positive identities remain unchanged.",

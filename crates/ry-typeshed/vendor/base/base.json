@@ -1,7 +1,7 @@
 {
   "schema_version": "2",
   "package": "base",
-  "version": "0.0.41",
+  "version": "0.0.42",
   "globals": {
     "ambient": [
       "..deparseOpts",
@@ -5313,12 +5313,20 @@
     },
     "match.arg": {
       "params": [
-        "arg"
+        {
+          "name": "arg",
+          "required": true
+        },
+        "choices",
+        {
+          "name": "several.ok",
+          "default": true
+        }
       ],
       "return": {
         "mode": "character",
-        "length": "1",
-        "na": false
+        "length": "unknown",
+        "na": true
       }
     },
     "match.fun": {

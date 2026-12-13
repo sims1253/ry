@@ -758,21 +758,53 @@ impl Checker {
         self.native_path.as_deref().unwrap_or(Path::new(&self.path))
     }
 
-    /// Literal NAMESPACE readers do not interpret exportPattern, S3
-    /// registrations, or loader hooks, so package absence is never proof.
+    /// Embedded packages whose vendored `r-typeshed` inventories have been
+    /// audited for complete live exports (including lazydata and load-time
+    /// exports; `sims1253/r-typeshed#185`). Other embedded stubs remain open
+    /// until they declare `"exports_complete": true` upstream.
+    const AUDITED_COMPLETE_EMBEDDED_PACKAGES: &'static [&'static str] = &[
+        "dplyr",
+        "generics",
+        "purrr",
+        "recipes",
+        "tidyr",
+        "tidyverse",
+    ];
+
+    /// Build a package's export inventory for `box::use()` (#1063).
+    ///
+    /// Completeness (`complete: true`) requires a non-partial, non-degraded
+    /// stub for a non-base package that either declares `"exports_complete": true`
+    /// or is an audited complete embedded package. Unaudited embedded stubs
+    /// (such as `stringr`, whose lazydata datasets are not yet listed) and
+    /// installed `NAMESPACE` files alone stay open (`complete: false`) because
+    /// lazydata and `.onLoad()` / `namespaceExport()` hooks are absent from
+    /// literal `NAMESPACE` directives.
     fn box_package_inventory(&mut self, package: &str) -> Arc<BoxInventory> {
         let key = (self.box_caller().to_path_buf(), package.to_string());
         if let Some(inventory) = self.box_package_cache.get(&key) {
             return Arc::clone(inventory);
         }
         let mut exports = BTreeMap::new();
+        let mut dataset_names = HashSet::new();
+        let mut complete = false;
         if package != "base"
             && let Some(typeshed) = self.package_typeshed(package)
         {
-            for name in typeshed.functions.keys() {
+            complete = !crate::resolve::BASE_DATABASE_PACKAGES.contains(&package)
+                && !typeshed.partial
+                && !typeshed.degraded
+                && (typeshed.exports_complete
+                    || (!ry_typeshed::has_user_stub(&self.user_stubs, package)
+                        && Self::AUDITED_COMPLETE_EMBEDDED_PACKAGES.contains(&package)));
+            for (name, sig) in &typeshed.functions {
                 exports.insert(name.clone(), RType::scalar(Mode::Function));
+                for alias in &sig.aliases {
+                    exports.insert(alias.clone(), RType::scalar(Mode::Function));
+                }
             }
             for (name, value) in &typeshed.datasets {
+                dataset_names.insert(name.clone());
                 exports.insert(name.clone(), infer::json_rtype_to_rtype(value));
             }
         } else if crate::resolve::BASE_DATABASE_PACKAGES.contains(&package) {
@@ -806,6 +838,7 @@ impl Checker {
                 if typeshed.functions.contains_key(name) || ambient.contains(name) {
                     exports.insert(name.to_string(), RType::scalar(Mode::Function));
                 } else if let Some(value) = typeshed.datasets.get(name) {
+                    dataset_names.insert(name.to_string());
                     exports.insert(name.to_string(), infer::json_rtype_to_rtype(value));
                 } else {
                     exports.insert(name.to_string(), RType::unknown());
@@ -813,7 +846,7 @@ impl Checker {
             }
         }
         if let Some(installed) = ry_workspace::installed_exports_for_file(package, &key.0) {
-            exports.retain(|name, _| installed.contains(name));
+            exports.retain(|name, _| dataset_names.contains(name) || installed.contains(name));
             for name in installed {
                 exports.entry(name).or_insert_with(RType::unknown);
             }
@@ -826,10 +859,7 @@ impl Checker {
                 (name, BoxExport { value, callable })
             })
             .collect();
-        let inventory = Arc::new(BoxInventory {
-            exports,
-            complete: false,
-        });
+        let inventory = Arc::new(BoxInventory { exports, complete });
         self.box_package_cache.insert(key, Arc::clone(&inventory));
         inventory
     }
@@ -1014,12 +1044,16 @@ impl Checker {
                         .as_ref()
                         .is_some_and(|inventory| inventory.complete)
                 {
-                    self.emit(
-                        Severity::Warning,
-                        selection.span,
-                        "RY118",
-                        format!("box module does not export `{}`", selection.original),
-                    );
+                    let message = match &object {
+                        Some(BoxObject::Package(package)) => {
+                            format!(
+                                "package `{package}` does not export `{}`",
+                                selection.original
+                            )
+                        }
+                        _ => format!("box module does not export `{}`", selection.original),
+                    };
+                    self.emit(Severity::Warning, selection.span, "RY118", message);
                 }
                 bind_attachment(scope, &selection.bound, export, top_level);
             }
@@ -1058,12 +1092,13 @@ impl Checker {
             return export.value.clone();
         }
         if inventory.complete {
-            self.emit(
-                Severity::Warning,
-                span,
-                "RY118",
-                format!("box module does not export `{member}`"),
-            );
+            let message = match object {
+                BoxObject::Package(package) => {
+                    format!("package `{package}` does not export `{member}`")
+                }
+                _ => format!("box module does not export `{member}`"),
+            };
+            self.emit(Severity::Warning, span, "RY118", message);
         }
         RType::unknown()
     }

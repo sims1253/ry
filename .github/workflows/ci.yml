@@ -167,10 +167,11 @@ jobs:
             any::vctrs
             any::box
             any::R6
+            any::MASS
       - name: Verify oracle R packages are importable
         # Missing fixture packages must not silently reduce CI coverage.
         run: |
-          Rscript -e 'stopifnot(requireNamespace("purrr"), requireNamespace("mirai"), requireNamespace("carrier"), requireNamespace("dplyr"), requireNamespace("ggplot2"), requireNamespace("S7"), packageVersion("S7") >= "1.0.0", requireNamespace("rlang"), requireNamespace("data.table"), requireNamespace("testthat"), requireNamespace("vctrs"), requireNamespace("box"), requireNamespace("R6"))'
+          Rscript -e 'stopifnot(requireNamespace("purrr"), requireNamespace("mirai"), requireNamespace("carrier"), requireNamespace("dplyr"), requireNamespace("ggplot2"), requireNamespace("S7"), packageVersion("S7") >= "1.0.0", requireNamespace("rlang"), requireNamespace("data.table"), requireNamespace("testthat"), requireNamespace("vctrs"), requireNamespace("box"), requireNamespace("R6"), requireNamespace("MASS"))'
       # Typeshed auditing and stub generation moved to the r-typeshed
       # repository together with the stubs; its CI covers them.
       - name: Oracle suite

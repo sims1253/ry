@@ -333,6 +333,11 @@ impl Checker {
                         typeshed.standard_package_has_namespace_member(package, member)
                     }
                 }
+                || (typeshed.standard_packages.is_empty()
+                    && typeshed.standard_package_export_owner(member).is_none()
+                    && !BASE_DATABASE_PACKAGES
+                        .iter()
+                        .any(|pkg| typeshed.standard_package_has_namespace_member(pkg, member)))
         })
     }
 

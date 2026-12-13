@@ -776,17 +776,34 @@ impl Checker {
                 exports.insert(name.clone(), infer::json_rtype_to_rtype(value));
             }
         } else if crate::resolve::BASE_DATABASE_PACKAGES.contains(&package) {
+            let custom_base = package == "base" && self.package_typeshed(package).is_some();
             let typeshed = self
                 .package_typeshed(package)
                 .unwrap_or(self.typeshed.as_ref());
-            for name in typeshed.standard_package_exports(package) {
-                if typeshed.functions.contains_key(name)
-                    || typeshed
-                        .globals
-                        .ambient_functions
-                        .iter()
-                        .any(|func| func == name)
-                {
+            let ambient: HashSet<&str> = typeshed
+                .globals
+                .ambient_functions
+                .iter()
+                .map(String::as_str)
+                .collect();
+            let mut names = typeshed.standard_package_exports(package);
+            if custom_base && typeshed.standard_packages.is_empty() {
+                names.extend(
+                    typeshed
+                        .functions
+                        .keys()
+                        .chain(typeshed.datasets.keys())
+                        .map(String::as_str)
+                        .filter(|name| {
+                            typeshed.standard_package_export_owner(name).is_none()
+                                && !crate::resolve::BASE_DATABASE_PACKAGES.iter().any(|pkg| {
+                                    typeshed.standard_package_has_namespace_member(pkg, name)
+                                })
+                        }),
+                );
+            }
+            for name in names {
+                if typeshed.functions.contains_key(name) || ambient.contains(name) {
                     exports.insert(name.to_string(), RType::scalar(Mode::Function));
                 } else if let Some(value) = typeshed.datasets.get(name) {
                     exports.insert(name.to_string(), infer::json_rtype_to_rtype(value));

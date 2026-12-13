@@ -34,42 +34,36 @@ impl StandardPackageTables {
     }
 }
 
+const ALL_TABLES: &[(&str, &StandardPackageTables)] = &[
+    ("base", &BASE_TABLES),
+    ("datasets", &DATASETS_TABLES),
+    ("grDevices", &GRDEVICES_TABLES),
+    ("graphics", &GRAPHICS_TABLES),
+    ("methods", &METHODS_TABLES),
+    ("stats", &STATS_TABLES),
+    ("utils", &UTILS_TABLES),
+];
+
 pub(crate) fn builtin_tables(package: &str) -> Option<&'static StandardPackageTables> {
-    match package {
-        "base" => Some(&BASE_TABLES),
-        "datasets" => Some(&DATASETS_TABLES),
-        "grDevices" => Some(&GRDEVICES_TABLES),
-        "graphics" => Some(&GRAPHICS_TABLES),
-        "methods" => Some(&METHODS_TABLES),
-        "stats" => Some(&STATS_TABLES),
-        "utils" => Some(&UTILS_TABLES),
-        _ => None,
-    }
+    ALL_TABLES
+        .binary_search_by(|(name, _)| (*name).cmp(package))
+        .ok()
+        .map(|index| ALL_TABLES[index].1)
 }
 
+/// Returns the first standard package whose `exports` or `lazydata` contain
+/// `symbol`, in the fixed order `base` -> `datasets` -> `grDevices` ->
+/// `graphics` -> `methods` -> `stats` -> `utils`.
+///
+/// Checking `base` first matches R's `baseenv()` search-path precedence: in
+/// R 4.6.1, generics such as `plot`, `kronecker`, and `body<-` are exported by
+/// `base` as well as re-exported by `graphics` or `methods`, so they remain
+/// visible bare in package `R/` code without `importFrom()`.
 pub(crate) fn builtin_export_owner(symbol: &str) -> Option<&'static str> {
-    if BASE_TABLES.has_export(symbol) {
-        return Some("base");
-    }
-    if DATASETS_TABLES.has_export(symbol) {
-        return Some("datasets");
-    }
-    if GRDEVICES_TABLES.has_export(symbol) {
-        return Some("grDevices");
-    }
-    if GRAPHICS_TABLES.has_export(symbol) {
-        return Some("graphics");
-    }
-    if METHODS_TABLES.has_export(symbol) {
-        return Some("methods");
-    }
-    if STATS_TABLES.has_export(symbol) {
-        return Some("stats");
-    }
-    if UTILS_TABLES.has_export(symbol) {
-        return Some("utils");
-    }
-    None
+    ALL_TABLES
+        .iter()
+        .find(|(_, tables)| tables.has_export(symbol))
+        .map(|(name, _)| *name)
 }
 
 static BASE_TABLES: StandardPackageTables = StandardPackageTables {

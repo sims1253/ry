@@ -958,17 +958,14 @@ pub struct Typeshed {
 
 impl Typeshed {
     fn uses_builtin_standard_tables(&self) -> bool {
-        self.standard_packages.is_empty() && matches!(self.package.as_deref(), None | Some("base"))
+        matches!(self.package.as_deref(), None | Some("base"))
     }
 
     /// Whether `package::symbol` is exported (or lazydata) by the standard
     /// package `package` in this base database.
     pub fn standard_package_has_export(&self, package: &str, symbol: &str) -> bool {
-        if !self.standard_packages.is_empty() {
-            return self
-                .standard_packages
-                .get(package)
-                .is_some_and(|inv| inv.exports.contains(symbol) || inv.lazydata.contains(symbol));
+        if let Some(inv) = self.standard_packages.get(package) {
+            return inv.exports.contains(symbol) || inv.lazydata.contains(symbol);
         }
         if self.uses_builtin_standard_tables() {
             return standard_packages::builtin_tables(package)
@@ -980,11 +977,8 @@ impl Typeshed {
     /// Whether `package:::symbol` exists inside the standard package
     /// `package`'s namespace (exported or internal, excluding lazydata).
     pub fn standard_package_has_namespace_member(&self, package: &str, symbol: &str) -> bool {
-        if !self.standard_packages.is_empty() {
-            return self
-                .standard_packages
-                .get(package)
-                .is_some_and(|inv| inv.exports.contains(symbol) || inv.internals.contains(symbol));
+        if let Some(inv) = self.standard_packages.get(package) {
+            return inv.exports.contains(symbol) || inv.internals.contains(symbol);
         }
         if self.uses_builtin_standard_tables() {
             return standard_packages::builtin_tables(package)
@@ -996,34 +990,28 @@ impl Typeshed {
     /// Which of the seven standard packages exports (or provides as lazydata)
     /// `symbol`, if any.
     pub fn standard_package_export_owner(&self, symbol: &str) -> Option<&str> {
-        if !self.standard_packages.is_empty() {
-            return self
-                .standard_packages
-                .iter()
-                .find(|(_, inv)| inv.exports.contains(symbol) || inv.lazydata.contains(symbol))
-                .map(|(pkg, _)| pkg.as_str());
+        if self.standard_packages.is_empty() {
+            if self.uses_builtin_standard_tables() {
+                return standard_packages::builtin_export_owner(symbol);
+            }
+            return None;
         }
-        if self.uses_builtin_standard_tables() {
-            return standard_packages::builtin_export_owner(symbol);
-        }
-        None
+        STANDARD_PACKAGES
+            .iter()
+            .copied()
+            .find(|pkg| self.standard_package_has_export(pkg, symbol))
     }
 
     /// All exported and lazydata symbols belonging to standard package
     /// `package`, for `box::use(stats[...])`-style inventories.
     pub fn standard_package_exports<'a>(&'a self, package: &str) -> Vec<&'a str> {
-        if !self.standard_packages.is_empty() {
-            return self
-                .standard_packages
-                .get(package)
-                .map(|inv| {
-                    inv.exports
-                        .iter()
-                        .chain(inv.lazydata.iter())
-                        .map(String::as_str)
-                        .collect()
-                })
-                .unwrap_or_default();
+        if let Some(inv) = self.standard_packages.get(package) {
+            return inv
+                .exports
+                .iter()
+                .chain(inv.lazydata.iter())
+                .map(String::as_str)
+                .collect();
         }
         if self.uses_builtin_standard_tables() {
             return standard_packages::builtin_tables(package)
@@ -1506,6 +1494,18 @@ fn validate_stub_file(path: &Path, report: &mut ValidationReport) {
         }
     }
 
+    if !typeshed.standard_packages.is_empty()
+        && !matches!(typeshed.package.as_deref(), None | Some("base"))
+    {
+        validation_error(
+            report,
+            path,
+            format!(
+                "standard_packages: only valid on base stubs, not package {:?}",
+                typeshed.package
+            ),
+        );
+    }
     for (std_pkg, inventory) in &typeshed.standard_packages {
         if !STANDARD_PACKAGES.contains(&std_pkg.as_str()) {
             validation_error(
@@ -1524,6 +1524,38 @@ fn validate_stub_file(path: &Path, report: &mut ValidationReport) {
                     report,
                     path,
                     format!("standard_packages.{std_pkg}.{kind}: symbol names must be non-empty"),
+                );
+            }
+        }
+        for (kind_a, set_a, kind_b, set_b) in [
+            (
+                "exports",
+                &inventory.exports,
+                "lazydata",
+                &inventory.lazydata,
+            ),
+            (
+                "exports",
+                &inventory.exports,
+                "internals",
+                &inventory.internals,
+            ),
+            (
+                "lazydata",
+                &inventory.lazydata,
+                "internals",
+                &inventory.internals,
+            ),
+        ] {
+            let shared: Vec<&str> = set_a.intersection(set_b).map(String::as_str).collect();
+            if !shared.is_empty() {
+                validation_error(
+                    report,
+                    path,
+                    format!(
+                        "standard_packages.{std_pkg}: symbols appear in both {kind_a} and {kind_b}: {}",
+                        shared.join(", ")
+                    ),
                 );
             }
         }
@@ -3188,8 +3220,17 @@ mod tests {
         assert!(!base.standard_package_has_namespace_member("datasets", "mtcars"));
         assert!(!base.standard_package_has_export("stats", "diff.ts"));
         assert!(base.standard_package_has_namespace_member("stats", "diff.ts"));
+        assert_eq!(base.standard_package_export_owner("rnorm"), Some("stats"));
+        assert_eq!(base.standard_package_export_owner("toupper"), Some("base"));
+        assert_eq!(base.standard_package_export_owner("plot"), Some("base"));
+        assert!(
+            base.standard_package_exports("datasets")
+                .contains(&"mtcars")
+        );
+        assert!(!base.standard_package_exports("stats").contains(&"diff.ts"));
 
-        // Explicit `standard_packages` schema field overrides built-in fallback.
+        // Explicit `standard_packages` schema field overrides named packages
+        // while keeping built-in fallback for omitted standard packages.
         let dir = tempfile::tempdir().unwrap();
         let good = r#"{
             "schema_version": "2",
@@ -3209,8 +3250,14 @@ mod tests {
         assert!(!parsed.standard_package_has_export("base", "toupper"));
         assert!(parsed.standard_package_has_namespace_member("stats", "secret_stat"));
         assert!(!parsed.standard_package_has_export("stats", "secret_stat"));
+        assert!(parsed.standard_package_has_export("datasets", "mtcars"));
+        assert_eq!(
+            parsed.standard_package_export_owner("mtcars"),
+            Some("datasets")
+        );
 
-        // Unknown standard package name or empty symbol is rejected.
+        // Unknown standard package, empty symbol, overlapping sets, and non-base
+        // `standard_packages` are all rejected.
         let bad_dir = tempfile::tempdir().unwrap();
         let bad = r#"{
             "schema_version": "2",
@@ -3219,11 +3266,21 @@ mod tests {
             "functions": {},
             "standard_packages": {
                 "dplyr": { "exports": ["filter"] },
-                "stats": { "exports": [""] }
+                "stats": { "exports": ["", "dup"], "internals": ["dup"] }
             }
         }"#;
         std::fs::write(bad_dir.path().join("base.json"), bad).unwrap();
+        let bad_non_base = r#"{
+            "schema_version": "2",
+            "package": "stats",
+            "version": "0.0.1",
+            "functions": {},
+            "standard_packages": {
+                "stats": { "exports": ["rnorm"] }
+            }
+        }"#;
+        std::fs::write(bad_dir.path().join("stats.json"), bad_non_base).unwrap();
         let bad_report = validate_stub_dirs(&[bad_dir.path().to_path_buf()]);
-        assert_eq!(bad_report.error_count(), 2, "{:?}", bad_report.problems);
+        assert_eq!(bad_report.error_count(), 4, "{:?}", bad_report.problems);
     }
 }

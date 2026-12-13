@@ -257,9 +257,6 @@ pub(crate) fn s3_predicate_target(name: &str) -> Option<RType> {
 pub(crate) fn guard_target(mut target: RType) -> RType {
     if target.class.has_known_class() {
         target.class.guarded = true;
-        if target.class.openness == ry_core::types::ClassOpenness::Exact {
-            target.class.openness = ry_core::types::ClassOpenness::Contains;
-        }
     }
     if let Some(sig) = &target.fn_sig {
         let mut sig = FunctionSignature::clone(sig);

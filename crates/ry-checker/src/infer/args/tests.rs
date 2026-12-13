@@ -752,4 +752,80 @@ mod constant_shadowing_tests {
              myassert::check_exact_df(x)\n");
         assert!(accept.iter().all(|d| d.code != "RY092"), "{accept:?}");
     }
+
+    #[test]
+    fn omitted_openness_multi_class_assertion_preserves_any_name_matching() {
+        let stub: ry_typeshed::Typeshed = serde_json::from_str(
+            r#"{
+                "schema_version": "2",
+                "package": "myassert",
+                "version": "0.1.0",
+                "functions": {
+                    "check_legacy_any": {
+                        "params": ["x", "arg", "call"],
+                        "return": {"mode": "null", "length": "0"},
+                        "assertion": {
+                            "subject_param": "x",
+                            "target": {
+                                "mode": "list",
+                                "length": "unknown",
+                                "class": ["foo", "bar"]
+                            },
+                            "provenance": {
+                                "kind": "standalone_types_check",
+                                "fingerprint_params": ["arg", "call"]
+                            }
+                        }
+                    },
+                    "check_explicit_all": {
+                        "params": ["x", "arg", "call"],
+                        "return": {"mode": "null", "length": "0"},
+                        "assertion": {
+                            "subject_param": "x",
+                            "target": {
+                                "mode": "list",
+                                "length": "unknown",
+                                "class": ["foo", "bar"],
+                                "class_openness": "contains"
+                            },
+                            "provenance": {
+                                "kind": "standalone_types_check",
+                                "fingerprint_params": ["arg", "call"]
+                            }
+                        }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let stubs = std::sync::Arc::new(std::collections::BTreeMap::from([(
+            "myassert".to_string(),
+            stub,
+        )]));
+        let run = |src: &str| {
+            let file = crate::tests::parse_file("openness_assert.R", src);
+            let mut c = crate::Checker::new("openness_assert.R");
+            c.set_user_stubs(std::sync::Arc::clone(&stubs));
+            c.check(&file);
+            c.take_diagnostics()
+        };
+        let legacy_accept = run("x <- structure(list(), class = \"foo\")\n\
+             myassert::check_legacy_any(x)\n");
+        assert!(
+            legacy_accept.iter().all(|d| d.code != "RY092"),
+            "{legacy_accept:?}"
+        );
+        let contains_reject = run("x <- structure(list(), class = \"foo\")\n\
+             myassert::check_explicit_all(x)\n");
+        assert!(
+            contains_reject.iter().any(|d| d.code == "RY092"),
+            "{contains_reject:?}"
+        );
+        let contains_accept = run("x <- structure(list(), class = c(\"foo\", \"bar\"))\n\
+             myassert::check_explicit_all(x)\n");
+        assert!(
+            contains_accept.iter().all(|d| d.code != "RY092"),
+            "{contains_accept:?}"
+        );
+    }
 }

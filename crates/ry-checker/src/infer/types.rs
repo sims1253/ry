@@ -284,6 +284,9 @@ pub(crate) fn standalone_check_provably_rejects(actual: &RType, expected: &RType
         if actual.class.is_unknown() {
             return true;
         }
+        if actual.class.is_classless() {
+            return false;
+        }
         let expected_names: Vec<&str> = expected.class.as_names().collect();
         match expected.class.openness {
             ry_core::types::ClassOpenness::Exact if !expected.class.guarded => {
@@ -752,13 +755,16 @@ mod mode_union_set_pins {
             );
         }
         // Strict standalone assertions keep exact checks for factor and matrix,
-        // while allowing tibble subclasses of data.frame.
+        // while guarded data.frame targets allow tibble subclasses.
         assert!(standalone_check_provably_rejects(&factor, &character));
         assert!(standalone_check_provably_rejects(
             &RType::new(Mode::Double, Length::Known(4)),
             &matrix_expected,
         ));
-        assert!(!standalone_check_provably_rejects(&tibble, &df_expected));
+        assert!(!standalone_check_provably_rejects(
+            &tibble,
+            &crate::infer::narrow::guard_target(df_expected),
+        ));
     }
 
     #[test]

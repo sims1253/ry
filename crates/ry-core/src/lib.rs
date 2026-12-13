@@ -1,6 +1,7 @@
 //! ry-core: parsing, AST, and the R type lattice.
 //! Does NOT depend on the checker; the checker depends on this.
 
+pub mod args;
 pub mod ast;
 pub mod declarations;
 pub mod parser;

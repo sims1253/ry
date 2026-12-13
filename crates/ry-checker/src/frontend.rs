@@ -12,6 +12,7 @@ use std::sync::Arc;
 /// Install one package group's resolved workspace context.
 pub fn set_workspace_context(project: &mut Project, workspace: ry_workspace::WorkspaceContext) {
     project.set_loaded(workspace.attached_packages);
+    project.set_loaded_selections(workspace.attached_selections);
     project.set_bare_loaded(workspace.bare_bindings);
     project.set_external_bindings(workspace.external_bindings);
     project.set_package_facts(workspace.package_facts);

@@ -186,7 +186,12 @@ impl Checker {
                 .imported_from
                 .get(lookup_name)
                 .is_some_and(|imported| imported == package)
-            || self.bare_loaded.contains(package)
+            || (self.bare_loaded.contains(package)
+                && self.package_may_attach_name(
+                    package,
+                    lookup_name,
+                    crate::resolve::StubLookup::Ordinary,
+                ))
     }
 
     /// RY124: a proven network call evaluated while package code loads.

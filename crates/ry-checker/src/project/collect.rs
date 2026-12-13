@@ -24,6 +24,7 @@ impl Project {
                     .set_imported_from(self.imported_from.get(path).cloned().unwrap_or_default());
                 let crate::FileAttachments {
                     all_attached: loaded,
+                    attachment_selections,
                     attach_order,
                     eager_attachments,
                 } = collector.collect_file_fns(file);
@@ -32,6 +33,7 @@ impl Project {
                     fn_table,
                     return_slots,
                     loaded,
+                    attachment_selections,
                     attach_order,
                     eager_attachments,
                 };
@@ -54,28 +56,61 @@ impl Project {
     /// Merge collections in file order, so a later file's same-named
     /// function replaces the earlier one's. Attachments in any file are
     /// unioned with the declared packages.
+    #[allow(clippy::type_complexity)]
     pub(super) fn merge_collected<'a>(
         &self,
         collections: impl Iterator<Item = &'a CollectedFile>,
-    ) -> (FnTable, ReturnSlots, HashSet<String>) {
+    ) -> (
+        FnTable,
+        ReturnSlots,
+        HashSet<String>,
+        HashMap<String, ry_workspace::AttachmentSelection>,
+    ) {
         let mut fn_table = FnTable::default();
         let mut return_slots = ReturnSlots::default();
         let mut loaded = self.declared_loaded.clone();
+        let mut loaded_selections = HashMap::new();
+        for package in &self.declared_loaded {
+            let selection = self
+                .declared_loaded_selections
+                .get(package)
+                .cloned()
+                .unwrap_or(ry_workspace::AttachmentSelection::All);
+            loaded_selections.insert(package.clone(), selection);
+        }
         for collected in collections {
-            loaded.extend(collected.loaded.iter().cloned());
+            for package in &collected.loaded {
+                loaded.insert(package.clone());
+                let selection = collected
+                    .attachment_selections
+                    .get(package)
+                    .cloned()
+                    .unwrap_or(ry_workspace::AttachmentSelection::All);
+                loaded_selections
+                    .entry(package.clone())
+                    .and_modify(|existing| *existing = existing.join(&selection))
+                    .or_insert(selection);
+            }
             fn_table.append_collected(
                 &collected.fn_table,
                 &mut return_slots,
                 &collected.return_slots,
             );
         }
+        loaded_selections
+            .retain(|_, selection| *selection != ry_workspace::AttachmentSelection::All);
         fn_table.known_vars = self.pooled_known_vars();
-        (fn_table, return_slots, loaded)
+        (fn_table, return_slots, loaded, loaded_selections)
     }
 
     pub(super) fn install_and_emit(
         &mut self,
-        (fn_table, return_slots, loaded): (FnTable, ReturnSlots, HashSet<String>),
+        (fn_table, return_slots, loaded, loaded_selections): (
+            FnTable,
+            ReturnSlots,
+            HashSet<String>,
+            HashMap<String, ry_workspace::AttachmentSelection>,
+        ),
     ) -> Vec<(String, Vec<Diagnostic>)> {
         for (path, _) in &self.files {
             self.file_called_fns.insert(
@@ -89,6 +124,7 @@ impl Project {
             );
         }
         self.loaded = loaded;
+        self.loaded_selections = loaded_selections;
         self.fn_table = fn_table;
         self.return_slots = return_slots;
         self.refine_and_emit()

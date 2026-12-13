@@ -45,6 +45,10 @@ pub struct PackageFacts {
     /// Re-attaching one with `library()` / `require()` is a no-op in R, so it
     /// must not be promoted ahead of packages attached earlier in the file.
     pub pre_attached: BTreeSet<String>,
+    /// Non-`All` export selections for packages already attached before this
+    /// file runs (e.g. a testthat helper calling `library(pkg, include.only = ...)`).
+    /// Packages in `pre_attached` absent from this map attach all exports.
+    pub pre_attached_selections: BTreeMap<String, AttachmentSelection>,
     /// Class and function names each fully read `RCPP_MODULE` in `src/`
     /// declares, for `Rcpp::loadModule(module, TRUE)`. Read only for a
     /// package whose R code calls `loadModule()`.
@@ -245,58 +249,639 @@ pub fn with_attached(
         .collect()
 }
 
-/// Whether a named argument unambiguously matches `character.only` in
-/// `library()` / `require()` (no other formal starts with `"c"`).
-fn matches_character_only_formal(name: &str) -> bool {
-    !name.is_empty() && "character.only".starts_with(name)
+/// Exact R 4.x formal parameter list of `base::library()`.
+pub const LIBRARY_FORMALS: &[&str] = &[
+    "package",
+    "help",
+    "pos",
+    "lib.loc",
+    "character.only",
+    "logical.return",
+    "warn.conflicts",
+    "quietly",
+    "verbose",
+    "mask.ok",
+    "exclude",
+    "include.only",
+    "attach.required",
+];
+
+/// Exact R 4.x formal parameter list of `base::require()`.
+pub const REQUIRE_FORMALS: &[&str] = &[
+    "package",
+    "lib.loc",
+    "quietly",
+    "warn.conflicts",
+    "character.only",
+    "mask.ok",
+    "exclude",
+    "include.only",
+    "attach.required",
+];
+
+/// Which base package-attachment function a call targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachCallKind {
+    Library,
+    Require,
 }
 
-/// Whether a named argument unambiguously matches `package` in `library()` /
-/// `require()` (`"p"` is ambiguous with `library`'s `pos`; `"pa"`..=`"package"`
-/// are unambiguous).
-fn matches_package_formal(name: &str) -> bool {
-    name.len() >= 2 && "package".starts_with(name)
+impl AttachCallKind {
+    pub fn from_call_name(name: &str) -> Option<Self> {
+        match name {
+            "library" | "base::library" => Some(Self::Library),
+            "require" | "base::require" => Some(Self::Require),
+            _ => None,
+        }
+    }
+
+    pub fn formals(self) -> &'static [&'static str] {
+        match self {
+            Self::Library => LIBRARY_FORMALS,
+            Self::Require => REQUIRE_FORMALS,
+        }
+    }
 }
 
-/// Whether `library()` / `require()` may run with `character.only = TRUE`.
-/// Any supplied `character.only` that is not literally `FALSE` can force
-/// symbol arguments to evaluate as variables rather than literal package names.
-pub fn character_only_may_be_true(args: &[ry_core::ast::Arg]) -> bool {
-    args.iter().any(|argument| {
-        argument
-            .name
-            .as_deref()
-            .is_some_and(matches_character_only_formal)
-            && !matches!(argument.value, Expr::Logical(false, _))
-    })
+/// Static knowledge of a logical control argument (`logical.return`,
+/// `character.only`, `attach.required`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TriBool {
+    False,
+    True,
+    Unknown,
 }
 
-/// The literal package name a `library()` / `require()` call attaches, if any.
-/// Handles exact and unambiguous partial `package = ...` names as well as the
-/// positional first-argument form, and declines bare symbols when
-/// `character.only` may be `TRUE` (#925).
-pub fn attached_package_name(args: &[ry_core::ast::Arg]) -> Option<&str> {
-    let package_arg = args
-        .iter()
-        .find(|arg| arg.name.as_deref() == Some("package"))
-        .or_else(|| {
-            args.iter()
-                .find(|arg| arg.name.as_deref().is_some_and(matches_package_formal))
-        })
-        .or_else(|| args.iter().find(|arg| arg.name.is_none()))?;
-    match &package_arg.value {
-        Expr::String(name, _) => Some(name),
-        Expr::Ident { name, .. } if !character_only_may_be_true(args) => Some(name),
+/// Which exports of an attached package are placed onto R's search path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttachmentSelection {
+    /// All exports are definitely attached (`library(pkg)` or `exclude = NULL`).
+    All,
+    /// Exactly these exports are definitely attached (and nothing else).
+    IncludeOnly(BTreeSet<String>),
+    /// All exports except these are definitely attached.
+    Exclude(BTreeSet<String>),
+    /// Only names in this set may be attached, but none are guaranteed ahead of
+    /// `base` (e.g. control-flow join of distinct `include.only` sets).
+    MayIncludeOnly(BTreeSet<String>),
+    /// Any export may be attached (no false RY010 on package exports), while no
+    /// specific export is guaranteed ahead of `base` (dynamic `include.only` /
+    /// `exclude` / `attach.required` or join with `All`).
+    Dynamic,
+}
+
+impl AttachmentSelection {
+    /// Whether this attachment may supply `name` onto the search path.
+    pub fn may_attach(&self, name: &str) -> bool {
+        match self {
+            Self::All | Self::Dynamic => true,
+            Self::IncludeOnly(names) | Self::MayIncludeOnly(names) => names.contains(name),
+            Self::Exclude(excluded) => !excluded.contains(name),
+        }
+    }
+
+    /// Whether this attachment definitely supplies `name` ahead of `base`.
+    pub fn must_attach(&self, name: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::IncludeOnly(names) => names.contains(name),
+            Self::Exclude(excluded) => !excluded.contains(name),
+            Self::MayIncludeOnly(_) | Self::Dynamic => false,
+        }
+    }
+
+    /// Closed set of names when this attachment cannot introduce any export
+    /// outside that finite set (including for partial or unknown packages).
+    pub fn is_closed_include_only(&self) -> Option<&BTreeSet<String>> {
+        match self {
+            Self::IncludeOnly(names) | Self::MayIncludeOnly(names) => Some(names),
+            Self::All | Self::Exclude(_) | Self::Dynamic => None,
+        }
+    }
+
+    /// Conservative least upper bound of two alternative attachment paths.
+    pub fn join(&self, other: &Self) -> Self {
+        if self == other {
+            return self.clone();
+        }
+        match (self, other) {
+            (
+                Self::IncludeOnly(a) | Self::MayIncludeOnly(a),
+                Self::IncludeOnly(b) | Self::MayIncludeOnly(b),
+            ) => Self::MayIncludeOnly(a.union(b).cloned().collect()),
+            _ => Self::Dynamic,
+        }
+    }
+}
+
+/// Statically matched `base::library()` / `base::require()` call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachCall<'a> {
+    pub kind: AttachCallKind,
+    /// Whether arguments matched formals 1-to-1 with no forwarded `...`.
+    pub valid_match: bool,
+    /// Whether `...` is forwarded in the call arguments.
+    pub has_dots: bool,
+    /// Whether both `include.only` and `exclude` were supplied (errors in R
+    /// before attaching anything).
+    pub conflicting_filters: bool,
+    /// Argument index bound to `package` (excluding `Expr::Missing`), if valid.
+    pub package_arg: Option<usize>,
+    /// Argument index bound to `help` (excluding `Expr::Missing`), `library` only.
+    pub help_arg: Option<usize>,
+    /// Statically known package name, when attachment is valid and non-conflicting.
+    pub package: Option<&'a str>,
+    /// Resolved `character.only` control flag.
+    pub character_only: TriBool,
+    /// Resolved `logical.return` control flag (`True` for `require`).
+    pub logical_return: TriBool,
+    /// Resolved `attach.required` control flag (defaults to `missing(include.only)`).
+    pub attach_required: TriBool,
+    /// Export selection applied to the primary package.
+    pub selection: AttachmentSelection,
+}
+
+impl<'a> AttachCall<'a> {
+    /// Packages and export selections this call attaches, including transitive
+    /// `attaches` dependencies when `attach.required` permits.
+    pub fn attached_entries<'b>(
+        &'b self,
+        user_stubs: &'b BTreeMap<String, Typeshed>,
+    ) -> Vec<(&'b str, AttachmentSelection)> {
+        if !self.valid_match || self.conflicting_filters {
+            return Vec::new();
+        }
+        let Some(pkg) = self.package else {
+            return Vec::new();
+        };
+        let mut entries = vec![(pkg, self.selection.clone())];
+        let attaches = ry_typeshed::package_stub(user_stubs, pkg)
+            .map_or(&[][..], |stub| stub.attaches.as_slice());
+        match self.attach_required {
+            TriBool::True => {
+                for dep in attaches {
+                    entries.push((dep.as_str(), AttachmentSelection::All));
+                }
+            }
+            TriBool::False => {}
+            TriBool::Unknown => {
+                for dep in attaches {
+                    entries.push((dep.as_str(), AttachmentSelection::Dynamic));
+                }
+            }
+        }
+        entries
+    }
+}
+
+/// Statically extract a character vector from an evaluated `include.only` or
+/// `exclude` argument expression. Returns `Some(names)` for string literals,
+/// `NULL`, `character()`, `character(0)` / `character(0L)`, and unshadowed
+/// `c(...)` / `base::c(...)` combinations with no named arguments. Unlike
+/// NAMESPACE `import(..., except = ...)`, bare identifiers are variable reads
+/// and return `None`.
+fn static_string_vector(
+    expr: &Expr,
+    is_unshadowed: &impl Fn(&str) -> bool,
+) -> Option<BTreeSet<String>> {
+    match expr {
+        Expr::String(name, _) => Some(BTreeSet::from([name.clone()])),
+        Expr::Null(_) => Some(BTreeSet::new()),
+        Expr::Call { func, args, .. } => {
+            let Expr::Ident { name, .. } = func.as_ref() else {
+                return None;
+            };
+            let is_c = match name.as_str() {
+                "c" => is_unshadowed("c"),
+                "base::c" => is_unshadowed("::"),
+                _ => false,
+            };
+            if is_c {
+                let mut names = BTreeSet::new();
+                for arg in args {
+                    if arg.name.is_some() {
+                        return None;
+                    }
+                    names.extend(static_string_vector(&arg.value, is_unshadowed)?);
+                }
+                return Some(names);
+            }
+            let is_character = match name.as_str() {
+                "character" => is_unshadowed("character"),
+                "base::character" => is_unshadowed("::"),
+                _ => false,
+            };
+            if is_character {
+                return match args.as_slice() {
+                    [] => Some(BTreeSet::new()),
+                    [arg]
+                        if (arg.name.is_none() || arg.name.as_deref() == Some("length"))
+                            && matches!(arg.value, Expr::Integer(0, _) | Expr::Double(0.0, _)) =>
+                    {
+                        Some(BTreeSet::new())
+                    }
+                    _ => None,
+                };
+            }
+            None
+        }
         _ => None,
     }
 }
 
+fn tri_bool_from_arg(arg: Option<&ry_core::ast::Arg>, default: TriBool) -> TriBool {
+    match arg {
+        None => default,
+        Some(arg) => match arg.value {
+            Expr::Logical(true, _) => TriBool::True,
+            Expr::Logical(false, _) => TriBool::False,
+            _ => TriBool::Unknown,
+        },
+    }
+}
+
+/// Match a `library()` / `require()` call against its exact R formals.
+pub fn parse_attach_call<'a>(
+    call_name: &str,
+    args: &'a [ry_core::ast::Arg],
+    is_unshadowed: impl Fn(&str) -> bool,
+) -> Option<AttachCall<'a>> {
+    let kind = AttachCallKind::from_call_name(call_name)?;
+    let has_dots = args
+        .iter()
+        .any(|arg| matches!(&arg.value, Expr::Ident { name, .. } if name == "..."));
+    if has_dots {
+        return Some(AttachCall {
+            kind,
+            valid_match: false,
+            has_dots: true,
+            conflicting_filters: false,
+            package_arg: None,
+            help_arg: None,
+            package: None,
+            character_only: TriBool::Unknown,
+            logical_return: match kind {
+                AttachCallKind::Require => TriBool::True,
+                AttachCallKind::Library => TriBool::Unknown,
+            },
+            attach_required: TriBool::Unknown,
+            selection: AttachmentSelection::Dynamic,
+        });
+    }
+    let formals = kind.formals();
+    let matched = ry_core::args::match_arguments(formals, args);
+    if !matched.is_one_to_one() {
+        return Some(AttachCall {
+            kind,
+            valid_match: false,
+            has_dots: false,
+            conflicting_filters: false,
+            package_arg: None,
+            help_arg: None,
+            package: None,
+            character_only: TriBool::Unknown,
+            logical_return: match kind {
+                AttachCallKind::Require => TriBool::True,
+                AttachCallKind::Library => TriBool::Unknown,
+            },
+            attach_required: TriBool::Unknown,
+            selection: AttachmentSelection::Dynamic,
+        });
+    }
+    let bound = |formal: &str| -> Option<usize> {
+        let formal_index = formals.iter().position(|candidate| *candidate == formal)?;
+        let arg_index = matched.arg_for_param(formal_index)?;
+        (!matches!(args[arg_index].value, Expr::Missing(_))).then_some(arg_index)
+    };
+    let package_arg = bound("package");
+    let help_arg = bound("help");
+    let character_only = tri_bool_from_arg(
+        bound("character.only").map(|idx| &args[idx]),
+        TriBool::False,
+    );
+    let logical_return = match kind {
+        AttachCallKind::Require => TriBool::True,
+        AttachCallKind::Library => tri_bool_from_arg(
+            bound("logical.return").map(|idx| &args[idx]),
+            TriBool::False,
+        ),
+    };
+    let include_only_arg = bound("include.only");
+    let exclude_arg = bound("exclude");
+    let conflicting_filters = include_only_arg.is_some() && exclude_arg.is_some();
+    let attach_required_default = if include_only_arg.is_some() {
+        TriBool::False
+    } else {
+        TriBool::True
+    };
+    let attach_required = tri_bool_from_arg(
+        bound("attach.required").map(|idx| &args[idx]),
+        attach_required_default,
+    );
+    let selection = if conflicting_filters {
+        AttachmentSelection::IncludeOnly(BTreeSet::new())
+    } else {
+        match (include_only_arg, exclude_arg) {
+            (None, None) => AttachmentSelection::All,
+            (Some(idx), None) => static_string_vector(&args[idx].value, &is_unshadowed).map_or(
+                AttachmentSelection::Dynamic,
+                AttachmentSelection::IncludeOnly,
+            ),
+            (None, Some(idx)) => match static_string_vector(&args[idx].value, &is_unshadowed) {
+                Some(names) if names.is_empty() => AttachmentSelection::All,
+                Some(names) => AttachmentSelection::Exclude(names),
+                None => AttachmentSelection::Dynamic,
+            },
+            (Some(_), Some(_)) => unreachable!("checked conflicting_filters above"),
+        }
+    };
+    let package = if conflicting_filters {
+        None
+    } else {
+        package_arg.and_then(|idx| match &args[idx].value {
+            Expr::String(name, _) if !name.is_empty() => Some(name.as_str()),
+            Expr::Ident { name, .. } if character_only == TriBool::False => {
+                let name = unquote_ident(name);
+                (!name.is_empty()).then_some(name)
+            }
+            _ => None,
+        })
+    };
+    Some(AttachCall {
+        kind,
+        valid_match: true,
+        has_dots: false,
+        conflicting_filters,
+        package_arg,
+        help_arg,
+        package,
+        character_only,
+        logical_return,
+        attach_required,
+        selection,
+    })
+}
+
+/// Whether `library()` / `require()` may run with `character.only = TRUE`.
+pub fn character_only_may_be_true(args: &[ry_core::ast::Arg]) -> bool {
+    parse_attach_call("library", args, |_| true)
+        .is_some_and(|call| call.character_only != TriBool::False)
+}
+
+/// The literal package name a `library()` / `require()` call attaches, if any.
+/// Uses `library()` formals; callers that know the callee name should use
+/// [`parse_attach_call`] so `require(p = "stats")` resolves unambiguously.
+pub fn attached_package_name(args: &[ry_core::ast::Arg]) -> Option<&str> {
+    parse_attach_call("library", args, |_| true).and_then(|call| call.package)
+}
+
 /// Whether `name` is an unqualified or `base::`-qualified `library`/`require`.
 pub fn is_attach_call_name(name: &str) -> bool {
-    matches!(
-        name,
-        "library" | "require" | "base::library" | "base::require"
-    )
+    AttachCallKind::from_call_name(name).is_some()
+}
+
+fn call_head_name(expr: &Expr) -> Option<&str> {
+    match expr {
+        Expr::Ident { name, .. } | Expr::String(name, _) => Some(name.as_str()),
+        _ => None,
+    }
+}
+
+/// Whether any statement in `stmts` calls `detach()`. When true, repeat
+/// `library()` calls cannot be pruned by first-attach-wins.
+pub fn stmts_contain_detach(stmts: &[Stmt]) -> bool {
+    let mut found = false;
+    let _ = walk_stmts(stmts, Walk::ALL, |node: AstNode<'_>, _: usize| {
+        if let AstNode::Expr(Expr::Call { func, .. }) = node
+            && call_head_name(func)
+                .is_some_and(|name| matches!(name, "detach" | "base::detach" | "base:::detach"))
+        {
+            found = true;
+            return ControlFlow::Break(());
+        }
+        ControlFlow::Continue(Descend::Into)
+    });
+    found
+}
+
+/// Per-file packages attached by `library()` / `require()` calls, with their
+/// effective [`AttachmentSelection`]s.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct FileAttachedPackages {
+    /// Every package attached anywhere in the file, mapped to its effective
+    /// export selection.
+    pub selections: BTreeMap<String, AttachmentSelection>,
+    /// Packages unconditionally attached at top level, mapped to their
+    /// effective export selection.
+    pub top_level: BTreeMap<String, AttachmentSelection>,
+}
+
+/// Harvest all `library()` / `require()` attachments in `stmts`, respecting
+/// `include.only`, `exclude`, `attach.required`, argument-matching validity,
+/// and R's first-unconditional-attach-wins rule when no `detach()` is present.
+pub fn stmts_attached_packages(
+    stmts: &[Stmt],
+    user_stubs: &BTreeMap<String, Typeshed>,
+    pre_attached: &BTreeSet<String>,
+) -> FileAttachedPackages {
+    let has_detach = stmts_contain_detach(stmts);
+    let mut result = FileAttachedPackages::default();
+    let mut locked: BTreeSet<String> = if has_detach {
+        BTreeSet::new()
+    } else {
+        pre_attached.clone()
+    };
+    let mut seen_conditional = BTreeSet::new();
+
+    fn record_nested_expr(
+        expr: &Expr,
+        user_stubs: &BTreeMap<String, Typeshed>,
+        has_detach: bool,
+        locked: &BTreeSet<String>,
+        seen_conditional: &mut BTreeSet<String>,
+        selections: &mut BTreeMap<String, AttachmentSelection>,
+    ) {
+        let _ = ry_core::walk::walk_expr(expr, Walk::ALL, |node: AstNode<'_>, _: usize| {
+            if let AstNode::Expr(Expr::Call { func, args, .. }) = node
+                && let Some(name) = call_head_name(func)
+                && let Some(call) = parse_attach_call(name, args, |_| true)
+            {
+                for (package, selection) in call.attached_entries(user_stubs) {
+                    if !has_detach && locked.contains(package) {
+                        continue;
+                    }
+                    seen_conditional.insert(package.to_string());
+                    selections
+                        .entry(package.to_string())
+                        .and_modify(|existing| *existing = existing.join(&selection))
+                        .or_insert(selection);
+                }
+            }
+            ControlFlow::<(), Descend>::Continue(Descend::Into)
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn walk_unconditional_expr(
+        expr: &Expr,
+        user_stubs: &BTreeMap<String, Typeshed>,
+        has_detach: bool,
+        locked: &mut BTreeSet<String>,
+        seen_conditional: &mut BTreeSet<String>,
+        result: &mut FileAttachedPackages,
+    ) {
+        match expr {
+            Expr::Block { body, .. } => walk_unconditional_stmts(
+                body,
+                user_stubs,
+                has_detach,
+                locked,
+                seen_conditional,
+                result,
+            ),
+            Expr::Call { func, args, .. } => {
+                let Some(name) = call_head_name(func) else {
+                    record_nested_expr(
+                        expr,
+                        user_stubs,
+                        has_detach,
+                        locked,
+                        seen_conditional,
+                        &mut result.selections,
+                    );
+                    return;
+                };
+                if let Some(call) = parse_attach_call(name, args, |_| true) {
+                    for arg in args {
+                        record_nested_expr(
+                            &arg.value,
+                            user_stubs,
+                            has_detach,
+                            locked,
+                            seen_conditional,
+                            &mut result.selections,
+                        );
+                    }
+                    for (package, selection) in call.attached_entries(user_stubs) {
+                        if !has_detach && locked.contains(package) {
+                            continue;
+                        }
+                        result
+                            .top_level
+                            .entry(package.to_string())
+                            .and_modify(|existing| *existing = existing.join(&selection))
+                            .or_insert_with(|| selection.clone());
+                        result
+                            .selections
+                            .entry(package.to_string())
+                            .and_modify(|existing| *existing = existing.join(&selection))
+                            .or_insert(selection);
+                        if !has_detach && !seen_conditional.contains(package) {
+                            locked.insert(package.to_string());
+                        }
+                    }
+                } else if is_unconditional_attach_wrapper(name) {
+                    for arg in args {
+                        walk_unconditional_expr(
+                            &arg.value,
+                            user_stubs,
+                            has_detach,
+                            locked,
+                            seen_conditional,
+                            result,
+                        );
+                    }
+                } else {
+                    record_nested_expr(
+                        expr,
+                        user_stubs,
+                        has_detach,
+                        locked,
+                        seen_conditional,
+                        &mut result.selections,
+                    );
+                }
+            }
+            _ => record_nested_expr(
+                expr,
+                user_stubs,
+                has_detach,
+                locked,
+                seen_conditional,
+                &mut result.selections,
+            ),
+        }
+    }
+
+    fn walk_unconditional_stmts(
+        stmts: &[Stmt],
+        user_stubs: &BTreeMap<String, Typeshed>,
+        has_detach: bool,
+        locked: &mut BTreeSet<String>,
+        seen_conditional: &mut BTreeSet<String>,
+        result: &mut FileAttachedPackages,
+    ) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Expr(expr) | Stmt::Assign { value: expr, .. } => {
+                    walk_unconditional_expr(
+                        expr,
+                        user_stubs,
+                        has_detach,
+                        locked,
+                        seen_conditional,
+                        result,
+                    );
+                }
+                _ => {
+                    let _ = walk_stmts(
+                        std::slice::from_ref(stmt),
+                        Walk::ALL,
+                        |node: AstNode<'_>, _: usize| {
+                            if let AstNode::Expr(Expr::Call { func, args, .. }) = node
+                                && let Some(name) = call_head_name(func)
+                                && let Some(call) = parse_attach_call(name, args, |_| true)
+                            {
+                                for (package, selection) in call.attached_entries(user_stubs) {
+                                    if !has_detach && locked.contains(package) {
+                                        continue;
+                                    }
+                                    seen_conditional.insert(package.to_string());
+                                    result
+                                        .selections
+                                        .entry(package.to_string())
+                                        .and_modify(|existing| {
+                                            *existing = existing.join(&selection)
+                                        })
+                                        .or_insert(selection);
+                                }
+                            }
+                            ControlFlow::<(), Descend>::Continue(Descend::Into)
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    walk_unconditional_stmts(
+        stmts,
+        user_stubs,
+        has_detach,
+        &mut locked,
+        &mut seen_conditional,
+        &mut result,
+    );
+    result
+}
+
+/// Convenience wrapper over [`stmts_attached_packages`] for a full [`SourceFile`].
+pub fn file_attached_packages(
+    file: &SourceFile,
+    user_stubs: &BTreeMap<String, Typeshed>,
+    pre_attached: &BTreeSet<String>,
+) -> FileAttachedPackages {
+    stmts_attached_packages(&file.stmts, user_stubs, pre_attached)
 }
 
 /// Find packages attached by `library()` or `require()` calls.
@@ -309,8 +894,9 @@ pub fn attached_packages(file: &SourceFile) -> HashSet<String> {
     let mut packages = HashSet::new();
     let _ = walk_stmts(&file.stmts, Walk::ALL, |node: AstNode<'_>, _: usize| {
         if let AstNode::Expr(Expr::Call { func, args, .. }) = node
-            && matches!(func.as_ref(), Expr::Ident { name, .. } if is_attach_call_name(name))
-            && let Some(package) = attached_package_name(args)
+            && let Some(name) = call_head_name(func)
+            && let Some(call) = parse_attach_call(name, args, |_| true)
+            && let Some(package) = call.package
         {
             packages.insert(package.to_string());
         }
@@ -344,11 +930,11 @@ pub fn top_level_attached_packages(file: &SourceFile) -> BTreeSet<String> {
         match expr {
             Expr::Block { body, .. } => collect_stmts(body, packages),
             Expr::Call { func, args, .. } => {
-                let Expr::Ident { name, .. } = func.as_ref() else {
+                let Some(name) = call_head_name(func) else {
                     return;
                 };
-                if is_attach_call_name(name) {
-                    if let Some(package) = attached_package_name(args) {
+                if let Some(call) = parse_attach_call(name, args, |_| true) {
+                    if let Some(package) = call.package {
                         packages.insert(package.to_string());
                     }
                 } else if is_unconditional_attach_wrapper(name) {
@@ -715,6 +1301,136 @@ library(quietly = TRUE, tidyr)
             &[
                 "dplyr", "rlang", "tibble", "stringr", "purrr", "vctrs", "tidyr",
             ],
+        );
+    }
+
+    #[test]
+    fn parse_attach_call_distinguishes_library_vs_require_partial_matching_and_filters() {
+        let mut parser = ry_core::RParser::new().unwrap();
+        let mut parse_call = |src: &str| {
+            let file = parser.parse("t.R", src).unwrap();
+            let Stmt::Expr(Expr::Call { func, args, .. }) = &file.stmts[0] else {
+                panic!("expected call: {src}");
+            };
+            let name = call_head_name(func).unwrap().to_string();
+            (name, args.clone())
+        };
+
+        // `p` is ambiguous in `library` (`package` vs `pos`), unambiguous in `require`.
+        let (name, args) = parse_call("library(p = \"stats\")");
+        let parsed = parse_attach_call(&name, &args, |_| true).unwrap();
+        assert!(!parsed.valid_match);
+        assert_eq!(parsed.package, None);
+
+        let (name, args) = parse_call("require(p = \"stats\")");
+        let parsed = parse_attach_call(&name, &args, |_| true).unwrap();
+        assert!(parsed.valid_match);
+        assert_eq!(parsed.package, Some("stats"));
+
+        // Simultaneous `include.only` and `exclude` (even `exclude = NULL`) errors in R.
+        let (name, args) = parse_call("library(MASS, include.only = \"ginv\", exclude = NULL)");
+        let parsed = parse_attach_call(&name, &args, |_| true).unwrap();
+        assert!(parsed.valid_match);
+        assert!(parsed.conflicting_filters);
+        assert_eq!(parsed.package, None);
+        assert!(parsed.attached_entries(&BTreeMap::new()).is_empty());
+
+        // Missing `include.only = ` is omitted, so `exclude` still applies.
+        let (name, args) = parse_call("library(MASS, include.only = , exclude = \"mvrnorm\")");
+        let parsed = parse_attach_call(&name, &args, |_| true).unwrap();
+        assert!(!parsed.conflicting_filters);
+        assert_eq!(parsed.package, Some("MASS"));
+        assert_eq!(
+            parsed.selection,
+            AttachmentSelection::Exclude(BTreeSet::from(["mvrnorm".to_string()]))
+        );
+        assert_eq!(parsed.attach_required, TriBool::True);
+
+        // `include.only` defaults `attach.required` to FALSE; empty vectors are closed empty sets.
+        for src in [
+            "library(MASS, include.only = character())",
+            "library(MASS, include.only = character(0))",
+            "library(MASS, include.only = character(0L))",
+            "library(MASS, include.only = base::character(0L))",
+            "library(MASS, include.only = NULL)",
+            "library(MASS, include.only = c())",
+        ] {
+            let (name, args) = parse_call(src);
+            let parsed = parse_attach_call(&name, &args, |_| true).unwrap();
+            assert_eq!(
+                parsed.selection,
+                AttachmentSelection::IncludeOnly(BTreeSet::new()),
+                "{src}"
+            );
+            assert_eq!(parsed.attach_required, TriBool::False, "{src}");
+        }
+
+        // `exclude = NULL` / `character(0)` attaches all exports.
+        for src in [
+            "library(MASS, exclude = NULL)",
+            "library(MASS, exclude = character(0))",
+        ] {
+            let (name, args) = parse_call(src);
+            let parsed = parse_attach_call(&name, &args, |_| true).unwrap();
+            assert_eq!(parsed.selection, AttachmentSelection::All, "{src}");
+        }
+
+        // Named arg inside `c()` or shadowed `c` degrades to `Dynamic`.
+        let (name, args) = parse_call("library(MASS, include.only = c(a = \"ginv\"))");
+        let parsed = parse_attach_call(&name, &args, |_| true).unwrap();
+        assert_eq!(parsed.selection, AttachmentSelection::Dynamic);
+
+        let (name, args) = parse_call("library(MASS, include.only = c(\"ginv\"))");
+        let parsed = parse_attach_call(&name, &args, |h| h != "c").unwrap();
+        assert_eq!(parsed.selection, AttachmentSelection::Dynamic);
+    }
+
+    #[test]
+    fn file_attached_packages_models_first_attach_wins_conditionals_and_detach() {
+        let mut parser = ry_core::RParser::new().unwrap();
+        let stubs = BTreeMap::new();
+        let empty_pre = BTreeSet::new();
+
+        // Sequential repeat `library(MASS)` after `library(MASS, include.only = "ginv")`
+        // is a no-op in R.
+        let file = parser
+            .parse(
+                "seq.R",
+                "library(MASS, include.only = \"ginv\")\nlibrary(MASS)\n",
+            )
+            .unwrap();
+        let attached = file_attached_packages(&file, &stubs, &empty_pre);
+        assert_eq!(
+            attached.selections.get("MASS"),
+            Some(&AttachmentSelection::IncludeOnly(BTreeSet::from([
+                "ginv".to_string()
+            ])))
+        );
+
+        // Conditional first attach does not lock out a subsequent unconditional attach.
+        let file = parser
+            .parse(
+                "cond.R",
+                "if (cond) library(MASS, include.only = \"ginv\")\nlibrary(MASS)\n",
+            )
+            .unwrap();
+        let attached = file_attached_packages(&file, &stubs, &empty_pre);
+        assert_eq!(
+            attached.selections.get("MASS"),
+            Some(&AttachmentSelection::Dynamic)
+        );
+
+        // `detach()` allows a subsequent `library(MASS)` to re-attach.
+        let file = parser
+            .parse(
+                "detach.R",
+                "library(MASS, include.only = \"ginv\")\ndetach(\"package:MASS\")\nlibrary(MASS)\n",
+            )
+            .unwrap();
+        let attached = file_attached_packages(&file, &stubs, &empty_pre);
+        assert_eq!(
+            attached.selections.get("MASS"),
+            Some(&AttachmentSelection::Dynamic)
         );
     }
 }

@@ -471,7 +471,13 @@ impl Checker {
                 let known = self.typeshed.functions.contains_key(name)
                     || self.fn_table.functions.binds(name)
                     || self.bare_loaded.iter().any(|pkg| {
-                        self.package_is_known(pkg)
+                        !self.excluded_namespace_import(pkg, name)
+                            && self.package_may_attach_name(
+                                pkg,
+                                name,
+                                crate::resolve::StubLookup::Ordinary,
+                            )
+                            && self.package_is_known(pkg)
                             && self
                                 .package_typeshed(pkg)
                                 .is_some_and(|t| t.functions.contains_key(name))

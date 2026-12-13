@@ -28,7 +28,10 @@ use serialized::serialized_inventory;
 
 pub use native::NATIVE_SOURCE_EXTENSIONS;
 use packages::NamespaceMetadata;
-pub use packages::{PackageFacts, attached_package_name, attaching, is_attach_call_name};
+pub use packages::{
+    AttachCall, AttachCallKind, AttachmentSelection, FileAttachedPackages, PackageFacts, TriBool,
+    attached_package_name, attaching, is_attach_call_name, parse_attach_call,
+};
 
 use ry_core::FFI_PRIMITIVES;
 use ry_core::PARTIAL_STUB_BINDINGS_OPEN;
@@ -188,6 +191,10 @@ pub struct ResolvedEnvironment {
 #[derive(Clone, Debug, Default)]
 pub struct WorkspaceContext {
     pub attached_packages: HashSet<String>,
+    /// Non-`All` project-wide export selections for packages in
+    /// `attached_packages` (e.g. a workspace where `dplyr` is only attached
+    /// with `include.only = "mutate"`). Absent entries attach all exports.
+    pub attached_selections: HashMap<String, AttachmentSelection>,
     pub bare_bindings: HashMap<String, HashSet<String>>,
     pub external_bindings: HashMap<String, HashSet<String>>,
     /// Files whose package facts differ from the default.
@@ -523,6 +530,7 @@ fn resolve_workspace_context_with_libraries(
     // many-file directory does not repeat the same stat calls per file.
     let mut package_root_cache: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
     let mut attached = HashSet::new();
+    let mut attached_selections: HashMap<String, AttachmentSelection> = HashMap::new();
     let mut bare_attached = HashMap::new();
     let mut bindings = HashMap::new();
     let mut package_facts = HashMap::new();
@@ -535,22 +543,25 @@ fn resolve_workspace_context_with_libraries(
     // dataset would otherwise be reported once per file. Deduplicate on the
     // (path, reason) pair; the CLI prints one line per entry.
     let mut degraded: BTreeSet<(PathBuf, InventoryFailure)> = BTreeSet::new();
-    let project_attached = packages::with_attached(
-        configured_packages
-            .iter()
-            .cloned()
-            .chain(
-                files
-                    .iter()
-                    .flat_map(|file| packages::attached_packages(file)),
-            )
-            .collect(),
-        user_stubs,
-    );
+    let empty_pre_attached = BTreeSet::new();
+    let project_attached: HashSet<String> =
+        packages::with_attached(configured_packages.iter().cloned().collect(), user_stubs)
+            .into_iter()
+            .chain(files.iter().flat_map(|file| {
+                packages::file_attached_packages(file, user_stubs, &empty_pre_attached)
+                    .selections
+                    .into_keys()
+            }))
+            .collect();
 
     for file in &files {
-        let mut file_attached: HashSet<String> = configured_packages.iter().cloned().collect();
-        let mut file_pre_attached: HashSet<String> = configured_packages.iter().cloned().collect();
+        let mut file_pre_attached: BTreeMap<String, AttachmentSelection> = configured_packages
+            .iter()
+            .flat_map(|pkg| packages::attaching(pkg, user_stubs))
+            .map(|pkg| (pkg.to_string(), AttachmentSelection::All))
+            .collect();
+        let mut file_external_attached: BTreeMap<String, AttachmentSelection> =
+            file_pre_attached.clone();
         let mut file_namespace_only: HashSet<String> = HashSet::new();
         let mut file_bindings = HashSet::new();
         let mut file_package_facts = PackageFacts::default();
@@ -580,8 +591,10 @@ fn resolve_workspace_context_with_libraries(
                 .clone();
             file_bindings.extend(source_bindings.bindings.iter().cloned());
             if let Some(package) = source_package_name(&root) {
-                file_attached.insert(package.clone());
-                file_pre_attached.insert(package.clone());
+                for pkg in packages::attaching(&package, user_stubs) {
+                    file_pre_attached.insert(pkg.to_string(), AttachmentSelection::All);
+                    file_external_attached.insert(pkg.to_string(), AttachmentSelection::All);
+                }
                 source_package = Some(package);
             }
             let metadata = namespace_cache
@@ -665,8 +678,10 @@ fn resolve_workspace_context_with_libraries(
                     .or_insert_with(|| read_description_packages(&root))
                     .depends
                     .clone();
-                file_pre_attached.extend(depends.iter().cloned());
-                file_attached.extend(depends);
+                for dep in packages::with_attached(depends, user_stubs) {
+                    file_pre_attached.insert(dep.clone(), AttachmentSelection::All);
+                    file_external_attached.insert(dep, AttachmentSelection::All);
+                }
             }
             if source_package_lazy_data(&root) {
                 let datasets = dataset_cache
@@ -710,7 +725,9 @@ fn resolve_workspace_context_with_libraries(
                     .entry(root.clone())
                     .or_insert_with(|| read_description_packages(&root))
                     .clone();
-                file_pre_attached.extend(dependencies.depends.iter().cloned());
+                for dep in packages::with_attached(dependencies.depends.clone(), user_stubs) {
+                    file_pre_attached.insert(dep, AttachmentSelection::All);
+                }
                 let test_dependencies = packages::with_attached(
                     dependencies
                         .depends
@@ -728,29 +745,61 @@ fn resolve_workspace_context_with_libraries(
                         file_bindings.insert(SERIALIZED_BINDINGS_UNENUMERABLE.to_string());
                     }
                 }
-                file_attached.extend(test_dependencies);
-                file_attached.insert("testthat".to_string());
+                for package in test_dependencies {
+                    file_external_attached.insert(package, AttachmentSelection::All);
+                }
+                for package in packages::attaching("testthat", user_stubs) {
+                    file_external_attached.insert(package.to_string(), AttachmentSelection::All);
+                }
             }
             if relative.is_some_and(|path| path.starts_with("tests/testthat")) {
-                let helpers = testthat_helper_context(&root, &files);
+                let helpers = testthat_helper_context(&root, &files, user_stubs);
                 file_bindings.extend(helpers.bindings);
-                file_pre_attached.insert("testthat".to_string());
+                for package in packages::attaching("testthat", user_stubs) {
+                    file_pre_attached.insert(package.to_string(), AttachmentSelection::All);
+                }
                 let is_helper_file = relative.is_some_and(|path| {
                     is_testthat_helper(path) && path.parent() == Some(Path::new("tests/testthat"))
                 });
                 if !is_helper_file {
-                    file_pre_attached.extend(helpers.eager_attached.iter().cloned());
+                    for (package, selection) in &helpers.eager_attached {
+                        file_pre_attached
+                            .entry(package.clone())
+                            .and_modify(|existing| *existing = existing.join(selection))
+                            .or_insert_with(|| selection.clone());
+                    }
                 }
-                file_attached.extend(helpers.attached);
+                for (package, selection) in helpers.attached {
+                    file_external_attached
+                        .entry(package)
+                        .and_modify(|existing| *existing = existing.join(&selection))
+                        .or_insert(selection);
+                }
             }
         }
-        file_package_facts.pre_attached = packages::with_attached(file_pre_attached, user_stubs)
-            .into_iter()
+        file_package_facts.pre_attached = file_pre_attached.keys().cloned().collect();
+        file_package_facts.pre_attached_selections = file_pre_attached
+            .iter()
+            .filter(|(_, selection)| **selection != AttachmentSelection::All)
+            .map(|(package, selection)| (package.clone(), selection.clone()))
             .collect();
-        file_attached.extend(packages::attached_packages(file));
-        let independently_attached = packages::with_attached(file_attached, user_stubs);
-        let mut file_attached = independently_attached.clone();
-        file_attached.extend(packages::with_attached(file_namespace_only, user_stubs));
+        let own_attached =
+            packages::file_attached_packages(file, user_stubs, &file_package_facts.pre_attached);
+        let mut independently_attached = file_external_attached;
+        for (package, selection) in own_attached.selections {
+            if !packages::stmts_contain_detach(&file.stmts)
+                && file_pre_attached.contains_key(&package)
+            {
+                continue;
+            }
+            independently_attached
+                .entry(package)
+                .and_modify(|existing| *existing = existing.join(&selection))
+                .or_insert(selection);
+        }
+        let namespace_only = packages::with_attached(file_namespace_only, user_stubs);
+        let mut file_attached: HashSet<String> = independently_attached.keys().cloned().collect();
+        file_attached.extend(namespace_only.iter().cloned());
         for package in &file_attached {
             // The package currently being checked gets any shipped typeshed,
             // but its bindings come from this source tree. Reading exports
@@ -759,7 +808,9 @@ fn resolve_workspace_context_with_libraries(
             if source_package.as_ref() == Some(package) {
                 continue;
             }
-            let excluded = (!independently_attached.contains(package))
+            let attach_selection = independently_attached.get(package);
+            let in_namespace_only = namespace_only.contains(package);
+            let ns_excluded = in_namespace_only
                 .then(|| {
                     file_package_facts
                         .namespace_imports
@@ -767,8 +818,19 @@ fn resolve_workspace_context_with_libraries(
                         .and_then(|imports| imports.get(package))
                 })
                 .flatten();
-            let is_included =
-                |name: &String| excluded.is_none_or(|excluded| !excluded.contains(name.as_str()));
+            let is_included = |name: &String| {
+                let by_attach = attach_selection.is_some_and(|sel| sel.may_attach(name.as_str()));
+                let by_ns = in_namespace_only
+                    && ns_excluded.is_none_or(|excluded| !excluded.contains(name.as_str()));
+                by_attach || by_ns
+            };
+            let closed_include_only = !in_namespace_only
+                && attach_selection.is_some_and(|sel| sel.is_closed_include_only().is_some());
+            if let Some(included_names) =
+                attach_selection.and_then(AttachmentSelection::is_closed_include_only)
+            {
+                file_bindings.extend(included_names.iter().cloned());
+            }
             let (exports, resolved) = export_cache.entry(package.clone()).or_insert_with(|| {
                 installed_package_info(package, &library_roots, preferred_version.as_deref())
             });
@@ -806,10 +868,26 @@ fn resolve_workspace_context_with_libraries(
                 // leave unlisted names open so they do not trigger RY010 while
                 // known signatures still apply (#926), without treating the
                 // partial import itself as unknown binding effects (#945).
-                if typeshed.partial && exports.is_empty() {
+                // A closed `include.only` attachment cannot introduce any export
+                // outside its listed names, so it never opens the search path.
+                if typeshed.partial && exports.is_empty() && !closed_include_only {
                     file_bindings.insert(PARTIAL_STUB_BINDINGS_OPEN.to_string());
                 }
             }
+        }
+        for package in &file_attached {
+            let file_sel = if namespace_only.contains(package) {
+                AttachmentSelection::All
+            } else {
+                independently_attached
+                    .get(package)
+                    .cloned()
+                    .unwrap_or(AttachmentSelection::All)
+            };
+            attached_selections
+                .entry(package.clone())
+                .and_modify(|existing| *existing = existing.join(&file_sel))
+                .or_insert(file_sel);
         }
         attached.extend(file_attached.iter().cloned());
         bare_attached.insert(file.path.clone(), file_attached);
@@ -823,8 +901,10 @@ fn resolve_workspace_context_with_libraries(
             s3_method_functions.insert(file.path.clone(), file_s3_method_functions);
         }
     }
+    attached_selections.retain(|_, selection| *selection != AttachmentSelection::All);
     Ok(WorkspaceContext {
         attached_packages: attached,
+        attached_selections,
         bare_bindings: bare_attached,
         external_bindings: bindings,
         package_facts,
@@ -1106,11 +1186,15 @@ fn read_description_packages(root: &Path) -> DescriptionPackages {
 #[derive(Default)]
 struct TestthatHelperContext {
     bindings: HashSet<String>,
-    attached: HashSet<String>,
-    eager_attached: HashSet<String>,
+    attached: BTreeMap<String, AttachmentSelection>,
+    eager_attached: BTreeMap<String, AttachmentSelection>,
 }
 
-fn testthat_helper_context(root: &Path, files: &[&SourceFile]) -> TestthatHelperContext {
+fn testthat_helper_context(
+    root: &Path,
+    files: &[&SourceFile],
+    user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
+) -> TestthatHelperContext {
     let directory = root.join("tests/testthat");
     let paths = match std::fs::read_dir(&directory) {
         Ok(entries) => entries
@@ -1121,6 +1205,7 @@ fn testthat_helper_context(root: &Path, files: &[&SourceFile]) -> TestthatHelper
         Err(_) => Vec::new(),
     };
     let mut context = TestthatHelperContext::default();
+    let empty_pre_attached = BTreeSet::new();
     visit_r_sources(
         root,
         paths,
@@ -1129,10 +1214,21 @@ fn testthat_helper_context(root: &Path, files: &[&SourceFile]) -> TestthatHelper
             is_testthat_helper(relative) && relative.parent() == Some(Path::new("tests/testthat"))
         },
         |file| {
-            context.attached.extend(packages::attached_packages(file));
-            context
-                .eager_attached
-                .extend(packages::top_level_attached_packages(file));
+            let parsed = packages::file_attached_packages(file, user_stubs, &empty_pre_attached);
+            for (package, selection) in parsed.selections {
+                context
+                    .attached
+                    .entry(package)
+                    .and_modify(|existing| *existing = existing.join(&selection))
+                    .or_insert(selection);
+            }
+            for (package, selection) in parsed.top_level {
+                context
+                    .eager_attached
+                    .entry(package)
+                    .and_modify(|existing| *existing = existing.join(&selection))
+                    .or_insert(selection);
+            }
             context.bindings.extend(top_level_assignments(file));
         },
     );

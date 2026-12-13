@@ -1145,6 +1145,11 @@ impl Checker {
                 // Equally shadowable by a mask.
                 if self.bare_loaded.iter().any(|pkg| {
                     !self.excluded_namespace_import(pkg, name)
+                        && self.package_may_attach_name(
+                            pkg,
+                            name,
+                            crate::resolve::StubLookup::Ordinary,
+                        )
                         && self.package_is_known(pkg)
                         && self
                             .package_typeshed(pkg)
@@ -1157,6 +1162,12 @@ impl Checker {
                         origin = crate::use_facts::TypeOrigin::Stub;
                         RType::scalar(Mode::Function)
                     };
+                }
+                // A binding explicitly named in a closed `include.only`
+                // attachment (e.g. `library(unknown_pkg, include.only = "foo")`)
+                // resolves as opaque without opening the rest of the search path.
+                if self.is_selectively_attached_binding(name) {
+                    return RType::unknown();
                 }
                 // User-defined function in the FnTable used as a
                 // value? Same treatment.

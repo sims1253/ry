@@ -1096,10 +1096,11 @@ impl Checker {
     }
 
     pub(crate) fn collect_s7_operators(&mut self, stmts: &[Stmt]) {
-        let (attached, _) = self.collect_raw_attachments(stmts);
+        let (attached, _, attached_selections) = self.collect_raw_attachments(stmts);
         let mut collector = S7Collector {
             checker: self,
             attached,
+            attached_selections,
             inventory: S7Operators::default(),
             seen_binding_keys: FxSet::default(),
             seen_top_level_calls: FxSet::default(),
@@ -1133,6 +1134,7 @@ struct FnScopeFrame {
 struct S7Collector<'a> {
     checker: &'a Checker,
     attached: Vec<String>,
+    attached_selections: HashMap<String, ry_workspace::AttachmentSelection>,
     inventory: S7Operators,
     /// Top-level class binding keys unconditionally bound so far in this file,
     /// used to decide when a rebind resets top-level call deduplication.
@@ -1318,14 +1320,24 @@ impl S7Collector<'_> {
                             .get("S7")
                             .is_some_and(|names| !names.contains(binding))
                     })
-                || self
-                    .checker
-                    .package_facts
-                    .pre_attached
-                    .iter()
-                    .any(|pkg| pkg == "S7")
-                || self.checker.bare_loaded.contains("S7")
-                || self.attached.iter().any(|pkg| pkg == "S7"))
+                || (self.checker.package_facts.pre_attached.contains("S7")
+                    && self
+                        .checker
+                        .package_facts
+                        .pre_attached_selections
+                        .get("S7")
+                        .is_none_or(|sel| sel.may_attach(binding)))
+                || (self.checker.bare_loaded.contains("S7")
+                    && self.checker.package_may_attach_name(
+                        "S7",
+                        binding,
+                        crate::resolve::StubLookup::Ordinary,
+                    ))
+                || (self.attached.iter().any(|pkg| pkg == "S7")
+                    && self
+                        .attached_selections
+                        .get("S7")
+                        .is_none_or(|sel| sel.may_attach(binding))))
     }
 
     fn class_constructor(&self, expr: &Expr, depth: usize, cap_as_any: bool) -> Option<Class> {

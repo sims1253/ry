@@ -126,6 +126,7 @@ impl Checker {
         let guarded_len = self.guarded_null_names.len();
         narrowing.collect_names(&mut self.guarded_null_names);
         let saved_executed_attachments = self.executed_attachments.clone();
+        let saved_selective_bindings = self.selective_attached_bindings.clone();
         let mark = scope.begin_snapshot();
         for name in apply_narrowing_branch(scope, narrowing, NarrowingBranch::Then) {
             narrowed.insert(name.to_string());
@@ -142,6 +143,10 @@ impl Checker {
         let then_executed_attachments = std::mem::replace(
             &mut self.executed_attachments,
             saved_executed_attachments.clone(),
+        );
+        let then_selective_bindings = std::mem::replace(
+            &mut self.selective_attached_bindings,
+            saved_selective_bindings.clone(),
         );
         // Moved out, not cloned: `finish_snapshot` restores the
         // field wholesale from the mark, so the taken set is the
@@ -169,6 +174,10 @@ impl Checker {
         self.guarded_null_names.truncate(guarded_len);
         let else_executed_attachments =
             std::mem::replace(&mut self.executed_attachments, saved_executed_attachments);
+        let else_selective_bindings = std::mem::replace(
+            &mut self.selective_attached_bindings,
+            saved_selective_bindings,
+        );
         let else_failed_namespaces = std::mem::take(&mut scope.failed_namespaces);
         let mut else_delta =
             scope.finish_snapshot(mark, std::mem::take(&mut self.journal_delta_cache));
@@ -183,13 +192,26 @@ impl Checker {
             literal_cond != Some(true)
         };
         match (then_side_reaches, else_side_reaches) {
-            (true, false) => self.executed_attachments = then_executed_attachments,
-            (false, true) => self.executed_attachments = else_executed_attachments,
+            (true, false) => {
+                self.executed_attachments = then_executed_attachments;
+                self.selective_attached_bindings = then_selective_bindings;
+            }
+            (false, true) => {
+                self.executed_attachments = else_executed_attachments;
+                self.selective_attached_bindings = else_selective_bindings;
+            }
             (true, true) => {
                 self.executed_attachments = then_executed_attachments
                     .into_iter()
-                    .filter(|package| else_executed_attachments.contains(package))
+                    .filter_map(|(package, then_sel)| {
+                        else_executed_attachments
+                            .get(&package)
+                            .map(|else_sel| (package, then_sel.join(else_sel)))
+                    })
                     .collect();
+                self.selective_attached_bindings = then_selective_bindings;
+                self.selective_attached_bindings
+                    .extend(else_selective_bindings);
             }
             (false, false) => {}
         }

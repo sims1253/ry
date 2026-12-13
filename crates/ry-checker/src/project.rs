@@ -63,11 +63,17 @@ pub struct Project {
     /// Declared packages unioned with every file's `library`/`require`
     /// attachments. The dplyr NSE gating reads this project-wide view.
     loaded: std::collections::HashSet<String>,
+    /// Project-wide export selections for packages in `loaded`. Absent entries
+    /// attach all exports.
+    loaded_selections: HashMap<String, ry_workspace::AttachmentSelection>,
     /// Packages explicitly configured by the caller. Kept separate from
     /// `loaded`, which also contains packages discovered in source files,
     /// so removing a `library()` call during an incremental edit removes
     /// that package from the next project-wide union.
     declared_loaded: HashSet<String>,
+    /// Non-`All` export selections explicitly supplied with `declared_loaded`
+    /// (from `WorkspaceContext::attached_selections`).
+    declared_loaded_selections: HashMap<String, ry_workspace::AttachmentSelection>,
     /// Per-file bare-name search paths, kept apart from `loaded`.
     bare_loaded: HashMap<String, HashSet<String>>,
     /// Names bound by project metadata such as `NAMESPACE` imports:
@@ -109,6 +115,10 @@ pub struct Project {
     invalidated_fns: HashSet<String>,
     /// The `loaded` set from the previous emit. A change re-emits every file.
     prev_loaded: Option<HashSet<String>>,
+    /// The `loaded_selections` map from the previous emit. Changing a file's
+    /// `include.only` / `exclude` without changing the package name set must
+    /// still invalidate fixpoint refinement and re-emit dependent files.
+    prev_loaded_selections: Option<HashMap<String, ry_workspace::AttachmentSelection>>,
     /// Whether `refine_and_emit` has completed at least once.
     has_prev_emit: bool,
     /// A reorder since the last check may change which definition wins
@@ -160,6 +170,7 @@ pub(crate) struct CollectedFile {
     pub(crate) fn_table: FnTable,
     pub(crate) return_slots: ReturnSlots,
     pub(crate) loaded: HashSet<String>,
+    pub(crate) attachment_selections: HashMap<String, ry_workspace::AttachmentSelection>,
     pub(crate) attach_order: Vec<String>,
     pub(crate) eager_attachments: HashSet<String>,
 }
@@ -427,6 +438,21 @@ impl Project {
         self.mark_all_dirty();
     }
 
+    pub fn set_loaded_selections(
+        &mut self,
+        selections: HashMap<String, ry_workspace::AttachmentSelection>,
+    ) {
+        if self.declared_loaded_selections == selections {
+            return;
+        }
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.set_loaded_selections(selections.clone());
+        }
+        self.declared_loaded_selections = selections.clone();
+        self.loaded_selections = selections;
+        self.mark_all_dirty();
+    }
+
     pub fn set_bare_loaded(&mut self, loaded: HashMap<String, HashSet<String>>) {
         if self.bare_loaded == loaded {
             return;
@@ -655,6 +681,7 @@ impl Project {
         );
         let return_slots = Arc::new(std::mem::take(&mut self.return_slots));
         let loaded = Arc::new(std::mem::take(&mut self.loaded));
+        let loaded_selections = Arc::new(std::mem::take(&mut self.loaded_selections));
 
         let (path, file) = &self.files[index];
         let mut emitter =
@@ -671,12 +698,13 @@ impl Project {
         emitter.set_namespace_superassigned(pool.map(|pool| Arc::new(pool.superassigned.clone())));
         emitter.set_return_masked_packages(return_masked_packages);
         emitter.set_shared_loaded(Arc::clone(&loaded));
-        emitter.set_bare_loaded(
-            self.bare_loaded
-                .get(path)
-                .cloned()
-                .unwrap_or_else(|| loaded.as_ref().clone()),
-        );
+        emitter.set_shared_loaded_selections(Arc::clone(&loaded_selections));
+        if let Some(bare) = self.bare_loaded.get(path) {
+            emitter.set_bare_loaded(bare.clone());
+        } else {
+            emitter.set_bare_loaded(loaded.as_ref().clone());
+            emitter.set_bare_selections(Arc::clone(&loaded_selections));
+        }
         emitter.set_user_stubs(Arc::clone(&self.user_stubs));
         emitter.set_box_modules(box_modules);
         emitter.set_external_bindings(
@@ -712,6 +740,7 @@ impl Project {
         self.fn_table = Arc::unwrap_or_clone(fn_table);
         self.return_slots = Arc::unwrap_or_clone(return_slots);
         self.loaded = Arc::unwrap_or_clone(loaded);
+        self.loaded_selections = Arc::unwrap_or_clone(loaded_selections);
         self.has_prev_emit = true;
         facts
     }
@@ -754,6 +783,7 @@ impl Project {
         self.file_known_vars.clear();
         self.dirty_paths = self.files.iter().map(|(p, _)| p.clone()).collect();
         self.prev_loaded = None;
+        self.prev_loaded_selections = None;
         self.has_prev_emit = false;
         self.prev_fn_returns.clear();
         self.file_read_fns.clear();

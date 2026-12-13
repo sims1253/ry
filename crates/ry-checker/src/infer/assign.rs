@@ -220,6 +220,7 @@ impl Checker {
                 if !matches!(base.as_ref(), Expr::Ident { .. }) {
                     invalidate_nested_plain_list_root(base, scope);
                 }
+                clear_string_values_on_target_root(base, scope);
             }
             // `f(x, ...) <- v` calls `f<-`, never the getter `f`, so only
             // the arguments are evaluated here.
@@ -864,7 +865,7 @@ impl Checker {
                 // Nested subassignment (`l$a[[1]] <- TRUE`, `l$a$k <- ...`)
                 // mutates the child without updating its inner schema, length,
                 // or coerced mode.
-                field_type.string_values = None;
+                clear_string_values_deep(&mut field_type);
                 if field_type.mode == Mode::List {
                     field_type.columns = None;
                     field_type.length = Length::Unknown;
@@ -1229,6 +1230,10 @@ impl Checker {
                     && base_t.class.is_classless()
                 {
                     schema.columns.clear();
+                } else {
+                    for (_, col_ty) in &mut schema.columns {
+                        clear_string_values_deep(col_ty);
+                    }
                 }
                 schema.complete = false;
                 let old = base_t.length;
@@ -1390,11 +1395,51 @@ fn invalidate_nested_plain_list_root(expr: &Expr, scope: &mut Scope) {
     }
     if let Expr::Ident { name, .. } = cursor
         && let Some(mut root_type) = scope.get(name).cloned()
-        && root_type.mode == Mode::List
-        && !root_type.class.contains("data.frame")
     {
-        root_type.columns = None;
-        root_type.length = Length::Unknown;
+        if root_type.mode == Mode::List && !root_type.class.contains("data.frame") {
+            root_type.columns = None;
+            root_type.length = Length::Unknown;
+        }
+        clear_string_values_deep(&mut root_type);
+        scope.insert(name.clone(), root_type);
+    }
+}
+
+fn clear_string_values_deep(ty: &mut RType) {
+    ty.string_values = None;
+    if let Some(schema) = &ty.columns {
+        let mut updated = (**schema).clone();
+        for (_, col_ty) in &mut updated.columns {
+            clear_string_values_deep(col_ty);
+        }
+        ty.columns = Some(Arc::new(updated));
+    }
+    if let Some(members) = &ty.members {
+        let updated: Vec<RType> = members
+            .iter()
+            .cloned()
+            .map(|mut member| {
+                clear_string_values_deep(&mut member);
+                member
+            })
+            .collect();
+        ty.members = Some(updated.into());
+    }
+}
+
+fn clear_string_values_on_target_root(expr: &Expr, scope: &mut Scope) {
+    let mut cursor = expr;
+    while let Some(next) = match cursor {
+        Expr::Index { base, .. } => Some(base.as_ref()),
+        Expr::Call { args, .. } => args.first().map(|arg| &arg.value),
+        _ => None,
+    } {
+        cursor = next;
+    }
+    if let Expr::Ident { name, .. } = cursor
+        && let Some(mut root_type) = scope.get(name).cloned()
+    {
+        clear_string_values_deep(&mut root_type);
         scope.insert(name.clone(), root_type);
     }
 }

@@ -701,6 +701,32 @@ mod constant_shadowing_tests {
             df_subassign.iter().all(|d| d.code != "RY092"),
             "nested df$col[1] <- valid must clear stale string_values: {df_subassign:?}"
         );
+        for (label, src) in [
+            (
+                "positional table write df[1, 1] <-",
+                "df <- data.frame(side = \"top\")\n\
+                 df[1, 1] <- \"left\"\n\
+                 myenum::align(df$side)\n",
+            ),
+            (
+                "positional double-bracket df[[1]] <-",
+                "df <- data.frame(side = \"top\")\n\
+                 df[[1]] <- \"left\"\n\
+                 myenum::align(df$side)\n",
+            ),
+            (
+                "nested positional chain df[[1]][[1]] <-",
+                "df <- data.frame(side = \"top\")\n\
+                 df[[1]][[1]] <- \"left\"\n\
+                 myenum::align(df$side)\n",
+            ),
+        ] {
+            let diags = run(src);
+            assert!(
+                diags.iter().all(|d| d.code != "RY092"),
+                "{label} must clear stale string_values: {diags:?}"
+            );
+        }
     }
 
     #[test]

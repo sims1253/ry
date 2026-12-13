@@ -289,3 +289,22 @@ fn incremental_invalidation_tracks_widened_call_contracts() {
         "{reverted:?}"
     );
 }
+
+#[test]
+fn attach_open_search_path_blocks_widened_call_contracts() {
+    // `attach()` ahead of `package:base` can mask `*` or `return`, so both
+    // widened demand contracts and widened identity contracts stay silent.
+    let demand =
+        check("f <- function(x) { y <- x * 2; y + 1 }\nattach(list(`*` = paste))\nf('a')\n");
+    assert!(
+        demand.iter().all(|d| d.code != "RY092"),
+        "attach() must suppress widened demand contract RY092: {demand:?}"
+    );
+    let identity = check(
+        "id <- function(x) return(x)\nattach(list(return = function(v) 10L))\nr <- id('a')\nr + 1L\n",
+    );
+    assert!(
+        identity.iter().all(|d| d.code != "RY040"),
+        "attach() must suppress widened identity contract propagation: {identity:?}"
+    );
+}

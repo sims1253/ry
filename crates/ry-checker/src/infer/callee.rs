@@ -405,18 +405,7 @@ impl Checker {
             || (symbol == "return" && self.return_may_be_masked())
             || self.has_explicit_operator_mask(symbol, &quoted, &Scope::default())
             || self.fn_table.capture_writes.may_write(symbol)
-            || self.selective_attached_bindings.contains(symbol)
-        {
-            return BaseEnvProof::Unproven;
-        }
-        if !self.package_facts.base_before_search_path
-            && self.bare_loaded.iter().any(|pkg| {
-                self.package_may_attach_name(pkg, symbol, crate::resolve::StubLookup::Ordinary)
-                    && self.package_typeshed(pkg).is_some_and(|typeshed| {
-                        typeshed.functions.contains_key(symbol)
-                            || typeshed.datasets.contains_key(symbol)
-                    })
-            })
+            || self.search_path_may_mask_base_name(symbol, scope)
         {
             return BaseEnvProof::Unproven;
         }

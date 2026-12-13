@@ -107,3 +107,14 @@ else:
         )
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("check sample-diag", res.stderr)
+
+    def test_rejects_ry_toml_inside_typeshed_dir(self):
+        ry_bin = self.make_fake_ry(witness_diag=True, diag_match=True)
+        (self.typeshed / "ry.toml").write_text('typeshed = ["stubs"]\n', encoding="utf-8")
+        res = subprocess.run(
+            ["bash", str(self.script), str(ry_bin), str(self.typeshed)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("ry.toml", res.stderr)

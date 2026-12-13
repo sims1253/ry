@@ -27,6 +27,13 @@ if [[ ! -d "$fixture_dir" || ! -f "$expectations" || ! -f "$dump_expectations" ]
   exit 1
 fi
 
+# Config discovery anchors at the fixture's parent chain; an upstream ry.toml
+# would silently override embedded stubs instead of exercising SpecialCallProvenance::Proven.
+if find "$R_TYPESHED_DIR" -name ry.toml -print -quit | grep -q .; then
+  echo "embedded-typeshed: $R_TYPESHED_DIR contains an ry.toml; gate must run without config overrides" >&2
+  exit 1
+fi
+
 failures=0
 checked=0
 
@@ -47,14 +54,20 @@ for fixture in "$fixture_dir"/*-clean.R "$fixture_dir"/*-diag.R; do
   [ -e "$fixture" ] || continue
   stem=$(basename "$fixture" .R)
   checked=$((checked + 1))
-  actual=$("$RY_BIN" check --exit-zero --color never --output-format json "$fixture" 2>/dev/null \
+  if ! actual=$("$RY_BIN" check --exit-zero --color never --output-format json "$fixture" 2>/dev/null \
     | python3 -c 'import json,sys; print(json.dumps(sorted(
         [(d["code"], d["severity"], d["line"], d["column"])
-         for d in json.load(sys.stdin)])))')
-  expected=$(python3 -c 'import json,sys; print(json.dumps(sorted(
+         for d in json.load(sys.stdin)])))'); then
+    fail "check $stem: ry/python3 pipeline failed"
+    continue
+  fi
+  if ! expected=$(python3 -c 'import json,sys; print(json.dumps(sorted(
       [(d["code"], d["severity"], d["line"], d["column"])
        for d in json.load(open(sys.argv[1]))[sys.argv[2]]])))' \
-    "$expectations" "$stem")
+    "$expectations" "$stem"); then
+    fail "check $stem: missing or invalid expectation in $expectations"
+    continue
+  fi
   if [ "$actual" = "$expected" ]; then
     pass "check $stem"
   else
@@ -69,14 +82,20 @@ for fixture in "$fixture_dir"/dump-*.R; do
   stem="${stem#dump-}"
   checked=$((checked + 1))
   cp "$fixture" "$scratch/$stem.R"
-  actual=$(cd "$scratch" && "$RY_BIN" dump-types --format json "$stem.R" 2>/dev/null \
+  if ! actual=$(cd "$scratch" && "$RY_BIN" dump-types --format json "$stem.R" 2>/dev/null \
     | python3 -c 'import json,sys; print(json.dumps(
         {b["name"]: b["type"]
          for b in json.load(sys.stdin)["files"][0]["scopes"][0]["bindings"]},
-        sort_keys=True))')
-  expected=$(python3 -c 'import json,sys; print(json.dumps(
+        sort_keys=True))'); then
+    fail "dump $stem: ry/python3 pipeline failed"
+    continue
+  fi
+  if ! expected=$(python3 -c 'import json,sys; print(json.dumps(
       json.load(open(sys.argv[1]))[sys.argv[2]]["bindings"], sort_keys=True))' \
-    "$dump_expectations" "$stem")
+    "$dump_expectations" "$stem"); then
+    fail "dump $stem: missing or invalid expectation in $dump_expectations"
+    continue
+  fi
   if [ "$actual" = "$expected" ]; then
     pass "dump $stem"
   else
@@ -94,9 +113,10 @@ fi
 witness="$scratch/embedded_provenance_witness.R"
 printf 'local("a") + 1L\n' > "$witness"
 checked=$((checked + 1))
-witness_codes=$("$RY_BIN" check --exit-zero --color never --output-format json "$witness" 2>/dev/null \
-  | python3 -c 'import json,sys; print(json.dumps(sorted(d["code"] for d in json.load(sys.stdin))))')
-if [ "$witness_codes" = '["RY040"]' ]; then
+if ! witness_codes=$("$RY_BIN" check --exit-zero --color never --output-format json "$witness" 2>/dev/null \
+  | python3 -c 'import json,sys; print(json.dumps(sorted(d["code"] for d in json.load(sys.stdin))))'); then
+  fail "embedded provenance witness: ry/python3 pipeline failed"
+elif [ "$witness_codes" = '["RY040"]' ]; then
   pass "embedded provenance witness (local(\"a\") + 1L -> RY040)"
 else
   fail "embedded provenance witness: expected [\"RY040\"], got $witness_codes"

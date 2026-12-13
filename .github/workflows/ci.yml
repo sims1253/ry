@@ -64,6 +64,7 @@ jobs:
           rm -rf /tmp/r-typeshed-embedded
           git clone --quiet --filter=blob:none https://github.com/sims1253/r-typeshed /tmp/r-typeshed-embedded
           git -C /tmp/r-typeshed-embedded checkout --quiet "$commit"
+          cargo build --locked -p ry-cli
           scripts/test_embedded_typeshed.sh target/debug/ry /tmp/r-typeshed-embedded
 
   # Separate from Build & test so a format or lint error fails in about a

@@ -21,6 +21,28 @@ enum CallTarget {
     Unknown,
 }
 
+/// How strongly the checker can prove that a base syntax or operator binding
+/// (such as `{`, `(`, `return`, `<-`, `+`, `$`) resolves to `base` in a
+/// definition's lexical environment (#989).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BaseEnvProof {
+    /// No local, enclosing-frame, project, imported, external, attached-stub,
+    /// or dynamic binding masks the symbol in the definition's environment.
+    ProvenBase,
+    /// An explicit or dynamic binding may shadow the symbol in the
+    /// definition's environment.
+    Unproven,
+}
+
+/// Exact `UserFn` definition proven for a call head, together with whether it
+/// resolved from a lexical local binding in the current file rather than a
+/// top-level project definition.
+#[derive(Debug, Clone)]
+pub(super) struct ExactDefinition {
+    pub(super) function: UserFn,
+    pub(super) lexical_local: bool,
+}
+
 pub(super) struct CallHead {
     target: CallTarget,
     // The selected stub's contract, or evaluation metadata inherited by a
@@ -36,7 +58,7 @@ pub(super) struct CallHead {
     pub(super) function_evidence: CallHeadFunctionEvidence,
     pub(super) generic_receiver: Option<usize>,
     check_project_arguments: bool,
-    contract_applies: bool,
+    contract_definition: Option<ExactDefinition>,
     bound_definition: Option<FunctionId>,
     pub(super) base_list_apply: bool,
     pub(super) qualified: bool,
@@ -67,12 +89,13 @@ impl CallHead {
         self.metadata.as_ref()
     }
 
-    /// The selected definition's call contract, under the proof that lets
-    /// RY090/RY091 read its formals plus proof that its body is the one the
-    /// call reaches (definitions that agree on formals may differ in bodies).
+    /// The selected definition's call contract, under the proof that the call
+    /// reaches that exact literal (top-level or nested local) and that every
+    /// base syntax and operator symbol its contract evaluates resolves to
+    /// `base` in the definition's lexical environment (#646, #989).
     pub(super) fn contract(&self) -> Option<(&UserFn, CallContract)> {
-        let function = self.user_function().filter(|_| self.contract_applies)?;
-        Some((function, function.contract?))
+        let def = self.contract_definition.as_ref()?;
+        Some((&def.function, def.function.contract?))
     }
 
     /// The definition this call site provably reaches: the selected project
@@ -154,34 +177,14 @@ impl Checker {
                     function.source_path == self.path
                         && scope.lexical_definition(lookup_name) == Some(function.definition_span)
                 }));
-        // A contract also needs the body to be the one this call reaches: no
-        // other literal binds the name, an eager top-level call follows the
-        // definition, an enclosing frame binds the name only to this exact
-        // unreplaced literal, no enclosing function's code (body or forced
-        // default, before or after this call) may bind it, and no quoted
-        // local spelling (`` `f` ``) masks it.
-        let semantic = semantic_argument_name(lookup_name);
-        let contract_applies = check_project_arguments
-            && !self.fn_table.may_install_bindings
-            && self.fn_table.functions.has_single_definition(lookup_name)
-            && function.as_ref().is_some_and(|function| {
-                self.definition_reaches_call(function, call_span)
-                    && scope
-                        .outward_function_definition(lookup_name)
-                        .is_none_or(|outward| {
-                            outward.is_some_and(|span| {
-                                function.source_path == self.path
-                                    && span == function.definition_span
-                                    && !self.fn_table.was_rebound_after_capture(&self.path, span)
-                            })
-                        })
-            })
-            && !self
-                .frame_writes
-                .iter()
-                .any(|writes| writes.may_write(semantic))
-            && !has_alternate_spelling(scope, lookup_name)
-            && !self.has_shadowing_enclosing_formal(scope, lookup_name);
+        let contract_definition = self.resolve_contract_definition(
+            qualified,
+            lookup_name,
+            function.as_ref(),
+            check_project_arguments,
+            scope,
+            call_span,
+        );
         // An alias retains the function it was bound to, not its target
         // name's current binding, so only an unrewritten head qualifies.
         let bound_definition = function
@@ -264,11 +267,171 @@ impl Checker {
             function_evidence,
             generic_receiver,
             check_project_arguments,
-            contract_applies,
+            contract_definition,
             bound_definition,
             base_list_apply,
             qualified,
         }
+    }
+
+    /// Resolve the exact `UserFn` definition (top-level or nested local) whose
+    /// [`CallContract`] applies at `call_span`, verifying that every base
+    /// syntax and operator symbol the contract relies on resolves to `base` in
+    /// the definition's lexical environment (#989).
+    fn resolve_contract_definition(
+        &self,
+        qualified: bool,
+        lookup_name: &str,
+        user_function: Option<&UserFn>,
+        check_project_arguments: bool,
+        scope: &Scope,
+        call_span: Span,
+    ) -> Option<ExactDefinition> {
+        if qualified
+            || self.fn_table.may_install_bindings
+            || has_alternate_spelling(scope, lookup_name)
+            || self.has_shadowing_enclosing_formal(scope, lookup_name)
+        {
+            return None;
+        }
+        let semantic = semantic_argument_name(lookup_name);
+        let candidate = if let Some(function) = user_function {
+            let top_level_ok = check_project_arguments
+                && self.fn_table.functions.has_single_definition(lookup_name)
+                && self.definition_reaches_call(function, call_span)
+                && scope
+                    .outward_function_definition(lookup_name)
+                    .is_none_or(|outward| {
+                        outward.is_some_and(|span| {
+                            function.source_path == self.path
+                                && span == function.definition_span
+                                && !self.fn_table.was_rebound_after_capture(&self.path, span)
+                        })
+                    })
+                && !self
+                    .frame_writes
+                    .iter()
+                    .any(|writes| writes.may_write(semantic));
+            top_level_ok.then(|| ExactDefinition {
+                function: function.clone(),
+                lexical_local: false,
+            })
+        } else if let Some(span) = scope.lexical_definition(lookup_name) {
+            let outward = scope.outward_function_definition(lookup_name);
+            let from_outward = outward.flatten() == Some(span);
+            let default_shadow = self
+                .enclosing_formals
+                .iter()
+                .any(|frame| frame.possible_default_writes.may_write(semantic));
+            let local_ok = !default_shadow
+                && !scope.uncertainty.unseen_rebinds
+                && (!from_outward
+                    || (!self.fn_table.was_rebound_after_capture(&self.path, span)
+                        && !self
+                            .frame_writes
+                            .iter()
+                            .any(|writes| writes.may_write(semantic))));
+            local_ok
+                .then(|| {
+                    self.fn_table
+                        .functions
+                        .get(&FunctionId::new(&self.path, span))
+                        .cloned()
+                        .map(|function| ExactDefinition {
+                            function,
+                            lexical_local: true,
+                        })
+                })
+                .flatten()
+        } else {
+            None
+        }?;
+        let contract = candidate.function.contract?;
+        let all_base = contract.required_base_symbols().all(|symbol| {
+            self.base_symbol_proof(&candidate.function, symbol, candidate.lexical_local, scope)
+                == BaseEnvProof::ProvenBase
+        });
+        all_base.then_some(candidate)
+    }
+
+    /// Enclosing-frame bindings (formals, body writes, untracked writes, and
+    /// installer presence) visible in `function`'s lexical closure chain.
+    fn enclosing_frame_bindings(&self, function: &UserFn) -> (crate::collect::WriteSet, bool) {
+        let mut enclosing_bindings = crate::collect::WriteSet::default();
+        let mut has_installer = false;
+        if function.source_path == self.path {
+            for frame in &self.enclosing_formals {
+                if frame.function_span.start <= function.definition_span.start
+                    && function.definition_span.end <= frame.function_span.end
+                {
+                    has_installer |= frame.has_installer_write;
+                    for name in &frame.names {
+                        if undecoded_spelling(name) {
+                            enclosing_bindings.opaque = true;
+                        } else {
+                            enclosing_bindings
+                                .names
+                                .insert(semantic_argument_name(name).to_string());
+                        }
+                    }
+                    enclosing_bindings.extend(frame.body_writes.clone());
+                    enclosing_bindings.extend(frame.untracked_writes.clone());
+                    enclosing_bindings.extend(frame.possible_default_writes.clone());
+                }
+            }
+        }
+        (enclosing_bindings, has_installer)
+    }
+
+    /// Prove whether `symbol` resolves to `base` in `function`'s definition
+    /// environment (#989).
+    pub(crate) fn base_symbol_proof(
+        &self,
+        function: &UserFn,
+        symbol: &str,
+        lexical_local: bool,
+        scope: &Scope,
+    ) -> BaseEnvProof {
+        let quoted = format!("`{symbol}`");
+        let env_replaced = function.source_path == self.path
+            && self
+                .dynamic_closure_literals
+                .environment_replaced
+                .contains(&function.definition_span);
+        if self.fn_table.may_install_bindings
+            || self.fn_table.has_escaped_binding_names
+            || self.escaped_external_bindings
+            || env_replaced
+            || (symbol == "return" && self.return_may_be_masked())
+            || self.has_explicit_operator_mask(symbol, &quoted, &Scope::default())
+            || self.fn_table.capture_writes.may_write(symbol)
+            || self.selective_attached_bindings.contains(symbol)
+        {
+            return BaseEnvProof::Unproven;
+        }
+        if !self.package_facts.base_before_search_path
+            && self.bare_loaded.iter().any(|pkg| {
+                self.package_may_attach_name(pkg, symbol, crate::resolve::StubLookup::Ordinary)
+                    && self.package_typeshed(pkg).is_some_and(|typeshed| {
+                        typeshed.functions.contains_key(symbol)
+                            || typeshed.datasets.contains_key(symbol)
+                    })
+            })
+        {
+            return BaseEnvProof::Unproven;
+        }
+        let (enclosing_bindings, has_installer) = self.enclosing_frame_bindings(function);
+        if has_installer || enclosing_bindings.may_write(symbol) {
+            return BaseEnvProof::Unproven;
+        }
+        if lexical_local
+            && (scope.data_mask_unknown
+                || scope.bindings.has_escaped_names()
+                || self.has_explicit_operator_mask(symbol, &quoted, scope))
+        {
+            return BaseEnvProof::Unproven;
+        }
+        BaseEnvProof::ProvenBase
     }
 
     /// Whether `function` is the binding this call site reaches: the exact
@@ -438,26 +601,7 @@ impl Checker {
     /// may be passed by value or by name, and no call or operator may
     /// dispatch while the project defines methods.
     fn runs_only_stub_code(&self, function: &UserFn) -> bool {
-        let mut enclosing_bindings = crate::collect::WriteSet::default();
-        if function.source_path == self.path {
-            for frame in &self.enclosing_formals {
-                if frame.function_span.start <= function.definition_span.start
-                    && function.definition_span.end <= frame.function_span.end
-                {
-                    for name in &frame.names {
-                        if undecoded_spelling(name) {
-                            enclosing_bindings.opaque = true;
-                        } else {
-                            enclosing_bindings
-                                .names
-                                .insert(semantic_argument_name(name).to_string());
-                        }
-                    }
-                    enclosing_bindings.extend(frame.body_writes.clone());
-                    enclosing_bindings.extend(frame.untracked_writes.clone());
-                }
-            }
-        }
+        let (enclosing_bindings, _) = self.enclosing_frame_bindings(function);
         let mut dispatches = false;
         let closed = self.check_stub_frame(
             &function.source_params,
@@ -765,7 +909,9 @@ impl Checker {
                     span,
                 );
             }
-            _ => {}
+            _ => {
+                self.check_contract_demand(lookup_name, head, args, arg_types);
+            }
         }
         self.check_declaration_call(
             original_name,

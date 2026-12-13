@@ -432,3 +432,81 @@ fn quoted_wrapper_bodies_do_not_perform_network() {
         assert_eq!(network_warnings(source), 0, "{source}");
     }
 }
+
+#[test]
+fn declarative_stub_network_call_tag_drives_ry124() {
+    let stub: ry_typeshed::Typeshed = serde_json::from_str(
+        r#"{
+            "schema_version": "2",
+            "package": "myhttp",
+            "version": "0.1.0",
+            "functions": {
+                "fetch": {
+                    "params": ["url"],
+                    "return": {"mode": "character", "length": "1"},
+                    "network_call": true
+                },
+                "GET": {
+                    "params": ["url"],
+                    "return": {"mode": "list", "length": "unknown"},
+                    "network_call": true
+                },
+                "url": {
+                    "params": ["description"],
+                    "return": {"mode": "character", "length": "1"},
+                    "network_call": true
+                },
+                "parse_url": {
+                    "params": ["url"],
+                    "return": {"mode": "list", "length": "unknown"}
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let stubs = Arc::new(std::collections::BTreeMap::from([(
+        "myhttp".to_string(),
+        stub,
+    )]));
+    // Qualified top-level call fires RY124, including names shared with built-in
+    // network heads (`GET`, `url`) in another package.
+    for src in [
+        "myhttp::fetch('https://example.invalid/x')",
+        "myhttp::GET('https://example.invalid/x')",
+        "myhttp::url('https://example.invalid/x')",
+    ] {
+        assert_eq!(
+            network_warnings_with(src, |c| {
+                c.set_user_stubs(Arc::clone(&stubs));
+            }),
+            1,
+            "{src}"
+        );
+    }
+    // Attached bare call and wrapper call both fire RY124.
+    assert_eq!(
+        network_warnings_with("library(myhttp)\nfetch('https://example.invalid/x')", |c| {
+            c.set_user_stubs(Arc::clone(&stubs));
+        }),
+        1
+    );
+    assert_eq!(
+        network_warnings_with(
+            "run <- function() myhttp::fetch('https://example.invalid/x')\nrun()",
+            |c| c.set_user_stubs(Arc::clone(&stubs)),
+        ),
+        1
+    );
+    // Untagged sibling, guarded call, and function-body-only call stay quiet.
+    for src in [
+        "myhttp::parse_url('https://example.invalid/x')",
+        "if (interactive()) myhttp::fetch('https://example.invalid/x')",
+        "f <- function() myhttp::fetch('https://example.invalid/x')",
+    ] {
+        assert_eq!(
+            network_warnings_with(src, |c| c.set_user_stubs(Arc::clone(&stubs))),
+            0,
+            "{src}"
+        );
+    }
+}

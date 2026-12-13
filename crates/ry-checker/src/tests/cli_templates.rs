@@ -294,3 +294,90 @@ fn pipe_assign_rebinding_shadows_later_regions() {
     let diags = check("f <- function(df) cli::cli_text(\"{data %<>% as.matrix} {ncol(data)}\")\n");
     assert!(diags.iter().all(|d| d.code != "RY125"), "{diags:?}");
 }
+
+#[test]
+fn declarative_stub_format_template_tag_drives_ry125() {
+    let stub: ry_typeshed::Typeshed = serde_json::from_str(
+        r#"{
+            "schema_version": "2",
+            "package": "mycli",
+            "version": "0.1.0",
+            "functions": {
+                "msg": {
+                    "params": ["message", "..."],
+                    "return": {"mode": "null", "length": "0"},
+                    "format_template": "cli_message"
+                },
+                "vtext": {
+                    "params": ["..."],
+                    "return": {"mode": "null", "length": "0"},
+                    "format_template": "cli_variadic_text"
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let stubs = Arc::new(std::collections::BTreeMap::from([(
+        "mycli".to_string(),
+        stub,
+    )]));
+    let run = |src: &str| {
+        check_with(src, |c: &mut Checker| {
+            c.set_user_stubs(Arc::clone(&stubs));
+        })
+    };
+    // CliMessage interpolates 1st positional, skips 2nd positional & `.envir`.
+    assert!(
+        run("f <- function(x) mycli::msg(\"cols: {ncol(data)}\")\n")
+            .iter()
+            .any(|d| d.code == "RY125")
+    );
+    assert!(
+        run("f <- function(x) mycli::msg(\"ok\", \"{ncol(data)}\")\n")
+            .iter()
+            .all(|d| d.code != "RY125")
+    );
+    assert!(
+        run("f <- function(x) mycli::msg(\"{ncol(data)}\", .envir = x)\n")
+            .iter()
+            .all(|d| d.code != "RY125")
+    );
+    // CliVariadicText interpolates later positional strings too.
+    assert!(
+        run("f <- function(x) mycli::vtext(\"a\", \"{ncol(data)}\")\n")
+            .iter()
+            .any(|d| d.code == "RY125")
+    );
+    // Attached bare tagged call fires RY125; local shadowing stays quiet.
+    // (`base::ncol` keeps the inner dimensional call proven under `library(mycli)`.)
+    assert!(
+        run("library(mycli)\nf <- function(x) msg(\"cols: {base::ncol(data)}\")\n")
+            .iter()
+            .any(|d| d.code == "RY125")
+    );
+    assert!(
+        run("library(mycli)\nf <- function(x) { msg <- function(s) s; msg(\"{base::ncol(data)}\") }\n")
+            .iter()
+            .all(|d| d.code != "RY125")
+    );
+    // Explicitly imported bare tagged call also fires RY125; wrong-package import stays quiet.
+    let imported = check_with(
+        "f <- function(x) msg(\"cols: {ncol(data)}\")\n",
+        |c: &mut Checker| {
+            c.set_user_stubs(Arc::clone(&stubs));
+            c.set_imported_from(HashMap::from([("msg".to_string(), "mycli".to_string())]));
+        },
+    );
+    assert!(imported.iter().any(|d| d.code == "RY125"), "{imported:?}");
+    let wrong_import = check_with(
+        "f <- function(x) msg(\"cols: {ncol(data)}\")\n",
+        |c: &mut Checker| {
+            c.set_user_stubs(Arc::clone(&stubs));
+            c.set_imported_from(HashMap::from([("msg".to_string(), "otherpkg".to_string())]));
+        },
+    );
+    assert!(
+        wrong_import.iter().all(|d| d.code != "RY125"),
+        "{wrong_import:?}"
+    );
+}

@@ -194,6 +194,45 @@ impl Checker {
                 ))
     }
 
+    /// Resolve a call's network classification: built-in Rust rules (including
+    /// connection constructors whose opening depends on `open` partial-arg
+    /// matching) apply to their owning package; otherwise consult the resolved
+    /// stub's unconditional declarative `network_call: true` tag (#1022).
+    fn resolved_network_head<'a>(
+        &'a self,
+        semantic_name: &'a str,
+        lookup_name: &str,
+    ) -> Option<(&'a str, NetworkHead, bool)> {
+        let builtin = network_head(lookup_name);
+        match Callee::parse(semantic_name) {
+            Callee::Qualified { package, .. } => {
+                let pkg = package.trim_end_matches(':');
+                if let Some((builtin_pkg, head)) = builtin
+                    && builtin_pkg == pkg
+                {
+                    return Some((builtin_pkg, head, false));
+                }
+                let (sig, owner) = self.resolve_typeshed_sig_with_package(semantic_name)?;
+                sig.network_call
+                    .then_some((owner.unwrap_or("base"), NetworkHead::Performs, true))
+            }
+            Callee::Bare(_) => {
+                if let Some((sig, owner)) = self.resolve_typeshed_sig_with_package(semantic_name) {
+                    let owner_pkg = owner.unwrap_or("base");
+                    if let Some((builtin_pkg, head)) = builtin
+                        && builtin_pkg == owner_pkg
+                    {
+                        return Some((builtin_pkg, head, false));
+                    }
+                    if sig.network_call {
+                        return Some((owner_pkg, NetworkHead::Performs, true));
+                    }
+                }
+                builtin.map(|(pkg, head)| (pkg, head, false))
+            }
+        }
+    }
+
     /// RY124: a proven network call evaluated while package code loads.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_top_level_network_call(
@@ -233,7 +272,9 @@ impl Checker {
             );
             return;
         }
-        let Some((package, network)) = network_head(lookup_name) else {
+        let Some((package, network, from_stub_tag)) =
+            self.resolved_network_head(semantic_name, lookup_name)
+        else {
             return;
         };
         if !call_reaches_network(network, args) {
@@ -246,17 +287,18 @@ impl Checker {
         // provided nothing local binds the name first.
         let qualified = Callee::parse(semantic_name).is_qualified();
         let proven = if qualified || crate::resolve::BASE_DATABASE_PACKAGES.contains(&package) {
-            matches!(
-                self.special_call_provenance(
-                    original_name,
-                    func,
-                    semantic_name,
-                    lookup_name,
-                    package,
-                    scope,
-                ),
-                crate::resolve::SpecialCallProvenance::Proven
-            ) && (qualified || self.bare_package_in_scope(lookup_name, package))
+            let provenance = self.special_call_provenance(
+                original_name,
+                func,
+                semantic_name,
+                lookup_name,
+                package,
+                scope,
+            );
+            let provenance_ok = matches!(provenance, crate::resolve::SpecialCallProvenance::Proven)
+                || (from_stub_tag
+                    && matches!(provenance, crate::resolve::SpecialCallProvenance::Ordinary));
+            provenance_ok && (qualified || self.bare_package_in_scope(lookup_name, package))
         } else {
             self.bare_package_in_scope(lookup_name, package)
                 && !self.call_head_bound_locally(lookup_name, scope)
@@ -341,7 +383,7 @@ impl Checker {
                 return ControlFlow::Continue(Descend::Skip);
             }
             let callee = Callee::parse(name);
-            if let Some((package, network)) = network_head(member)
+            if let Some((package, network, _)) = self.resolved_network_head(name, member)
                 && call_reaches_network(network, args)
                 && !self.in_guarded_span(*span)
                 && !in_dead_span(*span)

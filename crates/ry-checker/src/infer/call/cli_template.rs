@@ -18,13 +18,66 @@ impl Checker {
         args: &[Arg],
         scope: &Scope,
     ) {
-        if !crate::semantic_lists::is_cli_message_function(lookup_name)
-            || args.iter().any(|arg| arg.name.as_deref() == Some(".envir"))
-            || !matches!(
-                self.special_call_provenance(name, func, semantic_name, lookup_name, "cli", scope),
-                crate::resolve::SpecialCallProvenance::Proven
-            )
+        let (template_kind, package, from_stub_tag) = if let Some((sig, owner)) =
+            self.resolve_typeshed_sig_with_package(semantic_name)
+            && let Some(kind) = sig.format_template
         {
+            (kind, owner.unwrap_or("base"), true)
+        } else if crate::semantic_lists::is_cli_message_function(lookup_name) {
+            let kind = if lookup_name == "cli_text" {
+                ry_typeshed::FormatTemplateKind::CliVariadicText
+            } else {
+                ry_typeshed::FormatTemplateKind::CliMessage
+            };
+            (kind, "cli", false)
+        } else {
+            return;
+        };
+        if args.iter().any(|arg| arg.name.as_deref() == Some(".envir")) {
+            return;
+        }
+        let qualified = Callee::parse(semantic_name).is_qualified();
+        let provenance_ok = if !from_stub_tag
+            || qualified
+            || crate::resolve::BASE_DATABASE_PACKAGES.contains(&package)
+        {
+            let provenance = self.special_call_provenance(
+                name,
+                func,
+                semantic_name,
+                lookup_name,
+                package,
+                scope,
+            );
+            matches!(provenance, crate::resolve::SpecialCallProvenance::Proven)
+                || (from_stub_tag
+                    && matches!(provenance, crate::resolve::SpecialCallProvenance::Ordinary))
+        } else {
+            let quoted = format!("`{semantic_name}`");
+            let package_in_scope = match self.imported_from.get(lookup_name) {
+                Some(imported) => imported == package,
+                None => {
+                    self.bare_loaded.contains(package)
+                        && self.package_may_attach_name(
+                            package,
+                            lookup_name,
+                            crate::resolve::StubLookup::Ordinary,
+                        )
+                }
+            };
+            name == semantic_name
+                && package_in_scope
+                && !scope.data_mask_unknown
+                && !scope.is_parameter(lookup_name)
+                && !self.call_head_bound_locally(lookup_name, scope)
+                && !self.literal_bindings_may_shadow_package(
+                    [semantic_name, quoted.as_str()],
+                    &HashSet::new(),
+                    scope,
+                    package,
+                )
+        };
+        if !provenance_ok {
             return;
         }
         let mut literals: Vec<(&str, Span)> = Vec::new();
@@ -46,8 +99,11 @@ impl Checker {
                 // `rlang::abort`), and on the rest it binds a
                 // non-text formal (`id`, `after`, ...). The
                 // multi-bullet form is the `c(...)` vector in the
-                // first position; `cli_text` alone is variadic text.
-                if positional > 0 && lookup_name != "cli_text" {
+                // first position; `cli_text` (or `CliVariadicText`)
+                // alone is variadic text.
+                if positional > 0
+                    && template_kind != ry_typeshed::FormatTemplateKind::CliVariadicText
+                {
                     continue;
                 }
                 positional += 1;

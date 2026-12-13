@@ -2162,11 +2162,11 @@ fn validate_rtype(report: &mut ValidationReport, path: &Path, location: &str, rt
                 format!("{location}.enum: only `character` mode may declare enum values"),
             );
         }
-        if rtype.enum_values.len() > 64 {
+        if rtype.enum_values.len() > 32 {
             validation_error(
                 report,
                 path,
-                format!("{location}.enum: at most 64 enum values are supported"),
+                format!("{location}.enum: at most 32 enum values are supported"),
             );
         }
         let mut seen = std::collections::HashSet::new();
@@ -3435,5 +3435,23 @@ mod tests {
         std::fs::write(bad_dir.path().join("badvocab.json"), bad_stub).unwrap();
         let bad_report = validate_stub_dirs(&[bad_dir.path().to_path_buf()]);
         assert_eq!(bad_report.error_count(), 4, "{:?}", bad_report.problems);
+
+        // Enum cardinality boundary: 32 distinct values accepted, 33 rejected.
+        let make_enum_stub = |pkg: &str, count: usize| {
+            let vals: Vec<String> = (0..count).map(|i| format!("\"v{i}\"")).collect();
+            format!(
+                r#"{{"schema_version":"2","package":"{pkg}","version":"0.1.0","functions":{{"f":{{"params":["x"],"return":{{"mode":"character","length":"1","enum":[{}]}}}}}}}}"#,
+                vals.join(",")
+            )
+        };
+        let dir32 = tempfile::tempdir().unwrap();
+        std::fs::write(dir32.path().join("ok32.json"), make_enum_stub("ok32", 32)).unwrap();
+        let report32 = validate_stub_dirs(&[dir32.path().to_path_buf()]);
+        assert_eq!(report32.error_count(), 0, "{:?}", report32.problems);
+
+        let dir33 = tempfile::tempdir().unwrap();
+        std::fs::write(dir33.path().join("bad33.json"), make_enum_stub("bad33", 33)).unwrap();
+        let report33 = validate_stub_dirs(&[dir33.path().to_path_buf()]);
+        assert_eq!(report33.error_count(), 1, "{:?}", report33.problems);
     }
 }

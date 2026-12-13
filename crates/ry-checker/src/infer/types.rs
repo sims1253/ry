@@ -292,7 +292,16 @@ pub(crate) fn standalone_check_provably_rejects(actual: &RType, expected: &RType
             ry_core::types::ClassOpenness::Prefix => {
                 actual.class.satisfies_prefix(&expected_names) != Some(false)
             }
-            ry_core::types::ClassOpenness::Contains | ry_core::types::ClassOpenness::Exact => {
+            ry_core::types::ClassOpenness::Contains => {
+                if actual.class.is_exact() {
+                    expected_names
+                        .iter()
+                        .all(|name| actual.class.contains(name))
+                } else {
+                    actual.class.len > 0
+                }
+            }
+            ry_core::types::ClassOpenness::Exact => {
                 expected_names
                     .iter()
                     .any(|name| actual.class.contains(name))
@@ -869,6 +878,11 @@ mod mode_union_set_pins {
 
         assert!(!standalone_check_provably_rejects(&tibble, &contains_df));
         assert!(standalone_check_provably_rejects(&factor, &contains_df));
+        // Multi-class explicit `Contains` requires every listed class to appear.
+        let contains_both = RType::new(Mode::List, Length::Unknown)
+            .with_class(ClassVector::contains_classes(&["data.frame", "tbl_df"]));
+        assert!(standalone_check_provably_rejects(&plain_df, &contains_both));
+        assert!(!standalone_check_provably_rejects(&tibble, &contains_both));
         assert!(standalone_check_provably_rejects(&tibble, &exact_df));
         assert!(!standalone_check_provably_rejects(&plain_df, &exact_df));
         assert!(!standalone_check_provably_rejects(&tibble, &prefix_tbl));

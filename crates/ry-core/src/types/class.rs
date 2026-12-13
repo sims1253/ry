@@ -118,8 +118,10 @@ impl ClassVector {
     }
 
     /// A leading-prefix class vector constraint (`<c1, c2, ...>`, #818).
+    /// Marked `guarded` because the trailing superclasses are open.
     pub fn prefix(names: &[&str]) -> Self {
         ClassVector {
+            guarded: true,
             openness: ClassOpenness::Prefix,
             ..ClassVector::from_slice(names)
         }
@@ -135,10 +137,11 @@ impl ClassVector {
     }
 
     /// Override the openness of a known class vector, keeping `guarded`
-    /// consistent with `Contains`.
+    /// set for any open representation (`Prefix` or `Contains`) so legacy
+    /// consumers never mistake an open vector for a complete exact class list.
     pub fn with_openness(mut self, openness: ClassOpenness) -> Self {
         self.openness = openness;
-        self.guarded = openness == ClassOpenness::Contains;
+        self.guarded = openness != ClassOpenness::Exact;
         self
     }
 
@@ -305,6 +308,7 @@ impl ClassVector {
         out.known = true;
         if names.len() > 4 {
             out.openness = ClassOpenness::Prefix;
+            out.guarded = true;
         }
         out
     }

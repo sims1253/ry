@@ -578,7 +578,7 @@ pub(crate) fn body_entry_type(constraint: &TypeExpr) -> Option<RType> {
         TypeExpr::Unknown => Some(RType::unknown()),
         TypeExpr::ExactClass(_) | TypeExpr::ClassPrefix(_) | TypeExpr::ClassContains(_) => None,
         TypeExpr::Enum(values) => Some(
-            RType::new(Mode::Character, Length::One)
+            RType::new(Mode::Character, Length::Unknown)
                 .with_class(ClassVector::unknown())
                 .with_string_values(values.iter().map(String::as_str)),
         ),

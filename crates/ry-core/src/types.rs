@@ -2122,12 +2122,14 @@ mod tests {
         assert_eq!(factor.satisfies_prefix(&["tbl_df"]), Some(false));
 
         let open_prefix = ClassVector::prefix(&["tbl_df"]);
+        assert!(open_prefix.guarded);
         assert_eq!(open_prefix.satisfies_prefix(&["tbl_df"]), Some(true));
         assert_eq!(open_prefix.satisfies_prefix(&["tbl_df", "tbl"]), None);
         assert_eq!(open_prefix.satisfies_contains("data.frame"), None);
 
         let truncated = ClassVector::from_slice(&["c1", "c2", "c3", "c4", "c5"]);
         assert_eq!(truncated.openness, ClassOpenness::Prefix);
+        assert!(truncated.guarded);
         assert_eq!(truncated.satisfies_contains("data.frame"), None);
 
         let guarded = ClassVector::guard("data.frame");

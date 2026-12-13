@@ -17,6 +17,13 @@ All notable changes to ry are documented in this file.
 - Route `box::use()` package member calls (`pkg$member(...)`) through the same
   member-checking path as local module calls so `RY118` applies consistently
   once complete package export inventories are available (#1063).
+- Model `base::library()` and `base::require()` return contracts and selective
+  attachment (`include.only`, `exclude`, `attach.required`) with exact R
+  three-pass argument matching, including `logical.return = TRUE` returning
+  scalar `logical(1)`, `library(pkg)` returning a non-empty `character` vector,
+  zero-argument `library()` returning a `"libraryIQR"` list, closed
+  `include.only` scoping without opening partial/unknown stubs, and
+  first-attach-wins search-path semantics (#1065).
 
 ## [0.15.1] - 2026-12-06
 

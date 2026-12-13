@@ -25,7 +25,7 @@ pub(crate) enum SchemaProvider {
 
 /// What a [`Checker::stub_ladder`] walk resolves.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum StubLookup {
+pub(crate) enum StubLookup {
     /// Signatures, values, and predicates.
     Ordinary,
     /// Declarative verbs. Attached packages come from the project-wide
@@ -148,7 +148,7 @@ impl Checker {
                 .get(semantic_name)
                 .is_some_and(|pkg| pkg == package);
             if scope.data_mask_unknown
-                || (!explicit_import && self.search_path_may_mask_base(scope))
+                || (!explicit_import && self.search_path_may_mask_base_name(lookup_name, scope))
             {
                 return SpecialCallProvenance::AmbientUncertainty;
             }
@@ -216,6 +216,73 @@ impl Checker {
             .map(move |(typeshed, provider)| (typeshed, member, provider))
     }
 
+    /// Effective [`ry_workspace::AttachmentSelection`] governing `package` at
+    /// the current program point.
+    pub(crate) fn package_selection(
+        &self,
+        package: &str,
+        lookup: StubLookup,
+    ) -> &ry_workspace::AttachmentSelection {
+        use ry_workspace::AttachmentSelection;
+        if let Some(sel) = self.executed_attachments.get(package) {
+            return sel;
+        }
+        if self.package_facts.pre_attached.contains(package) {
+            return self
+                .package_facts
+                .pre_attached_selections
+                .get(package)
+                .unwrap_or(&AttachmentSelection::All);
+        }
+        if let Some(sel) = self.bare_selections.get(package) {
+            return sel;
+        }
+        if lookup == StubLookup::Schema
+            && !self.bare_loaded.contains(package)
+            && let Some(sel) = self.loaded_selections.get(package)
+        {
+            return sel;
+        }
+        &AttachmentSelection::All
+    }
+
+    /// Whether `package`'s attachment may place `name` onto the search path.
+    pub(crate) fn package_may_attach_name(
+        &self,
+        package: &str,
+        name: &str,
+        lookup: StubLookup,
+    ) -> bool {
+        self.package_selection(package, lookup).may_attach(name)
+    }
+
+    /// Whether `package`'s attachment definitely places `name` ahead of `base`.
+    pub(crate) fn package_must_attach_name(
+        &self,
+        package: &str,
+        name: &str,
+        lookup: StubLookup,
+    ) -> bool {
+        self.package_selection(package, lookup).must_attach(name)
+    }
+
+    /// Whether `name` was explicitly included by a closed `include.only = ...`
+    /// attachment on this file's search path (even when the package has no
+    /// stub or is partial).
+    pub(crate) fn is_selectively_attached_binding(&self, name: &str) -> bool {
+        self.selective_attached_bindings.contains(name)
+            || self.bare_loaded.iter().any(|package| {
+                self.package_selection(package, StubLookup::Ordinary)
+                    .is_closed_include_only()
+                    .is_some_and(|included| included.contains(name))
+            })
+            || self.executed_attachments.values().any(|selection| {
+                selection
+                    .is_closed_include_only()
+                    .is_some_and(|included| included.contains(name))
+            })
+    }
+
     /// Rungs 3 and 4 of [`Self::stub_ladder`]: the attached packages and the
     /// base database. Ordinary lookup reads this file's own search path,
     /// `bare_loaded`. Schema lookup reads `loaded`, the project-wide union,
@@ -231,6 +298,7 @@ impl Checker {
         } else {
             &self.bare_loaded
         };
+        let may_attach = move |package: &&str| self.package_may_attach_name(package, name, lookup);
         // Eager top-level code cannot see a package before its `library()`
         // call runs; it keeps base ahead of it.
         let masks_base = move |package: &&str| match &self.package_facts.namespace_imports {
@@ -248,9 +316,10 @@ impl Checker {
             // because the function runs after the file is sourced (without
             // promoting uncalled sibling functions' `library()` calls).
             None => {
-                self.package_facts.pre_attached.contains(*package)
-                    || self.executed_attachments.contains(*package)
-                    || (!self.runs_eagerly() && self.eager_attachments.contains(*package))
+                (self.package_facts.pre_attached.contains(*package)
+                    || self.executed_attachments.contains_key(*package)
+                    || (!self.runs_eagerly() && self.eager_attachments.contains(*package)))
+                    && self.package_must_attach_name(package, name, lookup)
             }
         };
         let excluded_namespace_only =
@@ -270,7 +339,9 @@ impl Checker {
             .chain(
                 self.search_path(attached)
                     .filter(move |package| {
-                        !masks_base(package) && !excluded_namespace_only(package)
+                        !masks_base(package)
+                            && !excluded_namespace_only(package)
+                            && may_attach(package)
                     })
                     .filter_map(stub),
             )
@@ -303,7 +374,7 @@ impl Checker {
         self.runs_eagerly()
             && !self.package_facts.pre_attached.contains(package)
             && self.eager_attachments.contains(package)
-            && !self.executed_attachments.contains(package)
+            && !self.executed_attachments.contains_key(package)
     }
 
     /// Whether the code being inferred runs as the file is sourced, rather
@@ -512,6 +583,7 @@ impl Checker {
             // as possible function candidates outside the local value
             // namespace.
             || self.external_bindings.contains(name)
+            || self.is_selectively_attached_binding(name)
             || self
                 .open_stubs(name, StubLookup::Ordinary)
                 .any(|(typeshed, _, _)| typeshed.functions.contains_key(name))
@@ -559,12 +631,17 @@ impl Checker {
         })
     }
 
-    /// Whether an attached package may supply a bare name ahead of base.
+    /// Whether an attached package may supply `name` ahead of base.
     /// Package `R/` code without whole-package imports looks up base before
     /// the search path, so there only an unknown search path can.
-    pub(crate) fn search_path_may_mask_base(&self, scope: &Scope) -> bool {
+    pub(crate) fn search_path_may_mask_base_name(&self, name: &str, scope: &Scope) -> bool {
         scope.has_open_search_path()
-            || (!self.package_facts.base_before_search_path && !self.bare_loaded.is_empty())
+            || self.selective_attached_bindings.contains(name)
+            || (!self.package_facts.base_before_search_path
+                && self
+                    .bare_loaded
+                    .iter()
+                    .any(|pkg| self.package_may_attach_name(pkg, name, StubLookup::Ordinary)))
     }
 
     /// Lenient variant of [`Self::resolves_to_base`]: same resolution
@@ -775,7 +852,7 @@ impl Checker {
         }
 
         // (e) An attached or unknown package may shadow.
-        if guard_search_path && self.search_path_may_mask_base(scope) {
+        if guard_search_path && self.search_path_may_mask_base_name(name, scope) {
             return false;
         }
 

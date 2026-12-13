@@ -77,7 +77,8 @@ fn stub_ladder_reads_import_then_search_path_order() {
     // A script that ran `library(Matrix)` reaches it before base (#933).
     checker.attach_order = vec!["Matrix".into()];
     checker.eager_attachments = HashSet::from(["Matrix".to_string()]);
-    checker.executed_attachments = HashSet::from(["Matrix".to_string()]);
+    checker.executed_attachments =
+        HashMap::from([("Matrix".to_string(), ry_workspace::AttachmentSelection::All)]);
     assert_eq!(from_matrix("diag", &checker), Some(true));
     // Package code reads base before an attached package it does not
     // import whole.
@@ -121,10 +122,14 @@ fn eager_package_scans_skip_attachments_that_have_not_run() {
     checker.attach_order = vec!["Matrix".into(), "lubridate".into()];
     checker.eager_attachments = checker.attach_order.iter().cloned().collect();
     let first = |checker: &Checker| checker.package_scan_order().next().map(str::to_owned);
-    checker.executed_attachments = HashSet::from(["Matrix".into(), "lubridate".into()]);
+    checker.executed_attachments = HashMap::from([
+        ("Matrix".into(), ry_workspace::AttachmentSelection::All),
+        ("lubridate".into(), ry_workspace::AttachmentSelection::All),
+    ]);
     assert_eq!(first(&checker).as_deref(), Some("lubridate"));
     // Eager code before `library(lubridate)` runs scans Matrix first.
-    checker.executed_attachments = HashSet::from(["Matrix".into()]);
+    checker.executed_attachments =
+        HashMap::from([("Matrix".into(), ry_workspace::AttachmentSelection::All)]);
     assert_eq!(first(&checker).as_deref(), Some("Matrix"));
     assert!(
         checker
@@ -141,8 +146,8 @@ fn package_loading_calls_have_distinct_return_types() {
     assert!(diags.is_empty(), "{diags:?}");
 
     let attached = scope.get("attached").expect("attached should be bound");
-    assert_eq!(attached.mode, Mode::Null);
-    assert_eq!(attached.length, Length::Zero);
+    assert_eq!(attached.mode, Mode::Character);
+    assert_eq!(attached.length, Length::Nonempty);
 
     let available = scope.get("available").expect("available should be bound");
     assert_eq!(available.mode, Mode::Logical);
@@ -1709,4 +1714,471 @@ fn box_package_calls_check_members_only_against_complete_inventories() {
             );
         }
     }
+}
+
+#[test]
+fn library_and_require_return_contracts_match_r() {
+    let src = concat!(
+        "attached <- library(stats)\n",
+        "explicit_false <- library(stats, logical.return = FALSE)\n",
+        "ok <- library(stats, logical.return = TRUE)\n",
+        "if (ok) 1L\n",
+        "if (library(stats, logical.return = TRUE)) 1L\n",
+        "dyn_flag <- TRUE\n",
+        "if (runif(1) > 0.5) dyn_flag <- FALSE\n",
+        "dyn_ret <- library(stats, logical.return = dyn_flag)\n",
+        "iqr <- library()\n",
+        "iqr_quiet <- library(quietly = TRUE)\n",
+        "help_info <- library(help = stats)\n",
+        "help_pos <- library(, stats)\n",
+        "ambig <- library(p = \"stats\")\n",
+        "req_partial <- require(p = \"stats\")\n",
+        "if (req_partial) 1L\n",
+        "conflict <- library(MASS, include.only = \"ginv\", exclude = NULL)\n",
+        "req_conflict <- require(MASS, include.only = \"ginv\", exclude = NULL)\n",
+        "dots_lib <- function(...) library(stats, ...)\n",
+        "dots_res <- dots_lib()\n",
+    );
+    let (diags, scope) = check_with_scope(src);
+    assert!(diags.is_empty(), "{diags:?}");
+
+    let attached = scope.get("attached").unwrap();
+    assert_eq!(attached.mode, Mode::Character);
+    assert_eq!(attached.length, Length::Nonempty);
+    assert!(!attached.value_facts.prior_na);
+
+    let explicit_false = scope.get("explicit_false").unwrap();
+    assert_eq!(explicit_false.mode, Mode::Character);
+    assert_eq!(explicit_false.length, Length::Nonempty);
+
+    let ok = scope.get("ok").unwrap();
+    assert_eq!(ok.mode, Mode::Logical);
+    assert_eq!(ok.length, Length::One);
+    assert!(!ok.value_facts.prior_na);
+
+    assert_eq!(scope.get("dyn_ret").unwrap().mode, Mode::Opaque);
+
+    for name in ["iqr", "iqr_quiet"] {
+        let ty = scope.get(name).unwrap();
+        assert_eq!(ty.mode, Mode::List, "{name}");
+        assert_eq!(ty.class, ClassVector::single("libraryIQR"), "{name}");
+    }
+
+    for name in ["help_info", "help_pos", "ambig", "conflict", "dots_res"] {
+        assert_eq!(scope.get(name).unwrap().mode, Mode::Opaque, "{name}");
+    }
+
+    for name in ["req_partial", "req_conflict"] {
+        let ty = scope.get(name).unwrap();
+        assert_eq!(ty.mode, Mode::Logical, "{name}");
+        assert_eq!(ty.length, Length::One, "{name}");
+    }
+
+    // `library(stats)` returns character (non-numeric -> RY040 on arithmetic),
+    // and `library()` returns a list (`libraryIQR` -> RY001 in `if`).
+    let bad_arith = check("library(stats) + 1L\n");
+    assert!(
+        bad_arith.iter().any(|d| d.code == "RY040"),
+        "expected RY040 on arithmetic with character return from library(stats): {bad_arith:?}"
+    );
+    let bad_iqr_if = check("if (library()) 1L\n");
+    assert!(
+        bad_iqr_if.iter().any(|d| d.code == "RY001"),
+        "expected RY001 on list condition from library(): {bad_iqr_if:?}"
+    );
+}
+
+#[test]
+fn library_evaluates_control_args_without_evaluating_nse_package_or_help() {
+    // Bare `package` and `help` are NSE-quoted when `character.only` is FALSE/omitted.
+    let clean = check("library(stats)\nlibrary(help = stats)\n");
+    assert!(clean.is_empty(), "{clean:?}");
+
+    // When `character.only = TRUE`, `package` is evaluated as an expression.
+    let missing_pkg = check("library(unbound_pkg_var, character.only = TRUE)\n");
+    assert!(
+        missing_pkg
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`unbound_pkg_var`")),
+        "expected RY010 on evaluated package arg: {missing_pkg:?}"
+    );
+
+    // Control arguments like `logical.return` and `include.only` are evaluated normally.
+    let missing_ctrl = check("library(stats, logical.return = unbound_flag)\n");
+    assert!(
+        missing_ctrl
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`unbound_flag`")),
+        "expected RY010 on evaluated control arg: {missing_ctrl:?}"
+    );
+}
+
+#[test]
+fn selective_attachment_include_only_exclude_and_first_attach_wins() {
+    // `include.only` binds only listed names and reports RY010 on excluded exports.
+    let diags = check("library(MASS, include.only = \"ginv\")\na <- ginv\nb <- mvrnorm\n");
+    assert!(
+        !diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`ginv`")),
+        "ginv should be bound: {diags:?}"
+    );
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`mvrnorm`")),
+        "mvrnorm must report RY010 under include.only = \"ginv\": {diags:?}"
+    );
+
+    // Repeat `library(MASS)` after `library(MASS, include.only = "ginv")` is a no-op in R.
+    let repeat_diags =
+        check("library(MASS, include.only = \"ginv\")\nlibrary(MASS)\nb <- mvrnorm\n");
+    assert!(
+        repeat_diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`mvrnorm`")),
+        "repeat library(MASS) is a no-op in R and must still report RY010 on mvrnorm: {repeat_diags:?}"
+    );
+
+    // Detaching allows a subsequent `library(MASS)` to attach all exports.
+    let after_detach = check(
+        "library(MASS, include.only = \"ginv\")\ndetach(\"package:MASS\")\nlibrary(MASS)\nb <- mvrnorm\n",
+    );
+    assert!(
+        after_detach.iter().all(|d| d.code != "RY010"),
+        "re-attaching MASS after detach should bind mvrnorm: {after_detach:?}"
+    );
+
+    // `exclude` attaches all exports except excluded ones.
+    let exclude_diags = check("library(MASS, exclude = \"mvrnorm\")\na <- ginv\nb <- mvrnorm\n");
+    assert!(
+        !exclude_diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`ginv`")),
+        "ginv should be bound: {exclude_diags:?}"
+    );
+    assert!(
+        exclude_diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`mvrnorm`")),
+        "mvrnorm must report RY010 under exclude = \"mvrnorm\": {exclude_diags:?}"
+    );
+
+    // Ambiguous partial match `library(p = "MASS")` errors in R and attaches nothing.
+    let ambig = check("library(p = \"MASS\")\na <- ginv\n");
+    assert!(
+        ambig
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`ginv`")),
+        "ambiguous library(p = ...) must not attach MASS: {ambig:?}"
+    );
+
+    // `require(p = "MASS")` matches `package` unambiguously and attaches MASS.
+    let req_ok = check("require(p = \"MASS\")\na <- ginv\n");
+    assert!(
+        req_ok.iter().all(|d| d.code != "RY010"),
+        "require(p = \"MASS\") must attach MASS: {req_ok:?}"
+    );
+
+    // Simultaneous `include.only` and `exclude` errors in R before attaching.
+    let conflict = check("library(MASS, include.only = \"ginv\", exclude = NULL)\na <- ginv\n");
+    assert!(
+        conflict
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`ginv`")),
+        "conflicting include.only and exclude must not attach MASS: {conflict:?}"
+    );
+}
+
+#[test]
+fn selective_attachment_controls_dplyr_nse_and_base_masking() {
+    // `library(dplyr, include.only = "mutate")` leaves `stats::filter` unmasked
+    // (no dplyr data mask) while giving `mutate` full dplyr NSE semantics.
+    let (diags, scope) = check_with_scope(concat!(
+        "library(dplyr, include.only = \"mutate\")\n",
+        "x <- 1:10\n",
+        "filtered <- filter(x, c(1, 1))\n",
+        "df <- data.frame(a = 1:3)\n",
+        "mutated <- mutate(df, b = a + 1)\n",
+    ));
+    assert!(diags.is_empty(), "{diags:?}");
+    let filtered = scope.get("filtered").unwrap();
+    assert!(!filtered.class.contains("data.frame"));
+    let mutated = scope.get("mutated").unwrap();
+    assert!(
+        mutated
+            .columns
+            .as_ref()
+            .is_some_and(|cols| cols.contains("a") && cols.contains("b")),
+        "expected dplyr::mutate columns: {mutated:?}"
+    );
+    let filter_not_masked = check(concat!(
+        "library(dplyr, include.only = \"mutate\")\n",
+        "df <- data.frame(my_col = 1:3)\n",
+        "filter(df, my_col > 1)\n",
+    ));
+    assert!(
+        filter_not_masked
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`my_col`")),
+        "filter must not receive dplyr NSE mask when only mutate is included: {filter_not_masked:?}"
+    );
+
+    // `library(dplyr, exclude = "filter")` behaves identically for `filter` and `mutate`.
+    let (diags_excl, scope_excl) = check_with_scope(concat!(
+        "library(dplyr, exclude = \"filter\")\n",
+        "x <- 1:10\n",
+        "filtered <- filter(x, c(1, 1))\n",
+        "df <- data.frame(a = 1:3)\n",
+        "mutated <- mutate(df, b = a + 1)\n",
+    ));
+    assert!(diags_excl.is_empty(), "{diags_excl:?}");
+    assert!(
+        !scope_excl
+            .get("filtered")
+            .unwrap()
+            .class
+            .contains("data.frame")
+    );
+    assert!(
+        scope_excl
+            .get("mutated")
+            .unwrap()
+            .columns
+            .as_ref()
+            .is_some_and(|cols| cols.contains("a") && cols.contains("b"))
+    );
+    let filter_excluded = check(concat!(
+        "library(dplyr, exclude = \"filter\")\n",
+        "df <- data.frame(my_col = 1:3)\n",
+        "filter(df, my_col > 1)\n",
+    ));
+    assert!(
+        filter_excluded
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`my_col`")),
+        "filter must not receive dplyr NSE mask when excluded: {filter_excluded:?}"
+    );
+}
+
+#[test]
+fn selective_attachment_respects_attach_required_and_closed_partial_unknown_packages() {
+    // `attach.required` defaults to FALSE when `include.only` is supplied, so
+    // `tidyverse`'s transitive `attaches` (`dplyr`) do not attach.
+    let no_req = check("library(tidyverse, include.only = \"tidyverse_packages\")\nz <- mutate\n");
+    assert!(
+        no_req
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`mutate`")),
+        "tidyverse with include.only must not attach dplyr by default: {no_req:?}"
+    );
+
+    // Explicit `attach.required = TRUE` attaches transitive packages.
+    let with_req = check(
+        "library(tidyverse, include.only = \"tidyverse_packages\", attach.required = TRUE)\nz <- mutate\n",
+    );
+    assert!(
+        with_req.iter().all(|d| d.code != "RY010"),
+        "explicit attach.required = TRUE must attach dplyr: {with_req:?}"
+    );
+
+    // Explicit `attach.required = FALSE` suppresses transitive packages even without `include.only`.
+    let explicit_false = check("library(tidyverse, attach.required = FALSE)\nz <- mutate\n");
+    assert!(
+        explicit_false
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`mutate`")),
+        "explicit attach.required = FALSE must not attach dplyr: {explicit_false:?}"
+    );
+
+    // Dynamic `attach.required` degrades conservatively: no false RY010 on transitive
+    // exports, and does not falsely mask base functions.
+    let dyn_req = check(concat!(
+        "flag <- TRUE\n",
+        "if (runif(1) > 0.5) flag <- FALSE\n",
+        "library(tidyverse, include.only = \"tidyverse_packages\", attach.required = flag)\n",
+        "z <- mutate\n",
+    ));
+    assert!(
+        dyn_req.iter().all(|d| d.code != "RY010"),
+        "dynamic attach.required must not emit false RY010 on mutate: {dyn_req:?}"
+    );
+
+    // Unknown package with closed `include.only` binds only `"foo"` and keeps
+    // RY010 live for misspelled variables.
+    let unknown_pkg =
+        check("library(unknown_pkg, include.only = \"foo\")\na <- foo\nb <- misspelled_var\n");
+    assert!(
+        !unknown_pkg
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`foo`")),
+        "explicitly included foo must be bound: {unknown_pkg:?}"
+    );
+    assert!(
+        unknown_pkg
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`misspelled_var`")),
+        "closed include.only on unknown package must not open search path: {unknown_pkg:?}"
+    );
+
+    // Partial stub (`shiny`) with closed `include.only` does not open partial stub.
+    let partial_pkg =
+        check("library(shiny, include.only = \"tags\")\na <- tags\nb <- misspelled_var\n");
+    assert!(
+        !partial_pkg
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`tags`")),
+        "tags should be bound: {partial_pkg:?}"
+    );
+    assert!(
+        partial_pkg
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`misspelled_var`")),
+        "closed include.only on partial stub must not open search path: {partial_pkg:?}"
+    );
+}
+
+#[test]
+fn dynamic_include_only_shadowed_c_and_masked_library_stay_sound() {
+    // Dynamic `include.only` does not emit false RY010 on package exports, and
+    // does not falsely mask base signatures (`Matrix::diag` takes 4 formals;
+    // `base::diag` takes 4 formals too, so check `base::diag` via `resolve_typeshed_sig`).
+    let dyn_mass =
+        check("keep <- \"ginv\"\nlibrary(MASS, include.only = keep)\na <- ginv\nb <- mvrnorm\n");
+    assert!(
+        dyn_mass.iter().all(|d| d.code != "RY010"),
+        "dynamic include.only must not emit false RY010: {dyn_mass:?}"
+    );
+
+    // Dynamic `include.only` on `Matrix` must not mask `base::diag` (1 formal)
+    // with `Matrix::diag` (4 formals) ahead of base.
+    let mut checker = Checker::new("dyn_matrix.R");
+    let file = parse_file(
+        "dyn_matrix.R",
+        "keep <- \"diag\"\nlibrary(Matrix, include.only = keep)\n",
+    );
+    checker.check(&file);
+    assert_eq!(
+        checker
+            .resolve_typeshed_sig("diag")
+            .map(|sig| sig.params.len()),
+        Some(1),
+        "dynamic include.only must not mask base::diag ahead of base"
+    );
+
+    // Locally shadowed `c` prevents static extraction of `c("ginv")`, degrading
+    // conservatively; `base::c("ginv")` stays closed.
+    let shadowed_c = check(
+        "c <- function(...) \"mvrnorm\"\nlibrary(MASS, include.only = c(\"ginv\"))\nb <- mvrnorm\n",
+    );
+    assert!(
+        shadowed_c.iter().all(|d| d.code != "RY010"),
+        "shadowed c() must degrade to dynamic include.only: {shadowed_c:?}"
+    );
+    let base_c = check(
+        "c <- function(...) \"mvrnorm\"\nlibrary(MASS, include.only = base::c(\"ginv\"))\nb <- mvrnorm\n",
+    );
+    assert!(
+        base_c
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`mvrnorm`")),
+        "base::c() must remain statically extracted even when c is shadowed: {base_c:?}"
+    );
+
+    // Locally shadowed `library` and `importFrom(otherpkg, library)` do not trigger
+    // `base::library` special-form handling.
+    let (local_diags, local_scope) =
+        check_with_scope("library <- function(x) 1L\nres <- library(1)\n");
+    assert!(local_diags.is_empty(), "{local_diags:?}");
+    assert_eq!(local_scope.get("res").unwrap().mode, Mode::Integer);
+
+    let mut imported = Checker::new("imported_lib.R");
+    imported.set_imported_from(HashMap::from([("library".into(), "otherpkg".into())]));
+    let file = parse_file("imported_lib.R", "res <- library(1)\n");
+    imported.check(&file);
+    assert!(
+        !imported.bare_loaded.contains("1"),
+        "importFrom(otherpkg, library) must not trigger base::library attachment"
+    );
+}
+
+#[test]
+fn multi_file_project_incremental_and_workspace_agree_on_selective_attachment() {
+    // Multi-file Project incremental invalidation when editing `include.only`
+    // without changing the attached package name set (`{"dplyr"}`).
+    let a_mutate = parse_file("a.R", "library(dplyr, include.only = \"mutate\")\n");
+    let a_filter = parse_file("a.R", "library(dplyr, include.only = \"filter\")\n");
+    let b_src = "use_filter <- function(df) filter(df, my_col > 1)\n";
+    let b_file = parse_file("b.R", b_src);
+
+    let mut warm = Project::new();
+    warm.add_file("a.R".into(), a_mutate);
+    warm.add_file("b.R".into(), b_file.clone());
+    let before = warm.check();
+    let b_before = &before[1].1;
+    assert!(
+        b_before
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`my_col`")),
+        "with only mutate included, filter must not get dplyr NSE mask: {b_before:?}"
+    );
+
+    warm.update_file("a.R".into(), Arc::new(a_filter.clone()));
+    let after_warm = warm.check_incremental();
+
+    let mut cold = Project::new();
+    cold.add_file("a.R".into(), a_filter);
+    cold.add_file("b.R".into(), b_file);
+    let after_cold = cold.check();
+
+    assert_eq!(after_warm, after_cold);
+    assert!(
+        after_warm[1].1.iter().all(|d| d.code != "RY010"),
+        "after editing include.only to filter, incremental check must enable dplyr NSE: {:?}",
+        after_warm[1].1
+    );
+
+    // Workspace resolution (`resolve_workspace_context_hermetic` + `set_workspace_context`)
+    // agrees on selective attachment and does not leak excluded names into `external_bindings`.
+    let dir = tempfile::tempdir().unwrap();
+    let script_path = dir.path().join("analysis.R");
+    let script_src = concat!(
+        "library(MASS, include.only = \"ginv\")\n",
+        "library(unknown_pkg, include.only = \"only_one\")\n",
+        "ok1 <- ginv\n",
+        "ok2 <- only_one\n",
+        "bad1 <- mvrnorm\n",
+        "bad2 <- misspelled_name\n",
+    );
+    std::fs::write(&script_path, script_src).unwrap();
+    let path_str = script_path.to_string_lossy().into_owned();
+    let parsed = parse_file(&path_str, script_src);
+    let ws = ry_workspace::resolve_workspace_context_hermetic(
+        dir.path(),
+        &ry_config::Config::default(),
+        vec![&parsed],
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let mut project = Project::new();
+    project.add_file(path_str, parsed);
+    crate::frontend::set_workspace_context(&mut project, ws);
+    let diags: Vec<_> = project.check().into_iter().flat_map(|(_, d)| d).collect();
+    assert!(
+        !diags.iter().any(|d| d.code == "RY010"
+            && (d.message.contains("`ginv`") || d.message.contains("`only_one`"))),
+        "included bindings must resolve cleanly: {diags:?}"
+    );
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`mvrnorm`")),
+        "workspace check must report RY010 on excluded MASS::mvrnorm: {diags:?}"
+    );
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`misspelled_name`")),
+        "workspace check must report RY010 on misspelled_name with closed include.only: {diags:?}"
+    );
 }

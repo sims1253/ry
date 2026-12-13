@@ -513,49 +513,44 @@ impl Checker {
         span: Span,
     ) -> Option<RType> {
         // Detaching a package invalidates the ordinary default-search-path
-        // assumption, including methods::new being available as bare `new`.
+        // assumption, including methods::new being available as bare `new`,
+        // and means a later `library()` call may re-attach a package fresh.
         if lookup_name == "detach" && self.resolves_to_base(semantic_name, scope) {
             scope.mark_search_path_unknown();
+            self.executed_attachments.clear();
         }
 
-        // `library(foo)` and `require(foo)` take a package name as a bare
-        // symbol, not an expression. Inferring their args would trigger
-        // spurious RY010 on every `library(magrittr)` etc. We ALSO record
-        // the package, and any packages it attaches in turn, into
-        // `self.loaded` so the dplyr NSE gating sees them after either call.
-        let unmasked = !head_binding.is_local();
-        if ry_workspace::is_attach_call_name(semantic_name) && unmasked {
-            if let Some(pkg) = crate::attached_package_name(args) {
-                let attached: Vec<String> = ry_workspace::attaching(pkg, &self.user_stubs)
-                    .map(str::to_owned)
-                    .collect();
-                for package in attached {
-                    // An attached package without a complete stub can
-                    // contribute any export or lazy-loaded dataset to the
-                    // search path (#926). Keep partial stubs separate from
-                    // unknown search paths so scalar proofs survive (#945).
-                    if self.package_is_partial(&package) {
-                        scope.mark_partial_stub_open();
-                    } else if !self.package_has_complete_exports(&package) {
-                        scope.mark_search_path_unknown();
-                    }
-                    Arc::make_mut(&mut self.loaded).insert(package.clone());
-                    if !self.in_dead_arm {
-                        self.executed_attachments.insert(package.clone());
-                    }
-                    Arc::make_mut(&mut self.bare_loaded).insert(package);
+        // `library(foo)` and `require(foo)` take a package name (and `help` in
+        // `library()`) via `substitute()` when `character.only` is FALSE, while
+        // evaluating their other control arguments normally. A locally shadowed
+        // or non-base-imported `library`/`require` (or shadowed `::` on a
+        // qualified call) is an ordinary call instead.
+        let unmasked = !head_binding.is_local()
+            && (semantic_name.contains("::")
+                || !self
+                    .imported_from
+                    .get(semantic_name)
+                    .is_some_and(|pkg| pkg != "base"))
+            && !(semantic_name.contains("::")
+                && self.literal_bindings_may_be_shadowed(
+                    ["::", "`::`", ":::", "`:::`"],
+                    &HashSet::new(),
+                    scope,
+                ));
+        if unmasked
+            && let Some(parsed) = ry_workspace::parse_attach_call(semantic_name, args, |helper| {
+                if helper == "::" {
+                    !self.literal_bindings_may_be_shadowed(
+                        ["::", "`::`", ":::", "`:::`"],
+                        &HashSet::new(),
+                        scope,
+                    )
+                } else {
+                    self.resolves_to_base_lenient(helper, scope)
                 }
-            } else if ry_workspace::packages::character_only_may_be_true(args) {
-                // `library(pkg, character.only = TRUE)` evaluates its
-                // argument. Without a literal package name we cannot
-                // know which bindings were attached.
-                scope.mark_search_path_unknown();
-            }
-            return Some(if lookup_name == "require" {
-                RType::new(Mode::Logical, Length::One)
-            } else {
-                RType::new(Mode::Null, Length::Zero)
-            });
+            })
+        {
+            return Some(self.infer_attach_call(parsed, args, scope));
         }
 
         // Formula construction and expression-vector constructors quote
@@ -892,10 +887,12 @@ impl Checker {
                 // `enclosing_formals` (see its definition), unlike
                 // `enter_function_body`'s wider frame state.
                 let saved_executed_attachments = self.executed_attachments.clone();
+                let saved_selective_bindings = self.selective_attached_bindings.clone();
                 self.push_enclosing_formals(params, body, *span);
                 self.walk_block(body, &mut inner, None);
                 self.enclosing_formals.pop();
                 self.executed_attachments = saved_executed_attachments;
+                self.selective_attached_bindings = saved_selective_bindings;
                 RType::scalar(Mode::Function)
             }
             Expr::Call { args, .. } => {
@@ -910,6 +907,156 @@ impl Checker {
             }
             _ => self.infer(expr, scope),
         }
+    }
+
+    fn infer_attach_call(
+        &mut self,
+        parsed: ry_workspace::AttachCall<'_>,
+        args: &[Arg],
+        scope: &mut Scope,
+    ) -> RType {
+        use ry_workspace::{AttachCallKind, TriBool};
+
+        if parsed.valid_match {
+            // Infer ordinary evaluated control arguments before applying
+            // attachment effects. `package` and `help` are NSE-quoted via
+            // `substitute()` unless `character.only` is literally `TRUE`
+            // (and `help` is only reached when `package` is omitted).
+            for (index, argument) in args.iter().enumerate() {
+                if matches!(argument.value, Expr::Missing(_)) {
+                    continue;
+                }
+                if Some(index) == parsed.package_arg {
+                    if parsed.character_only == TriBool::True {
+                        let _ = self.infer(&argument.value, scope);
+                    }
+                    continue;
+                }
+                if Some(index) == parsed.help_arg {
+                    if parsed.package_arg.is_none() && parsed.character_only == TriBool::True {
+                        let _ = self.infer(&argument.value, scope);
+                    }
+                    continue;
+                }
+                let _ = self.infer(&argument.value, scope);
+            }
+        }
+
+        if parsed.has_dots {
+            scope.mark_search_path_unknown();
+        } else if parsed.valid_match && !parsed.conflicting_filters {
+            if parsed.package.is_some() {
+                let entries: Vec<(String, ry_workspace::AttachmentSelection)> = parsed
+                    .attached_entries(&self.user_stubs)
+                    .into_iter()
+                    .map(|(pkg, sel)| (pkg.to_owned(), sel))
+                    .collect();
+                for (package, selection) in entries {
+                    // In R, calling `library(pkg, ...)` when `"package:pkg"` is
+                    // already on `search()` is a no-op.
+                    if self.executed_attachments.contains_key(&package)
+                        || self.package_facts.pre_attached.contains(&package)
+                    {
+                        continue;
+                    }
+                    // A closed `include.only` attachment cannot introduce any
+                    // export outside its listed names, even for a partial or
+                    // unstubbed package.
+                    if selection.is_closed_include_only().is_none() {
+                        if self.package_is_partial(&package) {
+                            scope.mark_partial_stub_open();
+                        } else if !self.package_has_complete_exports(&package) {
+                            scope.mark_search_path_unknown();
+                        }
+                    }
+                    record_attachment_selection(
+                        &mut self.loaded,
+                        &mut self.loaded_selections,
+                        package.clone(),
+                        selection.clone(),
+                    );
+                    record_attachment_selection(
+                        &mut self.bare_loaded,
+                        &mut self.bare_selections,
+                        package.clone(),
+                        selection.clone(),
+                    );
+                    if !self.in_dead_arm {
+                        self.executed_attachments.insert(package, selection);
+                    }
+                }
+            } else if parsed.package_arg.is_some() {
+                // Dynamic package name (`library(pkg, character.only = TRUE)`):
+                // if `include.only` is a closed literal set and `attach.required`
+                // is FALSE, only those exact names can enter the search path.
+                if let Some(included) = parsed.selection.is_closed_include_only()
+                    && parsed.attach_required == TriBool::False
+                {
+                    if !self.in_dead_arm {
+                        self.selective_attached_bindings
+                            .extend(included.iter().cloned());
+                    }
+                } else if parsed.character_only != TriBool::False {
+                    scope.mark_search_path_unknown();
+                }
+            }
+        }
+
+        match parsed.kind {
+            AttachCallKind::Require => {
+                if !parsed.valid_match && !parsed.has_dots {
+                    RType::unknown()
+                } else {
+                    RType::new(Mode::Logical, Length::One)
+                }
+            }
+            AttachCallKind::Library => {
+                if !parsed.valid_match || parsed.conflicting_filters {
+                    RType::unknown()
+                } else if parsed.package_arg.is_some() {
+                    match parsed.logical_return {
+                        TriBool::True => RType::new(Mode::Logical, Length::One),
+                        TriBool::False => RType::new(Mode::Character, Length::Nonempty),
+                        TriBool::Unknown => RType::unknown(),
+                    }
+                } else if parsed.help_arg.is_some() {
+                    RType::unknown()
+                } else {
+                    RType::new(Mode::List, Length::Unknown)
+                        .with_class(ClassVector::single("libraryIQR"))
+                }
+            }
+        }
+    }
+}
+
+fn record_attachment_selection(
+    loaded: &mut Arc<HashSet<String>>,
+    selections: &mut Arc<HashMap<String, ry_workspace::AttachmentSelection>>,
+    package: String,
+    selection: ry_workspace::AttachmentSelection,
+) {
+    let newly_inserted = if loaded.contains(&package) {
+        false
+    } else {
+        Arc::make_mut(loaded).insert(package.clone());
+        true
+    };
+    let effective = if newly_inserted {
+        selection
+    } else {
+        let existing = selections
+            .get(&package)
+            .cloned()
+            .unwrap_or(ry_workspace::AttachmentSelection::All);
+        existing.join(&selection)
+    };
+    if effective == ry_workspace::AttachmentSelection::All {
+        if selections.contains_key(&package) {
+            Arc::make_mut(selections).remove(&package);
+        }
+    } else if selections.get(&package) != Some(&effective) {
+        Arc::make_mut(selections).insert(package, effective);
     }
 }
 

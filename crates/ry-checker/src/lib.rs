@@ -158,13 +158,6 @@ fn is_na_literal(expr: &Expr) -> bool {
     matches!(expr, Expr::Na(_, _))
 }
 
-/// The package a `library()` / `require()` call attaches, delegating to the
-/// shared workspace helper so CLI/workspace and checker agree on
-/// `character.only`, named `package = ...`, and `base::` qualification (#925).
-fn attached_package_name(args: &[Arg]) -> Option<&str> {
-    ry_workspace::attached_package_name(args)
-}
-
 fn non_divisible_recycling(lhs: Length, rhs: Length) -> Option<(usize, usize)> {
     let known = |length| match length {
         Length::One => Some(1),
@@ -352,10 +345,12 @@ impl ProbeKind {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct FileSearchPath {
     pub(crate) bare_loaded: Arc<HashSet<String>>,
+    pub(crate) bare_selections: Arc<HashMap<String, ry_workspace::AttachmentSelection>>,
     pub(crate) attach_order: Vec<String>,
     pub(crate) eager_attachments: HashSet<String>,
     pub(crate) namespace_imports: Option<BTreeMap<String, BTreeSet<String>>>,
     pub(crate) pre_attached: BTreeSet<String>,
+    pub(crate) pre_attached_selections: BTreeMap<String, ry_workspace::AttachmentSelection>,
     pub(crate) imported_from: HashMap<String, String>,
 }
 
@@ -363,6 +358,7 @@ pub(crate) struct FileSearchPath {
 #[derive(Debug, Default)]
 pub(crate) struct FileAttachments {
     pub(crate) all_attached: HashSet<String>,
+    pub(crate) attachment_selections: HashMap<String, ry_workspace::AttachmentSelection>,
     pub(crate) attach_order: Vec<String>,
     pub(crate) eager_attachments: HashSet<String>,
 }
@@ -490,10 +486,16 @@ pub struct Checker {
     // resolution. Pass-3 emitters share the project-wide set by Arc; the
     // single-file library/require path uses copy-on-write mutation.
     pub(crate) loaded: Arc<HashSet<String>>,
+    /// Project-wide export selections for packages in `loaded`. Absent entries
+    /// mean `AttachmentSelection::All`.
+    pub(crate) loaded_selections: Arc<HashMap<String, ry_workspace::AttachmentSelection>>,
     /// Packages that may supply ordinary bare names in this file.  This is
     /// deliberately narrower than `loaded`: Project keeps the latter as a
     /// union for dplyr NSE gating, while R's search path is file-local.
     pub(crate) bare_loaded: Arc<HashSet<String>>,
+    /// Per-package export selections on this file's search path. Absent
+    /// entries mean `AttachmentSelection::All`.
+    pub(crate) bare_selections: Arc<HashMap<String, ry_workspace::AttachmentSelection>>,
     /// This file's `library()` / `require()` attachments in source order,
     /// oldest first. A later attachment masks an earlier one on R's search
     /// path; see [`Self::search_path`].
@@ -502,9 +504,14 @@ pub struct Checker {
     /// function body, whose position on the search path ry can see. Only
     /// these mask base in a script; see [`Self::open_stubs`].
     pub(crate) eager_attachments: HashSet<String>,
-    /// The `eager_attachments` whose `library()` call eager top-level code
-    /// has already run. Until then, eager code finds them below base.
-    pub(crate) executed_attachments: HashSet<String>,
+    /// Packages whose `library()` / `require()` call has definitely executed
+    /// along the current control-flow path, mapped to the selection that took
+    /// effect. Repeat calls for an already-executed package are no-ops in R.
+    pub(crate) executed_attachments: HashMap<String, ry_workspace::AttachmentSelection>,
+    /// Specific binding names introduced by dynamic-package `include.only`
+    /// calls (`library(pkg_var, character.only = TRUE, include.only = "foo")`)
+    /// without opening the entire search path.
+    pub(crate) selective_attached_bindings: FxSet<String>,
     /// Per-file search-path state used by `Project`'s pass-2 refiner when
     /// switching files inside [`Self::infer_definition_return`]. Empty on
     /// single-file checkers and pass-3 emitters.
@@ -857,10 +864,13 @@ impl Checker {
             inferring: Vec::new(),
             closure_depth: 0,
             loaded: Arc::new(HashSet::new()),
+            loaded_selections: Arc::new(HashMap::new()),
             bare_loaded: Arc::new(HashSet::new()),
+            bare_selections: Arc::new(HashMap::new()),
             attach_order: Vec::new(),
             eager_attachments: HashSet::new(),
-            executed_attachments: HashSet::new(),
+            executed_attachments: HashMap::new(),
+            selective_attached_bindings: FxSet::default(),
             file_search_paths: HashMap::new(),
             external_bindings: HashSet::new(),
             package_facts: Default::default(),
@@ -932,45 +942,61 @@ impl Checker {
         self.path = file.path.clone();
         self.native_path.clone_from(&file.native_path);
         self.collect_fns(&file.stmts);
-        let (every, eager) = self.collect_raw_attachments(&file.stmts);
+        let (every, eager, selections) = self.collect_raw_attachments(&file.stmts);
         // `eager` is walked with `fn_bodies: false` and the same callback as
         // `every` (`Walk::ALL`), so `every` already contains every eager entry.
         let all_attached = every.iter().cloned().collect();
         let (attach_order, eager_attachments) = self.order_attached_packages(every, eager);
         FileAttachments {
             all_attached,
+            attachment_selections: selections,
             attach_order,
             eager_attachments,
         }
     }
 
-    /// Packages attached anywhere in `stmts` by `library(pkg)` /
-    /// `require(pkg)`, in source order without repeats (R does not move an
-    /// already attached package), collected on the shared walker (pure syntax, no
-    /// inference; the callee must be the bare name — a string call head
-    /// is R-legal and treated the same). Not a superset of the inference
-    /// walk it replaced: direct calls after code the walker proves
-    /// unreachable (past a `stop()`) are now included — the safe
-    /// direction for a project-wide union — while the rare alias
-    /// indirection `lib <- library; lib(dplyr)` is not.
     /// Read this file's attachments before inferring it; none has run yet.
     fn reset_attachments(&mut self, stmts: &[Stmt]) {
-        let (order, eager) = self.harvest_attached_packages(stmts);
+        let (every, eager, mut selections) = self.collect_raw_attachments(stmts);
+        let (order, eager_set) = self.order_attached_packages(every, eager);
+        for (package, selection) in &self.package_facts.pre_attached_selections {
+            selections
+                .entry(package.clone())
+                .or_insert_with(|| selection.clone());
+        }
+        // Preserve any inherited selections (e.g. direct `Project` fallback to
+        // `loaded_selections` when `bare_loaded` was not explicitly installed)
+        // for packages this file did not itself attach.
+        for (package, selection) in self.bare_selections.as_ref() {
+            selections
+                .entry(package.clone())
+                .or_insert_with(|| selection.clone());
+        }
         self.attach_order = order;
-        self.eager_attachments = eager;
+        self.eager_attachments = eager_set;
+        self.bare_selections = Arc::new(selections);
         self.executed_attachments.clear();
+        self.selective_attached_bindings.clear();
     }
 
     /// The file's in-file attachments in search-path source order (excluding
     /// packages already pre-attached before the file runs, since re-attaching
     /// them is a no-op in R), and the subset attached outside every function
     /// body.
+    #[cfg(test)]
     fn harvest_attached_packages(&self, stmts: &[Stmt]) -> (Vec<String>, HashSet<String>) {
-        let (every, eager) = self.collect_raw_attachments(stmts);
+        let (every, eager, _) = self.collect_raw_attachments(stmts);
         self.order_attached_packages(every, eager)
     }
 
-    fn collect_raw_attachments(&self, stmts: &[Stmt]) -> (Vec<String>, Vec<String>) {
+    fn collect_raw_attachments(
+        &self,
+        stmts: &[Stmt],
+    ) -> (
+        Vec<String>,
+        Vec<String>,
+        HashMap<String, ry_workspace::AttachmentSelection>,
+    ) {
         use ry_core::walk::{AstNode, Descend, Walk, walk_stmts};
         use std::ops::ControlFlow;
 
@@ -980,10 +1006,11 @@ impl Checker {
                 policy,
                 |node: AstNode<'_>, _: usize| -> ControlFlow<(), Descend> {
                     if let AstNode::Expr(Expr::Call { func, args, .. }) = node
-                        && binding_name(func).is_some_and(ry_workspace::is_attach_call_name)
-                        && let Some(package) = attached_package_name(args)
+                        && let Some(call_name) = binding_name(func)
+                        && let Some(parsed) =
+                            ry_workspace::parse_attach_call(call_name, args, |_| true)
                     {
-                        for package in ry_workspace::attaching(package, &self.user_stubs) {
+                        for (package, _) in parsed.attached_entries(&self.user_stubs) {
                             if !attached.iter().any(|seen| seen == package) {
                                 attached.push(package.to_owned());
                             }
@@ -1008,7 +1035,14 @@ impl Checker {
         );
         let mut every = Vec::new();
         collect(Walk::ALL, &mut every);
-        (every, eager)
+        let file_attached = ry_workspace::packages::stmts_attached_packages(
+            stmts,
+            &self.user_stubs,
+            &self.package_facts.pre_attached,
+        );
+        let selections: HashMap<String, ry_workspace::AttachmentSelection> =
+            file_attached.selections.into_iter().collect();
+        (every, eager, selections)
     }
 
     fn order_attached_packages(
@@ -1370,8 +1404,22 @@ impl Checker {
         self.loaded = loaded;
     }
 
+    pub(crate) fn set_shared_loaded_selections(
+        &mut self,
+        selections: Arc<HashMap<String, ry_workspace::AttachmentSelection>>,
+    ) {
+        self.loaded_selections = selections;
+    }
+
     pub(crate) fn set_bare_loaded(&mut self, loaded: HashSet<String>) {
         self.bare_loaded = Arc::new(loaded);
+    }
+
+    pub(crate) fn set_bare_selections(
+        &mut self,
+        selections: Arc<HashMap<String, ry_workspace::AttachmentSelection>>,
+    ) {
+        self.bare_selections = selections;
     }
 
     pub(crate) fn set_file_search_paths(&mut self, paths: HashMap<String, FileSearchPath>) {

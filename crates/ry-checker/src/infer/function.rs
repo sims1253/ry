@@ -208,11 +208,13 @@ impl Checker {
             self.load_hook_frames.push(self.enclosing_formals.len());
         }
         let saved_executed_attachments = self.executed_attachments.clone();
+        let saved_selective_bindings = self.selective_attached_bindings.clone();
         self.check_discarded_branch_results(body);
         self.begin_exit_paths(&fn_scope);
         self.walk_block(body, &mut fn_scope, None);
         let returned = self.end_exit_paths();
         self.executed_attachments = saved_executed_attachments;
+        self.selective_attached_bindings = saved_selective_bindings;
         if is_load_hook {
             self.load_hook_frames.pop();
         }
@@ -388,6 +390,7 @@ impl Checker {
         let mut returns: Vec<RType> = Vec::new();
         let prev_depth = std::mem::replace(&mut self.closure_depth, depth + 1);
         let saved_executed_attachments = self.executed_attachments.clone();
+        let saved_selective_bindings = self.selective_attached_bindings.clone();
         let frame_tainted = self.frame_has_installer_write(params, body);
         if frame_tainted {
             self.installer_tainted_frames += 1;
@@ -397,6 +400,7 @@ impl Checker {
             self.installer_tainted_frames -= 1;
         }
         self.executed_attachments = saved_executed_attachments;
+        self.selective_attached_bindings = saved_selective_bindings;
         self.closure_depth = prev_depth;
         self.discarding = prev_discarding;
         known_join(returns)

@@ -186,7 +186,12 @@ impl Checker {
         let mut passes = 0;
         while passes < MAX_FIXPOINT_DEPTH && (!pending.is_empty() || evaluation_pending) {
             passes += 1;
-            let attached_before = (self.loaded.len(), self.bare_loaded.len());
+            let attached_before = (
+                self.loaded.len(),
+                self.bare_loaded.len(),
+                self.loaded_selections.clone(),
+                self.bare_selections.clone(),
+            );
             let components: Vec<Vec<usize>> = if passes == 1 {
                 pending.iter().map(|&index| vec![index]).collect()
             } else {
@@ -274,8 +279,10 @@ impl Checker {
                     }
                 }
             }
-            let attachments_changed =
-                attached_before != (self.loaded.len(), self.bare_loaded.len());
+            let attachments_changed = attached_before.0 != self.loaded.len()
+                || attached_before.1 != self.bare_loaded.len()
+                || attached_before.2 != self.loaded_selections
+                || attached_before.3 != self.bare_selections;
             let metadata_changed = if evaluation_pending || attachments_changed {
                 let mut changed = self.propagate_s3_generic_evaluation(&methods);
                 changed.extend(self.propagate_forwarded_evaluation());

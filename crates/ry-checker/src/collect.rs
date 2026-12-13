@@ -700,6 +700,7 @@ impl Checker {
         let previous_namespace =
             std::mem::replace(&mut self.namespace, function.source_package.clone());
         let previous_executed_attachments = std::mem::take(&mut self.executed_attachments);
+        let previous_selective_bindings = std::mem::take(&mut self.selective_attached_bindings);
         let previous_search_path = self
             .file_search_paths
             .get(&function.source_path)
@@ -707,6 +708,7 @@ impl Checker {
             .map(|search_path| {
                 (
                     std::mem::replace(&mut self.bare_loaded, search_path.bare_loaded),
+                    std::mem::replace(&mut self.bare_selections, search_path.bare_selections),
                     std::mem::replace(&mut self.attach_order, search_path.attach_order),
                     std::mem::replace(&mut self.eager_attachments, search_path.eager_attachments),
                     std::mem::replace(
@@ -716,6 +718,10 @@ impl Checker {
                     std::mem::replace(
                         &mut self.package_facts.pre_attached,
                         search_path.pre_attached,
+                    ),
+                    std::mem::replace(
+                        &mut self.package_facts.pre_attached_selections,
+                        search_path.pre_attached_selections,
                     ),
                     std::mem::replace(&mut self.imported_from, search_path.imported_from),
                 )
@@ -767,20 +773,25 @@ impl Checker {
         self.native_path = previous_native_path;
         self.namespace = previous_namespace;
         self.executed_attachments = previous_executed_attachments;
+        self.selective_attached_bindings = previous_selective_bindings;
         if let Some((
             bare_loaded,
+            bare_selections,
             attach_order,
             eager_attachments,
             namespace_imports,
             pre_attached,
+            pre_attached_selections,
             imported_from,
         )) = previous_search_path
         {
             self.bare_loaded = bare_loaded;
+            self.bare_selections = bare_selections;
             self.attach_order = attach_order;
             self.eager_attachments = eager_attachments;
             self.package_facts.namespace_imports = namespace_imports;
             self.package_facts.pre_attached = pre_attached;
+            self.package_facts.pre_attached_selections = pre_attached_selections;
             self.imported_from = imported_from;
         }
         joined

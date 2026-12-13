@@ -10,6 +10,7 @@ impl Project {
     ) -> Checker {
         let mut refiner = Checker::with_tables("__project_pass2__", fn_table, return_slots);
         refiner.set_loaded(self.loaded.clone());
+        refiner.set_shared_loaded_selections(Arc::new(self.loaded_selections.clone()));
         refiner.set_user_stubs(Arc::clone(&self.user_stubs));
         refiner.set_box_modules(Arc::clone(box_modules));
         // Fallback when a function has no recorded definition file: keep base
@@ -23,21 +24,41 @@ impl Project {
             .iter()
             .map(|(path, collected)| {
                 let facts = self.package_facts.get(path);
+                let has_explicit_bare = self.bare_loaded.contains_key(path);
                 let bare_loaded = Arc::new(
                     self.bare_loaded
                         .get(path)
                         .cloned()
                         .unwrap_or_else(|| self.loaded.clone()),
                 );
+                let mut bare_selections = collected.attachment_selections.clone();
+                if let Some(facts) = facts {
+                    for (package, selection) in &facts.pre_attached_selections {
+                        bare_selections
+                            .entry(package.clone())
+                            .or_insert_with(|| selection.clone());
+                    }
+                }
+                if !has_explicit_bare {
+                    for (package, selection) in &self.loaded_selections {
+                        bare_selections
+                            .entry(package.clone())
+                            .or_insert_with(|| selection.clone());
+                    }
+                }
                 (
                     path.clone(),
                     crate::FileSearchPath {
                         bare_loaded,
+                        bare_selections: Arc::new(bare_selections),
                         attach_order: collected.attach_order.clone(),
                         eager_attachments: collected.eager_attachments.clone(),
                         namespace_imports: facts.and_then(|facts| facts.namespace_imports.clone()),
                         pre_attached: facts
                             .map(|facts| facts.pre_attached.clone())
+                            .unwrap_or_default(),
+                        pre_attached_selections: facts
+                            .map(|facts| facts.pre_attached_selections.clone())
                             .unwrap_or_default(),
                         imported_from: self.imported_from.get(path).cloned().unwrap_or_default(),
                     },
@@ -72,11 +93,15 @@ impl Project {
         if !self.has_prev_emit || self.refinement_discovered_attachments {
             return None;
         }
-        // Package signatures affect return types.
+        // Package signatures and export selections affect return types.
         if self
             .prev_loaded
             .as_ref()
             .is_some_and(|prev| prev != &self.loaded)
+            || self
+                .prev_loaded_selections
+                .as_ref()
+                .is_some_and(|prev| prev != &self.loaded_selections)
         {
             return None;
         }
@@ -250,13 +275,15 @@ impl Project {
             refiner.seed_caller_visible_signatures(&self.prev_fn_signatures, scope);
         }
         refiner.run_fixpoint_scoped(fixpoint_scope.as_ref());
-        if fixpoint_scope.is_some() && *refiner.loaded != self.loaded {
+        let refiner_attachments_changed =
+            *refiner.loaded != self.loaded || *refiner.loaded_selections != self.loaded_selections;
+        if fixpoint_scope.is_some() && refiner_attachments_changed {
             // Alias-based library/require calls can change every bare lookup.
             // Rebuild from collection: widening the seeded scope could retain
             // stale recursive returns or argument evaluation metadata.
             #[cfg(test)]
             let attempted_counts = std::mem::take(&mut refiner.refinement_counts);
-            let (table, slots, _) = self.merge_collected(self.cached_in_order());
+            let (table, slots, _, _) = self.merge_collected(self.cached_in_order());
             refiner = self.refiner(table, slots, &box_modules);
             prev_degraded_use |= self.degraded_use.swap(false, Ordering::Relaxed);
             refiner.run_fixpoint_scoped(None);
@@ -266,7 +293,8 @@ impl Project {
             }
             fixpoint_scope = None;
         }
-        self.refinement_discovered_attachments = *refiner.loaded != self.loaded;
+        self.refinement_discovered_attachments =
+            *refiner.loaded != self.loaded || *refiner.loaded_selections != self.loaded_selections;
         if fixpoint_scope.is_none() {
             self.refinement_dependencies.clear();
         }
@@ -286,7 +314,11 @@ impl Project {
         let loaded_changed = self
             .prev_loaded
             .as_ref()
-            .is_none_or(|prev| prev != &self.loaded);
+            .is_none_or(|prev| prev != &self.loaded)
+            || self
+                .prev_loaded_selections
+                .as_ref()
+                .is_none_or(|prev| prev != &self.loaded_selections);
 
         // Compute functions whose return type or complete caller-visible
         // parameter signature changed. Snapshots are keyed by name because
@@ -373,6 +405,7 @@ impl Project {
         );
         let return_slots = Arc::new(std::mem::take(&mut self.return_slots));
         let loaded = Arc::new(std::mem::take(&mut self.loaded));
+        let loaded_selections = Arc::new(std::mem::take(&mut self.loaded_selections));
         let user_stubs = Arc::clone(&self.user_stubs);
         let declarations = Arc::clone(&self.declarations);
 
@@ -425,14 +458,15 @@ impl Project {
                 );
                 emitter.set_return_masked_packages(Arc::clone(&return_masked_packages));
                 emitter.set_shared_loaded(Arc::clone(&loaded));
-                emitter.set_bare_loaded(
-                    self.bare_loaded
-                        .get(path)
-                        .cloned()
-                        // Direct Project users only have the declared set;
-                        // CLI installs precise per-file paths above.
-                        .unwrap_or_else(|| loaded.as_ref().clone()),
-                );
+                emitter.set_shared_loaded_selections(Arc::clone(&loaded_selections));
+                if let Some(bare) = self.bare_loaded.get(path) {
+                    emitter.set_bare_loaded(bare.clone());
+                } else {
+                    // Direct Project users only have the declared set;
+                    // CLI installs precise per-file paths above.
+                    emitter.set_bare_loaded(loaded.as_ref().clone());
+                    emitter.set_bare_selections(Arc::clone(&loaded_selections));
+                }
                 emitter.set_user_stubs(Arc::clone(&user_stubs));
                 emitter.set_box_modules(Arc::clone(&box_modules));
                 emitter.set_external_bindings(
@@ -503,6 +537,7 @@ impl Project {
         self.fn_table = Arc::unwrap_or_clone(fn_table);
         self.return_slots = Arc::unwrap_or_clone(return_slots);
         self.loaded = Arc::unwrap_or_clone(loaded);
+        self.loaded_selections = Arc::unwrap_or_clone(loaded_selections);
 
         let mut per_file = per_file;
         for emission in &mut per_file {
@@ -567,6 +602,7 @@ impl Project {
         self.declaration_findings = declaration_findings;
 
         self.prev_loaded = Some(self.loaded.clone());
+        self.prev_loaded_selections = Some(self.loaded_selections.clone());
         self.has_prev_emit = true;
         self.prev_tables = tables;
         self.prev_fn_returns = self

@@ -50,7 +50,10 @@ fn vector_sizes_use_values_and_r_argument_matching() {
 fn local_constructors_override_base_metadata() {
     let (diags, scope) = check_with_scope("numeric <- function(length) 'local'\nx <- numeric(10)");
     assert!(diags.is_empty(), "{diags:?}");
-    assert_eq!(scope.get("x"), Some(&RType::scalar(Mode::Character)));
+    assert_eq!(
+        scope.get("x"),
+        Some(&RType::scalar(Mode::Character).with_string_literal("local"))
+    );
 }
 
 #[test]

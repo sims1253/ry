@@ -761,7 +761,11 @@ impl Checker {
         };
         Narrowing::Positive {
             var: var.clone(),
-            target: guard_target(json_rtype_to_rtype(&predicate.target)),
+            target: if predicate.target.class_openness.is_some() {
+                json_rtype_to_rtype(&predicate.target)
+            } else {
+                guard_target(json_rtype_to_rtype(&predicate.target))
+            },
         }
     }
 

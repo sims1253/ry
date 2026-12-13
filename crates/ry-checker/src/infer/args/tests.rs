@@ -612,4 +612,136 @@ mod constant_shadowing_tests {
             "diagnostics: {diagnostics:?}"
         );
     }
+
+    #[test]
+    fn stub_enum_parameter_flags_provably_invalid_string_literals_and_joins() {
+        let stub: ry_typeshed::Typeshed = serde_json::from_str(
+            r#"{
+                "schema_version": "2",
+                "package": "myenum",
+                "version": "0.1.0",
+                "functions": {
+                    "align": {
+                        "params": [
+                            {
+                                "name": "side",
+                                "required": true,
+                                "type": {
+                                    "mode": "character",
+                                    "length": "1",
+                                    "enum": ["left", "right"]
+                                }
+                            }
+                        ],
+                        "return": {"mode": "character", "length": "1"}
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let stubs = std::sync::Arc::new(std::collections::BTreeMap::from([(
+            "myenum".to_string(),
+            stub,
+        )]));
+        let run = |src: &str| {
+            let file = crate::tests::parse_file("enum_test.R", src);
+            let mut c = crate::Checker::new("enum_test.R");
+            c.set_user_stubs(std::sync::Arc::clone(&stubs));
+            c.check(&file);
+            c.take_diagnostics()
+        };
+        // Valid literal and valid branch join stay quiet.
+        assert!(
+            run("myenum::align(\"left\")\n")
+                .iter()
+                .all(|d| d.code != "RY092")
+        );
+        assert!(
+            run("f <- function(p) { s <- if (p) \"left\" else \"right\"; myenum::align(s) }\n")
+                .iter()
+                .all(|d| d.code != "RY092")
+        );
+        // Mixed valid/invalid join and unconstrained character stay quiet.
+        assert!(
+            run("f <- function(p) { s <- if (p) \"left\" else \"top\"; myenum::align(s) }\n")
+                .iter()
+                .all(|d| d.code != "RY092")
+        );
+        assert!(
+            run("f <- function(x) { if (is.character(x)) myenum::align(x) }\n")
+                .iter()
+                .all(|d| d.code != "RY092")
+        );
+        // Provably invalid literal and all-invalid branch join emit RY092.
+        let bad = run("myenum::align(\"top\")\n");
+        assert!(
+            bad.iter()
+                .any(|d| d.code == "RY092" && d.message.contains("not one of the allowed values")),
+            "{bad:?}"
+        );
+        let bad_join =
+            run("f <- function(p) { s <- if (p) \"top\" else \"bottom\"; myenum::align(s) }\n");
+        assert!(
+            bad_join
+                .iter()
+                .any(|d| d.code == "RY092" && d.message.contains("not one of the allowed values")),
+            "{bad_join:?}"
+        );
+        // Possibly-empty vector (`"top"[FALSE]`) stays quiet on elementwise enum checks.
+        assert!(
+            run("myenum::align(\"top\"[FALSE])\n")
+                .iter()
+                .all(|d| d.code != "RY092")
+        );
+    }
+
+    #[test]
+    fn explicit_exact_assertion_target_rejects_subclass_tibble() {
+        let stub: ry_typeshed::Typeshed = serde_json::from_str(
+            r#"{
+                "schema_version": "2",
+                "package": "myassert",
+                "version": "0.1.0",
+                "functions": {
+                    "check_exact_df": {
+                        "params": ["x", "arg", "call"],
+                        "return": {"mode": "null", "length": "0"},
+                        "assertion": {
+                            "subject_param": "x",
+                            "target": {
+                                "mode": "list",
+                                "length": "unknown",
+                                "class": ["data.frame"],
+                                "class_openness": "exact"
+                            },
+                            "provenance": {
+                                "kind": "standalone_types_check",
+                                "fingerprint_params": ["arg", "call"]
+                            }
+                        }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let stubs = std::sync::Arc::new(std::collections::BTreeMap::from([(
+            "myassert".to_string(),
+            stub,
+        )]));
+        let run = |src: &str| {
+            let file = crate::tests::parse_file("exact_assert.R", src);
+            let mut c = crate::Checker::new("exact_assert.R");
+            c.set_user_stubs(std::sync::Arc::clone(&stubs));
+            c.check(&file);
+            c.take_diagnostics()
+        };
+        let reject = run(
+            "x <- structure(list(a = 1L), class = c(\"tbl_df\", \"tbl\", \"data.frame\"))\n\
+             myassert::check_exact_df(x)\n",
+        );
+        assert!(reject.iter().any(|d| d.code == "RY092"), "{reject:?}");
+        let accept = run("x <- data.frame(a = 1L)\n\
+             myassert::check_exact_df(x)\n");
+        assert!(accept.iter().all(|d| d.code != "RY092"), "{accept:?}");
+    }
 }

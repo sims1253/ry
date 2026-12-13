@@ -83,7 +83,11 @@ impl Checker {
             && let Some(Expr::Ident { name: var, .. }) =
                 args.get(subject_index).map(|arg| &arg.value)
         {
-            let mut target = guard_target(json_rtype_to_rtype(&assertion.target));
+            let mut target = if assertion.target.class_openness.is_some() {
+                json_rtype_to_rtype(&assertion.target)
+            } else {
+                guard_target(json_rtype_to_rtype(&assertion.target))
+            };
             // Non-literal opt-ins are conservatively treated like TRUE.
             for (param, null_target) in [
                 (

@@ -16,6 +16,7 @@ fn an_unnamed_tested_class_does_not_prove_the_class_test() {
         len: 2,
         known: true,
         guarded: false,
+        openness: ry_core::types::ClassOpenness::Exact,
         storage_proxy: false,
         s4_instance: None,
     };

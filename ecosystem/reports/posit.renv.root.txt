@@ -2,3 +2,4 @@ R/parse.R:3:7 RY001
 R/sandbox.R:244:11 RY031
 R/sandbox.R:255:11 RY031
 R/utils.R:90:9 RY001
+tests/testthat/resources/box.R:1:10 RY131

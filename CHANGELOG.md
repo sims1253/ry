@@ -4,6 +4,20 @@ All notable changes to ry are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Add `RY131` (`missing-box-module`) to warn when a relative `box::use()` module
+  path does not resolve to any candidate file on disk (`.r`, `.R`,
+  `/__init__.r`, or `/__init__.R`), while staying silent on open/virtual
+  buffers, cycles, R-rejected source, I/O errors, and non-relative imports
+  (#1063).
+
+### Fixed
+
+- Route `box::use()` package member calls (`pkg$member(...)`) through the same
+  member-checking path as local module calls so `RY118` applies consistently
+  once complete package export inventories are available (#1063).
+
 ## [0.15.1] - 2026-12-06
 
 Patch release updating the vendored typeshed to the tagged `r-typeshed` 0.8.1

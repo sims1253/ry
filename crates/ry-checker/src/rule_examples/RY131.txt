@@ -1,0 +1,7 @@
+fix: Correct the relative path to the module.
+--- mod/hello.r
+greet <- function() "hello"
+--- flagged.R
+box::use(./mod/helo)
+--- fixed.R
+box::use(./mod/hello)

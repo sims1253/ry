@@ -299,9 +299,11 @@ unenumerated names unknown.
 
 Relative modules resolve from the importing file, preferring open editor
 buffers, and try `.r`, `.R`, `__init__.r`, then `__init__.R` appended to the
-full module name (`foo.bar` becomes `foo.bar.r`). An existing preferred file
-that cannot be analyzed stays opaque rather than falling back to a later
-candidate.
+full module name (`foo.bar` becomes `foo.bar.r`). RY131 warns on the path in
+`box::use(./mod/nomodule)` or `box::use(../missing[foo])` only when all four
+files are absent. An open buffer takes precedence even before its first save.
+An unreadable file, a parse failure or an import cycle stops resolution
+without a missing-file warning.
 
 Exports follow box 1.2.3. Literal `box::export()` declarations override
 roxygen `@export` tags. A tag applies when it ends its line in the comment

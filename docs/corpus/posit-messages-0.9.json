@@ -990,6 +990,15 @@
       "severity": "error",
       "message": "logical op applied to `opaque` and `character`"
     },
+    "renv::RY131::tests/testthat/resources/box.R:1:10": {
+      "package": "renv",
+      "code": "RY131",
+      "path": "tests/testthat/resources/box.R",
+      "line": 1,
+      "column": 10,
+      "severity": "warning",
+      "message": "box module `.` not found"
+    },
     "reticulate::RY010::R/wrapper.R:89:9": {
       "package": "reticulate",
       "code": "RY010",

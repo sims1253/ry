@@ -89,7 +89,7 @@
       "repo": "rstudio/renv",
       "stars": 1160,
       "commit": "a3f8952cf8f4b9cd6e676805431cb81ca5a24b64",
-      "diagnostics": 4
+      "diagnostics": 5
     },
     {
       "name": "tinytex",
@@ -1434,6 +1434,15 @@
       "audit_group": "delayed-assign"
     },
     {
+      "package": "renv",
+      "code": "RY131",
+      "path": "tests/testthat/resources/box.R",
+      "line": 1,
+      "column": 10,
+      "label": "true_positive",
+      "audit_group": "test-fixture"
+    },
+    {
       "package": "reticulate",
       "code": "RY111",
       "path": "R/conversion.R",
@@ -1786,7 +1795,7 @@
     }
   ],
   "classification": {
-    "true_positive": 100,
+    "true_positive": 101,
     "false_positive": 49
   },
   "audit_group_counts": {
@@ -1800,7 +1809,7 @@
     "ry109-self-defaults": 25,
     "ry111-constant-shadowing": 21,
     "s3-method-dispatch": 1,
-    "test-fixture": 40,
+    "test-fixture": 41,
     "type-narrowing": 11,
     "upstream-package": 24
   },

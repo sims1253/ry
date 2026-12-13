@@ -36,6 +36,15 @@ enum NetworkHead {
     },
 }
 
+/// Where a resolved network head's classification came from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NetworkOrigin {
+    /// Built-in Rust rules; requires `SpecialCallProvenance::Proven`.
+    Builtin,
+    /// Declarative `network_call: true` stub tag; proven via `stub_tag_call_proven`.
+    StubTag,
+}
+
 /// The package a bare member must resolve to, plus its network shape.
 /// Deliberately a closed list: spelling alone never proves a request.
 fn network_head(lookup_name: &str) -> Option<(&'static str, NetworkHead)> {
@@ -181,17 +190,84 @@ impl Checker {
     /// time: another file's `library()` call has not necessarily run
     /// while this file's namespace is built.
     fn bare_package_in_scope(&self, lookup_name: &str, package: &str) -> bool {
-        crate::resolve::BASE_DATABASE_PACKAGES.contains(&package)
-            || self
-                .imported_from
-                .get(lookup_name)
-                .is_some_and(|imported| imported == package)
-            || (self.bare_loaded.contains(package)
-                && self.package_may_attach_name(
-                    package,
-                    lookup_name,
-                    crate::resolve::StubLookup::Ordinary,
+        match self.imported_from.get(lookup_name) {
+            Some(imported) => imported == package,
+            None => {
+                crate::resolve::BASE_DATABASE_PACKAGES.contains(&package)
+                    || (self.bare_loaded.contains(package)
+                        && self.package_may_attach_name(
+                            package,
+                            lookup_name,
+                            crate::resolve::StubLookup::Ordinary,
+                        ))
+            }
+        }
+    }
+
+    /// Resolve a call's network classification: built-in Rust rules (including
+    /// connection constructors whose opening depends on `open` partial-arg
+    /// matching) apply to their owning package; otherwise consult the resolved
+    /// stub's unconditional declarative `network_call: true` tag (#1022).
+    fn resolved_network_head<'a>(
+        &'a self,
+        semantic_name: &'a str,
+        lookup_name: &str,
+    ) -> Option<(&'a str, NetworkHead, NetworkOrigin)> {
+        let builtin = network_head(lookup_name);
+        match Callee::parse(semantic_name) {
+            Callee::Qualified { package, .. } => {
+                let pkg = package.trim_end_matches(':');
+                if let Some((builtin_pkg, head)) = builtin
+                    && builtin_pkg == pkg
+                {
+                    return Some((builtin_pkg, head, NetworkOrigin::Builtin));
+                }
+                if !self.may_have_network_call_stub(semantic_name) {
+                    return None;
+                }
+                let (sig, owner) = self.resolve_typeshed_sig_with_package(semantic_name)?;
+                sig.network_call.then_some((
+                    owner.unwrap_or(pkg),
+                    NetworkHead::Performs,
+                    NetworkOrigin::StubTag,
                 ))
+            }
+            Callee::Bare(_) => {
+                if builtin.is_none() && !self.may_have_network_call_stub(semantic_name) {
+                    return None;
+                }
+                if let Some((sig, owner)) = self.resolve_typeshed_sig_with_package(semantic_name) {
+                    if let Some(owner_pkg) = owner {
+                        if let Some((builtin_pkg, head)) = builtin
+                            && builtin_pkg == owner_pkg
+                        {
+                            return Some((builtin_pkg, head, NetworkOrigin::Builtin));
+                        }
+                        if sig.network_call {
+                            return Some((
+                                owner_pkg,
+                                NetworkHead::Performs,
+                                NetworkOrigin::StubTag,
+                            ));
+                        }
+                        // An owned stub package or `importFrom` definitively
+                        // owns this bare name without a `network_call` tag; do
+                        // not fall through to a built-in head from another
+                        // package.
+                        return None;
+                    }
+                    if let Some((builtin_pkg, head)) = builtin
+                        && crate::resolve::BASE_DATABASE_PACKAGES.contains(&builtin_pkg)
+                    {
+                        return Some((builtin_pkg, head, NetworkOrigin::Builtin));
+                    }
+                    if sig.network_call {
+                        return Some(("base", NetworkHead::Performs, NetworkOrigin::StubTag));
+                    }
+                }
+                builtin.map(|(pkg, head)| (pkg, head, NetworkOrigin::Builtin))
+            }
+        }
     }
 
     /// RY124: a proven network call evaluated while package code loads.
@@ -233,34 +309,48 @@ impl Checker {
             );
             return;
         }
-        let Some((package, network)) = network_head(lookup_name) else {
+        let Some((package, network, origin)) =
+            self.resolved_network_head(semantic_name, lookup_name)
+        else {
             return;
         };
         if !call_reaches_network(network, args) {
             return;
         }
-        // Qualified heads and base-database heads use the shared
-        // provenance proof, which is built around search-path masking
-        // of base. A bare head from another package is instead proven
-        // by the import or attachment that puts it in scope at all,
-        // provided nothing local binds the name first.
-        let qualified = Callee::parse(semantic_name).is_qualified();
-        let proven = if qualified || crate::resolve::BASE_DATABASE_PACKAGES.contains(&package) {
-            matches!(
-                self.special_call_provenance(
-                    original_name,
-                    func,
-                    semantic_name,
-                    lookup_name,
-                    package,
-                    scope,
-                ),
-                crate::resolve::SpecialCallProvenance::Proven
-            ) && (qualified || self.bare_package_in_scope(lookup_name, package))
-        } else {
-            self.bare_package_in_scope(lookup_name, package)
-                && !self.call_head_bound_locally(lookup_name, scope)
-                && !scope.is_parameter(lookup_name)
+        let proven = match origin {
+            NetworkOrigin::StubTag => self.stub_tag_call_proven(
+                original_name,
+                func,
+                semantic_name,
+                lookup_name,
+                package,
+                scope,
+            ),
+            NetworkOrigin::Builtin => {
+                // Qualified heads and base-database heads use the shared
+                // provenance proof, which is built around search-path masking
+                // of base. A bare head from another package is instead proven
+                // by the import or attachment that puts it in scope at all,
+                // provided nothing local binds the name first.
+                let qualified = Callee::parse(semantic_name).is_qualified();
+                if qualified || crate::resolve::BASE_DATABASE_PACKAGES.contains(&package) {
+                    matches!(
+                        self.special_call_provenance(
+                            original_name,
+                            func,
+                            semantic_name,
+                            lookup_name,
+                            package,
+                            scope,
+                        ),
+                        crate::resolve::SpecialCallProvenance::Proven
+                    ) && (qualified || self.bare_package_in_scope(lookup_name, package))
+                } else {
+                    self.bare_package_in_scope(lookup_name, package)
+                        && !self.call_head_bound_locally(lookup_name, scope)
+                        && !scope.is_parameter(lookup_name)
+                }
+            }
         };
         if proven {
             self.emit(
@@ -341,7 +431,7 @@ impl Checker {
                 return ControlFlow::Continue(Descend::Skip);
             }
             let callee = Callee::parse(name);
-            if let Some((package, network)) = network_head(member)
+            if let Some((package, network, _)) = self.resolved_network_head(name, member)
                 && call_reaches_network(network, args)
                 && !self.in_guarded_span(*span)
                 && !in_dead_span(*span)

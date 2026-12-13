@@ -410,6 +410,8 @@ struct StubFlags {
     captures_promise: bool,
     s3_methods: bool,
     partial: bool,
+    network_call: bool,
+    format_template: bool,
 }
 
 impl PackageSpec {
@@ -447,6 +449,8 @@ impl PackageSpec {
                 captures_promise: json.contains("\"captures_promise\""),
                 s3_methods: json.contains("\"s3_methods\""),
                 partial: json.contains("\"partial\""),
+                network_call: json.contains("\"network_call\""),
+                format_template: json.contains("\"format_template\""),
             }
         })
     }
@@ -609,6 +613,19 @@ pub enum ForceSpec {
     SoleArgument { param: String, allow_named: bool },
 }
 
+/// Minimal declarative format-template kind for `{expr}` interpolation
+/// checking (RY125, #1022). R-specific execution rules (control arguments,
+/// 2nd-arg positional behavior, and sequential `{...}` rebinding) stay in Rust.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FormatTemplateKind {
+    /// First positional string (or `c(...)` bullet vector) and non-control
+    /// named args are interpolated (`cli_abort`, `cli_warn`, `cli_alert`, ...).
+    CliMessage,
+    /// All positional string arguments are interpolated (`cli_text`).
+    CliVariadicText,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FunctionSig {
@@ -628,6 +645,16 @@ pub struct FunctionSig {
     /// Whether calls to this function do not return to their caller.
     #[serde(default)]
     pub no_return: bool,
+    /// Whether calls to this function unconditionally perform a network
+    /// transfer (RY124, #1022). Connection constructors whose opening depends
+    /// on `open` argument matching (`url`, `socketConnection`, `curl`) stay
+    /// in Rust.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub network_call: bool,
+    /// Declarative format-template family for `{expr}` interpolation checks
+    /// (RY125, #1022).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format_template: Option<FormatTemplateKind>,
     /// Parameter supplying the data frame used by `data_mask` arguments.
     /// Absent means the traditional first-argument data mask.
     #[serde(default)]
@@ -965,6 +992,42 @@ pub fn package_has_captures_promise(name: &str) -> bool {
 /// Same contract as [`package_has_injects`].
 pub fn package_has_s3_methods(name: &str) -> bool {
     embedded_stub_flags(name).is_some_and(|flags| flags.s3_methods)
+}
+
+/// Whether the embedded stub for `name` mentions a `network_call` field.
+/// Same contract as [`package_has_injects`].
+pub fn package_has_network_call(name: &str) -> bool {
+    embedded_stub_flags(name).is_some_and(|flags| flags.network_call)
+}
+
+/// Whether the embedded stub for `name` mentions a `format_template` field.
+/// Same contract as [`package_has_injects`].
+pub fn package_has_format_template(name: &str) -> bool {
+    embedded_stub_flags(name).is_some_and(|flags| flags.format_template)
+}
+
+/// Whether the embedded base database declares any `network_call` tag.
+pub fn base_has_network_call() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAG.get_or_init(|| {
+        load_base_cached()
+            .map(|base| base.functions.values().any(|sig| sig.network_call))
+            .unwrap_or(false)
+    })
+}
+
+/// Whether the embedded base database declares any `format_template` tag.
+pub fn base_has_format_template() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAG.get_or_init(|| {
+        load_base_cached()
+            .map(|base| {
+                base.functions
+                    .values()
+                    .any(|sig| sig.format_template.is_some())
+            })
+            .unwrap_or(false)
+    })
 }
 
 /// Whether `package`'s active stub (user override or embedded) is marked
@@ -2679,5 +2742,50 @@ mod tests {
         std::fs::write(bad_dir.path().join("bad.json"), bad_stub).unwrap();
         let bad_report = validate_stub_dirs(&[bad_dir.path().to_path_buf()]);
         assert!(bad_report.error_count() > 0, "{:?}", bad_report.problems);
+    }
+
+    #[test]
+    fn declarative_network_call_and_format_template_tags_parse_and_validate() {
+        let dir = tempfile::tempdir().unwrap();
+        let stub = r#"{
+            "schema_version": "2",
+            "package": "myhttp",
+            "version": "0.1.0",
+            "functions": {
+                "fetch": {
+                    "params": ["url"],
+                    "return": {"mode": "character", "length": "1"},
+                    "network_call": true
+                },
+                "msg": {
+                    "params": ["message", "..."],
+                    "return": {"mode": "null", "length": "0"},
+                    "format_template": "cli_message"
+                },
+                "vtext": {
+                    "params": ["..."],
+                    "return": {"mode": "null", "length": "0"},
+                    "format_template": "cli_variadic_text"
+                }
+            }
+        }"#;
+        std::fs::write(dir.path().join("myhttp.json"), stub).unwrap();
+        let report = validate_stub_dirs(&[dir.path().to_path_buf()]);
+        assert_eq!(report.error_count(), 0, "{:?}", report.problems);
+        let parsed: Typeshed = serde_json::from_str(stub).unwrap();
+        assert!(parsed.functions["fetch"].network_call);
+        assert_eq!(parsed.functions["fetch"].format_template, None);
+        assert_eq!(
+            parsed.functions["msg"].format_template,
+            Some(FormatTemplateKind::CliMessage)
+        );
+        assert_eq!(
+            parsed.functions["vtext"].format_template,
+            Some(FormatTemplateKind::CliVariadicText)
+        );
+
+        // Unknown format_template variants must be rejected.
+        let bad = stub.replace("cli_message", "unknown_kind");
+        assert!(serde_json::from_str::<Typeshed>(&bad).is_err());
     }
 }

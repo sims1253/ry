@@ -432,3 +432,150 @@ fn quoted_wrapper_bodies_do_not_perform_network() {
         assert_eq!(network_warnings(source), 0, "{source}");
     }
 }
+
+#[test]
+fn declarative_stub_network_call_tag_drives_ry124() {
+    let stub: ry_typeshed::Typeshed = serde_json::from_str(
+        r#"{
+            "schema_version": "2",
+            "package": "myhttp",
+            "version": "0.1.0",
+            "functions": {
+                "fetch": {
+                    "params": ["url"],
+                    "return": {"mode": "character", "length": "1"},
+                    "network_call": true
+                },
+                "GET": {
+                    "params": ["url"],
+                    "return": {"mode": "list", "length": "unknown"},
+                    "network_call": true
+                },
+                "url": {
+                    "params": ["description"],
+                    "return": {"mode": "character", "length": "1"},
+                    "network_call": true
+                },
+                "parse_url": {
+                    "params": ["url"],
+                    "return": {"mode": "list", "length": "unknown"}
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let stubs = Arc::new(std::collections::BTreeMap::from([(
+        "myhttp".to_string(),
+        stub,
+    )]));
+    // Qualified top-level call fires RY124, including names shared with built-in
+    // network heads (`GET`, `url`) in another package.
+    for src in [
+        "myhttp::fetch('https://example.invalid/x')",
+        "myhttp::GET('https://example.invalid/x')",
+        "myhttp::url('https://example.invalid/x')",
+    ] {
+        assert_eq!(
+            network_warnings_with(src, |c| {
+                c.set_user_stubs(Arc::clone(&stubs));
+            }),
+            1,
+            "{src}"
+        );
+    }
+    // Attached bare calls — including names colliding with built-in heads
+    // (`GET`, `url`, where `myhttp::url` is unconditionally tagged without
+    // requiring `open = "r"`) — and wrapper calls fire RY124.
+    for src in [
+        "library(myhttp)\nfetch('https://example.invalid/x')",
+        "library(myhttp)\nGET('https://example.invalid/x')",
+        "library(myhttp)\nurl('https://example.invalid/x')",
+    ] {
+        assert_eq!(
+            network_warnings_with(src, |c| {
+                c.set_user_stubs(Arc::clone(&stubs));
+            }),
+            1,
+            "{src}"
+        );
+    }
+    assert_eq!(
+        network_warnings_with(
+            "run <- function() myhttp::fetch('https://example.invalid/x')\nrun()",
+            |c| c.set_user_stubs(Arc::clone(&stubs)),
+        ),
+        1
+    );
+    // An attached package owning an untagged `GET` must mask built-in
+    // `httr::GET` instead of falling through to it.
+    let untagged_stub: ry_typeshed::Typeshed = serde_json::from_str(
+        r#"{
+            "schema_version": "2",
+            "package": "myhttp",
+            "version": "0.1.0",
+            "functions": {
+                "GET": {
+                    "params": ["key"],
+                    "return": {"mode": "character", "length": "1"}
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let untagged_stubs = Arc::new(std::collections::BTreeMap::from([(
+        "myhttp".to_string(),
+        untagged_stub,
+    )]));
+    assert_eq!(
+        network_warnings_with("library(myhttp)\nGET('k')", |c| {
+            c.set_user_stubs(Arc::clone(&untagged_stubs));
+        }),
+        0
+    );
+    // A base-stub declarative `network_call` tag must respect local function
+    // shadowing on bare top-level calls.
+    let base_stub: ry_typeshed::Typeshed = serde_json::from_str(
+        r#"{
+            "schema_version": "2",
+            "package": "base",
+            "version": "0.1.0",
+            "functions": {
+                "base_fetch": {
+                    "params": ["url"],
+                    "return": {"mode": "character", "length": "1"},
+                    "network_call": true
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let base_stubs = Arc::new(std::collections::BTreeMap::from([(
+        "base".to_string(),
+        base_stub,
+    )]));
+    assert_eq!(
+        network_warnings_with("base_fetch('https://example.invalid/x')", |c| {
+            c.set_user_stubs(Arc::clone(&base_stubs));
+        }),
+        1
+    );
+    assert_eq!(
+        network_warnings_with(
+            "base_fetch <- function(u) u\nbase_fetch('https://example.invalid/x')",
+            |c| c.set_user_stubs(Arc::clone(&base_stubs)),
+        ),
+        0
+    );
+    // Untagged sibling, guarded call, and function-body-only call stay quiet.
+    for src in [
+        "myhttp::parse_url('https://example.invalid/x')",
+        "if (interactive()) myhttp::fetch('https://example.invalid/x')",
+        "f <- function() myhttp::fetch('https://example.invalid/x')",
+    ] {
+        assert_eq!(
+            network_warnings_with(src, |c| c.set_user_stubs(Arc::clone(&stubs))),
+            0,
+            "{src}"
+        );
+    }
+}

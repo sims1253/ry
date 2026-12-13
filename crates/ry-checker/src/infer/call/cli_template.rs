@@ -18,13 +18,52 @@ impl Checker {
         args: &[Arg],
         scope: &Scope,
     ) {
-        if !crate::semantic_lists::is_cli_message_function(lookup_name)
-            || args.iter().any(|arg| arg.name.as_deref() == Some(".envir"))
-            || !matches!(
-                self.special_call_provenance(name, func, semantic_name, lookup_name, "cli", scope),
+        // Cheap prefilter: skip the stub ladder for the common case where the
+        // callee is neither a legacy cli message head nor reachable from any
+        // stub declaring `format_template`.
+        let is_legacy_cli = crate::semantic_lists::is_cli_message_function(lookup_name);
+        if !is_legacy_cli && !self.may_have_format_template_stub(semantic_name) {
+            return;
+        }
+        let (template_kind, package, from_stub_tag) = if self
+            .may_have_format_template_stub(semantic_name)
+            && let Some((sig, owner)) = self.resolve_typeshed_sig_with_package(semantic_name)
+            && let Some(kind) = sig.format_template
+        {
+            let owner_pkg = owner.unwrap_or_else(|| match Callee::parse(semantic_name) {
+                Callee::Qualified { package, .. } => package.trim_end_matches(':'),
+                Callee::Bare(_) => "base",
+            });
+            (kind, owner_pkg, true)
+        } else if is_legacy_cli {
+            let kind = if lookup_name == "cli_text" {
+                ry_typeshed::FormatTemplateKind::CliVariadicText
+            } else {
+                ry_typeshed::FormatTemplateKind::CliMessage
+            };
+            (kind, "cli", false)
+        } else {
+            return;
+        };
+        if args.iter().any(|arg| arg.name.as_deref() == Some(".envir")) {
+            return;
+        }
+        let provenance_ok = if from_stub_tag {
+            self.stub_tag_call_proven(name, func, semantic_name, lookup_name, package, scope)
+        } else {
+            matches!(
+                self.special_call_provenance(
+                    name,
+                    func,
+                    semantic_name,
+                    lookup_name,
+                    package,
+                    scope,
+                ),
                 crate::resolve::SpecialCallProvenance::Proven
             )
-        {
+        };
+        if !provenance_ok {
             return;
         }
         let mut literals: Vec<(&str, Span)> = Vec::new();
@@ -46,8 +85,11 @@ impl Checker {
                 // `rlang::abort`), and on the rest it binds a
                 // non-text formal (`id`, `after`, ...). The
                 // multi-bullet form is the `c(...)` vector in the
-                // first position; `cli_text` alone is variadic text.
-                if positional > 0 && lookup_name != "cli_text" {
+                // first position; `cli_text` (or `CliVariadicText`)
+                // alone is variadic text.
+                if positional > 0
+                    && template_kind != ry_typeshed::FormatTemplateKind::CliVariadicText
+                {
                     continue;
                 }
                 positional += 1;

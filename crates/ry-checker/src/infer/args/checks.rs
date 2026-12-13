@@ -142,6 +142,18 @@ impl Checker {
                         expected_type_label(&expected)
                     ),
                 );
+            } else if let Some((actual_label, allowed_label)) =
+                enum_argument_provably_invalid(actual, &expected)
+            {
+                self.emit(
+                    Severity::Error,
+                    args[argument_index].span,
+                    "RY092",
+                    format!(
+                        "argument `{}` to `{function_name}` is {actual_label}, which is not one of the allowed values ({allowed_label})",
+                        parameter.name,
+                    ),
+                );
             }
             // RY110: a stub-declared parameter type is also the
             // downstream mode demand a vacuous-all guard needs.

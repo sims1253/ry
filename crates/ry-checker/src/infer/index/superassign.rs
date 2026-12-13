@@ -17,7 +17,7 @@ pub(crate) fn infer_literal_default(e: &Expr) -> RType {
             .with_value_facts(ry_core::types::ValueFacts::exact_number(*value as f64)),
         Expr::Double(value, _) => RType::scalar(Mode::Double)
             .with_value_facts(ry_core::types::ValueFacts::exact_number(*value)),
-        Expr::String(_, _) => RType::scalar(Mode::Character),
+        Expr::String(text, _) => RType::scalar(Mode::Character).with_string_literal(text),
         Expr::Null(_) => RType::new(Mode::Null, Length::Zero),
         Expr::Na(t, _) => {
             let mut result = t.clone();

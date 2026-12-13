@@ -11,6 +11,8 @@ const MAX_DECLARATION_BYTES: usize = 4096;
 const MAX_DECLARATION_DEPTH: usize = 16;
 const MAX_DECLARATION_NODES: usize = 64;
 const MAX_UNION_ALTERNATIVES: usize = 16;
+const MAX_ENUM_VALUES: usize = 32;
+const MAX_CLASS_PREFIX_LEN: usize = 4;
 const MAX_SIGNATURE_PARAMETERS: usize = 64;
 const MAX_PARAMETER_NAME_BYTES: usize = 256;
 
@@ -76,6 +78,12 @@ pub enum TypeExpr {
     /// Equality with the single effective value returned by R's `class()`.
     /// This does not imply a storage mode or an explicit class attribute.
     ExactClass(String),
+    /// Leading-prefix class vector constraint (`<c1, c2, ...>`, #818).
+    ClassPrefix(Vec<String>),
+    /// Class membership constraint (`inherits(x, c)`, #818), e.g. `tbl_df <: data.frame`.
+    ClassContains(String),
+    /// Closed string-literal set (`enum["a", "b"]`, #818).
+    Enum(Vec<String>),
     Atomic {
         mode: AtomicMode,
         length: Option<DeclaredLength>,
@@ -147,6 +155,19 @@ impl TypeExpr {
                     Self::Union(members)
                 })
             }
+            Self::Enum(mut values) => {
+                if values.is_empty() {
+                    return Err(DeclarationError::InvalidSyntax("empty enum".into()));
+                }
+                if values.len() > MAX_ENUM_VALUES {
+                    return Err(DeclarationError::ResourceLimit(format!(
+                        "enum has more than {MAX_ENUM_VALUES} values"
+                    )));
+                }
+                values.sort();
+                values.dedup();
+                Ok(Self::Enum(values))
+            }
             other => Ok(other),
         }
     }
@@ -166,6 +187,51 @@ impl TypeExpr {
                     "class[{}]",
                     serde_json::to_string(name).expect("string serializes")
                 )
+            }
+            Self::ClassPrefix(names) => {
+                if names.is_empty() || names.len() > MAX_CLASS_PREFIX_LEN {
+                    return Err(DeclarationError::InvalidSyntax(format!(
+                        "class prefix must have 1 to {MAX_CLASS_PREFIX_LEN} entries"
+                    )));
+                }
+                let mut rendered = Vec::with_capacity(names.len());
+                for name in names {
+                    if name.is_empty() || name.len() > MAX_PARAMETER_NAME_BYTES {
+                        return Err(DeclarationError::InvalidSyntax(
+                            "class name must be nonempty and at most 256 bytes".into(),
+                        ));
+                    }
+                    rendered.push(serde_json::to_string(name).expect("string serializes"));
+                }
+                format!("class_prefix[{}]", rendered.join(", "))
+            }
+            Self::ClassContains(name) => {
+                if name.is_empty() || name.len() > MAX_PARAMETER_NAME_BYTES {
+                    return Err(DeclarationError::InvalidSyntax(
+                        "class name must be nonempty and at most 256 bytes".into(),
+                    ));
+                }
+                format!(
+                    "class_contains[{}]",
+                    serde_json::to_string(name).expect("string serializes")
+                )
+            }
+            Self::Enum(values) => {
+                if values.is_empty() || values.len() > MAX_ENUM_VALUES {
+                    return Err(DeclarationError::InvalidSyntax(format!(
+                        "enum must have 1 to {MAX_ENUM_VALUES} values"
+                    )));
+                }
+                let mut rendered = Vec::with_capacity(values.len());
+                for value in values {
+                    if value.len() > MAX_PARAMETER_NAME_BYTES {
+                        return Err(DeclarationError::InvalidSyntax(
+                            "enum value must be at most 256 bytes".into(),
+                        ));
+                    }
+                    rendered.push(serde_json::to_string(value).expect("string serializes"));
+                }
+                format!("enum[{}]", rendered.join(", "))
             }
             Self::Atomic { mode, length } => {
                 if *mode == AtomicMode::Null
@@ -713,5 +779,39 @@ mod tests {
         );
         assert!(long_spelling.validate().is_ok());
         assert!(is_resource_limit(long_spelling.canonical()));
+    }
+
+    #[test]
+    fn class_openness_and_enum_type_exprs_canonicalize_and_validate() {
+        let prefix = TypeExpr::ClassPrefix(vec!["tbl_df".into(), "tbl".into()]);
+        assert_eq!(
+            prefix.canonical().unwrap(),
+            r#"class_prefix["tbl_df", "tbl"]"#
+        );
+
+        let contains = TypeExpr::ClassContains("data.frame".into());
+        assert_eq!(
+            contains.canonical().unwrap(),
+            r#"class_contains["data.frame"]"#
+        );
+
+        let choices = TypeExpr::Enum(vec!["right".into(), "left".into(), "left".into()]);
+        assert_eq!(choices.canonical().unwrap(), r#"enum["left", "right"]"#);
+        assert_eq!(
+            choices.normalized().unwrap(),
+            TypeExpr::Enum(vec!["left".into(), "right".into()])
+        );
+
+        assert!(TypeExpr::ClassPrefix(vec![]).canonical().is_err());
+        assert!(
+            TypeExpr::ClassPrefix(vec!["a".into(); 5])
+                .canonical()
+                .is_err()
+        );
+        assert!(TypeExpr::ClassContains(String::new()).canonical().is_err());
+        assert!(TypeExpr::Enum(vec![]).canonical().is_err());
+        let too_many_enums =
+            TypeExpr::Enum((0..=MAX_ENUM_VALUES).map(|i| format!("v{i}")).collect());
+        assert!(is_resource_limit(too_many_enums.canonical()));
     }
 }

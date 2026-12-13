@@ -255,7 +255,9 @@ pub(crate) fn s3_predicate_target(name: &str) -> Option<RType> {
 /// evidence, like the built-in class tests. Union members, columns, and a
 /// closure's return type carry their own classes.
 pub(crate) fn guard_target(mut target: RType) -> RType {
-    target.class.guarded = target.class.has_known_class();
+    if target.class.has_known_class() {
+        target.class.guarded = true;
+    }
     if let Some(sig) = &target.fn_sig {
         let mut sig = FunctionSignature::clone(sig);
         sig.return_type = Box::new(guard_target(*sig.return_type));

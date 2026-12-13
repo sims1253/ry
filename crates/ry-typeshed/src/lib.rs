@@ -620,6 +620,15 @@ pub enum TypeshedError {
     },
 }
 
+/// How a stub-declared S3 class vector constrains runtime `class(x)` (#818).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JsonClassOpenness {
+    Exact,
+    Prefix,
+    Contains,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct JsonRType {
@@ -636,6 +645,12 @@ pub struct JsonRType {
     /// empty for backward compatibility with existing JSON.
     #[serde(default)]
     pub class: Vec<String>,
+    /// Optional class-vector openness (`"exact"`, `"prefix"`, or `"contains"`, #818).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class_openness: Option<JsonClassOpenness>,
+    /// Optional closed string-literal value set (`"enum": ["left", "right"]`, #818).
+    #[serde(default, rename = "enum", skip_serializing_if = "Vec::is_empty")]
+    pub enum_values: Vec<String>,
     /// Named column schema for record-like values (data frames and
     /// lists with a known shape). Empty for non-record values. The
     /// checker reads this from the dataset entry directly; the
@@ -2121,6 +2136,50 @@ fn validate_rtype(report: &mut ValidationReport, path: &Path, location: &str, rt
             format!("{location}.members: only `union` mode may declare members"),
         );
     }
+    if let Some(openness) = rtype.class_openness {
+        if rtype.class.is_empty() {
+            validation_error(
+                report,
+                path,
+                format!("{location}.class_openness: requires non-empty `class`"),
+            );
+        } else if openness == JsonClassOpenness::Exact && rtype.class.len() > 4 {
+            validation_error(
+                report,
+                path,
+                format!(
+                    "{location}.class_openness: `exact` supports at most 4 class entries (got {})",
+                    rtype.class.len()
+                ),
+            );
+        }
+    }
+    if !rtype.enum_values.is_empty() {
+        if rtype.mode != "character" {
+            validation_error(
+                report,
+                path,
+                format!("{location}.enum: only `character` mode may declare enum values"),
+            );
+        }
+        if rtype.enum_values.len() > 32 {
+            validation_error(
+                report,
+                path,
+                format!("{location}.enum: at most 32 enum values are supported"),
+            );
+        }
+        let mut seen = std::collections::HashSet::new();
+        for value in &rtype.enum_values {
+            if !seen.insert(value.as_str()) {
+                validation_error(
+                    report,
+                    path,
+                    format!("{location}.enum: duplicate enum value `{value}`"),
+                );
+            }
+        }
+    }
     for (name, column) in &rtype.columns {
         validate_rtype(report, path, &format!("{location}.columns.{name}"), column);
     }
@@ -3282,5 +3341,117 @@ mod tests {
         std::fs::write(bad_dir.path().join("stats.json"), bad_non_base).unwrap();
         let bad_report = validate_stub_dirs(&[bad_dir.path().to_path_buf()]);
         assert_eq!(bad_report.error_count(), 4, "{:?}", bad_report.problems);
+    }
+
+    #[test]
+    fn class_openness_and_enum_metadata_parse_and_validate() {
+        let dir = tempfile::tempdir().unwrap();
+        let stub = r#"{
+            "schema_version": "2",
+            "package": "vocab",
+            "version": "0.1.0",
+            "functions": {
+                "align": {
+                    "params": [
+                        {
+                            "name": "df",
+                            "required": true,
+                            "type": {
+                                "mode": "list",
+                                "length": "unknown",
+                                "class": ["data.frame"],
+                                "class_openness": "contains"
+                            }
+                        },
+                        {
+                            "name": "side",
+                            "required": true,
+                            "type": {
+                                "mode": "character",
+                                "length": "1",
+                                "enum": ["left", "right", "center"]
+                            }
+                        }
+                    ],
+                    "return": {
+                        "mode": "list",
+                        "length": "unknown",
+                        "class": ["tbl_df", "tbl"],
+                        "class_openness": "prefix"
+                    }
+                }
+            }
+        }"#;
+        std::fs::write(dir.path().join("vocab.json"), stub).unwrap();
+        let report = validate_stub_dirs(&[dir.path().to_path_buf()]);
+        assert_eq!(report.error_count(), 0, "{:?}", report.problems);
+        let parsed: Typeshed = serde_json::from_str(stub).unwrap();
+        let sig = &parsed.functions["align"];
+        assert_eq!(
+            sig.params[0].type_.as_ref().unwrap().class_openness,
+            Some(JsonClassOpenness::Contains)
+        );
+        assert_eq!(
+            sig.params[1].type_.as_ref().unwrap().enum_values,
+            vec!["left", "right", "center"]
+        );
+        match &sig.return_ {
+            ReturnSpec::Concrete(ret) => {
+                assert_eq!(ret.class_openness, Some(JsonClassOpenness::Prefix));
+            }
+            other => panic!("expected Concrete return, got {other:?}"),
+        }
+
+        // Invalid combinations: class_openness without class, non-character enum, duplicate enum.
+        let bad_dir = tempfile::tempdir().unwrap();
+        let bad_stub = r#"{
+            "schema_version": "2",
+            "package": "badvocab",
+            "version": "0.1.0",
+            "functions": {
+                "f1": {
+                    "params": ["x"],
+                    "return": {"mode": "list", "length": "unknown", "class_openness": "contains"}
+                },
+                "f2": {
+                    "params": ["x"],
+                    "return": {"mode": "integer", "length": "1", "enum": ["a"]}
+                },
+                "f3": {
+                    "params": ["x"],
+                    "return": {"mode": "character", "length": "1", "enum": ["a", "a"]}
+                },
+                "f4": {
+                    "params": ["x"],
+                    "return": {
+                        "mode": "list",
+                        "length": "unknown",
+                        "class": ["c1", "c2", "c3", "c4", "c5"],
+                        "class_openness": "exact"
+                    }
+                }
+            }
+        }"#;
+        std::fs::write(bad_dir.path().join("badvocab.json"), bad_stub).unwrap();
+        let bad_report = validate_stub_dirs(&[bad_dir.path().to_path_buf()]);
+        assert_eq!(bad_report.error_count(), 4, "{:?}", bad_report.problems);
+
+        // Enum cardinality boundary: 32 distinct values accepted, 33 rejected.
+        let make_enum_stub = |pkg: &str, count: usize| {
+            let vals: Vec<String> = (0..count).map(|i| format!("\"v{i}\"")).collect();
+            format!(
+                r#"{{"schema_version":"2","package":"{pkg}","version":"0.1.0","functions":{{"f":{{"params":["x"],"return":{{"mode":"character","length":"1","enum":[{}]}}}}}}}}"#,
+                vals.join(",")
+            )
+        };
+        let dir32 = tempfile::tempdir().unwrap();
+        std::fs::write(dir32.path().join("ok32.json"), make_enum_stub("ok32", 32)).unwrap();
+        let report32 = validate_stub_dirs(&[dir32.path().to_path_buf()]);
+        assert_eq!(report32.error_count(), 0, "{:?}", report32.problems);
+
+        let dir33 = tempfile::tempdir().unwrap();
+        std::fs::write(dir33.path().join("bad33.json"), make_enum_stub("bad33", 33)).unwrap();
+        let report33 = validate_stub_dirs(&[dir33.path().to_path_buf()]);
+        assert_eq!(report33.error_count(), 1, "{:?}", report33.problems);
     }
 }

@@ -340,6 +340,7 @@ fn coerce_data_frame_column(ty: &RType, common_len: Length) -> RType {
         fn_sig: None,
         members: None,
         value_facts: ty.value_facts,
+        string_values: ty.string_values.clone(),
     }
 }
 

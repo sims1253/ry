@@ -284,12 +284,44 @@ pub(crate) fn standalone_check_provably_rejects(actual: &RType, expected: &RType
         if actual.class.is_unknown() {
             return true;
         }
-        expected
-            .class
-            .names
-            .iter()
-            .flatten()
-            .any(|name| actual.class.contains(name))
+        if actual.class.is_classless() {
+            return false;
+        }
+        let expected_names: Vec<&str> = expected.class.as_names().collect();
+        match expected.class.openness {
+            ry_core::types::ClassOpenness::Exact if !expected.class.guarded => {
+                actual.class.satisfies_exact(&expected_names) != Some(false)
+            }
+            ry_core::types::ClassOpenness::Prefix => {
+                actual.class.satisfies_prefix(&expected_names) != Some(false)
+            }
+            ry_core::types::ClassOpenness::Contains => {
+                if actual.class.is_exact() {
+                    expected_names
+                        .iter()
+                        .all(|name| actual.class.contains(name))
+                } else {
+                    actual.class.len > 0
+                }
+            }
+            ry_core::types::ClassOpenness::Exact => {
+                expected_names
+                    .iter()
+                    .any(|name| actual.class.contains(name))
+                    || (!actual.class.is_exact() && actual.class.len > 0)
+            }
+        }
+    }
+
+    fn enum_values_overlap(actual: &RType, expected: &RType) -> bool {
+        let (Some(actuals), Some(allowed)) = (actual.string_values(), expected.string_values())
+        else {
+            return true;
+        };
+        if actual.length.min_possible() == 0 {
+            return true;
+        }
+        actuals.iter().any(|v| allowed.contains(v))
     }
 
     fn shapes_overlap(actual: &RType, expected: &RType) -> bool {
@@ -299,6 +331,7 @@ pub(crate) fn standalone_check_provably_rejects(actual: &RType, expected: &RType
         modes_overlap
             && lengths_overlap(actual.length, expected.length)
             && classes_overlap(actual, expected)
+            && enum_values_overlap(actual, expected)
     }
 
     !members(actual).into_iter().any(|actual| {
@@ -430,6 +463,68 @@ pub(crate) fn semantic_argument_name(name: &str) -> &str {
     name
 }
 
+/// Whether an argument's closed string-literal set (`enum`) is provably
+/// disjoint from a stub parameter's allowed enum values (#818).
+pub(crate) fn enum_argument_provably_invalid(
+    actual: &RType,
+    expected: &RType,
+) -> Option<(String, String)> {
+    let allowed = expected.string_values()?;
+    if allowed.is_empty() {
+        return None;
+    }
+    fn collect_actual_strings<'a>(ty: &'a RType, out: &mut Vec<&'a str>) -> bool {
+        if ty.mode == Mode::Union {
+            let Some(members) = ty.members.as_deref() else {
+                return false;
+            };
+            return !members.is_empty() && members.iter().all(|m| collect_actual_strings(m, out));
+        }
+        if ty.mode != Mode::Character || ty.class.has_known_class() || ty.length.min_possible() == 0
+        {
+            return false;
+        }
+        let Some(vals) = ty.string_values() else {
+            return false;
+        };
+        if vals.is_empty() {
+            return false;
+        }
+        out.extend(vals.iter().map(AsRef::as_ref));
+        true
+    }
+    let mut actual_vals = Vec::new();
+    if !collect_actual_strings(actual, &mut actual_vals) {
+        return None;
+    }
+    if actual_vals
+        .iter()
+        .any(|val| allowed.iter().any(|ok| ok.as_ref() == *val))
+    {
+        return None;
+    }
+    actual_vals.sort_unstable();
+    actual_vals.dedup();
+    let actual_label = if actual_vals.len() == 1 {
+        format!("{:?}", actual_vals[0])
+    } else {
+        format!(
+            "one of {}",
+            actual_vals
+                .iter()
+                .map(|v| format!("{v:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let allowed_label = allowed
+        .iter()
+        .map(|v| format!("{:?}", v.as_ref()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some((actual_label, allowed_label))
+}
+
 /// Convert a dataset type and its immediate column types from the typeshed.
 pub(crate) fn json_rtype_to_rtype(jt: &JsonRType) -> RType {
     let base = json_rtype_scalar(jt);
@@ -475,13 +570,29 @@ pub(crate) fn json_rtype_with_length(jt: &JsonRType, length: Length) -> RType {
     let scalar = |mode: Mode| {
         let class = if !jt.class.is_empty() {
             let refs: Vec<_> = jt.class.iter().map(String::as_str).collect();
-            ClassVector::from_slice(&refs)
+            let base = ClassVector::from_slice(&refs);
+            match jt.class_openness {
+                Some(ry_typeshed::JsonClassOpenness::Exact) if jt.class.len() <= 4 => {
+                    base.with_openness(ry_core::types::ClassOpenness::Exact)
+                }
+                Some(
+                    ry_typeshed::JsonClassOpenness::Exact | ry_typeshed::JsonClassOpenness::Prefix,
+                ) => base.with_openness(ry_core::types::ClassOpenness::Prefix),
+                Some(ry_typeshed::JsonClassOpenness::Contains) => {
+                    base.with_openness(ry_core::types::ClassOpenness::Contains)
+                }
+                None => base,
+            }
         } else if mode.is_unknown() {
             ClassVector::unknown()
         } else {
             ClassVector::empty()
         };
-        RType::new(mode, length).with_class(class)
+        let mut rtype = RType::new(mode, length).with_class(class);
+        if mode == Mode::Character && !jt.enum_values.is_empty() {
+            rtype = rtype.with_string_values(jt.enum_values.iter().map(String::as_str));
+        }
+        rtype
     };
     if matches!(JsonMode::parse(&jt.mode), Some(JsonMode::Union)) {
         let members: Vec<_> = jt
@@ -644,13 +755,16 @@ mod mode_union_set_pins {
             );
         }
         // Strict standalone assertions keep exact checks for factor and matrix,
-        // while allowing tibble subclasses of data.frame.
+        // while guarded data.frame targets allow tibble subclasses.
         assert!(standalone_check_provably_rejects(&factor, &character));
         assert!(standalone_check_provably_rejects(
             &RType::new(Mode::Double, Length::Known(4)),
             &matrix_expected,
         ));
-        assert!(!standalone_check_provably_rejects(&tibble, &df_expected));
+        assert!(!standalone_check_provably_rejects(
+            &tibble,
+            &crate::infer::narrow::guard_target(df_expected),
+        ));
     }
 
     #[test]
@@ -750,5 +864,71 @@ mod mode_union_set_pins {
                 "{note}"
             );
         }
+    }
+
+    #[test]
+    fn standalone_check_respects_class_openness_and_enum_sets() {
+        let tibble = RType::new(Mode::List, Length::Unknown)
+            .with_class(ClassVector::from_slice(&["tbl_df", "tbl", "data.frame"]));
+        let plain_df =
+            RType::new(Mode::List, Length::Unknown).with_class(ClassVector::single("data.frame"));
+        let factor =
+            RType::new(Mode::Integer, Length::One).with_class(ClassVector::single("factor"));
+
+        let contains_df = RType::new(Mode::List, Length::Unknown)
+            .with_class(ClassVector::contains_classes(&["data.frame"]));
+        let exact_df =
+            RType::new(Mode::List, Length::Unknown).with_class(ClassVector::single("data.frame"));
+        let prefix_tbl =
+            RType::new(Mode::List, Length::Unknown).with_class(ClassVector::prefix(&["tbl_df"]));
+
+        assert!(!standalone_check_provably_rejects(&tibble, &contains_df));
+        assert!(standalone_check_provably_rejects(&factor, &contains_df));
+        // Multi-class explicit `Contains` requires every listed class to appear.
+        let contains_both = RType::new(Mode::List, Length::Unknown)
+            .with_class(ClassVector::contains_classes(&["data.frame", "tbl_df"]));
+        assert!(standalone_check_provably_rejects(&plain_df, &contains_both));
+        assert!(!standalone_check_provably_rejects(&tibble, &contains_both));
+        assert!(standalone_check_provably_rejects(&tibble, &exact_df));
+        assert!(!standalone_check_provably_rejects(&plain_df, &exact_df));
+        assert!(!standalone_check_provably_rejects(&tibble, &prefix_tbl));
+        assert!(standalone_check_provably_rejects(&plain_df, &prefix_tbl));
+
+        let side_enum = RType::scalar(Mode::Character).with_string_values(["left", "right"]);
+        let ok = RType::scalar(Mode::Character).with_string_literal("left");
+        let bad = RType::scalar(Mode::Character).with_string_literal("top");
+        let unknown_char = RType::scalar(Mode::Character);
+        assert!(!standalone_check_provably_rejects(&ok, &side_enum));
+        assert!(standalone_check_provably_rejects(&bad, &side_enum));
+        assert!(!standalone_check_provably_rejects(
+            &unknown_char,
+            &side_enum
+        ));
+        // Possibly-empty vector with disjoint string evidence does not prove enum rejection
+        // when the target length permits zero (a scalar Length::One target still rejects Length::Zero).
+        let side_enum_any_len =
+            RType::new(Mode::Character, Length::Unknown).with_string_values(["left", "right"]);
+        let empty_bad = RType::new(Mode::Character, Length::Zero).with_string_literal("top");
+        let unknown_len_bad =
+            RType::new(Mode::Character, Length::Unknown).with_string_literal("top");
+        assert!(!standalone_check_provably_rejects(
+            &empty_bad,
+            &side_enum_any_len
+        ));
+        assert!(standalone_check_provably_rejects(&empty_bad, &side_enum));
+        assert!(!standalone_check_provably_rejects(
+            &unknown_len_bad,
+            &side_enum
+        ));
+        // Truncated >4 class vector with explicit `exact` stays `Prefix`, never false exact.
+        let five_class_json: JsonRType = serde_json::from_str(
+            r#"{"mode":"list","length":"unknown","class":["c1","c2","c3","c4","c5"],"class_openness":"exact"}"#,
+        )
+        .unwrap();
+        let five_class = json_rtype_to_rtype(&five_class_json);
+        assert_eq!(
+            five_class.class.openness,
+            ry_core::types::ClassOpenness::Prefix
+        );
     }
 }

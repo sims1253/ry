@@ -104,6 +104,10 @@ pub struct RType {
     /// rendered as a type: losing this evidence must never invent a warning.
     /// Equality includes these facts so fixpoint refinement reaches callers.
     pub value_facts: ValueFacts,
+    /// Closed sorted deduplicated set of possible string literal values for a
+    /// `Mode::Character` value (e.g. `"left"`, or `enum["left", "right"]`, #818).
+    /// Capped at [`MAX_STRING_VALUES`]; `None` means unconstrained character data.
+    pub string_values: Option<Arc<[Arc<str>]>>,
 }
 
 impl PartialEq for RType {
@@ -117,6 +121,7 @@ impl PartialEq for RType {
             fn_sig,
             members,
             value_facts,
+            string_values,
         } = self;
         *mode == other.mode
             && *length == other.length
@@ -124,6 +129,7 @@ impl PartialEq for RType {
             && *columns == other.columns
             && *fn_sig == other.fn_sig
             && *value_facts == other.value_facts
+            && *string_values == other.string_values
             && match (members, &other.members) {
                 (Some(left), Some(right)) => {
                     Arc::ptr_eq(left, right) || pair_members_by(left, right, RType::eq).is_some()
@@ -167,6 +173,26 @@ fn pair_members(left: &[RType], right: &[RType]) -> Option<Vec<usize>> {
 /// to large literal unions). 4 is enough for the common control-flow
 /// merges without letting pathological joins explode.
 pub const MAX_UNION_MEMBERS: usize = 4;
+
+/// Maximum number of distinct string literals tracked in a closed `enum` set
+/// (#818). Joining beyond this cap widens to unconstrained `character`.
+pub const MAX_STRING_VALUES: usize = 32;
+
+/// Commutative, associative, idempotent join of two closed string-literal sets.
+fn join_string_values(
+    left: Option<&[Arc<str>]>,
+    right: Option<&[Arc<str>]>,
+) -> Option<Arc<[Arc<str>]>> {
+    let (Some(left), Some(right)) = (left, right) else {
+        return None;
+    };
+    let mut merged: Vec<Arc<str>> = Vec::with_capacity(left.len() + right.len());
+    merged.extend(left.iter().cloned());
+    merged.extend(right.iter().cloned());
+    merged.sort();
+    merged.dedup();
+    (!merged.is_empty() && merged.len() <= MAX_STRING_VALUES).then(|| Arc::from(merged))
+}
 
 impl RType {
     /// Compare type structure without allocating or comparing value evidence.
@@ -218,6 +244,10 @@ impl RType {
             return self;
         }
         self.value_facts = self.value_facts.join(other.value_facts);
+        self.string_values = join_string_values(
+            self.string_values.as_deref(),
+            other.string_values.as_deref(),
+        );
         if let (Some(left), Some(right)) = (&self.columns, &other.columns) {
             let mut schema = (**left).clone();
             for ((_, ty), (_, other_ty)) in schema.columns.iter_mut().zip(&right.columns) {
@@ -288,6 +318,7 @@ impl RType {
             fn_sig: None,
             members: None,
             value_facts: ValueFacts::default(),
+            string_values: None,
         }
     }
 
@@ -300,12 +331,45 @@ impl RType {
             fn_sig: None,
             members: None,
             value_facts: ValueFacts::default(),
+            string_values: None,
         }
     }
 
     /// A scalar literal of the given mode.
     pub fn scalar(mode: Mode) -> Self {
         Self::new(mode, Length::One)
+    }
+
+    /// Attach a singleton closed string-literal value to a character type (#818).
+    pub fn with_string_literal(mut self, value: &str) -> Self {
+        if self.mode == Mode::Character {
+            self.string_values = Some(Arc::from([Arc::from(value)]));
+        }
+        self
+    }
+
+    /// Attach a closed sorted deduplicated string-literal set (`enum`) to a
+    /// character type (#818). Empty sets or sets above [`MAX_STRING_VALUES`]
+    /// widen to unconstrained character (`None`).
+    pub fn with_string_values<I, S>(mut self, values: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        if self.mode == Mode::Character {
+            let mut set: Vec<Arc<str>> =
+                values.into_iter().map(|s| Arc::from(s.as_ref())).collect();
+            set.sort();
+            set.dedup();
+            self.string_values =
+                (!set.is_empty() && set.len() <= MAX_STRING_VALUES).then(|| Arc::from(set));
+        }
+        self
+    }
+
+    /// Closed set of possible string literal values, if known (#818).
+    pub fn string_values(&self) -> Option<&[Arc<str>]> {
+        self.string_values.as_deref()
     }
 
     /// Return a copy of `self` with the S3 class vector replaced.
@@ -379,6 +443,7 @@ impl RType {
             fn_sig: None,
             members: Some(members),
             value_facts: ValueFacts::default(),
+            string_values: None,
         }
     }
 
@@ -470,6 +535,7 @@ impl RType {
             fn_sig: None,
             value_facts: ValueFacts::default(),
             members: None,
+            string_values: None,
         })
     }
 
@@ -490,6 +556,7 @@ impl RType {
             fn_sig: None,
             members: None,
             value_facts: ValueFacts::default(),
+            string_values: None,
         })
     }
 
@@ -1509,6 +1576,7 @@ mod tests {
             fn_sig: None,
             members: None,
             value_facts: ValueFacts::default(),
+            string_values: None,
         };
         assert!(!malformed.invalid_condition());
         // And it renders as `opaque`, not the misleading `union[]`.
@@ -2035,5 +2103,60 @@ mod tests {
             Mode::Opaque,
             "`c()` dispatches on classed objects"
         );
+    }
+
+    #[test]
+    fn class_openness_distinguishes_exact_prefix_and_contains() {
+        let tibble = ClassVector::from_slice(&["tbl_df", "tbl", "data.frame"]);
+        assert_eq!(tibble.openness, ClassOpenness::Exact);
+        assert_eq!(tibble.satisfies_contains("data.frame"), Some(true));
+        assert_eq!(tibble.satisfies_prefix(&["tbl_df", "tbl"]), Some(true));
+        assert_eq!(tibble.satisfies_exact(&["data.frame"]), Some(false));
+        assert_eq!(
+            tibble.satisfies_exact(&["tbl_df", "tbl", "data.frame"]),
+            Some(true)
+        );
+
+        let factor = ClassVector::single("factor");
+        assert_eq!(factor.satisfies_contains("data.frame"), Some(false));
+        assert_eq!(factor.satisfies_prefix(&["tbl_df"]), Some(false));
+
+        let open_prefix = ClassVector::prefix(&["tbl_df"]);
+        assert!(open_prefix.guarded);
+        assert_eq!(open_prefix.satisfies_prefix(&["tbl_df"]), Some(true));
+        assert_eq!(open_prefix.satisfies_prefix(&["tbl_df", "tbl"]), None);
+        assert_eq!(open_prefix.satisfies_contains("data.frame"), None);
+
+        let truncated = ClassVector::from_slice(&["c1", "c2", "c3", "c4", "c5"]);
+        assert_eq!(truncated.openness, ClassOpenness::Prefix);
+        assert!(truncated.guarded);
+        assert_eq!(truncated.satisfies_contains("data.frame"), None);
+
+        let guarded = ClassVector::guard("data.frame");
+        assert_eq!(guarded.openness, ClassOpenness::Contains);
+        assert_eq!(guarded.satisfies_contains("data.frame"), Some(true));
+        assert_eq!(guarded.satisfies_contains("tbl_df"), None);
+    }
+
+    #[test]
+    fn closed_string_literal_sets_join_and_widen_above_cap() {
+        let a = RType::scalar(Mode::Character).with_string_literal("left");
+        let b = RType::scalar(Mode::Character).with_string_literal("right");
+        let joined = a.clone().join(b.clone());
+        assert_eq!(joined.mode, Mode::Character);
+        assert_eq!(
+            joined.string_values(),
+            Some(&[Arc::from("left"), Arc::from("right")][..])
+        );
+        assert_eq!(b.join(a), joined);
+        // Joining with unconstrained character widens to None.
+        let wide = joined.join(RType::scalar(Mode::Character));
+        assert_eq!(wide.string_values(), None);
+        // Joining beyond MAX_STRING_VALUES widens to None.
+        let mut acc = RType::scalar(Mode::Character).with_string_literal("v0");
+        for i in 1..=MAX_STRING_VALUES {
+            acc = acc.join(RType::scalar(Mode::Character).with_string_literal(&format!("v{i}")));
+        }
+        assert_eq!(acc.string_values(), None);
     }
 }

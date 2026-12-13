@@ -359,16 +359,55 @@ fn compare(ty: &RType, constraint: &TypeExpr) -> Evidence {
         // implicit atomic classes may still determine that result. A class
         // test proves only that the value passed it.
         TypeExpr::ExactClass(expected) => {
-            if !ty.class.known || ty.class.guarded || ty.class.len == 0 || ty.class.len >= 4 {
+            if ty.class.guarded {
                 Evidence::Insufficient
-            } else if ty.class.len == 1
-                && ty.class.names[0]
-                    .as_deref()
-                    .is_some_and(|name| name == expected)
-            {
-                Evidence::Compatible
             } else {
-                Evidence::Incompatible
+                match ty.class.satisfies_exact(&[expected.as_str()]) {
+                    Some(true) => Evidence::Compatible,
+                    Some(false) => Evidence::Incompatible,
+                    None => Evidence::Insufficient,
+                }
+            }
+        }
+        TypeExpr::ClassPrefix(prefix) => {
+            let expected: Vec<&str> = prefix.iter().map(String::as_str).collect();
+            match ty.class.satisfies_prefix(&expected) {
+                Some(true) => Evidence::Compatible,
+                Some(false) => Evidence::Incompatible,
+                None => Evidence::Insufficient,
+            }
+        }
+        TypeExpr::ClassContains(expected) => match ty.class.satisfies_contains(expected) {
+            Some(true) => Evidence::Compatible,
+            Some(false) => Evidence::Incompatible,
+            None => Evidence::Insufficient,
+        },
+        TypeExpr::Enum(allowed) => {
+            if ty.mode.is_unknown_or_non_vector() {
+                return Evidence::Insufficient;
+            }
+            if ty.mode != Mode::Character {
+                return Evidence::Incompatible;
+            }
+            if ty.length.min_possible() == 0 {
+                return Evidence::Insufficient;
+            }
+            match ty.string_values() {
+                Some(actuals)
+                    if actuals
+                        .iter()
+                        .all(|v| allowed.iter().any(|a| a == v.as_ref())) =>
+                {
+                    Evidence::Compatible
+                }
+                Some(actuals)
+                    if actuals
+                        .iter()
+                        .all(|v| !allowed.iter().any(|a| a == v.as_ref())) =>
+                {
+                    Evidence::Incompatible
+                }
+                _ => Evidence::Insufficient,
             }
         }
         _ if ty.mode.is_unknown_or_non_vector() => Evidence::Insufficient,
@@ -442,6 +481,43 @@ fn compare_actual(ty: &RType, expression: &ry_core::ast::Expr, constraint: &Type
             }
             known => known,
         },
+        TypeExpr::ClassPrefix(prefix) => match compare(ty, constraint) {
+            Evidence::Insufficient => {
+                direct_literal_class(expression).map_or(Evidence::Insufficient, |actual| {
+                    if prefix.len() == 1 && prefix[0] == actual {
+                        Evidence::Compatible
+                    } else {
+                        Evidence::Incompatible
+                    }
+                })
+            }
+            known => known,
+        },
+        TypeExpr::ClassContains(expected) => match compare(ty, constraint) {
+            Evidence::Insufficient => {
+                direct_literal_class(expression).map_or(Evidence::Insufficient, |actual| {
+                    if actual == expected {
+                        Evidence::Compatible
+                    } else {
+                        Evidence::Incompatible
+                    }
+                })
+            }
+            known => known,
+        },
+        TypeExpr::Enum(allowed) => match compare(ty, constraint) {
+            Evidence::Insufficient => match expression {
+                ry_core::ast::Expr::String(value, _) => {
+                    if allowed.iter().any(|a| a == value) {
+                        Evidence::Compatible
+                    } else {
+                        Evidence::Incompatible
+                    }
+                }
+                _ => Evidence::Insufficient,
+            },
+            known => known,
+        },
         TypeExpr::Union(alternatives) => combine_any(
             alternatives
                 .iter()
@@ -506,7 +582,12 @@ fn atomic_mode(mode: AtomicMode) -> Mode {
 pub(crate) fn body_entry_type(constraint: &TypeExpr) -> Option<RType> {
     match constraint {
         TypeExpr::Unknown => Some(RType::unknown()),
-        TypeExpr::ExactClass(_) => None,
+        TypeExpr::ExactClass(_) | TypeExpr::ClassPrefix(_) | TypeExpr::ClassContains(_) => None,
+        TypeExpr::Enum(values) => Some(
+            RType::new(Mode::Character, Length::Unknown)
+                .with_class(ClassVector::unknown())
+                .with_string_values(values.iter().map(String::as_str)),
+        ),
         TypeExpr::Atomic { mode, length } => {
             let length = match length {
                 Some(DeclaredLength::Exact(0)) => Length::Zero,
@@ -622,7 +703,12 @@ impl crate::Checker {
         }
         // A supplied-only constraint and an effective-class predicate never
         // establish a body type. That is their meaning, not a checking gap.
-        if supplied_only || matches!(declared, TypeExpr::ExactClass(_)) {
+        if supplied_only
+            || matches!(
+                declared,
+                TypeExpr::ExactClass(_) | TypeExpr::ClassPrefix(_) | TypeExpr::ClassContains(_)
+            )
+        {
             return None;
         }
         let entry = body_entry_type(declared);

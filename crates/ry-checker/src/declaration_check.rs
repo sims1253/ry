@@ -358,11 +358,17 @@ fn compare(ty: &RType, constraint: &TypeExpr) -> Evidence {
         // attribute does not establish effective `class(x)`: dimensions and
         // implicit atomic classes may still determine that result. A class
         // test proves only that the value passed it.
-        TypeExpr::ExactClass(expected) => match ty.class.satisfies_exact(&[expected.as_str()]) {
-            Some(true) => Evidence::Compatible,
-            Some(false) => Evidence::Incompatible,
-            None => Evidence::Insufficient,
-        },
+        TypeExpr::ExactClass(expected) => {
+            if ty.class.guarded {
+                Evidence::Insufficient
+            } else {
+                match ty.class.satisfies_exact(&[expected.as_str()]) {
+                    Some(true) => Evidence::Compatible,
+                    Some(false) => Evidence::Incompatible,
+                    None => Evidence::Insufficient,
+                }
+            }
+        }
         TypeExpr::ClassPrefix(prefix) => {
             let expected: Vec<&str> = prefix.iter().map(String::as_str).collect();
             match ty.class.satisfies_prefix(&expected) {

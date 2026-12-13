@@ -517,7 +517,7 @@ pub struct Checker {
     /// Per-file search-path state used by `Project`'s pass-2 refiner when
     /// switching files inside [`Self::infer_definition_return`]. Empty on
     /// single-file checkers and pass-3 emitters.
-    pub(crate) file_search_paths: HashMap<String, FileSearchPath>,
+    pub(crate) file_search_paths: Arc<HashMap<String, FileSearchPath>>,
     // Opaque names proven to exist by metadata for the current source file.
     // Kept separate from the project-wide FnTable so imports from one R
     // package cannot suppress RY010 in an unrelated package checked in the
@@ -875,7 +875,7 @@ impl Checker {
             eager_attachments: HashSet::new(),
             executed_attachments: HashMap::new(),
             selective_attached_bindings: FxSet::default(),
-            file_search_paths: HashMap::new(),
+            file_search_paths: Arc::new(HashMap::new()),
             external_bindings: HashSet::new(),
             package_facts: Default::default(),
             namespace: None,
@@ -1427,7 +1427,7 @@ impl Checker {
         self.bare_selections = selections;
     }
 
-    pub(crate) fn set_file_search_paths(&mut self, paths: HashMap<String, FileSearchPath>) {
+    pub(crate) fn set_file_search_paths(&mut self, paths: Arc<HashMap<String, FileSearchPath>>) {
         self.file_search_paths = paths;
     }
 

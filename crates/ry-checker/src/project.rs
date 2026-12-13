@@ -765,6 +765,7 @@ impl Project {
         );
         emitter.set_package_facts(self.package_facts.get(path).cloned().unwrap_or_default());
         emitter.set_imported_from(self.imported_from.get(path).cloned().unwrap_or_default());
+        emitter.set_file_search_paths(self.build_file_search_paths());
         emitter.set_external_s3_methods(
             self.external_s3_methods
                 .get(path)

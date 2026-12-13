@@ -771,7 +771,15 @@ impl Checker {
             self.infer_argument_types(&name, func, &semantic_name, &lookup_name, args, scope, span);
 
         // The argument-validation stage.
-        self.check_call_arguments(&name, &lookup_name, &call.head, &call.arg_types, args, span);
+        self.check_call_arguments(
+            &name,
+            &lookup_name,
+            &call.head,
+            &call.arg_types,
+            args,
+            scope,
+            span,
+        );
 
         // RY124 reads the same resolved head, so masked and dynamic
         // callees stay silent exactly where the arity checks do.

@@ -1036,11 +1036,13 @@ impl Checker {
         let mut found_lexical = false;
         let mut unresolved = false;
         let mut origin = crate::use_facts::TypeOrigin::Inferred;
+        let branch_only_base_shadow = scope.branch_only_base_shadow.contains(name);
         if scope.is_parameter(name) || scope.get(name).is_none() {
             // Forcing a promise can mutate methods or install active bindings.
             scope.invalidate_ops_environment();
             scope.invalidate_literal_values();
         }
+        let mut shadowed_by_mask = false;
         let result = (|| match scope.get(name) {
             Some(t) => {
                 found_lexical = true;
@@ -1070,6 +1072,7 @@ impl Checker {
                     || function_shadowed_by_table_mask
                     || value_shadowed_by_table_mask
                 {
+                    shadowed_by_mask = true;
                     RType::unknown()
                 } else {
                     origin = scope.binding_origin(name);
@@ -1283,6 +1286,23 @@ impl Checker {
                 RType::unknown()
             }
         })();
+        if branch_only_base_shadow
+            && found_lexical
+            && !shadowed_by_mask
+            && !scope.data_mask_unknown
+            && !scope.data_mask_columns_first()
+            && !scope.unseen_callee_argument
+            && scope.branch_only_base_shadow.remove(name)
+        {
+            self.emit(
+                Severity::Warning,
+                *span,
+                "RY010",
+                format!(
+                    "variable `{name}` is assigned on only one branch; on the other branch `{name}` resolves to base function `{name}()`"
+                ),
+            );
+        }
         if self.capture_references {
             self.observe_reference(
                 name,

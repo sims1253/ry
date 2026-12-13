@@ -43,6 +43,8 @@ impl Checker {
             .filter(|name| else_scope.get(name.as_str()).is_some_and(type_carries_null))
             .cloned()
             .collect();
+        then_scope.branch_only_base_shadow.clear();
+        else_scope.branch_only_base_shadow.clear();
         self.tail_unseen_exit_nulls.clear();
         let then_value = self.walk_if_arm(
             then,
@@ -139,7 +141,18 @@ impl Checker {
         // assignments inside an `if` branch leak to the enclosing
         // scope, so a name bound conditionally must still be visible
         // after the `if` (otherwise uses fire RY010 false positives).
-        self.merge_branch_bindings(scope, &then_scope, &else_scope, (then, else_), &narrowed);
+        self.merge_branch_bindings_with_shadow(
+            scope,
+            &then_scope,
+            &else_scope,
+            (then, else_),
+            &narrowed,
+            literal_cond.is_none()
+                && !then_diverges
+                && !else_diverges
+                && !then_return_diverges
+                && !else_return_diverges,
+        );
         // Mirror the journal join: a continuing arm keeps a scalar fact only
         // if it still holds it, and passes on its binding uncertainty.
         scope.scalar_asserted_bindings.retain(|name| {
@@ -250,6 +263,20 @@ impl Checker {
         else_scope: &Scope,
         branches: (&[Stmt], Option<&[Stmt]>),
         narrowed: &HashSet<String>,
+    ) {
+        self.merge_branch_bindings_with_shadow(
+            scope, then_scope, else_scope, branches, narrowed, true,
+        );
+    }
+
+    fn merge_branch_bindings_with_shadow(
+        &self,
+        scope: &mut Scope,
+        then_scope: &Scope,
+        else_scope: &Scope,
+        branches: (&[Stmt], Option<&[Stmt]>),
+        narrowed: &HashSet<String>,
+        allow_branch_shadow: bool,
     ) {
         let has_else = branches.1.is_some();
         // Types can compare equal after replacing a literal function. Do not
@@ -406,6 +433,14 @@ impl Checker {
                             parent.clone().join(a.clone()),
                             then_origin.join(else_origin),
                         ),
+                        None if allow_branch_shadow
+                            && self.single_branch_falls_back_to_base_function(name, a, scope) =>
+                        {
+                            let merged = a.clone().join(RType::scalar(Mode::Function));
+                            scope.insert(name, merged);
+                            scope.branch_only_base_shadow.insert(name.to_string());
+                            continue;
+                        }
                         None => (RType::unknown(), crate::use_facts::TypeOrigin::Inferred),
                     }
                 }

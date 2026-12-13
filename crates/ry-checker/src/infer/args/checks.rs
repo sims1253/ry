@@ -1,4 +1,5 @@
 use super::*;
+use crate::infer::callee::BaseEnvProof;
 
 impl Checker {
     /// Infer an actual bound to a user formal that quotes or defuses it.
@@ -363,6 +364,7 @@ impl Checker {
         function: &UserFn,
         origin: Option<&UserFn>,
         args: &[Arg],
+        scope: &Scope,
         call_span: Span,
     ) {
         let names: Vec<&str> = function
@@ -371,41 +373,406 @@ impl Checker {
             .map(|parameter| parameter.name.as_str())
             .collect();
         let bindings = match_arguments(&names, args);
-        if self.return_may_be_masked_for(function.source_package.as_deref()) {
-            let params: Vec<ReturnMaskedFormal<'_>> = function
-                .params
-                .iter()
-                .enumerate()
-                .map(|(index, parameter)| ReturnMaskedFormal {
-                    name: &parameter.name,
-                    required: parameter.required_without_return
+        let return_masked = self.return_may_be_masked_for(function.source_package.as_deref());
+        let single_definition =
+            origin.is_some() || self.fn_table.functions.has_single_definition(function_name);
+        let lexical_local = !self.enclosing_formals.is_empty()
+            && origin.is_some()
+            && scope.get(function_name).is_some()
+            && function.source_path == self.path;
+        let forwards_dots = args.iter().any(|argument| self.is_forwarded_dots(argument));
+        let params: Vec<ReturnMaskedFormal<'_>> = function
+            .params
+            .iter()
+            .enumerate()
+            .map(|(index, parameter)| {
+                let base_required = if return_masked {
+                    parameter.required_without_return
                         && (origin.is_some()
                             || self
                                 .fn_table
                                 .functions
-                                .param_agrees_without_return(function_name, index)),
-                })
-                .collect();
-            self.check_call_arity(
-                function_name,
-                &params,
-                origin,
-                args,
-                &bindings,
-                true,
-                call_span,
-            );
-        } else {
-            self.check_call_arity(
-                function_name,
-                &function.params,
-                origin,
-                args,
-                &bindings,
-                true,
-                call_span,
+                                .param_agrees_without_return(function_name, index))
+                } else {
+                    parameter.required
+                };
+                let missing_here = if forwards_dots {
+                    args.iter().any(|argument| {
+                        argument
+                            .name
+                            .as_deref()
+                            .is_some_and(|name| name == decode_formal_name(&parameter.name))
+                            && matches!(argument.value, Expr::Missing(_))
+                    })
+                } else {
+                    !bindings.bound_params[index]
+                        || bindings.arg_for_param(index).is_some_and(|arg_index| {
+                            matches!(args[arg_index].value, Expr::Missing(_))
+                        })
+                };
+                let required = base_required
+                    || (missing_here
+                        && single_definition
+                        && !parameter.defaulted
+                        && parameter.name != "..."
+                        && !parameter.quoting
+                        && !parameter.defused
+                        && !parameter.unforced
+                        && !parameter.missing_only
+                        && self.user_fn_must_force_formal(
+                            function,
+                            &parameter.name,
+                            return_masked,
+                            lexical_local,
+                            0,
+                            scope,
+                            &mut FxSet::default(),
+                        ));
+                ReturnMaskedFormal {
+                    name: &parameter.name,
+                    required,
+                }
+            })
+            .collect();
+        self.check_call_arity(
+            function_name,
+            &params,
+            origin,
+            args,
+            &bindings,
+            true,
+            call_span,
+        );
+    }
+
+    /// Interprocedural force propagation (#360): whether calling `function`
+    /// with a missing promise for `formal_name` must force it through a proven
+    /// unmasked strict base/typeshed call (`ForceSpec::SoleArgument` or strict
+    /// sole-`x` base builtin), an S3 `UseMethod()` dispatch, or a bounded
+    /// transitive chain of unambiguous project wrapper functions.
+    #[allow(clippy::too_many_arguments)]
+    fn user_fn_must_force_formal(
+        &self,
+        function: &UserFn,
+        formal_name: &str,
+        return_masked: bool,
+        lexical_local: bool,
+        depth: usize,
+        scope: &Scope,
+        visited: &mut FxSet<(*const Stmt, String)>,
+    ) -> bool {
+        const MAX_FORCE_PROPAGATION_DEPTH: usize = 4;
+        if depth > MAX_FORCE_PROPAGATION_DEPTH {
+            return false;
+        }
+        let visit_key = (
+            std::sync::Arc::as_ptr(&function.body).cast::<Stmt>(),
+            semantic_argument_name(formal_name).to_string(),
+        );
+        if !visited.insert(visit_key.clone()) {
+            return false;
+        }
+        if crate::collect::default_local_writes(&function.source_params)
+            .may_write(semantic_argument_name(formal_name))
+        {
+            visited.remove(&visit_key);
+            return false;
+        }
+        let effective_return_masked = return_masked || function.local_return_masked;
+        let (enclosing_bindings, has_installer) = self.enclosing_frame_bindings(function);
+        // Inside a callee called with a promise (depth > 0), `UseMethod("g")`
+        // forces the first formal's promise to determine its dispatch class
+        // even when `g.default` or `g.NULL` exists. At depth 0 (a direct call
+        // with the first formal omitted), R dispatches on class `"NULL"`
+        // instead of raising a missing-argument error.
+        if depth > 0
+            && let Some((index, required_symbol)) =
+                crate::collect::force_flow::use_method_dispatch_formal(
+                    &function.source_params,
+                    &function.body,
+                )
+            && function.params.get(index).is_some_and(|param| {
+                semantic_argument_name(&param.name) == semantic_argument_name(formal_name)
+            })
+            && !has_installer
+            && !enclosing_bindings.may_write(required_symbol)
+            && !(lexical_local && scope.get(required_symbol).is_some())
+            && self.base_symbol_proof(function, required_symbol, lexical_local, scope)
+                == BaseEnvProof::ProvenBase
+            && !self.source_file_masks_base_symbol(function, required_symbol)
+        {
+            visited.remove(&visit_key);
+            return true;
+        }
+        let visited_cell = std::cell::RefCell::new(visited);
+        let call_forces = |func: &Expr, call_args: &[Arg], wanted: &str| -> bool {
+            self.call_expr_must_force_formal(
+                function,
+                func,
+                call_args,
+                wanted,
+                effective_return_masked,
+                lexical_local,
+                depth,
+                scope,
+                &enclosing_bindings,
+                has_installer,
+                &visited_cell,
+            )
+        };
+        let result = crate::collect::force_flow::block_must_force_with_calls(
+            &function.body,
+            formal_name,
+            true,
+            effective_return_masked,
+            &call_forces,
+        );
+        visited_cell.into_inner().remove(&visit_key);
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn call_expr_must_force_formal(
+        &self,
+        caller: &UserFn,
+        func: &Expr,
+        call_args: &[Arg],
+        wanted: &str,
+        return_masked: bool,
+        lexical_local: bool,
+        depth: usize,
+        scope: &Scope,
+        enclosing_bindings: &crate::collect::WriteSet,
+        has_installer: bool,
+        visited: &std::cell::RefCell<&mut FxSet<(*const Stmt, String)>>,
+    ) -> bool {
+        let Expr::Ident {
+            name: raw_callee, ..
+        } = func
+        else {
+            return false;
+        };
+        let nested_call_forces = |inner_func: &Expr, inner_args: &[Arg], inner_wanted: &str| {
+            self.call_expr_must_force_formal(
+                caller,
+                inner_func,
+                inner_args,
+                inner_wanted,
+                return_masked,
+                lexical_local,
+                depth,
+                scope,
+                enclosing_bindings,
+                has_installer,
+                visited,
+            )
+        };
+        let arg_forces = |expr: &Expr| -> bool {
+            !matches!(expr, Expr::Missing(_) | Expr::Unknown(_))
+                && !matches!(expr, Expr::Ident { name, .. } if semantic_argument_name(name) == "...")
+                && crate::collect::force_flow::expression_must_force_with_calls(
+                    expr,
+                    wanted,
+                    true,
+                    return_masked,
+                    &nested_call_forces,
+                )
+        };
+        if let Some((pkg_raw, bare_raw)) = raw_callee.rsplit_once("::") {
+            let op = if raw_callee.contains(":::") {
+                ":::"
+            } else {
+                "::"
+            };
+            if crate::collect::force_flow::body_binds_name(&caller.source_params, &caller.body, op)
+                || has_installer
+                || enclosing_bindings.may_write(op)
+                || (lexical_local && scope.get(op).is_some())
+                || self.base_symbol_proof(caller, op, lexical_local, scope)
+                    != BaseEnvProof::ProvenBase
+                || self.source_file_masks_base_symbol(caller, op)
+            {
+                return false;
+            }
+            let pkg = pkg_raw.trim_end_matches(':');
+            let bare = semantic_argument_name(bare_raw);
+            if pkg == "base" {
+                if bare == "UseMethod" {
+                    return use_method_explicit_object_arg(call_args).is_some_and(&arg_forces);
+                }
+                if let Some(arg_expr) = sole_forced_base_arg(&self.typeshed, bare, call_args) {
+                    return arg_forces(arg_expr);
+                }
+                return false;
+            }
+            if caller.source_package.as_deref() == Some(pkg)
+                && let Some(callee_fn) = self.fn_table.functions.select_in(
+                    Callee::Qualified {
+                        package: pkg,
+                        member: bare,
+                    },
+                    Some(pkg),
+                )
+            {
+                return self.project_callee_forces_wanted(
+                    callee_fn,
+                    call_args,
+                    depth,
+                    scope,
+                    visited,
+                    &arg_forces,
+                );
+            }
+            if let Some(sig) = self
+                .package_typeshed(pkg)
+                .and_then(|stub| stub.functions.get(bare))
+                && let Some(arg_expr) = sole_forced_stub_arg(sig, call_args)
+            {
+                return arg_forces(arg_expr);
+            }
+            return false;
+        }
+
+        let bare = semantic_argument_name(raw_callee);
+        if crate::collect::force_flow::body_binds_name(&caller.source_params, &caller.body, bare)
+            || has_installer
+            || enclosing_bindings.may_write(bare)
+            || (lexical_local && scope.get(bare).is_some())
+        {
+            return false;
+        }
+        if bare == "UseMethod" {
+            return self.base_symbol_proof(caller, "UseMethod", lexical_local, scope)
+                == BaseEnvProof::ProvenBase
+                && !self.source_file_masks_base_symbol(caller, "UseMethod")
+                && use_method_explicit_object_arg(call_args).is_some_and(&arg_forces);
+        }
+        if self.fn_table.functions.binds(bare) {
+            if self.fn_table.may_install_bindings
+                || self.fn_table.has_escaped_binding_names
+                || self.fn_table.unrecorded_global_literals.contains(bare)
+                || !self.fn_table.functions.has_single_definition(bare)
+            {
+                return false;
+            }
+            let Some(callee_fn) = self
+                .fn_table
+                .functions
+                .select_in(Callee::Bare(bare), caller.source_package.as_deref())
+            else {
+                return false;
+            };
+            if self
+                .fn_table
+                .was_rebound_after_capture(&callee_fn.source_path, callee_fn.definition_span)
+            {
+                return false;
+            }
+            return self.project_callee_forces_wanted(
+                callee_fn,
+                call_args,
+                depth,
+                scope,
+                visited,
+                &arg_forces,
             );
         }
+        if self.base_symbol_proof(caller, bare, lexical_local, scope) != BaseEnvProof::ProvenBase
+            || self.source_file_masks_base_symbol(caller, bare)
+        {
+            return false;
+        }
+        sole_forced_base_arg(&self.typeshed, bare, call_args).is_some_and(arg_forces)
+    }
+
+    /// Cross-file guard: if `caller` lives in another file whose namespace
+    /// imports or bare attachments may mask `symbol`, do not assume `symbol`
+    /// resolves to `base`.
+    fn source_file_masks_base_symbol(&self, caller: &UserFn, symbol: &str) -> bool {
+        if caller.source_path == self.path {
+            return false;
+        }
+        let Some(search_path) = self.file_search_paths.get(&caller.source_path) else {
+            return false;
+        };
+        if search_path
+            .imported_from
+            .get(symbol)
+            .is_some_and(|pkg| pkg != "base")
+        {
+            return true;
+        }
+        search_path
+            .bare_loaded
+            .iter()
+            .any(|pkg| match self.package_typeshed(pkg) {
+                Some(stub) if !stub.partial => {
+                    stub.functions.contains_key(symbol) || stub.datasets.contains_key(symbol)
+                }
+                _ => true,
+            })
+    }
+
+    fn project_callee_forces_wanted(
+        &self,
+        callee_fn: &UserFn,
+        call_args: &[Arg],
+        depth: usize,
+        scope: &Scope,
+        visited: &std::cell::RefCell<&mut FxSet<(*const Stmt, String)>>,
+        arg_forces: &dyn Fn(&Expr) -> bool,
+    ) -> bool {
+        if call_args
+            .iter()
+            .any(|argument| self.is_forwarded_dots(argument))
+        {
+            return false;
+        }
+        let names: Vec<&str> = callee_fn
+            .params
+            .iter()
+            .map(|param| param.name.as_str())
+            .collect();
+        let matched = match_arguments(&names, call_args);
+        let callee_return_masked =
+            self.return_may_be_masked_for(callee_fn.source_package.as_deref());
+        for (param_index, param) in callee_fn.params.iter().enumerate() {
+            if param.name == "..."
+                || param.quoting
+                || param.defused
+                || param.unforced
+                || param.missing_only
+            {
+                continue;
+            }
+            let Some(arg_index) = matched.arg_for_param(param_index) else {
+                continue;
+            };
+            if !arg_forces(&call_args[arg_index].value) {
+                continue;
+            }
+            let directly_required = if callee_return_masked {
+                param.required_without_return
+            } else {
+                param.required
+            };
+            if directly_required {
+                return true;
+            }
+            let mut visited_guard = visited.borrow_mut();
+            if self.user_fn_must_force_formal(
+                callee_fn,
+                &param.name,
+                callee_return_masked,
+                false,
+                depth + 1,
+                scope,
+                &mut visited_guard,
+            ) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Shared arity reporting over one argument match: RY090 for named
@@ -629,4 +996,83 @@ pub(super) fn closest_parameter<'a>(argument: &str, parameters: &'a [&str]) -> O
     }
 
     if minimum_is_tied { None } else { closest }
+}
+
+/// Extract the sole forced argument of a typeshed function carrying
+/// `ForceSpec::SoleArgument` (#360).
+fn sole_forced_stub_arg<'a>(signature: &FunctionSig, args: &'a [Arg]) -> Option<&'a Expr> {
+    let ry_typeshed::ForceSpec::SoleArgument { param, allow_named } = signature.force.as_ref()?;
+    let [argument] = args else { return None };
+    if argument
+        .name
+        .as_ref()
+        .is_some_and(|name| !allow_named || name != param)
+    {
+        return None;
+    }
+    Some(&argument.value)
+}
+
+/// Extract the sole forced argument of a proven `base` builtin: either a stub
+/// carrying `ForceSpec::SoleArgument` or a verified strict sole-`x` base
+/// builtin (`toupper`, `tolower`, `nchar`, `nzchar`, `class`, `names`, `dim`,
+/// `nrow`, `ncol`, `is.*`, `as.*`, `unlist`).
+fn sole_forced_base_arg<'a>(
+    typeshed: &ry_typeshed::Typeshed,
+    name: &str,
+    args: &'a [Arg],
+) -> Option<&'a Expr> {
+    if let Some(signature) = typeshed.functions.get(name)
+        && let Some(expr) = sole_forced_stub_arg(signature, args)
+    {
+        return Some(expr);
+    }
+    if is_strict_sole_x_base_builtin(name) {
+        let [argument] = args else { return None };
+        if argument
+            .name
+            .as_ref()
+            .is_none_or(|arg_name| arg_name == "x")
+        {
+            return Some(&argument.value);
+        }
+    }
+    None
+}
+
+fn is_strict_sole_x_base_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "toupper"
+            | "tolower"
+            | "nchar"
+            | "nzchar"
+            | "class"
+            | "names"
+            | "dim"
+            | "nrow"
+            | "ncol"
+            | "is.character"
+            | "is.numeric"
+            | "is.logical"
+            | "is.integer"
+            | "is.double"
+            | "is.list"
+            | "is.atomic"
+            | "is.environment"
+            | "is.na"
+            | "as.character"
+            | "as.integer"
+            | "as.numeric"
+            | "as.logical"
+            | "as.double"
+            | "as.list"
+            | "unlist"
+    )
+}
+
+/// Extract the explicit second (`object`) argument of `UseMethod(generic, object)`.
+fn use_method_explicit_object_arg(args: &[Arg]) -> Option<&Expr> {
+    let matched = match_arguments(&["generic", "object"], args);
+    matched.arg_for_param(1).map(|idx| &args[idx].value)
 }

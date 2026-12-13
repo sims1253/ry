@@ -356,7 +356,10 @@ impl Checker {
 
     /// Enclosing-frame bindings (formals, body writes, untracked writes, and
     /// installer presence) visible in `function`'s lexical closure chain.
-    fn enclosing_frame_bindings(&self, function: &UserFn) -> (crate::collect::WriteSet, bool) {
+    pub(crate) fn enclosing_frame_bindings(
+        &self,
+        function: &UserFn,
+    ) -> (crate::collect::WriteSet, bool) {
         let mut enclosing_bindings = crate::collect::WriteSet::default();
         let mut has_installer = false;
         if function.source_path == self.path {
@@ -891,6 +894,7 @@ impl Checker {
     /// project table and the typeshed/base signature, so neither is
     /// consulted for it — checking `inherits("x")` against
     /// `base::inherits` is a lookup-order bug, not a missing argument.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn check_call_arguments(
         &mut self,
         original_name: &str,
@@ -898,6 +902,7 @@ impl Checker {
         head: &CallHead,
         arg_types: &[RType],
         args: &[Arg],
+        scope: &Scope,
         span: Span,
     ) {
         // RY111's identical-name shadow check reads the same resolved
@@ -907,7 +912,14 @@ impl Checker {
         match head.callee() {
             ResolvedCallee::User(user_function) if head.check_project_arguments => {
                 let origin = head.bound_definition().map(|_| user_function);
-                self.check_user_call_arguments(lookup_name, user_function, origin, args, span);
+                self.check_user_call_arguments(
+                    lookup_name,
+                    user_function,
+                    origin,
+                    args,
+                    scope,
+                    span,
+                );
                 self.check_contract_demand(lookup_name, head, args, arg_types);
             }
             ResolvedCallee::Stub(signature) => {

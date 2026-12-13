@@ -1,6 +1,61 @@
 use super::*;
 
 impl Project {
+    pub(super) fn build_file_search_paths(&self) -> Arc<HashMap<String, crate::FileSearchPath>> {
+        Arc::new(
+            self.collected_files
+                .iter()
+                .map(|(path, collected)| {
+                    let facts = self.package_facts.get(path);
+                    let has_explicit_bare = self.bare_loaded.contains_key(path);
+                    let bare_loaded = Arc::new(
+                        self.bare_loaded
+                            .get(path)
+                            .cloned()
+                            .unwrap_or_else(|| self.loaded.clone()),
+                    );
+                    let mut bare_selections = collected.attachment_selections.clone();
+                    if let Some(facts) = facts {
+                        for (package, selection) in &facts.pre_attached_selections {
+                            bare_selections
+                                .entry(package.clone())
+                                .or_insert_with(|| selection.clone());
+                        }
+                    }
+                    if !has_explicit_bare {
+                        for (package, selection) in &self.loaded_selections {
+                            bare_selections
+                                .entry(package.clone())
+                                .or_insert_with(|| selection.clone());
+                        }
+                    }
+                    (
+                        path.clone(),
+                        crate::FileSearchPath {
+                            bare_loaded,
+                            bare_selections: Arc::new(bare_selections),
+                            attach_order: collected.attach_order.clone(),
+                            eager_attachments: collected.eager_attachments.clone(),
+                            namespace_imports: facts
+                                .and_then(|facts| facts.namespace_imports.clone()),
+                            pre_attached: facts
+                                .map(|facts| facts.pre_attached.clone())
+                                .unwrap_or_default(),
+                            pre_attached_selections: facts
+                                .map(|facts| facts.pre_attached_selections.clone())
+                                .unwrap_or_default(),
+                            imported_from: self
+                                .imported_from
+                                .get(path)
+                                .cloned()
+                                .unwrap_or_default(),
+                        },
+                    )
+                })
+                .collect(),
+        )
+    }
+
     /// A pass-2 checker over `fn_table` that records refinement reads.
     fn refiner(
         &self,
@@ -19,53 +74,7 @@ impl Project {
             namespace_imports: Some(BTreeMap::new()),
             ..Default::default()
         });
-        let file_search_paths = self
-            .collected_files
-            .iter()
-            .map(|(path, collected)| {
-                let facts = self.package_facts.get(path);
-                let has_explicit_bare = self.bare_loaded.contains_key(path);
-                let bare_loaded = Arc::new(
-                    self.bare_loaded
-                        .get(path)
-                        .cloned()
-                        .unwrap_or_else(|| self.loaded.clone()),
-                );
-                let mut bare_selections = collected.attachment_selections.clone();
-                if let Some(facts) = facts {
-                    for (package, selection) in &facts.pre_attached_selections {
-                        bare_selections
-                            .entry(package.clone())
-                            .or_insert_with(|| selection.clone());
-                    }
-                }
-                if !has_explicit_bare {
-                    for (package, selection) in &self.loaded_selections {
-                        bare_selections
-                            .entry(package.clone())
-                            .or_insert_with(|| selection.clone());
-                    }
-                }
-                (
-                    path.clone(),
-                    crate::FileSearchPath {
-                        bare_loaded,
-                        bare_selections: Arc::new(bare_selections),
-                        attach_order: collected.attach_order.clone(),
-                        eager_attachments: collected.eager_attachments.clone(),
-                        namespace_imports: facts.and_then(|facts| facts.namespace_imports.clone()),
-                        pre_attached: facts
-                            .map(|facts| facts.pre_attached.clone())
-                            .unwrap_or_default(),
-                        pre_attached_selections: facts
-                            .map(|facts| facts.pre_attached_selections.clone())
-                            .unwrap_or_default(),
-                        imported_from: self.imported_from.get(path).cloned().unwrap_or_default(),
-                    },
-                )
-            })
-            .collect();
-        refiner.set_file_search_paths(file_search_paths);
+        refiner.set_file_search_paths(self.build_file_search_paths());
         // Pass 2 has no per-file context. Without the registrations, a
         // package's own method for a stub generic (`group_by.tbl_lazy`)
         // would be read as the stub's default-receiver return.
@@ -458,6 +467,7 @@ impl Project {
                 .or_default()
                 .push(name);
         }
+        let file_search_paths = self.build_file_search_paths();
         let per_file: Vec<FileEmission> = emit_indices
             .par_iter()
             .map(|&i| {
@@ -500,6 +510,7 @@ impl Project {
                     .set_package_facts(self.package_facts.get(path).cloned().unwrap_or_default());
                 emitter
                     .set_imported_from(self.imported_from.get(path).cloned().unwrap_or_default());
+                emitter.set_file_search_paths(Arc::clone(&file_search_paths));
                 emitter.set_external_s3_methods(
                     self.external_s3_methods
                         .get(path)

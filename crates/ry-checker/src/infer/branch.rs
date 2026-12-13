@@ -35,17 +35,28 @@ impl Checker {
         scope: &mut Scope,
         walk: &mut IfWalk<'_>,
     ) -> Option<RType> {
-        if let (IfArm::Statements(statements), IfWalk::Statement(returns)) = (arm, &mut *walk) {
-            return self.walk_if_arm(statements, dead, scope, returns.as_deref_mut());
-        }
-        let outer = self.in_dead_arm;
-        self.in_dead_arm |= dead;
-        let value = match arm {
-            IfArm::Statements(statements) => self.infer_braced(statements, scope),
-            IfArm::Expr(expression) => self.infer(expression, scope),
+        // Correlated guards (`if (flag) msg <- "a"; if (flag) use(msg)`) read
+        // the branch-only variable inside another conditional arm. Clear the
+        // outer branch-only base-shadow marks for the arm and restore them
+        // afterward so only unconditional reads at the outer level trigger
+        // RY010 (#360).
+        let saved_branch_shadow = std::mem::take(&mut scope.branch_only_base_shadow);
+        let result = if let (IfArm::Statements(statements), IfWalk::Statement(returns)) =
+            (arm, &mut *walk)
+        {
+            self.walk_if_arm(statements, dead, scope, returns.as_deref_mut())
+        } else {
+            let outer = self.in_dead_arm;
+            self.in_dead_arm |= dead;
+            let value = match arm {
+                IfArm::Statements(statements) => self.infer_braced(statements, scope),
+                IfArm::Expr(expression) => self.infer(expression, scope),
+            };
+            self.in_dead_arm = outer;
+            Some(value)
         };
-        self.in_dead_arm = outer;
-        Some(value)
+        scope.branch_only_base_shadow = saved_branch_shadow;
+        result
     }
 
     fn arm_diverges(&self, arm: IfArm<'_>) -> bool {
@@ -602,6 +613,18 @@ impl Checker {
                     }
                     (Some(a), None) | (None, Some(a)) => match original {
                         Some(parent) => (parent.clone().join(a), then_origin.join(else_origin)),
+                        None if literal_cond.is_none()
+                            && !then_diverges
+                            && !else_diverges
+                            && !then_return_diverges
+                            && !else_return_diverges
+                            && self.single_branch_falls_back_to_base_function(name, &a, scope) =>
+                        {
+                            let merged = a.join(RType::scalar(Mode::Function));
+                            scope.insert(name.clone(), merged);
+                            scope.branch_only_base_shadow.insert(name.clone());
+                            continue;
+                        }
                         None => (RType::unknown(), crate::use_facts::TypeOrigin::Inferred),
                     },
                     (None, None) => {
@@ -700,6 +723,43 @@ impl Checker {
         );
         value
     }
+
+    /// Whether assigning `name` to a non-function value `assigned` on only one
+    /// branch of a non-literal `if` leaves the skipped branch resolving `name`
+    /// in value position to a base function (e.g., `duckplyr`'s `rel_try()`
+    /// falling back to `base::message`, #360).
+    pub(super) fn single_branch_falls_back_to_base_function(
+        &self,
+        name: &str,
+        assigned: &RType,
+        scope: &Scope,
+    ) -> bool {
+        if assigned.mode.is_unknown()
+            || type_may_be_function(assigned)
+            || scope.data_mask.is_some()
+            || scope.data_mask_unknown
+            || scope.unseen_callee_argument
+            || scope.is_parameter(name)
+            || self.resolve_typeshed_value(name).is_some()
+            || self.external_bindings.contains(name)
+            || self.fn_table.functions.binds(name)
+            || self.fn_table.known_vars.contains(name)
+        {
+            return false;
+        }
+        self.typeshed.functions.contains_key(name)
+    }
+}
+
+fn type_may_be_function(ty: &RType) -> bool {
+    if ty.mode == Mode::Function {
+        return true;
+    }
+    ty.mode == Mode::Union
+        && ty
+            .members
+            .as_deref()
+            .is_some_and(|members| members.iter().any(type_may_be_function))
 }
 
 /// Join the tail values of an `if`/`else` pair, ignoring unreachable arms.

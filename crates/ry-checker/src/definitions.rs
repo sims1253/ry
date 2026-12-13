@@ -356,6 +356,7 @@ mod tests {
             body: Arc::from(Vec::new()),
             outward_writes: Arc::new(OnceLock::new()),
             contract: None,
+            local_return_masked: false,
             return_slot: start,
         }
     }

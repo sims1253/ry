@@ -100,7 +100,7 @@ impl Checker {
         else {
             return None;
         };
-        if signature.is_degraded() {
+        if signature.is_return_degraded() {
             return Some(RType::unknown());
         }
         let bindings = match_params(&signature.params, args);

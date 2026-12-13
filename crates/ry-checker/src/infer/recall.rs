@@ -774,7 +774,7 @@ impl Checker {
     fn is_typeshed_scalar_reduction(&self, callee: &str) -> bool {
         let Some(sig) = self
             .resolve_typeshed_sig(callee)
-            .filter(|sig| !sig.is_degraded())
+            .filter(|sig| !sig.is_return_degraded())
         else {
             return false;
         };

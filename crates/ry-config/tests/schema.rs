@@ -100,6 +100,7 @@ globals = ["runtime_data", "generated_lookup"]
 max-serialized-bytes = 16777216
 typeshed = ["stubs", "../shared-r-stubs"]
 typeshed-drift = "minor"
+typeshed-trust = "audited"
 baseline = "ry-baseline.json"
 
 [index]
@@ -172,6 +173,12 @@ max-depth = 1
             format!("typeshed-drift = \"{drift}\"\n"),
         ));
     }
+    for trust in ["off", "authored", "formals-audited", "audited"] {
+        fixtures.push((
+            "typeshed-trust variant",
+            format!("typeshed-trust = \"{trust}\"\n"),
+        ));
+    }
 
     for (name, toml_text) in fixtures {
         let json = toml_to_json(&toml_text);
@@ -227,6 +234,10 @@ fn invalid_ry_toml_fixtures_fail_schema_validation() {
         (
             "invalid typeshed-drift enum",
             "typeshed-drift = \"patch\"\n",
+        ),
+        (
+            "invalid typeshed-trust enum",
+            "typeshed-trust = \"strict\"\n",
         ),
         ("invalid output-format enum", "output-format = \"xml\"\n"),
         ("zero max-serialized-bytes", "max-serialized-bytes = 0\n"),
@@ -296,6 +307,7 @@ check_test_fixtures = true
 output_format = "json"
 max_serialized_bytes = 4096
 typeshed_drift = "minor"
+typeshed_trust = "formals-audited"
 
 [index]
 max_files = 100
@@ -324,6 +336,7 @@ error = ["RY040"]
     assert_eq!(cfg.output_format, "json");
     assert_eq!(cfg.max_serialized_bytes, 4096);
     assert_eq!(cfg.typeshed_drift, ry_config::TypeshedDrift::Minor);
+    assert_eq!(cfg.typeshed_trust, ry_config::TypeshedTrust::FormalsAudited);
     assert_eq!(cfg.index.max_files, 100);
     assert_eq!(cfg.index.max_file_bytes, 4096);
     assert_eq!(cfg.index.max_depth, 10);

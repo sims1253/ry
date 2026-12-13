@@ -16,6 +16,25 @@ impl Project {
             self.audit_emit_count = 0;
             return diagnostics;
         }
+        // Only paths that actually produced a diagnostic or declaration
+        // finding need cross-checking against audited stubs: keeping a subset
+        // of an empty set is always empty, so clean projects pay zero audit
+        // twin cost even when broad stubs such as `base` are degraded (#994).
+        let needed_paths: HashSet<String> = diagnostics
+            .iter()
+            .filter(|(_, all)| !all.is_empty())
+            .map(|(path, _)| path.clone())
+            .chain(
+                self.declaration_findings
+                    .iter()
+                    .filter(|(_, findings)| !findings.is_empty())
+                    .map(|(path, _)| path.clone()),
+            )
+            .collect();
+        if needed_paths.is_empty() {
+            self.audit_emit_count = 0;
+            return diagnostics;
+        }
         let collect_declaration_keys = |findings: &[(String, Vec<DeclarationFinding>)]| {
             findings
                 .iter()
@@ -33,12 +52,14 @@ impl Project {
         let (audited_diagnostics, audited_declarations, audit_emitted) =
             match self.audit_twin.as_deref_mut() {
                 Some(audit) => {
+                    audit.audit_emit_filter = Some(needed_paths);
                     let diags = audit.check_incremental_effective();
                     let decls = collect_declaration_keys(&audit.declaration_findings);
                     (diags, decls, audit.emit_count)
                 }
                 None => {
                     let mut audit = Box::new(self.build_audit_twin());
+                    audit.audit_emit_filter = Some(needed_paths);
                     let diags = audit.check_effective();
                     let decls = collect_declaration_keys(&audit.declaration_findings);
                     let emitted = audit.emit_count;

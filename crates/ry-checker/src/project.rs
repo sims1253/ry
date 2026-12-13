@@ -93,6 +93,9 @@ pub struct Project {
     /// Embedded packages whose installed release drifted from the audited
     /// one, so only their names and formals are trusted.
     degraded_stubs: BTreeSet<String>,
+    /// Minimum provenance tier required to trust embedded stub type claims
+    /// (#994). `None` trusts all embedded stubs regardless of provenance.
+    typeshed_trust: Option<ry_typeshed::ProvenanceTier>,
     /// Set by any read of a degraded signature's mark since the effective
     /// stubs were last rebuilt. While unset, every finding matches the
     /// audited stubs exactly, so no cross-check is needed.
@@ -101,6 +104,14 @@ pub struct Project {
     /// sync with mutations so `check_incremental` cross-checks degraded findings
     /// incrementally instead of running a cold workspace check on every edit (#1011).
     audit_twin: Option<Box<Project>>,
+    /// When set on `audit_twin`, Pass 3 emits only paths present in this set
+    /// (the files that currently have degraded findings to cross-check),
+    /// bounding audit-twin work when broad stubs such as `base` are degraded (#994).
+    audit_emit_filter: Option<HashSet<String>>,
+    /// Paths that needed emission in `audit_twin` on an earlier turn but were
+    /// skipped because they were not in `audit_emit_filter`. Re-included in
+    /// `must_emit` as soon as they appear in a later `audit_emit_filter`.
+    audit_stale_paths: HashSet<String>,
     /// Paths open in an editor. A box module at such a path that this
     /// project does not check is opaque: its disk copy may be stale.
     open_buffer_paths: HashSet<String>,
@@ -554,19 +565,58 @@ impl Project {
         self.refresh_stubs();
     }
 
+    /// Require embedded stub type claims to carry at least `min_tier`
+    /// provenance (#994). Entries or individual claims below the threshold
+    /// degrade via [`Typeshed::degraded_below_trust`], including `base`; a
+    /// package with a user stub keeps that stub. `None` trusts every embedded
+    /// stub (the default).
+    pub fn set_typeshed_trust(&mut self, min_tier: Option<ry_typeshed::ProvenanceTier>) {
+        if self.typeshed_trust == min_tier {
+            return;
+        }
+        self.typeshed_trust = min_tier;
+        self.refresh_stubs();
+    }
+
     /// Rebuild the effective stubs and clear every cache.
     fn refresh_stubs(&mut self) {
         self.degraded_use = Arc::new(AtomicBool::new(false));
         self.audit_twin = None;
-        self.user_stubs = if self.degraded_stubs.is_empty() {
+        self.user_stubs = if self.degraded_stubs.is_empty() && self.typeshed_trust.is_none() {
             Arc::clone(&self.configured_stubs)
         } else {
             let mut stubs = (*self.configured_stubs).clone();
             for package in &self.degraded_stubs {
-                if !stubs.contains_key(package)
-                    && let Some(embedded) = ry_typeshed::load_package(package)
-                {
+                if stubs.contains_key(package) {
+                    continue;
+                }
+                let embedded = if package == "base" {
+                    ry_typeshed::load_base_cached().ok()
+                } else {
+                    ry_typeshed::load_package(package)
+                };
+                if let Some(embedded) = embedded {
                     stubs.insert(package.clone(), embedded.degraded(&self.degraded_use));
+                }
+            }
+            if let Some(min_tier) = self.typeshed_trust {
+                if !stubs.contains_key("base")
+                    && let Ok(embedded) = ry_typeshed::load_base_cached()
+                    && let Some(degraded) =
+                        embedded.degraded_below_trust(min_tier, &self.degraded_use)
+                {
+                    stubs.insert("base".to_string(), degraded);
+                }
+                for package in ry_typeshed::known_packages() {
+                    if stubs.contains_key(package) {
+                        continue;
+                    }
+                    if let Some(embedded) = ry_typeshed::load_package(package)
+                        && let Some(degraded) =
+                            embedded.degraded_below_trust(min_tier, &self.degraded_use)
+                    {
+                        stubs.insert(package.to_string(), degraded);
+                    }
                 }
             }
             Arc::new(stubs)
@@ -779,6 +829,7 @@ impl Project {
         // below collects all files, refines everything, and emits every file.
         self.degraded_use.store(false, Ordering::Relaxed);
         self.audit_twin = None;
+        self.audit_stale_paths.clear();
         self.collected_files.clear();
         self.file_known_vars.clear();
         self.dirty_paths = self.files.iter().map(|(p, _)| p.clone()).collect();

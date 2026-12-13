@@ -41,6 +41,9 @@ typeshed = ["stubs", "../shared-r-stubs"]
 # (default), or a minor, release away from the audited one.
 typeshed-drift = "major"    # major | minor | off
 
+# Minimum provenance tier required to trust embedded stub type claims.
+typeshed-trust = "off"      # off | authored | formals-audited | audited
+
 # Accepted findings from `ry check --write-baseline`; new findings still fail.
 baseline = "ry-baseline.json"
 
@@ -275,6 +278,18 @@ confidence. A drifted stub can only make ry check less.
 `typeshed-drift = "minor"` also degrades on a minor version difference; `"off"` always trusts the stub. Nothing changes when the
 package is not installed, its version cannot be read, it has a custom stub, or
 it ships with R (`Priority: base`).
+
+### Provenance trust tiers
+
+Stub entries may record how their claims were established via an optional
+`provenance` field, either as a single tier (`"audited"`, `"formals-audited"`,
+or `"authored"`, the implicit default) or claim-specific (`{"return": "audited", "params": "authored"}`).
+`typeshed-trust` sets the minimum provenance tier required to trust embedded
+stub claims (default `"off"`). Entries or individual claims below the threshold
+degrade through the same `Typeshed::degraded` path as version drift (including
+`base`), keeping names and formals while making below-threshold return and/or
+parameter types unknown. Run `ry explain typeshed` to inspect per-package
+provenance counts and the active trust threshold.
 
 ry accepts schema 1 and schema 2 stubs. Schema 2 can describe predicates,
 assertions tied to specific package functions, return lengths, return modes,

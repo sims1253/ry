@@ -58,6 +58,132 @@ pub enum AssertionProvenanceKind {
     StandaloneTypesCheck,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProvenanceTier {
+    /// Hand-written claim with no automated R audit (implicit default).
+    #[default]
+    Authored,
+    /// Names and formals audited against an installed R package; type claims
+    /// remain hand-authored.
+    FormalsAudited,
+    /// Claim verified against a pinned R-executed example in r-typeshed.
+    Audited,
+}
+
+impl ProvenanceTier {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Authored => "authored",
+            Self::FormalsAudited => "formals-audited",
+            Self::Audited => "audited",
+        }
+    }
+}
+
+/// Claim-specific provenance tiers on one stub entry (#994).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClaimProvenance {
+    /// How this entry's return type claim was established.
+    #[serde(rename = "return", default, skip_serializing_if = "Option::is_none")]
+    pub return_type: Option<ProvenanceTier>,
+    /// How this entry's parameter type claims were established.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<ProvenanceTier>,
+}
+
+/// Optional provenance metadata on a [`FunctionSig`]: either a single tier
+/// covering every claim (`"audited"`) or claim-specific tiers
+/// (`{"return": "audited", "params": "authored"}`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum FunctionProvenance {
+    Tier(ProvenanceTier),
+    Claims(ClaimProvenance),
+}
+
+impl<'de> Deserialize<'de> for FunctionProvenance {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value {
+            serde_json::Value::String(_) => ProvenanceTier::deserialize(value)
+                .map(Self::Tier)
+                .map_err(|error| D::Error::custom(error.to_string())),
+            serde_json::Value::Object(_) => ClaimProvenance::deserialize(value)
+                .map(Self::Claims)
+                .map_err(|error| D::Error::custom(error.to_string())),
+            _ => Err(D::Error::custom(
+                "expected a provenance tier string or claim provenance object",
+            )),
+        }
+    }
+}
+
+/// Per-tier entry counts for one stub (#994), reported by `ry explain typeshed`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProvenanceCounts {
+    pub audited: usize,
+    pub formals_audited: usize,
+    pub authored: usize,
+}
+
+impl ProvenanceCounts {
+    pub fn record(&mut self, tier: ProvenanceTier) {
+        match tier {
+            ProvenanceTier::Audited => self.audited += 1,
+            ProvenanceTier::FormalsAudited => self.formals_audited += 1,
+            ProvenanceTier::Authored => self.authored += 1,
+        }
+    }
+
+    pub fn below(&self, min_tier: ProvenanceTier) -> usize {
+        match min_tier {
+            ProvenanceTier::Authored => 0,
+            ProvenanceTier::FormalsAudited => self.authored,
+            ProvenanceTier::Audited => self.authored + self.formals_audited,
+        }
+    }
+}
+
+/// Return- and parameter-claim provenance counts for one stub (#994).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProvenanceSummary {
+    pub return_claims: ProvenanceCounts,
+    pub param_claims: ProvenanceCounts,
+    /// Whether every entry in the stub has identical return and parameter
+    /// provenance tiers (so matching return/param counts refer to the exact
+    /// same entry set).
+    pub all_entries_uniform: bool,
+}
+
+impl Default for ProvenanceSummary {
+    fn default() -> Self {
+        Self {
+            return_claims: ProvenanceCounts::default(),
+            param_claims: ProvenanceCounts::default(),
+            all_entries_uniform: true,
+        }
+    }
+}
+
+impl ProvenanceSummary {
+    pub(crate) fn record_entry(
+        &mut self,
+        return_tier: ProvenanceTier,
+        params_tier: ProvenanceTier,
+    ) {
+        self.return_claims.record(return_tier);
+        self.param_claims.record(params_tier);
+        if return_tier != params_tier {
+            self.all_entries_uniform = false;
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssertionProvenance {
@@ -682,10 +808,16 @@ pub struct FunctionSig {
     /// string literal and the target exists.
     #[serde(default)]
     pub source_relative_path_arg: Option<usize>,
-    /// Set on the signatures of a stub degraded for version drift (#811):
-    /// the checker takes no result type and checks no parameter type from
-    /// it. Everything else about the call is modelled as before. Read it
-    /// through [`FunctionSig::is_degraded`], which records the read.
+    /// Optional provenance describing how this entry's type claims were
+    /// established (#994). Absent inherits the file-level provenance (or
+    /// `authored`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<FunctionProvenance>,
+    /// Set on the signatures of a stub degraded for version drift (#811) or
+    /// trust threshold (#994): the checker skips the marked claims while
+    /// modelling everything else about the call as before. Read through
+    /// [`FunctionSig::is_degraded`], [`FunctionSig::is_return_degraded`], or
+    /// [`FunctionSig::are_params_degraded`], which record the read.
     #[serde(skip)]
     pub degraded: DegradedMark,
 }
@@ -714,12 +846,38 @@ pub struct Globals {
 }
 
 impl FunctionSig {
-    /// Whether this signature belongs to a stub degraded for version drift
-    /// (#811). A `true` answer also sets the stub's shared use flag, so a
-    /// check that never consulted a degraded signature is known to match
-    /// the audited stubs exactly.
+    /// Effective provenance tier for this entry's return type claims.
+    pub fn return_provenance(&self, stub_default: ProvenanceTier) -> ProvenanceTier {
+        match &self.provenance {
+            Some(FunctionProvenance::Tier(tier)) => *tier,
+            Some(FunctionProvenance::Claims(claims)) => claims.return_type.unwrap_or(stub_default),
+            None => stub_default,
+        }
+    }
+
+    /// Effective provenance tier for this entry's parameter type claims.
+    pub fn params_provenance(&self, stub_default: ProvenanceTier) -> ProvenanceTier {
+        match &self.provenance {
+            Some(FunctionProvenance::Tier(tier)) => *tier,
+            Some(FunctionProvenance::Claims(claims)) => claims.params.unwrap_or(stub_default),
+            None => stub_default,
+        }
+    }
+
+    /// Whether any claim on this signature is degraded (#811, #994). A `true`
+    /// answer also sets the stub's shared use flag.
     pub fn is_degraded(&self) -> bool {
         self.degraded.consult()
+    }
+
+    /// Whether this signature's return type claims are degraded (#811, #994).
+    pub fn is_return_degraded(&self) -> bool {
+        self.degraded.consult_return()
+    }
+
+    /// Whether this signature's parameter type claims are degraded (#811, #994).
+    pub fn are_params_degraded(&self) -> bool {
+        self.degraded.consult_params()
     }
 
     pub fn param_names(&self) -> impl Iterator<Item = &str> {
@@ -742,6 +900,10 @@ pub struct Typeshed {
     /// still applying the declared signatures and metadata.
     #[serde(default)]
     pub partial: bool,
+    /// Optional default provenance tier for entries in this file (#994).
+    /// Omitted means `authored`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<ProvenanceTier>,
     pub functions: std::collections::BTreeMap<String, FunctionSig>,
     /// Optional checker-wide name and S3 metadata. This normally comes
     /// from the base stub and is replaced with it by runtime overrides.
@@ -850,6 +1012,8 @@ struct RawFile {
     version: String,
     #[serde(default)]
     partial: bool,
+    #[serde(default)]
+    provenance: Option<ProvenanceTier>,
     functions: RawFunctions,
     #[serde(default)]
     globals: Globals,
@@ -890,6 +1054,7 @@ fn parse_typeshed(json: &str, path: &Path) -> Result<Typeshed, TypeshedError> {
         package: raw.package,
         version: raw.version,
         partial: raw.partial,
+        provenance: raw.provenance,
         functions: raw.functions.0,
         globals: raw.globals,
         datasets: raw.datasets,
@@ -1314,6 +1479,18 @@ fn validate_signature(
     }
     if let ReturnSpec::Concrete(rtype) = &signature.return_ {
         validate_rtype(report, path, &format!("{location}.return"), rtype);
+    }
+    if let Some(FunctionProvenance::Claims(claims)) = &signature.provenance
+        && claims.return_type.is_none()
+        && claims.params.is_none()
+    {
+        validation_error(
+            report,
+            path,
+            format!(
+                "{location}.provenance: claim provenance object must specify at least one of `return` or `params`"
+            ),
+        );
     }
     if let Some(higher_order) = &signature.higher_order
         && let Some(mode) = higher_order.result.mode.as_deref()
@@ -2787,5 +2964,64 @@ mod tests {
         // Unknown format_template variants must be rejected.
         let bad = stub.replace("cli_message", "unknown_kind");
         assert!(serde_json::from_str::<Typeshed>(&bad).is_err());
+    }
+
+    #[test]
+    fn validate_provenance_accepts_valid_and_rejects_invalid_specs() {
+        let dir = tempfile::tempdir().unwrap();
+        let valid = r#"{
+            "schema_version": "2",
+            "package": "provdemo",
+            "version": "0.1.0",
+            "provenance": "formals-audited",
+            "functions": {
+                "a": {
+                    "params": ["x"],
+                    "return": {"mode": "integer", "length": "1"},
+                    "provenance": "audited"
+                },
+                "b": {
+                    "params": ["x"],
+                    "return": {"mode": "integer", "length": "1"},
+                    "provenance": {"return": "audited", "params": "authored"}
+                }
+            }
+        }"#;
+        std::fs::write(dir.path().join("provdemo.json"), valid).unwrap();
+        let report = validate_stub_dirs(&[dir.path().to_path_buf()]);
+        assert_eq!(report.error_count(), 0, "{:?}", report.problems);
+
+        for (label, bad_prov) in [
+            ("unknown tier", "\"verified\""),
+            (
+                "unknown claim key",
+                "{\"return\": \"audited\", \"extra\": \"audited\"}",
+            ),
+            ("empty claim object", "{}"),
+            ("wrong json type", "42"),
+        ] {
+            let bad_dir = tempfile::tempdir().unwrap();
+            let stub = format!(
+                r#"{{
+                    "schema_version": "2",
+                    "package": "badprov",
+                    "version": "0.1.0",
+                    "functions": {{
+                        "f": {{
+                            "params": ["x"],
+                            "return": {{"mode": "integer", "length": "1"}},
+                            "provenance": {bad_prov}
+                        }}
+                    }}
+                }}"#
+            );
+            std::fs::write(bad_dir.path().join("badprov.json"), stub).unwrap();
+            let bad_report = validate_stub_dirs(&[bad_dir.path().to_path_buf()]);
+            assert!(
+                bad_report.error_count() > 0,
+                "expected error for {label}: {:?}",
+                bad_report.problems
+            );
+        }
     }
 }

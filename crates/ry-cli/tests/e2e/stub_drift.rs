@@ -251,3 +251,42 @@ fn ry_typeshed_audited(package: &str) -> String {
         serde_json::from_str(include_str!("../../../ry-typeshed/upstream-versions.json")).unwrap();
     versions[package].as_str().unwrap().to_string()
 }
+
+#[test]
+fn typeshed_trust_degrades_base_and_explains_provenance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = "x <- base::nchar(\"abc\") + \"bad\"\nbase::nchar(\"abc\", bogus = 1)\n";
+    fs::write(tmp.path().join("main.R"), src).unwrap();
+
+    // Default (`typeshed-trust = "off"`): both return type (RY040) and formals (RY090) fire.
+    let default_codes = check()
+        .cwd(tmp.path())
+        .args(["main.R", "--output-format", "json"])
+        .run()
+        .codes();
+    assert_eq!(default_codes, ["RY040", "RY090"]);
+
+    // With `typeshed-trust = "audited"`: vendored `base` entries default to
+    // `authored`, so return type degrades (no RY040) while formals stay (RY090).
+    fs::write(tmp.path().join("ry.toml"), "typeshed-trust = \"audited\"\n").unwrap();
+    let audited_codes = check()
+        .cwd(tmp.path())
+        .args(["main.R", "--output-format", "json"])
+        .run()
+        .codes();
+    assert_eq!(audited_codes, ["RY090"]);
+
+    // `ry explain typeshed` reports the active threshold and per-package tiers.
+    let explain = ry!().args(["explain", "typeshed"]).cwd(tmp.path()).run();
+    assert!(explain.success(), "{explain:?}");
+    let out = explain.stdout();
+    assert!(
+        out.contains("stub provenance trust (typeshed-trust = audited):\n"),
+        "{out}"
+    );
+    assert!(out.contains("\n  base: "), "{out}");
+    assert!(
+        out.contains("below audited: return and parameter types unknown"),
+        "{out}"
+    );
+}

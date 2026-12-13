@@ -102,14 +102,16 @@ impl Checker {
                     target = target.join(weakening);
                 }
             }
-            let degraded = signature.is_degraded();
+            let params_degraded = signature.are_params_degraded();
+            let return_degraded = signature.is_return_degraded();
             let actual = &resolution.arg_types[subject_index];
             if !scope.is_default_parameter(var)
                 && standalone_check_provably_rejects(actual, &target)
             {
-                // A stub degraded for version drift (#811) keeps the
-                // assertion's control flow but does not report its target.
-                if !degraded {
+                // A stub degraded for version drift (#811) or trust threshold
+                // (#994) keeps the assertion's control flow but does not report
+                // its parameter target.
+                if !params_degraded {
                     self.emit(
                         Severity::Error,
                         args[subject_index].span,
@@ -124,7 +126,7 @@ impl Checker {
             } else {
                 scope.insert(var.clone(), target);
             }
-            return Some(if degraded {
+            return Some(if return_degraded {
                 RType::unknown()
             } else {
                 RType::new(Mode::Null, Length::Zero)

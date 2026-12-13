@@ -244,7 +244,7 @@ impl Checker {
             span,
             simplify,
             walked_return,
-            signature.is_degraded(),
+            signature.are_params_degraded(),
             base_list_apply,
             base_tapply,
         ))
@@ -268,7 +268,7 @@ impl Checker {
         span: Span,
         simplify: Option<bool>,
         walked_return: Option<Option<RType>>,
-        degraded: bool,
+        params_degraded: bool,
         base_list_apply: bool,
         base_tapply: bool,
     ) -> RType {
@@ -351,13 +351,14 @@ impl Checker {
                     }
                 })
         };
-        // A stub degraded for version drift (#811) does not enforce its
-        // callback contract, nor does a call whose unresolved iteration input
-        // may come from forwarded `...` (which can be empty at runtime).
+        // A stub degraded for version drift (#811) or trust threshold (#994)
+        // does not enforce its callback parameter contract, nor does a call
+        // whose unresolved iteration input may come from forwarded `...` (which
+        // can be empty at runtime).
         if let Some(target) = spec
             .callback_return_mode
             .as_deref()
-            .filter(|_| !degraded && !dots_may_supply_empty_input)
+            .filter(|_| !params_degraded && !dots_may_supply_empty_input)
             .and_then(concrete_json_mode)
             // Exact outer schemas describe each actual iteration. A proven
             // bad row must not disappear when joined with valid rows.

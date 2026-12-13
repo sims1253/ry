@@ -208,6 +208,9 @@ pub struct WorkspaceContext {
     /// Embedded stub packages installed past the configured drift
     /// threshold, whose stubs the checker degrades (#811).
     pub stub_drift: BTreeMap<String, StubDrift>,
+    /// Minimum provenance tier required to trust embedded stub type claims
+    /// (#994).
+    pub typeshed_trust: ry_config::TypeshedTrust,
 }
 
 /// An embedded stub package installed at a release other than the one its
@@ -922,6 +925,7 @@ fn resolve_workspace_context_with_libraries(
                 .filter(|(_, drift)| drift.degrades(config.typeshed_drift))
                 .collect()
         },
+        typeshed_trust: config.typeshed_trust,
     })
 }
 

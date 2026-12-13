@@ -541,6 +541,21 @@ pub fn is_s4_slot_helper(name: &str) -> bool {
         || S4_SLOT_HELPERS.contains(&name)
 }
 
+/// `S7::new_class()`'s formals, in order.
+pub const S7_NEW_CLASS_FORMALS: &[&str] = &[
+    "name",
+    "parent",
+    "package",
+    "properties",
+    "abstract",
+    "constructor",
+    "validator",
+];
+
+/// `S7::new_property()`'s formals, in order.
+pub const S7_NEW_PROPERTY_FORMALS: &[&str] =
+    &["class", "getter", "setter", "validator", "default", "name"];
+
 /// `methods::setClass()`'s formals, in order.
 pub const SET_CLASS_FORMALS: &[&str] = &[
     "Class",
@@ -663,6 +678,18 @@ pub fn registry() -> Vec<SemanticList> {
             items: R6_CLASS_FORMALS,
             check: CheckKind::ROracle,
             claim: "the formals of R6::R6Class, in order",
+        },
+        SemanticList {
+            name: "S7_NEW_CLASS_FORMALS",
+            items: S7_NEW_CLASS_FORMALS,
+            check: CheckKind::ROracle,
+            claim: "the formals of S7::new_class, in order",
+        },
+        SemanticList {
+            name: "S7_NEW_PROPERTY_FORMALS",
+            items: S7_NEW_PROPERTY_FORMALS,
+            check: CheckKind::ROracle,
+            claim: "the formals of S7::new_property, in order",
         },
         SemanticList {
             name: "LITERAL_MESSAGE_CALLS",

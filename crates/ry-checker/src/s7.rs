@@ -1860,16 +1860,7 @@ impl S7Collector<'_> {
         if !self.s7_name(func, "new_class") {
             return None;
         }
-        const NEW_CLASS_FORMALS: &[&str] = &[
-            "name",
-            "parent",
-            "package",
-            "properties",
-            "abstract",
-            "constructor",
-            "validator",
-        ];
-        let matched = match_arguments(NEW_CLASS_FORMALS, args);
+        let matched = match_arguments(crate::semantic_lists::S7_NEW_CLASS_FORMALS, args);
         let parent = matched.arg_for_param(1).and_then(|idx| {
             let ident = ident_name(&args[idx].value)?;
             if self.s7_name(&args[idx].value, "S7_object")
@@ -1927,9 +1918,7 @@ impl S7Collector<'_> {
         let class_expr = if let Expr::Call { func, args, .. } = expr
             && self.s7_name(func, "new_property")
         {
-            const NEW_PROP_FORMALS: &[&str] =
-                &["class", "getter", "setter", "validator", "default", "name"];
-            let matched = match_arguments(NEW_PROP_FORMALS, args);
+            let matched = match_arguments(crate::semantic_lists::S7_NEW_PROPERTY_FORMALS, args);
             // A computed `getter` does not validate its return value against
             // `class` at read time in S7.
             if matched

@@ -405,7 +405,7 @@ impl Checker {
             || (symbol == "return" && self.return_may_be_masked())
             || self.has_explicit_operator_mask(symbol, &quoted, &Scope::default())
             || self.fn_table.capture_writes.may_write(symbol)
-            || self.search_path_may_mask_base_name(symbol, scope)
+            || self.search_path_may_mask_contract_symbol(symbol, scope)
         {
             return BaseEnvProof::Unproven;
         }
@@ -421,6 +421,28 @@ impl Checker {
             return BaseEnvProof::Unproven;
         }
         BaseEnvProof::ProvenBase
+    }
+
+    /// Stub-precise search-path masking check for [`Self::base_symbol_proof`]:
+    /// an open search path (`attach()`, unstubbed/partial attachment) or a
+    /// selective attachment may mask any symbol, while an attached package with
+    /// a complete stub masks `symbol` only if its stub actually declares it.
+    fn search_path_may_mask_contract_symbol(&self, symbol: &str, scope: &Scope) -> bool {
+        if scope.has_open_search_path() || self.selective_attached_bindings.contains(symbol) {
+            return true;
+        }
+        if self.package_facts.base_before_search_path {
+            return false;
+        }
+        self.bare_loaded.iter().any(|pkg| {
+            self.package_may_attach_name(pkg, symbol, crate::resolve::StubLookup::Ordinary)
+                && match self.package_typeshed(pkg) {
+                    Some(stub) if !stub.partial => {
+                        stub.functions.contains_key(symbol) || stub.datasets.contains_key(symbol)
+                    }
+                    _ => true,
+                }
+        })
     }
 
     /// Whether `function` is the binding this call site reaches: the exact

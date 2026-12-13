@@ -308,3 +308,33 @@ fn attach_open_search_path_blocks_widened_call_contracts() {
         "attach() must suppress widened identity contract propagation: {identity:?}"
     );
 }
+
+#[test]
+fn complete_stub_library_preserves_widened_call_contracts() {
+    // Attaching a package with a complete stub that does not export `*`, `+`,
+    // or `return` (such as `dplyr`) must NOT silence widened contracts.
+    let demand = check("library(dplyr)\nf <- function(x) {\n  y <- x * 2\n  y + 1\n}\nf('a')\n");
+    assert!(
+        demand.iter().any(|d| d.code == "RY092"),
+        "library(dplyr) must keep widened demand contract RY092: {demand:?}"
+    );
+    let identity = check("library(dplyr)\nid <- function(x) return(x)\nr <- id('a')\nr + 1L\n");
+    assert!(
+        identity.iter().any(|d| d.code == "RY040"),
+        "library(dplyr) must keep widened identity contract RY040: {identity:?}"
+    );
+
+    // Project-union `set_bare_loaded({dplyr})` must also preserve the contract.
+    let file = parse_file(
+        "script.R",
+        "f <- function(x) {\n  y <- x * 2\n  y + 1\n}\nf('a')\n",
+    );
+    let mut checker = Checker::new("script.R");
+    checker.set_bare_loaded(HashSet::from(["dplyr".to_string()]));
+    checker.check(&file);
+    let diags = checker.take_diagnostics();
+    assert!(
+        diags.iter().any(|d| d.code == "RY092"),
+        "set_bare_loaded(dplyr) must keep widened demand contract RY092: {diags:?}"
+    );
+}

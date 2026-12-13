@@ -176,7 +176,10 @@ fn literal_set_class(args: &[Arg], bare_set_class: bool) -> Option<(String, S4Cl
                             return None;
                         };
                         match &argument.name {
-                            Some(slot) => class.slots.push(slot.clone()),
+                            Some(slot) => {
+                                class.slots.push(slot.clone());
+                                class.slot_types.insert(slot.clone(), value.clone());
+                            }
                             None => class.contains.push(value.clone()),
                         }
                     }
@@ -207,10 +210,13 @@ fn literal_set_class(args: &[Arg], bare_set_class: bool) -> Option<(String, S4Cl
                     let Expr::String(value, _) = &argument.value else {
                         return None;
                     };
-                    class.slots.push(match &argument.name {
-                        Some(slot) => slot.clone(),
-                        None => value.clone(),
-                    });
+                    match &argument.name {
+                        Some(slot) => {
+                            class.slots.push(slot.clone());
+                            class.slot_types.insert(slot.clone(), value.clone());
+                        }
+                        None => class.slots.push(value.clone()),
+                    }
                 }
             }
             _ => return None,

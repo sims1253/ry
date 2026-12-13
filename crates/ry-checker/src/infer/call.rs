@@ -747,6 +747,28 @@ impl Checker {
             return t;
         }
 
+        if name == semantic_name
+            && !semantic_name.contains("::")
+            && scope.data_mask.is_none()
+            && !scope.is_lexical_parameter(&lookup_name)
+            && !self.fn_table.may_install_bindings
+            && !self.fn_table.functions.binds(&lookup_name)
+            && !(scope.is_file_frame() && scope.get(&lookup_name).is_none())
+            && self.fn_table.r6.uses.get(&lookup_name).is_some_and(|uses| {
+                uses.bindings == 1 && !uses.modified && !uses.replaced && !uses.dynamic_writes
+            })
+            && let Some(class_name) = self
+                .fn_table
+                .s7_operators
+                .constructor_class_name(self.package_facts.source_package.as_deref(), &lookup_name)
+                .map(str::to_string)
+        {
+            for argument in args {
+                self.infer(&argument.value, scope);
+            }
+            return RType::unknown().with_class(ClassVector::guard(&class_name));
+        }
+
         // `assign`/`delayedAssign` into the current frame bind the target name.
         if !head_masked
             && let Some(t) = self
@@ -918,6 +940,10 @@ impl Checker {
                 self.infer_non_generic_constructor_call(&lookup_name, args, &call.arg_types)
         {
             return t;
+        }
+
+        if base_constructor_ok && lookup_name == "match.arg" {
+            return self.infer_match_arg_call(args, &call.arg_types);
         }
 
         if let Some(first) = call.arg_types.first()

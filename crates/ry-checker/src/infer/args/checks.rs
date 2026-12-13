@@ -65,10 +65,12 @@ impl Checker {
         // `...` accepts every otherwise-unmatched actual argument. Without
         // it, report only named arguments; excess positionals are outside
         // this rule's deliberately narrow scope.
-        let mut supports_unknown_argument_check = signature
-            .params
-            .iter()
-            .any(|param| param.required || param.default.is_some() || param.type_.is_some());
+        let mut supports_unknown_argument_check = signature.complete_params.unwrap_or_else(|| {
+            signature
+                .params
+                .iter()
+                .any(|param| param.required || param.default.is_some() || param.type_.is_some())
+        });
         // An unqualified call whose generic has in-scope S3 methods may
         // dispatch to a method with extra formals or `...` instead of a
         // narrower same-named base stub (e.g., `intersect.tbl_lazy`, #346).

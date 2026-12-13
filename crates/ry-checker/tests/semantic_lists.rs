@@ -550,6 +550,47 @@ fn s7_object_constructors_match_r_oracle() {
     }
 }
 
+/// S7_NEW_CLASS_FORMALS is `names(formals(S7::new_class))`, in order.
+#[test]
+fn s7_new_class_formals_match_r_oracle() {
+    if !rscript_available() {
+        eprintln!("Rscript not on PATH; skipping oracle check");
+        return;
+    }
+    let installed = r_eval("cat(nzchar(system.file(package = \"S7\")), \"\\n\")");
+    let installed = installed.trim();
+    assert!(
+        matches!(installed, "TRUE" | "FALSE"),
+        "unexpected S7 installation probe output: {installed:?}"
+    );
+    if installed == "FALSE" {
+        eprintln!("S7 not installed; skipping oracle check");
+        return;
+    }
+    let output = r_eval("cat(names(formals(S7::new_class)), sep=\"\\n\")");
+    let r_formals: Vec<&str> = output.trim().lines().collect();
+    assert!(
+        !r_formals.is_empty(),
+        "formals(S7::new_class) printed nothing; S7 probe said {installed:?}"
+    );
+    assert_eq!(
+        semantic_lists::S7_NEW_CLASS_FORMALS,
+        r_formals.as_slice(),
+        "S7_NEW_CLASS_FORMALS does not match formals(S7::new_class)"
+    );
+    let prop_output = r_eval("cat(names(formals(S7::new_property)), sep=\"\\n\")");
+    let r_prop_formals: Vec<&str> = prop_output.trim().lines().collect();
+    assert!(
+        !r_prop_formals.is_empty(),
+        "formals(S7::new_property) printed nothing; S7 probe said {installed:?}"
+    );
+    assert_eq!(
+        semantic_lists::S7_NEW_PROPERTY_FORMALS,
+        r_prop_formals.as_slice(),
+        "S7_NEW_PROPERTY_FORMALS does not match formals(S7::new_property)"
+    );
+}
+
 /// QUOTING_FORMS: each member accepts a bare, undefined symbol without
 /// evaluating it -- the quoting behaviour that makes names inside these
 /// calls safe to skip during inference. `~` and `expression` are checked

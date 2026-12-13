@@ -30,6 +30,65 @@ impl Checker {
         None
     }
 
+    /// Return-value narrowing for `base::match.arg(arg, choices, several.ok = FALSE)` (#1018).
+    ///
+    /// Computes only the return value (never mutating `arg` in place) and
+    /// respects R's runtime witnesses:
+    /// - `match.arg(NULL, 1:3)` returns `integer(1)`, not `character`;
+    /// - non-FALSE `several.ok` (including truthy strings like `"all"`) may
+    ///   return multiple elements (`Length::Unknown`);
+    /// - closed string-literal `choices` (explicit or from the enclosing
+    ///   formal's `authored_defaults`) carry `#818` enum `string_values`.
+    pub(crate) fn infer_match_arg_call(&self, args: &[Arg], arg_types: &[RType]) -> RType {
+        if args.iter().any(|argument| self.is_forwarded_dots(argument)) {
+            return RType::unknown();
+        }
+        let matched = match_arguments(&["arg", "choices", "several.ok"], args);
+        if !matched.unmatched_named.is_empty() {
+            return RType::unknown();
+        }
+        let length = match matched.arg_for_param(2) {
+            None => Length::One,
+            Some(index) if matches!(args[index].value, Expr::Logical(false, _)) => Length::One,
+            Some(_) => Length::Unknown,
+        };
+        let arg_is_null = matched
+            .arg_for_param(0)
+            .is_some_and(|index| arg_types[index].mode == Mode::Null);
+        let narrow_from_choices = |choices_ty: &RType| -> RType {
+            if choices_ty.mode == Mode::Character {
+                let mut result = RType::new(Mode::Character, length);
+                if let Some(values) = choices_ty.string_values()
+                    && !values.is_empty()
+                {
+                    result = result.with_string_values(values.iter().map(std::sync::Arc::as_ref));
+                }
+                return result;
+            }
+            if !choices_ty.mode.is_unknown() && arg_is_null {
+                return RType::new(choices_ty.mode, length);
+            }
+            RType::unknown()
+        };
+        if let Some(choices_index) = matched.arg_for_param(1) {
+            return narrow_from_choices(&arg_types[choices_index]);
+        }
+        if let Some(arg_index) = matched.arg_for_param(0)
+            && let Expr::Ident { name: arg_name, .. } = &args[arg_index].value
+            && let Some(frame) = self.enclosing_formals.last()
+            && let Some(default_ty) = frame
+                .authored_defaults
+                .get(semantic_argument_name(arg_name))
+        {
+            return narrow_from_choices(default_ty);
+        }
+        if arg_is_null {
+            RType::unknown()
+        } else {
+            RType::new(Mode::Character, length)
+        }
+    }
+
     pub(crate) fn infer_c(&mut self, args: &[Arg], arg_types: &[RType]) -> RType {
         if arg_types.is_empty() {
             return RType::new(Mode::Null, Length::Zero);
@@ -101,6 +160,32 @@ impl Checker {
                 {
                     result.value_facts.new_na = ry_core::types::NewNaProvenance::Possible;
                 }
+            }
+        }
+        if mode == Mode::Character
+            && !args.iter().any(|a| {
+                matches!(a.value, Expr::Unknown(_) | Expr::Missing(_))
+                    || matches!(&a.value, Expr::Ident { name, .. } if semantic_argument_name(name) == "...")
+                    || matches!(a.name.as_deref(), Some("recursive" | "use.names"))
+            })
+            && arg_types.iter().all(|t| {
+                !t.class.is_unknown()
+                    && !t.class.has_known_class()
+                    && (t.mode == Mode::Null
+                        || (t.mode == Mode::Character
+                            && t.string_values().is_some()
+                            && !t.value_facts.prior_na
+                            && t.value_facts.new_na == ry_core::types::NewNaProvenance::None))
+            })
+        {
+            let values: Vec<&str> = arg_types
+                .iter()
+                .filter_map(|t| t.string_values())
+                .flatten()
+                .map(std::sync::Arc::as_ref)
+                .collect();
+            if !values.is_empty() {
+                result = result.with_string_values(values);
             }
         }
         if mode.is_unknown() {

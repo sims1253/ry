@@ -51,6 +51,8 @@ pub(crate) struct S4Inventory {
 pub(crate) struct S4Class {
     /// Own slot names.
     pub(crate) slots: Vec<String>,
+    /// Declared S4 class string for each typed slot (`slots = c(x = "numeric")`, #1018).
+    pub(crate) slot_types: FxMap<String, String>,
     /// Prototype entries: instances carry them as attributes, which `@`
     /// reads, but `new()` accepts only slots.
     pub(crate) attributes: Vec<String>,
@@ -85,6 +87,14 @@ impl S4ClassChain<'_> {
         self.classes
             .iter()
             .any(|class| class.slots.iter().any(|s| s == slot))
+    }
+
+    /// Declared S4 class string for `slot` on the most-specific class in the
+    /// chain that declares it (#1018).
+    pub(crate) fn slot_type(&self, slot: &str) -> Option<&str> {
+        self.classes
+            .iter()
+            .find_map(|class| class.slot_types.get(slot).map(String::as_str))
     }
 
     pub(crate) fn has_attribute(&self, attribute: &str) -> bool {
@@ -601,6 +611,7 @@ mod tests {
             "Base",
             S4Class {
                 slots: vec!["id".into()],
+                slot_types: FxMap::default(),
                 attributes: vec!["tag".into()],
                 contains: vec![],
                 bare_head: true,
@@ -611,6 +622,7 @@ mod tests {
             "Child",
             S4Class {
                 slots: vec!["x".into()],
+                slot_types: FxMap::default(),
                 attributes: vec!["extra".into()],
                 contains: vec!["Base".into()],
                 bare_head: false,

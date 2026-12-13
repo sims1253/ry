@@ -22,6 +22,11 @@ struct BindingKey {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct S7Operators {
     classes: FxMap<BindingKey, Vec<Class>>,
+    /// Top-level `Binding <- S7::new_class(...)` definitions with harvested
+    /// property types (#1018).
+    class_defs: FxMap<BindingKey, S7ClassDef>,
+    /// Number of top-level definitions per qualified S7 class name.
+    class_def_counts: FxMap<String, usize>,
     events: Vec<MethodEvent>,
     /// Events collected from `.onLoad`/`.onAttach` hooks; replayed after
     /// top-level events so source-time top-level code never sees load-hook
@@ -31,6 +36,17 @@ pub(crate) struct S7Operators {
     /// Ordered deferred effects (registrations, unconditional removals, and
     /// nested calls) recorded per named function body.
     deferred: FxMap<String, Vec<DeferredEffect>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct S7ClassDef {
+    class_name: String,
+    parent: Option<BindingKey>,
+    /// `Some(ty)` for a harvested concrete property type, `None` for a property
+    /// declared on this class whose read type is open (e.g., `class_any` or a
+    /// computed `getter` overriding a parent property, #1018).
+    properties: FxMap<String, Option<RType>>,
+    ambiguous: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -50,6 +66,8 @@ enum DeferredEffect {
 pub(crate) struct S7OperatorsFingerprint {
     methods: Vec<OperatorFingerprint>,
     referenced_classes: Vec<(BindingKey, Vec<Class>)>,
+    class_defs: Vec<(BindingKey, S7ClassDef)>,
+    class_def_counts: Vec<(String, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -133,6 +151,19 @@ impl S7Operators {
                 .entry(binding.clone())
                 .or_default()
                 .extend(descriptors.iter().cloned());
+        }
+        for (binding, def) in &other.class_defs {
+            match self.class_defs.entry(binding.clone()) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(def.clone());
+                }
+                std::collections::hash_map::Entry::Occupied(mut slot) => {
+                    slot.get_mut().ambiguous = true;
+                }
+            }
+        }
+        for (class_name, count) in &other.class_def_counts {
+            *self.class_def_counts.entry(class_name.clone()).or_default() += *count;
         }
         for (fn_name, effects) in &other.deferred {
             self.deferred
@@ -355,8 +386,25 @@ impl S7Operators {
     }
 
     pub(crate) fn fingerprint(&self) -> S7OperatorsFingerprint {
+        let mut class_defs: Vec<(BindingKey, S7ClassDef)> = self
+            .class_defs
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        class_defs.sort_by(|(a, _), (b, _)| a.cmp(b));
+        let mut class_def_counts: Vec<(String, usize)> = self
+            .class_def_counts
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        class_def_counts.sort_by(|(a, _), (b, _)| a.cmp(b));
         if self.methods.is_empty() {
-            return S7OperatorsFingerprint::default();
+            return S7OperatorsFingerprint {
+                methods: Vec::new(),
+                referenced_classes: Vec::new(),
+                class_defs,
+                class_def_counts,
+            };
         }
         // Visit every reachable class binding without a depth cap so edits at
         // or beyond MAX_CLASS_DEPTH always invalidate dependent files.
@@ -397,7 +445,66 @@ impl S7Operators {
         S7OperatorsFingerprint {
             methods,
             referenced_classes,
+            class_defs,
+            class_def_counts,
         }
+    }
+
+    /// Return the unique qualified S7 class name for a proven top-level
+    /// `Binding <- S7::new_class(...)` constructor binding (#1018).
+    pub(crate) fn constructor_class_name(
+        &self,
+        namespace: Option<&str>,
+        binding: &str,
+    ) -> Option<&str> {
+        let key = BindingKey {
+            namespace: namespace.map(str::to_string),
+            name: binding.to_string(),
+        };
+        let def = self.class_defs.get(&key).or_else(|| {
+            namespace.and_then(|_| {
+                self.class_defs.get(&BindingKey {
+                    namespace: None,
+                    name: binding.to_string(),
+                })
+            })
+        })?;
+        if def.ambiguous || self.class_def_counts.get(&def.class_name) != Some(&1) {
+            return None;
+        }
+        Some(def.class_name.as_str())
+    }
+
+    /// Return the declared `RType` of property `prop` on a uniquely defined S7
+    /// class `class_name`, walking its `parent` chain up to `MAX_CLASS_DEPTH`
+    /// (#1018).
+    pub(crate) fn property_type(&self, class_name: &str, prop: &str) -> Option<RType> {
+        if self.class_def_counts.get(class_name) != Some(&1) {
+            return None;
+        }
+        let mut current = self
+            .class_defs
+            .values()
+            .find(|def| def.class_name == class_name && !def.ambiguous)?;
+        let mut visited: FxSet<&str> = FxSet::default();
+        for _ in 0..MAX_CLASS_DEPTH {
+            if !visited.insert(current.class_name.as_str()) {
+                break;
+            }
+            if let Some(ty) = current.properties.get(prop) {
+                return ty.clone();
+            }
+            let Some(parent_key) = current.parent.as_ref() else {
+                break;
+            };
+            let Some(parent_def) = self.class_defs.get(parent_key).filter(|def| {
+                !def.ambiguous && self.class_def_counts.get(&def.class_name) == Some(&1)
+            }) else {
+                break;
+            };
+            current = parent_def;
+        }
+        None
     }
 
     fn collect_referenced_keys(&self, class: &Class, visited: &mut FxSet<BindingKey>) {
@@ -1662,6 +1769,23 @@ impl S7Collector<'_> {
             _ => None,
         });
         if let Some(class) = direct_class {
+            if let Class::Descriptor(ClassDescriptor::S7(ref class_name)) = class
+                && let Some(def) = self.extract_s7_class_def(value, class_name, conditional)
+            {
+                *self
+                    .inventory
+                    .class_def_counts
+                    .entry(class_name.clone())
+                    .or_default() += 1;
+                match self.inventory.class_defs.entry(key.clone()) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(def);
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut slot) => {
+                        slot.get_mut().ambiguous = true;
+                    }
+                }
+            }
             self.inventory
                 .classes
                 .entry(key.clone())
@@ -1713,10 +1837,103 @@ impl S7Collector<'_> {
             }
             return;
         }
+        if let Some(def) = self.inventory.class_defs.get_mut(&key) {
+            def.ambiguous = true;
+        }
         if self.seen_binding_keys.remove(&key) {
             self.push_event(MethodEvent::Bind { key, class: None });
             self.seen_top_level_calls.clear();
         }
+    }
+
+    /// Harvest `parent` and `properties = list(...)` types from a top-level
+    /// `S7::new_class(...)` call (#1018).
+    fn extract_s7_class_def(
+        &self,
+        expr: &Expr,
+        class_name: &str,
+        conditional: bool,
+    ) -> Option<S7ClassDef> {
+        let Expr::Call { func, args, .. } = expr else {
+            return None;
+        };
+        if !self.s7_name(func, "new_class") {
+            return None;
+        }
+        let matched = match_arguments(crate::semantic_lists::S7_NEW_CLASS_FORMALS, args);
+        let parent = matched.arg_for_param(1).and_then(|idx| {
+            let ident = ident_name(&args[idx].value)?;
+            if self.s7_name(&args[idx].value, "S7_object")
+                || self.builtin_class(&args[idx].value).is_some()
+            {
+                return None;
+            }
+            if let Some((pkg, member)) = crate::resolve::split_qualified(ident) {
+                Some(BindingKey {
+                    namespace: Some(pkg.into()),
+                    name: semantic_argument_name(member).into(),
+                })
+            } else {
+                Some(BindingKey {
+                    namespace: self.checker.namespace.clone(),
+                    name: semantic_argument_name(ident).into(),
+                })
+            }
+        });
+        let mut properties = FxMap::default();
+        if let Some(props_idx) = matched.arg_for_param(3)
+            && let Expr::Call {
+                func: list_func,
+                args: prop_args,
+                ..
+            } = &args[props_idx].value
+            && ident_name(list_func).is_some_and(|head| {
+                let semantic = semantic_argument_name(head);
+                semantic == "list"
+                    || crate::resolve::split_qualified(semantic)
+                        .is_some_and(|(pkg, member)| pkg == "base" && member == "list")
+            })
+        {
+            for prop_arg in prop_args {
+                let Some(prop_name) = prop_arg.name.as_deref() else {
+                    continue;
+                };
+                // Record every declared property (including `None` for computed
+                // getters or `class_any`) so child overrides stop parent lookup.
+                properties.insert(
+                    prop_name.to_string(),
+                    self.s7_property_spec_to_rtype(&prop_arg.value),
+                );
+            }
+        }
+        Some(S7ClassDef {
+            class_name: class_name.to_string(),
+            parent,
+            properties,
+            ambiguous: conditional,
+        })
+    }
+
+    fn s7_property_spec_to_rtype(&self, expr: &Expr) -> Option<RType> {
+        let class_expr = if let Expr::Call { func, args, .. } = expr
+            && self.s7_name(func, "new_property")
+        {
+            let matched = match_arguments(crate::semantic_lists::S7_NEW_PROPERTY_FORMALS, args);
+            // A computed `getter` does not validate its return value against
+            // `class` at read time in S7.
+            if matched
+                .arg_for_param(1)
+                .is_some_and(|idx| !matches!(args[idx].value, Expr::Null(_)))
+            {
+                return None;
+            }
+            let class_idx = matched.arg_for_param(0)?;
+            &args[class_idx].value
+        } else {
+            expr
+        };
+        let descriptor = self.descriptor_bounded(class_expr, 0, false)?;
+        s7_class_to_rtype(&descriptor)
     }
 
     fn record_local_class_binding(&mut self, target: &Expr, value: &Expr, conditional: bool) {
@@ -2197,4 +2414,28 @@ fn direct_setter_arguments(args: &[Arg]) -> Option<(&Expr, &Expr, &Expr)> {
         &args[matched.arg_for_param(1)?].value,
         &args[matched.arg_for_param(2)?].value,
     ))
+}
+
+fn s7_class_to_rtype(class: &Class) -> Option<RType> {
+    match class {
+        Class::Builtin(Mode::Null) => Some(RType::new(Mode::Null, Length::Zero)),
+        Class::Builtin(mode) => Some(RType::new(*mode, Length::Unknown)),
+        Class::Descriptor(ClassDescriptor::S3(name)) if name == "data.frame" => Some(
+            RType::new(Mode::List, Length::Unknown).with_class(ClassVector::guard("data.frame")),
+        ),
+        Class::Descriptor(ClassDescriptor::S3(name) | ClassDescriptor::S7(name)) => {
+            Some(RType::unknown().with_class(ClassVector::guard(name)))
+        }
+        Class::Union(members) if !members.is_empty() => {
+            let mut mapped = members.iter().map(s7_class_to_rtype);
+            let mut acc = mapped.next()??;
+            for member in mapped {
+                acc = acc.join(member?);
+            }
+            Some(acc)
+        }
+        Class::Any | Class::Missing | Class::Expression | Class::Named { .. } | Class::Union(_) => {
+            None
+        }
+    }
 }

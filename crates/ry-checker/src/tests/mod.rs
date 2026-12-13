@@ -26,6 +26,7 @@ mod scope_resolution;
 mod superassignment;
 mod table_index_masks;
 mod type_inference;
+mod type_signal_harvesting;
 mod typed_maps;
 mod value_kinds;
 

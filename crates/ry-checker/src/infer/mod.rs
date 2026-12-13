@@ -1133,7 +1133,9 @@ impl Checker {
                 // functions (#369), so the value is opaque rather
                 // than a function. Genuine call-head uses still
                 // resolve through the call path.
-                if self.typeshed.functions.contains_key(name) {
+                let base_visible = self
+                    .base_database_symbol_visible_bare(name, crate::resolve::StubLookup::Ordinary);
+                if base_visible && self.typeshed.functions.contains_key(name) {
                     return if function_values_may_be_shadowed {
                         RType::unknown()
                     } else {
@@ -1191,12 +1193,13 @@ impl Checker {
                 if self.known_vars.contains(name) {
                     return RType::unknown();
                 }
-                if self
-                    .typeshed
-                    .globals
-                    .ambient_functions
-                    .iter()
-                    .any(|function| function == name)
+                if base_visible
+                    && self
+                        .typeshed
+                        .globals
+                        .ambient_functions
+                        .iter()
+                        .any(|function| function == name)
                 {
                     // Value-position uses of ambient functions are
                     // overwhelmingly legitimate higher-order idioms
@@ -1217,12 +1220,13 @@ impl Checker {
                 // Existence-only standard and ambient globals are a
                 // fallback after typed datasets, functions, and project
                 // bindings so inventory overlap cannot erase precision.
-                if self
-                    .typeshed
-                    .globals
-                    .ambient
-                    .iter()
-                    .any(|global| global == name)
+                if base_visible
+                    && self
+                        .typeshed
+                        .globals
+                        .ambient
+                        .iter()
+                        .any(|global| global == name)
                 {
                     return RType::unknown();
                 }
@@ -1808,12 +1812,13 @@ impl Checker {
         crate::semantic_lists::is_quoting_form(name)
             || is_nse_symbol_fn(name)
             || self.resolve_typeshed_sig(name).is_some()
-            || self
-                .typeshed
-                .globals
-                .ambient_functions
-                .iter()
-                .any(|function| function == name)
+            || (self.base_database_symbol_visible_bare(name, crate::resolve::StubLookup::Ordinary)
+                && self
+                    .typeshed
+                    .globals
+                    .ambient_functions
+                    .iter()
+                    .any(|function| function == name))
     }
 
     /// Whether `%<-%`/`%->%` is a destructuring operator here: zeallot's

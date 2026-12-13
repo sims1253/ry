@@ -766,12 +766,33 @@ impl Checker {
             return Arc::clone(inventory);
         }
         let mut exports = BTreeMap::new();
-        if let Some(typeshed) = self.package_typeshed(package) {
+        if package != "base"
+            && let Some(typeshed) = self.package_typeshed(package)
+        {
             for name in typeshed.functions.keys() {
                 exports.insert(name.clone(), RType::scalar(Mode::Function));
             }
             for (name, value) in &typeshed.datasets {
                 exports.insert(name.clone(), infer::json_rtype_to_rtype(value));
+            }
+        } else if crate::resolve::BASE_DATABASE_PACKAGES.contains(&package) {
+            let typeshed = self
+                .package_typeshed(package)
+                .unwrap_or(self.typeshed.as_ref());
+            for name in typeshed.standard_package_exports(package) {
+                if typeshed.functions.contains_key(name)
+                    || typeshed
+                        .globals
+                        .ambient_functions
+                        .iter()
+                        .any(|func| func == name)
+                {
+                    exports.insert(name.to_string(), RType::scalar(Mode::Function));
+                } else if let Some(value) = typeshed.datasets.get(name) {
+                    exports.insert(name.to_string(), infer::json_rtype_to_rtype(value));
+                } else {
+                    exports.insert(name.to_string(), RType::unknown());
+                }
             }
         }
         if let Some(installed) = ry_workspace::installed_exports_for_file(package, &key.0) {

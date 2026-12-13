@@ -1,1 +1,2 @@
+R/vt.R:80:29 RY010
 tests/testthat/test-defer.R:4:11 RY040

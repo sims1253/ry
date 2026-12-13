@@ -91,11 +91,181 @@ fn stub_ladder_reads_import_then_search_path_order() {
     assert_eq!(from_matrix("diag", &checker), Some(true));
 
     // A qualified name reads only its own package. Standard packages map to
-    // the base database.
+    // the base database only for symbols owned by that package (#1066).
     assert_eq!(from_matrix("base::diag", &checker), Some(false));
-    assert_eq!(from_matrix("stats::diag", &checker), Some(false));
+    assert_eq!(from_matrix("stats::diag", &checker), None);
     assert_eq!(from_matrix("Matrix::diag", &checker), Some(true));
     assert_eq!(from_matrix("dplyr::diag", &checker), None);
+}
+
+#[test]
+fn standard_package_ownership_rejects_wrong_package_and_distinguishes_triple_colon() {
+    // Issue #1066 witnesses: all three error at runtime in R because the
+    // symbol belongs to a different standard package.
+    for witness in [
+        "x <- stats::toupper(\"abc\") + 1L\n",
+        "x <- base::rnorm(1)$z\n",
+        "x <- utils::sqrt(1)$z\n",
+        "x <- base::mtcars$no_such_col\n",
+        "x <- datasets:::mtcars$no_such_col\n",
+        "x <- stats:::toupper(\"abc\") + 1L\n",
+        "x <- ncol(stats::toupper)\n",
+    ] {
+        let diags = check(witness);
+        assert!(
+            diags.is_empty(),
+            "wrong standard package must not resolve typed stub for `{witness}`, got {diags:?}"
+        );
+    }
+
+    // Positive controls: owned exports and lazydata (`::`) and namespace
+    // members (`:::`) still resolve and diagnose.
+    let diags = check("x <- base::toupper(\"abc\") + 1L\n");
+    assert!(
+        diags.iter().any(|d| d.code == "RY040"),
+        "base::toupper should keep RY040, got {diags:?}"
+    );
+    let diags = check("x <- stats::rnorm(1)$z\n");
+    assert!(
+        diags.iter().any(|d| d.code == "RY061"),
+        "stats::rnorm should keep RY061, got {diags:?}"
+    );
+    let diags = check("x <- stats:::rnorm(1)$z\n");
+    assert!(
+        diags.iter().any(|d| d.code == "RY061"),
+        "stats:::rnorm is in namespace:stats and should keep RY061, got {diags:?}"
+    );
+    let diags = check("x <- base::sqrt(1)$z\n");
+    assert!(
+        diags.iter().any(|d| d.code == "RY061"),
+        "base::sqrt should keep RY061, got {diags:?}"
+    );
+    let diags = check("x <- datasets::mtcars$no_such_col\n");
+    assert!(
+        diags.iter().any(|d| d.code == "RY060"),
+        "datasets::mtcars is lazydata and should keep RY060, got {diags:?}"
+    );
+    let diags = check("x <- ncol(base::toupper)\n");
+    assert!(
+        diags.iter().any(|d| d.code == "RY125"),
+        "ncol(base::toupper) should keep RY125, got {diags:?}"
+    );
+
+    // Non-exported internal S3 method `stats:::diff.ts` resolves via `:::`
+    // and not via `::` or bare.
+    let checker = Checker::new("script.R");
+    assert!(checker.resolve_typeshed_sig("stats::diff.ts").is_none());
+    assert!(checker.resolve_typeshed_sig("stats:::diff.ts").is_some());
+    assert!(checker.resolve_typeshed_sig("diff.ts").is_none());
+}
+
+#[test]
+fn package_r_baseenv_excludes_non_base_standard_packages_unless_imported_or_depends() {
+    // In package R/ code with a NAMESPACE, only `base` lives in `baseenv()`.
+    // `stats::rnorm` is NOT implicitly visible bare without importFrom/import/Depends.
+    let mut checker = Checker::new("R/model.R");
+    checker.set_package_facts(ry_workspace::PackageFacts {
+        source_package: Some("mypkg".to_string()),
+        namespace_imports: Some(BTreeMap::new()),
+        ..Default::default()
+    });
+    assert!(checker.resolve_typeshed_sig("sqrt").is_some());
+    assert!(checker.resolve_typeshed_sig("rnorm").is_none());
+
+    // `importFrom(stats, rnorm)` makes bare `rnorm` resolve to stats.
+    checker.set_imported_from(HashMap::from([("rnorm".to_string(), "stats".to_string())]));
+    assert!(checker.resolve_typeshed_sig("rnorm").is_some());
+    checker.set_imported_from(HashMap::new());
+
+    // Whole-package `import(stats)` makes bare `rnorm` resolve, unless excluded.
+    checker.set_package_facts(ry_workspace::PackageFacts {
+        source_package: Some("mypkg".to_string()),
+        namespace_imports: Some(BTreeMap::from([("stats".to_string(), BTreeSet::new())])),
+        ..Default::default()
+    });
+    assert!(checker.resolve_typeshed_sig("rnorm").is_some());
+
+    checker.set_package_facts(ry_workspace::PackageFacts {
+        source_package: Some("mypkg".to_string()),
+        namespace_imports: Some(BTreeMap::from([(
+            "stats".to_string(),
+            BTreeSet::from(["rnorm".to_string()]),
+        )])),
+        ..Default::default()
+    });
+    assert!(checker.resolve_typeshed_sig("rnorm").is_none());
+
+    // `Depends: stats` (pre-attached on search path) makes bare `rnorm` visible.
+    checker.set_package_facts(ry_workspace::PackageFacts {
+        source_package: Some("mypkg".to_string()),
+        namespace_imports: Some(BTreeMap::new()),
+        pre_attached: BTreeSet::from(["stats".to_string()]),
+        ..Default::default()
+    });
+    checker.set_bare_loaded(HashSet::from(["stats".to_string()]));
+    assert!(checker.resolve_typeshed_sig("rnorm").is_some());
+}
+
+#[test]
+fn custom_base_override_and_r_special_calls_enforce_standard_package_ownership() {
+    // Custom `base` user stub (e.g. `--typeshed vendor/base`) must still
+    // enforce per-package ownership on `base::rnorm(1)$z` and `box::use(base[mtcars])`.
+    let base_stub = ry_typeshed::load_base().unwrap();
+    let mut parser = RParser::new().unwrap();
+    let file = parser
+        .parse(
+            "script.R",
+            "x <- base::rnorm(1)$z\nbox::use(base[mtcars])\ny <- mtcars$no_such_col\n",
+        )
+        .unwrap();
+    let mut checker = Checker::new("script.R");
+    checker.set_user_stubs(Arc::new(BTreeMap::from([("base".to_string(), base_stub)])));
+    checker.check(&file);
+    let diags = checker.take_diagnostics();
+    assert!(
+        diags.is_empty(),
+        "custom base override must not resolve base::rnorm or base[mtcars], got {diags:?}"
+    );
+
+    // In package R/ with NAMESPACE and no methods/utils imports or Depends,
+    // bare `hasArg(x)$z` and bare `download.file(...)` must not resolve
+    // through special-call provenance.
+    let file = parser
+        .parse(
+            "R/pkg.R",
+            "f <- function(x) hasArg(x)$z\ndownload.file(\"https://example.invalid/a\", \"a\")\n",
+        )
+        .unwrap();
+    let mut checker = Checker::new("R/pkg.R");
+    checker.set_package_facts(ry_workspace::PackageFacts {
+        source_package: Some("mypkg".to_string()),
+        namespace_imports: Some(BTreeMap::new()),
+        ..Default::default()
+    });
+    checker.check(&file);
+    let diags = checker.take_diagnostics();
+    assert!(
+        !diags.iter().any(|d| d.code == "RY061" || d.code == "RY124"),
+        "unimported bare methods/utils special calls must not emit RY061/RY124 in R/, got {diags:?}"
+    );
+
+    // With explicit `importFrom`, both special calls resolve normally.
+    let mut checker = Checker::new("R/pkg.R");
+    checker.set_package_facts(ry_workspace::PackageFacts {
+        source_package: Some("mypkg".to_string()),
+        namespace_imports: Some(BTreeMap::new()),
+        ..Default::default()
+    });
+    checker.set_imported_from(HashMap::from([
+        ("hasArg".to_string(), "methods".to_string()),
+        ("download.file".to_string(), "utils".to_string()),
+    ]));
+    checker.check(&file);
+    let diags = checker.take_diagnostics();
+    assert!(
+        diags.iter().any(|d| d.code == "RY061") && diags.iter().any(|d| d.code == "RY124"),
+        "imported methods::hasArg and utils::download.file should emit RY061 and RY124, got {diags:?}"
+    );
 }
 
 #[test]

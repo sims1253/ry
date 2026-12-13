@@ -477,6 +477,56 @@ pub(super) fn length_guard_var(expr: &Expr) -> Option<String> {
     first_arg_ident(args)
 }
 
+/// Extract the literal non-empty package name and span from a
+/// `requireNamespace(package, ..., quietly = FALSE)` call's arguments using
+/// R's three-pass formal matching (exact, partial before `...`, positional).
+/// Rejects forwarded `...`, duplicate `package` bindings, and dynamic values.
+pub(crate) fn literal_require_namespace_package(args: &[Arg]) -> Option<(&str, Span)> {
+    if args.iter().any(|arg| {
+        arg.name.is_none() && matches!(&arg.value, Expr::Ident { name, .. } if name == "...")
+    }) {
+        return None;
+    }
+    let matched = match_arguments(&["package", "...", "quietly"], args);
+    // Reject repeated exact matches (`package = "a", package = "b"`).
+    if matched
+        .param_for_arg
+        .iter()
+        .filter(|bound| **bound == Some(0))
+        .count()
+        != 1
+    {
+        return None;
+    }
+    // Reject multiple partial prefixes of `package` when no exact `package`
+    // absorbed formal 0 first (in R, `requireNamespace(p = "a", pa = "b")`
+    // errors with multiple matches).
+    let has_exact_package = args
+        .iter()
+        .any(|arg| arg.name.as_deref() == Some("package"));
+    if !has_exact_package
+        && args
+            .iter()
+            .filter(|arg| {
+                arg.name
+                    .as_deref()
+                    .is_some_and(|name| !name.is_empty() && "package".starts_with(name))
+            })
+            .count()
+            > 1
+    {
+        return None;
+    }
+    let index = matched.arg_for_param(0)?;
+    let Expr::String(package, span) = &args[index].value else {
+        return None;
+    };
+    if package.is_empty() {
+        return None;
+    }
+    Some((package.as_str(), *span))
+}
+
 impl Checker {
     /// `is.numeric(x)` or its negation, resolved to base, on a binding
     /// [`never_numeric`] covers: the binding and the truth of `cond` on the
@@ -753,29 +803,64 @@ impl Checker {
         {
             return None;
         }
-        let mut named_package = args
-            .iter()
-            .filter(|arg| arg.name.as_deref() == Some("package"));
-        let named_package = [named_package.next(), named_package.next()];
-        let package_arg = match named_package {
-            [Some(arg), None] => {
-                // A named `package` plus an unnamed first argument is a
-                // duplicate match in R, not a guard.
-                if args.first().is_some_and(|first| first.name.is_none()) {
-                    return None;
-                }
-                arg
-            }
-            [None, None] => args.first().filter(|first| first.name.is_none())?,
-            _ => return None,
-        };
-        let Expr::String(package, _) = &package_arg.value else {
-            return None;
-        };
-        if package.is_empty() {
-            return None;
+        let (package, _) = literal_require_namespace_package(args)?;
+        Some((package.to_owned(), negated))
+    }
+
+    /// RY132: report a literal package reference (`pkg::`, `pkg:::`,
+    /// `library()`, `require()`, `requireNamespace()`, `box::use()`) in a
+    /// package source directory when `DESCRIPTION` does not declare the
+    /// package in `Depends`, `Imports`, `Suggests`, or `Enhances` (or the
+    /// implicit package set for the directory).
+    pub(crate) fn check_declared_package_dependency(&mut self, package: &str, span: Span) {
+        if self.caught_namespace_probe_depth > 0 || package.is_empty() {
+            return;
         }
-        Some((package.clone(), negated))
+        let Some(declared) = &self.package_facts.declared_packages else {
+            return;
+        };
+        if declared.contains(package) {
+            return;
+        }
+        self.emit(
+            Severity::Warning,
+            span,
+            "RY132",
+            format!("package `{package}` is not declared in `DESCRIPTION`"),
+        );
+    }
+
+    /// The shared RY132 gate for `pkg::name` / `pkg:::name` in value and
+    /// call-head positions, mirroring RY123's lexical and operator-rebind
+    /// guards.
+    pub(crate) fn maybe_check_undeclared_namespace_access(
+        &mut self,
+        name: &str,
+        span: Span,
+        scope: &Scope,
+    ) {
+        if self.package_facts.declared_packages.is_none()
+            || self.caught_namespace_probe_depth > 0
+            || !name.contains("::")
+            || super::call::is_user_infix_name(name)
+            || self.qualified_name_bound_locally(name, scope)
+        {
+            return;
+        }
+        if name.starts_with('`') && name.ends_with('`') && name.len() >= 2 {
+            return;
+        }
+        let Some((package, _)) = crate::resolve::split_qualified(name) else {
+            return;
+        };
+        let operator = match name.rsplit_once("::") {
+            Some((pkg_raw, _)) if pkg_raw.ends_with(':') => ":::",
+            _ => "::",
+        };
+        if ops_chooser::operator_rebound(self, operator, scope) {
+            return;
+        }
+        self.check_declared_package_dependency(package, span);
     }
 
     /// The shared RY123 access gate for value and call-head positions:

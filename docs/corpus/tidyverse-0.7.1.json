@@ -102,7 +102,7 @@
     {
       "name": "duckplyr",
       "commit": "a7eb17687a876e07eb191bab5f6a7806de997039",
-      "diagnostics": 13
+      "diagnostics": 19
     },
     {
       "name": "magrittr",
@@ -440,6 +440,60 @@
       "column": 47,
       "label": "true_positive",
       "audit_group": "ry109-self-defaults"
+    },
+    {
+      "package": "duckplyr",
+      "code": "RY132",
+      "path": "R/meta.R",
+      "line": 130,
+      "column": 5,
+      "label": "true_positive",
+      "audit_group": "ry132-undeclared-package-deps"
+    },
+    {
+      "package": "duckplyr",
+      "code": "RY132",
+      "path": "R/meta.R",
+      "line": 135,
+      "column": 5,
+      "label": "true_positive",
+      "audit_group": "ry132-undeclared-package-deps"
+    },
+    {
+      "package": "duckplyr",
+      "code": "RY132",
+      "path": "R/revdep.R",
+      "line": 3,
+      "column": 3,
+      "label": "true_positive",
+      "audit_group": "ry132-undeclared-package-deps"
+    },
+    {
+      "package": "duckplyr",
+      "code": "RY132",
+      "path": "R/revdep.R",
+      "line": 5,
+      "column": 15,
+      "label": "true_positive",
+      "audit_group": "ry132-undeclared-package-deps"
+    },
+    {
+      "package": "duckplyr",
+      "code": "RY132",
+      "path": "R/revdep.R",
+      "line": 7,
+      "column": 7,
+      "label": "true_positive",
+      "audit_group": "ry132-undeclared-package-deps"
+    },
+    {
+      "package": "duckplyr",
+      "code": "RY132",
+      "path": "R/revdep.R",
+      "line": 18,
+      "column": 5,
+      "label": "true_positive",
+      "audit_group": "ry132-undeclared-package-deps"
     },
     {
       "package": "duckplyr",
@@ -875,7 +929,7 @@
     }
   ],
   "classification": {
-    "true_positive": 46,
+    "true_positive": 52,
     "false_positive": 32,
     "unowned": 0
   },
@@ -887,6 +941,7 @@
     "ry001-null-union": 1,
     "ry109-self-defaults": 12,
     "ry111-constant-shadowing": 11,
+    "ry132-undeclared-package-deps": 6,
     "seq-defaulted": 1,
     "test-fixture": 14,
     "upstream-ggplot2": 4,

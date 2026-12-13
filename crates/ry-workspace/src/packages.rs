@@ -53,6 +53,11 @@ pub struct PackageFacts {
     /// declares, for `Rcpp::loadModule(module, TRUE)`. Read only for a
     /// package whose R code calls `loadModule()`.
     pub rcpp_modules: Arc<BTreeMap<String, BTreeSet<String>>>,
+    /// Packages permitted by this package's `DESCRIPTION` for the current
+    /// file's directory (`R/` or `vignettes/` of a top-level package).
+    /// `None` outside a top-level package with a `Package:` field or outside
+    /// those directories.
+    pub declared_packages: Option<Arc<BTreeSet<String>>>,
 }
 
 /// Bindings and whole-package imports declared by an R package NAMESPACE.

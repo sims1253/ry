@@ -14,9 +14,11 @@ fn diagnostics(rule: &Rule, example_file: &str) -> Vec<String> {
     for (path, contents) in &example.support {
         project.write_file(path, contents).unwrap();
     }
-    project
-        .write_file(format!("example.{}", example.extension), example_file)
-        .unwrap();
+    let example_path = match example.dir {
+        Some(dir) => format!("{dir}/example.{}", example.extension),
+        None => format!("example.{}", example.extension),
+    };
+    project.write_file(example_path, example_file).unwrap();
     let output = ry!()
         .env("RY_NO_INSTALLED_LIBRARIES", "1")
         .check(&project, ".", ["--output-format", "json", "--exit-zero"])

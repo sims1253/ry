@@ -1,3 +1,9 @@
+R/meta.R:130:5 RY132
+R/meta.R:135:5 RY132
+R/revdep.R:18:5 RY132
+R/revdep.R:3:3 RY132
+R/revdep.R:5:15 RY132
+R/revdep.R:7:7 RY132
 tests/testthat/test-dplyr-conditions.R:13:29 RY040
 tests/testthat/test-dplyr-conditions.R:14:32 RY040
 tests/testthat/test-dplyr-conditions.R:15:32 RY040

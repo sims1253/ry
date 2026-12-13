@@ -528,6 +528,9 @@ fn resolve_workspace_context_with_libraries(
     // A package root is visited once per file in it, so cache the
     // DESCRIPTION read like the sibling namespace/dataset caches.
     let mut description_cache: HashMap<PathBuf, DescriptionPackages> = HashMap::new();
+    let mut declared_r_cache: HashMap<PathBuf, Arc<BTreeSet<String>>> = HashMap::new();
+    let mut declared_vignette_cache: HashMap<PathBuf, Arc<BTreeSet<String>>> = HashMap::new();
+    let mut nested_package_cache: HashMap<PathBuf, bool> = HashMap::new();
     // The ancestor walk to the enclosing package root is identical for
     // every file in one directory; cache its result per directory so a
     // many-file directory does not repeat the same stat calls per file.
@@ -656,10 +659,40 @@ fn resolve_workspace_context_with_libraries(
             let package_path = package_relative_path(Path::new(&file.path), &root);
             let relative = package_path.as_deref();
             let package_r_file = relative.is_some_and(is_package_r_file);
+            let package_vignette_file = relative.is_some_and(is_package_vignette_file);
+            let is_nested_package = (package_r_file || package_vignette_file)
+                && *nested_package_cache
+                    .entry(root.clone())
+                    .or_insert_with(|| root.parent().and_then(enclosing_package_root).is_some());
             if package_r_file {
                 file_package_facts
                     .source_package
                     .clone_from(&source_package);
+                if !is_nested_package && let Some(own_package) = &source_package {
+                    let allowed =
+                        Arc::clone(declared_r_cache.entry(root.clone()).or_insert_with(|| {
+                            let desc = description_cache
+                                .entry(root.clone())
+                                .or_insert_with(|| read_description_packages(&root));
+                            desc.allowed_for_r(own_package)
+                        }));
+                    file_package_facts.declared_packages = Some(allowed);
+                }
+            } else if package_vignette_file
+                && !is_nested_package
+                && let Some(own_package) = &source_package
+            {
+                let allowed = Arc::clone(
+                    declared_vignette_cache
+                        .entry(root.clone())
+                        .or_insert_with(|| {
+                            let desc = description_cache
+                                .entry(root.clone())
+                                .or_insert_with(|| read_description_packages(&root));
+                            desc.allowed_for_vignettes(own_package)
+                        }),
+                );
+                file_package_facts.declared_packages = Some(allowed);
             }
             if package_r_file || relative.is_some_and(is_testthat_runner_file) {
                 file_namespace_only.extend(metadata.imported_packages.iter().cloned());
@@ -956,6 +989,13 @@ fn is_testthat_runner_file(path: &Path) -> bool {
         if is_r_source_name(file) && is_testthat_code_name(file))
 }
 
+/// Whether a path relative to a package root sits under `vignettes/`.
+fn is_package_vignette_file(path: &Path) -> bool {
+    path.components()
+        .next()
+        .is_some_and(|component| component.as_os_str() == "vignettes")
+}
+
 /// Whether a path relative to a package root has the execution context used
 /// for tests, installed scripts, demos, or vignettes.
 fn is_test_or_script_file(path: &Path) -> bool {
@@ -1149,7 +1189,57 @@ fn collect_dynamic_bindings_stmts(stmts: &[Stmt], found: &mut SourceBindings) {
 #[derive(Default, Clone)]
 struct DescriptionPackages {
     depends: HashSet<String>,
+    imports: HashSet<String>,
     suggests: HashSet<String>,
+    enhances: HashSet<String>,
+}
+
+impl DescriptionPackages {
+    /// Base packages implicitly permitted in `R/` by `R CMD check`
+    /// (`setdiff(tools:::.get_standard_package_names()$base, c("methods", "stats4"))`).
+    const R_IMPLICIT_STANDARD_PACKAGES: &[&str] = &[
+        "base",
+        "compiler",
+        "datasets",
+        "grDevices",
+        "graphics",
+        "grid",
+        "parallel",
+        "splines",
+        "stats",
+        "tcltk",
+        "tools",
+        "utils",
+    ];
+
+    fn base_allowed(&self, own_package: &str) -> BTreeSet<String> {
+        let mut allowed = BTreeSet::new();
+        allowed.insert(own_package.to_string());
+        for pkg in Self::R_IMPLICIT_STANDARD_PACKAGES {
+            allowed.insert((*pkg).to_string());
+        }
+        allowed.extend(self.depends.iter().cloned());
+        allowed.extend(self.imports.iter().cloned());
+        allowed.extend(self.suggests.iter().cloned());
+        allowed.extend(self.enhances.iter().cloned());
+        allowed
+    }
+
+    /// Packages `R CMD check` permits in `R/`: the package itself, every
+    /// package named in `Depends`, `Imports`, `Suggests`, or `Enhances`,
+    /// and the 12 standard base packages other than `methods` and `stats4`.
+    fn allowed_for_r(&self, own_package: &str) -> Arc<BTreeSet<String>> {
+        Arc::new(self.base_allowed(own_package))
+    }
+
+    /// Packages `R CMD check` permits in `vignettes/`: everything permitted
+    /// in `R/` plus `methods` and `stats4` (all 14 standard base packages).
+    fn allowed_for_vignettes(&self, own_package: &str) -> Arc<BTreeSet<String>> {
+        let mut allowed = self.base_allowed(own_package);
+        allowed.insert("methods".to_string());
+        allowed.insert("stats4".to_string());
+        Arc::new(allowed)
+    }
 }
 
 fn read_description_packages(root: &Path) -> DescriptionPackages {
@@ -1161,14 +1251,20 @@ fn read_description_packages(root: &Path) -> DescriptionPackages {
     for line in text.lines() {
         if line.starts_with([' ', '\t']) {
             if let Some(name) = &current {
-                fields
-                    .entry(name.clone())
-                    .or_default()
-                    .push_str(line.trim());
+                let entry = fields.entry(name.clone()).or_default();
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    if !entry.is_empty() {
+                        entry.push(' ');
+                    }
+                    entry.push_str(trimmed);
+                }
             }
         } else if let Some((name, value)) = line.split_once(':') {
             current = Some(name.to_string());
             fields.insert(name.to_string(), value.trim().to_string());
+        } else if line.trim().is_empty() {
+            current = None;
         }
     }
     let packages = |field: &str| {
@@ -1176,14 +1272,21 @@ fn read_description_packages(root: &Path) -> DescriptionPackages {
             .get(field)
             .into_iter()
             .flat_map(|value| value.split(','))
-            .filter_map(|entry| entry.split_whitespace().next())
-            .filter(|name| !name.is_empty() && *name != "R")
+            .filter_map(|entry| {
+                entry
+                    .trim()
+                    .split(['(', ' ', '\t'])
+                    .find(|part| !part.is_empty())
+            })
+            .filter(|name| *name != "R")
             .map(str::to_string)
             .collect()
     };
     DescriptionPackages {
         depends: packages("Depends"),
+        imports: packages("Imports"),
         suggests: packages("Suggests"),
+        enhances: packages("Enhances"),
     }
 }
 
@@ -2593,5 +2696,57 @@ mod stub_drift_tests {
         assert!(!minor.degrades(Major) && minor.degrades(Minor) && !minor.degrades(Off));
         // No library roots (hermetic runs): nothing is probed.
         assert!(stub_drift(&[], None, &BTreeMap::new()).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod description_tests {
+    use super::*;
+
+    #[test]
+    fn description_packages_extracts_all_dependency_fields_and_continuation_lines() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::write(
+            root.join("DESCRIPTION"),
+            concat!(
+                "Package: demo\n",
+                "Depends:\n",
+                "    R (>= 4.1.0),\n",
+                "    Matrix(>=1.5-0)\n",
+                "Imports:\n",
+                "    rlang (>= 1.1.0),\n",
+                "    cli,\n",
+                "    dplyr(>= 1.1.0)\n",
+                "Suggests: testthat (>= 3.0.0),\n",
+                "    jsonlite\n",
+                "Enhances: data.table\n",
+            ),
+        )
+        .unwrap();
+        let parsed = read_description_packages(root);
+        assert!(parsed.depends.contains("Matrix"));
+        assert!(!parsed.depends.contains("R"));
+        assert!(parsed.imports.contains("rlang"));
+        assert!(parsed.imports.contains("cli"));
+        assert!(parsed.imports.contains("dplyr"));
+        assert!(parsed.suggests.contains("testthat"));
+        assert!(parsed.suggests.contains("jsonlite"));
+        assert!(parsed.enhances.contains("data.table"));
+
+        let r_allowed = parsed.allowed_for_r("demo");
+        assert!(r_allowed.contains("demo"));
+        assert!(r_allowed.contains("base"));
+        assert!(r_allowed.contains("stats"));
+        assert!(r_allowed.contains("rlang"));
+        assert!(r_allowed.contains("data.table"));
+        assert!(!r_allowed.contains("methods"));
+        assert!(!r_allowed.contains("stats4"));
+        assert!(!r_allowed.contains("httr"));
+
+        let vignette_allowed = parsed.allowed_for_vignettes("demo");
+        assert!(vignette_allowed.contains("methods"));
+        assert!(vignette_allowed.contains("stats4"));
+        assert!(!vignette_allowed.contains("httr"));
     }
 }

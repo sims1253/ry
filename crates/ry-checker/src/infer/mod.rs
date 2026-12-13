@@ -1022,6 +1022,7 @@ impl Checker {
         // lexical definition under that spelling is an ordinary local
         // binding instead.
         self.maybe_check_failed_namespace_access(name, *span, scope);
+        self.maybe_check_undeclared_namespace_access(name, *span, scope);
         if let Some(dot_index) = numbered_dot_index(name) {
             scope.invalidate_ops_environment();
             scope.invalidate_literal_values();

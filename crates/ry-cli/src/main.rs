@@ -446,6 +446,7 @@ fn run_explain_rule(rule: Option<String>, output_format: &str) -> Result<ExitCod
                         "summary": r.summary,
                         "example": {
                             "extension": example.extension,
+                            "dir": example.dir,
                             "flagged": example.flagged,
                             "fix": example.fix,
                             "fixed": example.fixed,
@@ -524,7 +525,11 @@ fn write_rule_example(buf: &mut String, example: &ry_checker::rules::RuleExample
         indented(buf, contents);
     }
     let _ = writeln!(buf);
-    let _ = writeln!(buf, "Example (`example.{}`):", example.extension);
+    if let Some(dir) = example.dir {
+        let _ = writeln!(buf, "Example (`{dir}/example.{}`):", example.extension);
+    } else {
+        let _ = writeln!(buf, "Example (`example.{}`):", example.extension);
+    }
     let _ = writeln!(buf);
     indented(buf, example.flagged);
     let _ = writeln!(buf);

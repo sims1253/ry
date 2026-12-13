@@ -483,19 +483,88 @@ fn declarative_stub_network_call_tag_drives_ry124() {
             "{src}"
         );
     }
-    // Attached bare call and wrapper call both fire RY124.
-    assert_eq!(
-        network_warnings_with("library(myhttp)\nfetch('https://example.invalid/x')", |c| {
-            c.set_user_stubs(Arc::clone(&stubs));
-        }),
-        1
-    );
+    // Attached bare calls — including names colliding with built-in heads
+    // (`GET`, `url`, where `myhttp::url` is unconditionally tagged without
+    // requiring `open = "r"`) — and wrapper calls fire RY124.
+    for src in [
+        "library(myhttp)\nfetch('https://example.invalid/x')",
+        "library(myhttp)\nGET('https://example.invalid/x')",
+        "library(myhttp)\nurl('https://example.invalid/x')",
+    ] {
+        assert_eq!(
+            network_warnings_with(src, |c| {
+                c.set_user_stubs(Arc::clone(&stubs));
+            }),
+            1,
+            "{src}"
+        );
+    }
     assert_eq!(
         network_warnings_with(
             "run <- function() myhttp::fetch('https://example.invalid/x')\nrun()",
             |c| c.set_user_stubs(Arc::clone(&stubs)),
         ),
         1
+    );
+    // An attached package owning an untagged `GET` must mask built-in
+    // `httr::GET` instead of falling through to it.
+    let untagged_stub: ry_typeshed::Typeshed = serde_json::from_str(
+        r#"{
+            "schema_version": "2",
+            "package": "myhttp",
+            "version": "0.1.0",
+            "functions": {
+                "GET": {
+                    "params": ["key"],
+                    "return": {"mode": "character", "length": "1"}
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let untagged_stubs = Arc::new(std::collections::BTreeMap::from([(
+        "myhttp".to_string(),
+        untagged_stub,
+    )]));
+    assert_eq!(
+        network_warnings_with("library(myhttp)\nGET('k')", |c| {
+            c.set_user_stubs(Arc::clone(&untagged_stubs));
+        }),
+        0
+    );
+    // A base-stub declarative `network_call` tag must respect local function
+    // shadowing on bare top-level calls.
+    let base_stub: ry_typeshed::Typeshed = serde_json::from_str(
+        r#"{
+            "schema_version": "2",
+            "package": "base",
+            "version": "0.1.0",
+            "functions": {
+                "base_fetch": {
+                    "params": ["url"],
+                    "return": {"mode": "character", "length": "1"},
+                    "network_call": true
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let base_stubs = Arc::new(std::collections::BTreeMap::from([(
+        "base".to_string(),
+        base_stub,
+    )]));
+    assert_eq!(
+        network_warnings_with("base_fetch('https://example.invalid/x')", |c| {
+            c.set_user_stubs(Arc::clone(&base_stubs));
+        }),
+        1
+    );
+    assert_eq!(
+        network_warnings_with(
+            "base_fetch <- function(u) u\nbase_fetch('https://example.invalid/x')",
+            |c| c.set_user_stubs(Arc::clone(&base_stubs)),
+        ),
+        0
     );
     // Untagged sibling, guarded call, and function-body-only call stay quiet.
     for src in [

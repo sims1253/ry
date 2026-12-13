@@ -174,6 +174,117 @@ impl Checker {
         SpecialCallProvenance::Proven
     }
 
+    /// Cheap conservative prefilter: whether any stub reachable for
+    /// `semantic_name` may declare a `network_call` tag (#1022).
+    pub(crate) fn may_have_network_call_stub(&self, semantic_name: &str) -> bool {
+        if self.user_stubs_have_network_call || ry_typeshed::base_has_network_call() {
+            return true;
+        }
+        match Callee::parse(semantic_name) {
+            Callee::Qualified { package, .. } => {
+                ry_typeshed::package_has_network_call(package.trim_end_matches(':'))
+            }
+            Callee::Bare(_) => {
+                self.imported_from
+                    .get(semantic_name)
+                    .is_some_and(|pkg| ry_typeshed::package_has_network_call(pkg))
+                    || self
+                        .bare_loaded
+                        .iter()
+                        .any(|pkg| ry_typeshed::package_has_network_call(pkg))
+            }
+        }
+    }
+
+    /// Cheap conservative prefilter: whether any stub reachable for
+    /// `semantic_name` may declare a `format_template` tag (#1022).
+    pub(crate) fn may_have_format_template_stub(&self, semantic_name: &str) -> bool {
+        if self.user_stubs_have_format_template || ry_typeshed::base_has_format_template() {
+            return true;
+        }
+        match Callee::parse(semantic_name) {
+            Callee::Qualified { package, .. } => {
+                ry_typeshed::package_has_format_template(package.trim_end_matches(':'))
+            }
+            Callee::Bare(_) => {
+                self.imported_from
+                    .get(semantic_name)
+                    .is_some_and(|pkg| ry_typeshed::package_has_format_template(pkg))
+                    || self
+                        .bare_loaded
+                        .iter()
+                        .any(|pkg| ry_typeshed::package_has_format_template(pkg))
+            }
+        }
+    }
+
+    /// Shared provenance proof for calls whose special behavior comes from a
+    /// declarative stub tag (`network_call` for RY124, `format_template` for
+    /// RY125; #1022).
+    ///
+    /// Unlike `special_call_provenance` — which downgrades calls to `Ordinary`
+    /// when a user stub is installed so built-in Rust rules defer to the stub —
+    /// declarative tags *are* the stub's own contract. User stubs remain
+    /// provable here while keeping every local-shadowing, import-ownership,
+    /// data-masking, and search-path-masking guard intact.
+    pub(crate) fn stub_tag_call_proven(
+        &self,
+        original_name: &str,
+        original_callee: &Expr,
+        semantic_name: &str,
+        lookup_name: &str,
+        package: &str,
+        scope: &Scope,
+    ) -> bool {
+        let qualified = Callee::parse(semantic_name).is_qualified();
+        if qualified || BASE_DATABASE_PACKAGES.contains(&package) {
+            let provenance = self.special_call_provenance(
+                original_name,
+                original_callee,
+                semantic_name,
+                lookup_name,
+                package,
+                scope,
+            );
+            if matches!(provenance, SpecialCallProvenance::Proven) {
+                return true;
+            }
+            if !matches!(provenance, SpecialCallProvenance::Ordinary) {
+                return false;
+            }
+            // `special_call_provenance` returns `Ordinary` both when a user
+            // stub is active (accepted for declarative tags) and when a bare
+            // head is bound locally or imported from another package (must be
+            // rejected).
+            return qualified
+                || (!self.call_head_bound_locally(lookup_name, scope)
+                    && !scope.is_parameter(lookup_name)
+                    && !self
+                        .imported_from
+                        .get(lookup_name)
+                        .is_some_and(|imported| imported != package));
+        }
+        let package_in_scope = match self.imported_from.get(lookup_name) {
+            Some(imported) => imported == package,
+            None => {
+                self.bare_loaded.contains(package)
+                    && self.package_may_attach_name(package, lookup_name, StubLookup::Ordinary)
+            }
+        };
+        let quoted = format!("`{semantic_name}`");
+        original_name == semantic_name
+            && package_in_scope
+            && !scope.data_mask_unknown
+            && !scope.is_parameter(lookup_name)
+            && !self.call_head_bound_locally(lookup_name, scope)
+            && !self.literal_bindings_may_shadow_package(
+                [semantic_name, quoted.as_str()],
+                &HashSet::new(),
+                scope,
+                package,
+            )
+    }
+
     /// The stub databases that may define `name`, in lookup order, each with
     /// the member to look up there and which kind of database it is:
     ///

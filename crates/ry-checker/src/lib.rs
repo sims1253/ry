@@ -376,6 +376,8 @@ pub struct Checker {
     pub(crate) loop_frames: Vec<infer::loops::LoopExitFrame>,
     typeshed: Arc<Typeshed>,
     user_stubs: Arc<BTreeMap<String, Typeshed>>,
+    user_stubs_have_network_call: bool,
+    user_stubs_have_format_template: bool,
     box_modules: Arc<box_imports::BoxModules>,
     box_package_cache: HashMap<(PathBuf, String), Arc<box_imports::BoxInventory>>,
     /// Identities of the modules whose loading led to this check; empty
@@ -827,6 +829,8 @@ impl Checker {
         Self {
             typeshed: embedded_base(),
             user_stubs: Arc::new(BTreeMap::new()),
+            user_stubs_have_network_call: false,
+            user_stubs_have_format_template: false,
             box_modules: Arc::default(),
             box_package_cache: HashMap::new(),
             box_loading: Vec::new(),
@@ -1451,6 +1455,14 @@ impl Checker {
             .cloned()
             .map(Arc::new)
             .unwrap_or_else(embedded_base);
+        self.user_stubs_have_network_call = stubs
+            .values()
+            .any(|stub| stub.functions.values().any(|sig| sig.network_call));
+        self.user_stubs_have_format_template = stubs.values().any(|stub| {
+            stub.functions
+                .values()
+                .any(|sig| sig.format_template.is_some())
+        });
         self.user_stubs = stubs;
     }
 

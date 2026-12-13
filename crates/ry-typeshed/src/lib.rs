@@ -410,6 +410,8 @@ struct StubFlags {
     captures_promise: bool,
     s3_methods: bool,
     partial: bool,
+    network_call: bool,
+    format_template: bool,
 }
 
 impl PackageSpec {
@@ -447,6 +449,8 @@ impl PackageSpec {
                 captures_promise: json.contains("\"captures_promise\""),
                 s3_methods: json.contains("\"s3_methods\""),
                 partial: json.contains("\"partial\""),
+                network_call: json.contains("\"network_call\""),
+                format_template: json.contains("\"format_template\""),
             }
         })
     }
@@ -988,6 +992,42 @@ pub fn package_has_captures_promise(name: &str) -> bool {
 /// Same contract as [`package_has_injects`].
 pub fn package_has_s3_methods(name: &str) -> bool {
     embedded_stub_flags(name).is_some_and(|flags| flags.s3_methods)
+}
+
+/// Whether the embedded stub for `name` mentions a `network_call` field.
+/// Same contract as [`package_has_injects`].
+pub fn package_has_network_call(name: &str) -> bool {
+    embedded_stub_flags(name).is_some_and(|flags| flags.network_call)
+}
+
+/// Whether the embedded stub for `name` mentions a `format_template` field.
+/// Same contract as [`package_has_injects`].
+pub fn package_has_format_template(name: &str) -> bool {
+    embedded_stub_flags(name).is_some_and(|flags| flags.format_template)
+}
+
+/// Whether the embedded base database declares any `network_call` tag.
+pub fn base_has_network_call() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAG.get_or_init(|| {
+        load_base_cached()
+            .map(|base| base.functions.values().any(|sig| sig.network_call))
+            .unwrap_or(false)
+    })
+}
+
+/// Whether the embedded base database declares any `format_template` tag.
+pub fn base_has_format_template() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAG.get_or_init(|| {
+        load_base_cached()
+            .map(|base| {
+                base.functions
+                    .values()
+                    .any(|sig| sig.format_template.is_some())
+            })
+            .unwrap_or(false)
+    })
 }
 
 /// Whether `package`'s active stub (user override or embedded) is marked

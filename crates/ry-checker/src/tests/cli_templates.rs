@@ -327,40 +327,25 @@ fn declarative_stub_format_template_tag_drives_ry125() {
         })
     };
     // CliMessage interpolates 1st positional, skips 2nd positional & `.envir`.
-    assert!(
-        run("f <- function(x) mycli::msg(\"cols: {ncol(data)}\")\n")
-            .iter()
-            .any(|d| d.code == "RY125")
-    );
-    assert!(
-        run("f <- function(x) mycli::msg(\"ok\", \"{ncol(data)}\")\n")
-            .iter()
-            .all(|d| d.code != "RY125")
-    );
-    assert!(
-        run("f <- function(x) mycli::msg(\"{ncol(data)}\", .envir = x)\n")
-            .iter()
-            .all(|d| d.code != "RY125")
-    );
+    let diags = run("f <- function(x) mycli::msg(\"cols: {ncol(data)}\")\n");
+    assert!(diags.iter().any(|d| d.code == "RY125"), "{diags:?}");
+    let diags = run("f <- function(x) mycli::msg(\"ok\", \"{ncol(data)}\")\n");
+    assert!(diags.iter().all(|d| d.code != "RY125"), "{diags:?}");
+    let diags = run("f <- function(x) mycli::msg(\"{ncol(data)}\", .envir = x)\n");
+    assert!(diags.iter().all(|d| d.code != "RY125"), "{diags:?}");
     // CliVariadicText interpolates later positional strings too.
-    assert!(
-        run("f <- function(x) mycli::vtext(\"a\", \"{ncol(data)}\")\n")
-            .iter()
-            .any(|d| d.code == "RY125")
-    );
+    let diags = run("f <- function(x) mycli::vtext(\"a\", \"{ncol(data)}\")\n");
+    assert!(diags.iter().any(|d| d.code == "RY125"), "{diags:?}");
     // Attached bare tagged call fires RY125; local shadowing stays quiet.
     // (`base::ncol` keeps the inner dimensional call proven under `library(mycli)`.)
-    assert!(
-        run("library(mycli)\nf <- function(x) msg(\"cols: {base::ncol(data)}\")\n")
-            .iter()
-            .any(|d| d.code == "RY125")
+    let diags = run("library(mycli)\nf <- function(x) msg(\"cols: {base::ncol(data)}\")\n");
+    assert!(diags.iter().any(|d| d.code == "RY125"), "{diags:?}");
+    let diags = run(
+        "library(mycli)\nf <- function(x) { msg <- function(s) s; msg(\"{base::ncol(data)}\") }\n",
     );
-    assert!(
-        run("library(mycli)\nf <- function(x) { msg <- function(s) s; msg(\"{base::ncol(data)}\") }\n")
-            .iter()
-            .all(|d| d.code != "RY125")
-    );
-    // Explicitly imported bare tagged call also fires RY125; wrong-package import stays quiet.
+    assert!(diags.iter().all(|d| d.code != "RY125"), "{diags:?}");
+    // Explicitly imported bare tagged call also fires RY125; wrong-package
+    // import stays quiet even when `mycli` is also attached.
     let imported = check_with(
         "f <- function(x) msg(\"cols: {ncol(data)}\")\n",
         |c: &mut Checker| {
@@ -370,7 +355,7 @@ fn declarative_stub_format_template_tag_drives_ry125() {
     );
     assert!(imported.iter().any(|d| d.code == "RY125"), "{imported:?}");
     let wrong_import = check_with(
-        "f <- function(x) msg(\"cols: {ncol(data)}\")\n",
+        "library(mycli)\nf <- function(x) msg(\"cols: {base::ncol(data)}\")\n",
         |c: &mut Checker| {
             c.set_user_stubs(Arc::clone(&stubs));
             c.set_imported_from(HashMap::from([("msg".to_string(), "otherpkg".to_string())]));
@@ -379,5 +364,34 @@ fn declarative_stub_format_template_tag_drives_ry125() {
     assert!(
         wrong_import.iter().all(|d| d.code != "RY125"),
         "{wrong_import:?}"
+    );
+    // A base-stub declarative `format_template` tag must still respect local
+    // function shadowing on bare calls.
+    let base_stub: ry_typeshed::Typeshed = serde_json::from_str(
+        r#"{
+            "schema_version": "2",
+            "package": "base",
+            "version": "0.1.0",
+            "functions": {
+                "my_base_msg": {
+                    "params": ["text"],
+                    "return": {"mode": "null", "length": "0"},
+                    "format_template": "cli_message"
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let base_stubs = Arc::new(std::collections::BTreeMap::from([(
+        "base".to_string(),
+        base_stub,
+    )]));
+    let base_shadowed = check_with(
+        "my_base_msg <- function(s) s\nf <- function(x) my_base_msg(\"{base::ncol(data)}\")\n",
+        |c: &mut Checker| c.set_user_stubs(Arc::clone(&base_stubs)),
+    );
+    assert!(
+        base_shadowed.iter().all(|d| d.code != "RY125"),
+        "{base_shadowed:?}"
     );
 }

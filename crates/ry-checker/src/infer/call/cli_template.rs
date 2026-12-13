@@ -18,12 +18,24 @@ impl Checker {
         args: &[Arg],
         scope: &Scope,
     ) {
-        let (template_kind, package, from_stub_tag) = if let Some((sig, owner)) =
-            self.resolve_typeshed_sig_with_package(semantic_name)
+        // Cheap prefilter: skip the stub ladder for the common case where the
+        // callee is neither a legacy cli message head nor reachable from any
+        // stub declaring `format_template`.
+        let is_legacy_cli = crate::semantic_lists::is_cli_message_function(lookup_name);
+        if !is_legacy_cli && !self.may_have_format_template_stub(semantic_name) {
+            return;
+        }
+        let (template_kind, package, from_stub_tag) = if self
+            .may_have_format_template_stub(semantic_name)
+            && let Some((sig, owner)) = self.resolve_typeshed_sig_with_package(semantic_name)
             && let Some(kind) = sig.format_template
         {
-            (kind, owner.unwrap_or("base"), true)
-        } else if crate::semantic_lists::is_cli_message_function(lookup_name) {
+            let owner_pkg = owner.unwrap_or_else(|| match Callee::parse(semantic_name) {
+                Callee::Qualified { package, .. } => package.trim_end_matches(':'),
+                Callee::Bare(_) => "base",
+            });
+            (kind, owner_pkg, true)
+        } else if is_legacy_cli {
             let kind = if lookup_name == "cli_text" {
                 ry_typeshed::FormatTemplateKind::CliVariadicText
             } else {
@@ -36,46 +48,20 @@ impl Checker {
         if args.iter().any(|arg| arg.name.as_deref() == Some(".envir")) {
             return;
         }
-        let qualified = Callee::parse(semantic_name).is_qualified();
-        let provenance_ok = if !from_stub_tag
-            || qualified
-            || crate::resolve::BASE_DATABASE_PACKAGES.contains(&package)
-        {
-            let provenance = self.special_call_provenance(
-                name,
-                func,
-                semantic_name,
-                lookup_name,
-                package,
-                scope,
-            );
-            matches!(provenance, crate::resolve::SpecialCallProvenance::Proven)
-                || (from_stub_tag
-                    && matches!(provenance, crate::resolve::SpecialCallProvenance::Ordinary))
+        let provenance_ok = if from_stub_tag {
+            self.stub_tag_call_proven(name, func, semantic_name, lookup_name, package, scope)
         } else {
-            let quoted = format!("`{semantic_name}`");
-            let package_in_scope = match self.imported_from.get(lookup_name) {
-                Some(imported) => imported == package,
-                None => {
-                    self.bare_loaded.contains(package)
-                        && self.package_may_attach_name(
-                            package,
-                            lookup_name,
-                            crate::resolve::StubLookup::Ordinary,
-                        )
-                }
-            };
-            name == semantic_name
-                && package_in_scope
-                && !scope.data_mask_unknown
-                && !scope.is_parameter(lookup_name)
-                && !self.call_head_bound_locally(lookup_name, scope)
-                && !self.literal_bindings_may_shadow_package(
-                    [semantic_name, quoted.as_str()],
-                    &HashSet::new(),
-                    scope,
+            matches!(
+                self.special_call_provenance(
+                    name,
+                    func,
+                    semantic_name,
+                    lookup_name,
                     package,
-                )
+                    scope,
+                ),
+                crate::resolve::SpecialCallProvenance::Proven
+            )
         };
         if !provenance_ok {
             return;

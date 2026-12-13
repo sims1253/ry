@@ -4,8 +4,18 @@
 use super::*;
 use crate::infer::{dispatch_result, json_rtype_to_rtype};
 
+/// Namespace qualifier operator in `pkg::sym` vs `pkg:::sym`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QualifierOp {
+    /// `pkg::sym`: exported symbols and lazydata only.
+    DoubleColon,
+    /// `pkg:::sym`: exported symbols and namespace internals (excludes lazydata).
+    TripleColon,
+}
+
 /// R's standard packages, which share ry's embedded base stub database:
-/// a qualified lookup in any of them resolves against `typeshed` itself.
+/// a qualified lookup in any of them resolves against `typeshed` itself
+/// subject to per-package export/namespace ownership (#1066).
 pub(crate) const BASE_DATABASE_PACKAGES: &[&str] = &[
     "base",
     "stats",
@@ -156,6 +166,13 @@ impl Checker {
             {
                 return SpecialCallProvenance::Unknown;
             }
+            if BASE_DATABASE_PACKAGES.contains(&package)
+                && package != "base"
+                && self.in_package_r_namespace()
+                && !self.base_database_symbol_visible_bare(lookup_name, StubLookup::Ordinary)
+            {
+                return SpecialCallProvenance::Ordinary;
+            }
             let explicit_import = self
                 .imported_from
                 .get(semantic_name)
@@ -254,10 +271,14 @@ impl Checker {
             }
             // `special_call_provenance` returns `Ordinary` both when a user
             // stub is active (accepted for declarative tags) and when a bare
-            // head is bound locally or imported from another package (must be
-            // rejected).
+            // head is bound locally, imported from another package, or from a
+            // non-`base` standard package that is not visible bare in a
+            // package `R/` namespace (must be rejected).
             return qualified
-                || (!self.call_head_bound_locally(lookup_name, scope)
+                || ((package == "base"
+                    || !self.in_package_r_namespace()
+                    || self.base_database_symbol_visible_bare(lookup_name, StubLookup::Ordinary))
+                    && !self.call_head_bound_locally(lookup_name, scope)
                     && !scope.is_parameter(lookup_name)
                     && !self
                         .imported_from
@@ -285,18 +306,147 @@ impl Checker {
             )
     }
 
+    /// Whether this file runs inside a package's `R/` namespace with a
+    /// `NAMESPACE` file, where only `base` lives in `baseenv()` and the
+    /// other six standard packages require `importFrom`/`import`/`Depends:`.
+    pub(crate) fn in_package_r_namespace(&self) -> bool {
+        self.package_facts.source_package.is_some()
+            && self.package_facts.namespace_imports.is_some()
+    }
+
+    /// Package-specific stub when it may supply `package::member` / `package:::member`.
+    /// A custom `base` override carries the shared seven-package database, so it
+    /// must pass the same per-package ownership check as `self.typeshed` (#1066).
+    pub(crate) fn package_typeshed_owns_qualified(
+        &self,
+        package: &str,
+        member: &str,
+        op: QualifierOp,
+    ) -> Option<&Typeshed> {
+        self.package_typeshed(package).filter(|typeshed| {
+            package != "base"
+                || match op {
+                    QualifierOp::DoubleColon => {
+                        typeshed.standard_package_has_export(package, member)
+                    }
+                    QualifierOp::TripleColon => {
+                        typeshed.standard_package_has_namespace_member(package, member)
+                    }
+                }
+                || (typeshed.standard_packages.is_empty()
+                    && typeshed.standard_package_export_owner(member).is_none()
+                    && !BASE_DATABASE_PACKAGES
+                        .iter()
+                        .any(|pkg| typeshed.standard_package_has_namespace_member(pkg, member)))
+        })
+    }
+
+    /// Whether the shared base database resolves `package::member` or
+    /// `package:::member` for one of [`BASE_DATABASE_PACKAGES`] (#1066).
+    ///
+    /// `::` permits only exported symbols and lazydata of `package`;
+    /// `:::` permits exported symbols and namespace internals (excluding
+    /// lazydata, which in R is not bound inside `asNamespace(package)`).
+    pub(crate) fn base_database_owns_qualified(
+        &self,
+        package: &str,
+        member: &str,
+        op: QualifierOp,
+    ) -> bool {
+        if !BASE_DATABASE_PACKAGES.contains(&package) {
+            return false;
+        }
+        match op {
+            QualifierOp::DoubleColon => self.typeshed.standard_package_has_export(package, member),
+            QualifierOp::TripleColon => self
+                .typeshed
+                .standard_package_has_namespace_member(package, member),
+        }
+    }
+
+    /// Whether an unqualified (bare) symbol from the shared base database is
+    /// visible in the current file (#1066).
+    ///
+    /// Outside package `R/` with a `NAMESPACE` file (scripts, tests,
+    /// vignettes, or packages without `NAMESPACE`), all seven standard
+    /// packages are attached on R's default search path. Inside package `R/`,
+    /// only `base` lives in `baseenv()`; symbols owned by `stats`, `utils`,
+    /// `methods`, `grDevices`, `graphics`, or `datasets` are visible bare
+    /// only via `importFrom`, whole-package `import`, or `Depends:` /
+    /// in-file attachment.
+    pub(crate) fn base_database_symbol_visible_bare(&self, name: &str, lookup: StubLookup) -> bool {
+        if self.typeshed.standard_package_has_export("base", name) {
+            return true;
+        }
+        let Some(owner) = self.typeshed.standard_package_export_owner(name) else {
+            // Non-exported namespace internals (e.g. `stats:::diff.ts`) are
+            // never visible bare anywhere; custom synthetic symbols or
+            // runtime ambient globals (`.Random.seed`, `.data`, `.env`) stay
+            // visible.
+            let is_non_exported_internal = BASE_DATABASE_PACKAGES.iter().any(|pkg| {
+                self.typeshed
+                    .standard_package_has_namespace_member(pkg, name)
+            });
+            return !is_non_exported_internal;
+        };
+        if !self.in_package_r_namespace() {
+            return true;
+        }
+        if self.imported_from.get(name).is_some_and(|pkg| pkg == owner) {
+            return true;
+        }
+        if self
+            .package_facts
+            .namespace_imports
+            .as_ref()
+            .is_some_and(|imports| {
+                imports.contains_key(owner) && !self.namespace_import_excludes(owner, name)
+            })
+        {
+            return true;
+        }
+        let attached = if lookup == StubLookup::Schema {
+            &self.loaded
+        } else {
+            &self.bare_loaded
+        };
+        attached.contains(owner)
+            && !self.excluded_namespace_import(owner, name)
+            && self.package_may_attach_name(owner, name, lookup)
+    }
+
+    /// Whether a bare symbol from the shared base database is imported into
+    /// the package namespace ahead of `baseenv()` via `import(pkg)`.
+    fn base_database_symbol_imported_ahead_of_base(&self, name: &str) -> bool {
+        if !self.in_package_r_namespace() || self.typeshed.standard_package_has_export("base", name)
+        {
+            return false;
+        }
+        let Some(owner) = self.typeshed.standard_package_export_owner(name) else {
+            return false;
+        };
+        self.package_facts
+            .namespace_imports
+            .as_ref()
+            .is_some_and(|imports| {
+                imports.contains_key(owner) && !self.namespace_import_excludes(owner, name)
+            })
+    }
+
     /// The stub databases that may define `name`, in lookup order, each with
     /// the member to look up there and which kind of database it is:
     ///
-    /// 1. `pkg::fun` or `pkg:::fun`: the base database when `pkg` is one of
-    ///    [`BASE_DATABASE_PACKAGES`], and `pkg`'s own stub. Nothing else, since
-    ///    `other::f()` is no evidence that `base::f()` was called.
-    /// 2. A bare name with an `importFrom` binding: that package's stub.
+    /// 1. `pkg::fun` or `pkg:::fun`: `pkg`'s own stub and the base database
+    ///    when `pkg` is in [`BASE_DATABASE_PACKAGES`] and owns `fun` under
+    ///    `::` or `:::` (#1066). Nothing else, since `other::f()` is no
+    ///    evidence that `base::f()` was called.
+    /// 2. A bare name with an `importFrom` binding: that package's stub (or
+    ///    the base database when `pkg` is a standard package exporting `name`).
     /// 3. The attached packages, in [`Self::search_path`] order.
     /// 4. The base database, which also holds R's other default packages and
     ///    so sits below every attached package on the search path. Code that
-    ///    runs in a package namespace reads its whole-package imports, then
-    ///    base, then the rest of the search path
+    ///    runs in a package `R/` namespace reads its whole-package imports,
+    ///    then `baseenv()` (`base` only), then `Depends:` / search path
     ///    ([`ry_workspace::PackageFacts::namespace_imports`]).
     fn stub_ladder<'s, 'n>(
         &'s self,
@@ -305,20 +455,25 @@ impl Checker {
     ) -> impl Iterator<Item = (&'s Typeshed, &'n str, SchemaProvider)> {
         // Package-specific stubs (including user overrides for standard
         // packages like `stats` or `utils`) take precedence over the shared
-        // embedded base database (#924).
-        let exact_rungs = |pkg: &str| {
+        // embedded base database (#924). The shared base database only
+        // answers symbols actually owned by `pkg` under `op` (#1066).
+        let exact_rungs = |pkg: &str, member: &str, op: QualifierOp| {
             let package = self
-                .package_typeshed(pkg)
+                .package_typeshed_owns_qualified(pkg, member, op)
                 .map(|typeshed| (typeshed, SchemaProvider::Package));
-            let base = BASE_DATABASE_PACKAGES
-                .contains(&pkg)
+            let base = self
+                .base_database_owns_qualified(pkg, member, op)
                 .then_some((self.typeshed.as_ref(), SchemaProvider::Base));
             [package, base]
         };
-        let (member, exact, open) = match split_qualified(name) {
-            Some((pkg, member)) => (member, exact_rungs(pkg), false),
+        let (member, exact, open) = match split_qualified_op(name) {
+            Some((pkg, member, op)) => (member, exact_rungs(pkg, member, op), false),
             None => match self.imported_from.get(name) {
-                Some(pkg) => (name, exact_rungs(pkg), false),
+                Some(pkg) => (
+                    name,
+                    exact_rungs(pkg, name, QualifierOp::DoubleColon),
+                    false,
+                ),
                 None => (name, [None, None], true),
             },
         };
@@ -448,14 +603,19 @@ impl Checker {
             self.package_typeshed(package)
                 .map(move |typeshed| (typeshed, SchemaProvider::Package, Some(package)))
         };
+        let base_visible = self.base_database_symbol_visible_bare(name, lookup);
+        let base_ahead = base_visible && self.base_database_symbol_imported_ahead_of_base(name);
+        let base_in_r_search_path = base_visible
+            && self.in_package_r_namespace()
+            && !base_ahead
+            && !self.typeshed.standard_package_has_export("base", name)
+            && self.typeshed.standard_package_export_owner(name).is_some();
+        let base_at_baseenv = base_visible && !base_ahead && !base_in_r_search_path;
         self.search_path(attached)
             .filter(masks_base)
             .filter_map(stub)
-            .chain(std::iter::once((
-                self.typeshed.as_ref(),
-                SchemaProvider::Base,
-                None,
-            )))
+            .chain(base_ahead.then_some((self.typeshed.as_ref(), SchemaProvider::Base, None)))
+            .chain(base_at_baseenv.then_some((self.typeshed.as_ref(), SchemaProvider::Base, None)))
             .chain(
                 self.search_path(attached)
                     .filter(move |package| {
@@ -465,6 +625,11 @@ impl Checker {
                     })
                     .filter_map(stub),
             )
+            .chain(base_in_r_search_path.then_some((
+                self.typeshed.as_ref(),
+                SchemaProvider::Base,
+                None,
+            )))
     }
 
     /// Whether the file's namespace `import(package, except = ...)` statically
@@ -569,11 +734,21 @@ impl Checker {
         // An importFrom binding is one exact origin. Ambiguity counts
         // distinct origins, not the rungs that reach the same declaration.
         if let Some(package) = self.imported_from.get(name) {
-            return self
-                .package_typeshed(package)
+            if let Some(sig) = self
+                .package_typeshed_owns_qualified(package, name, QualifierOp::DoubleColon)
                 .and_then(|typeshed| typeshed.functions.get(name))
-                .filter(is_predicate)
-                .cloned();
+            {
+                return sig.predicate.is_some().then(|| sig.clone());
+            }
+            if self.base_database_owns_qualified(package, name, QualifierOp::DoubleColon) {
+                return self
+                    .typeshed
+                    .functions
+                    .get(name)
+                    .filter(is_predicate)
+                    .cloned();
+            }
+            return None;
         }
         // Each package appears once on the search path, so one declaration
         // cannot count twice.
@@ -613,19 +788,23 @@ impl Checker {
         &'a self,
         name: &'a str,
     ) -> Option<(&'a FunctionSig, Option<&'a str>)> {
-        let exact_rungs = |pkg: &'a str| {
+        let exact_rungs = |pkg: &'a str, member: &'a str, op: QualifierOp| {
             let package = self
-                .package_typeshed(pkg)
+                .package_typeshed_owns_qualified(pkg, member, op)
                 .map(|typeshed| (typeshed, Some(pkg)));
-            let base = BASE_DATABASE_PACKAGES
-                .contains(&pkg)
+            let base = self
+                .base_database_owns_qualified(pkg, member, op)
                 .then_some((self.typeshed.as_ref(), None));
             [package, base]
         };
-        let (member, exact, open) = match split_qualified(name) {
-            Some((pkg, member)) => (member, exact_rungs(pkg), false),
+        let (member, exact, open) = match split_qualified_op(name) {
+            Some((pkg, member, op)) => (member, exact_rungs(pkg, member, op), false),
             None => match self.imported_from.get(name).map(String::as_str) {
-                Some(pkg) => (name, exact_rungs(pkg), false),
+                Some(pkg) => (
+                    name,
+                    exact_rungs(pkg, name, QualifierOp::DoubleColon),
+                    false,
+                ),
                 None => (name, [None, None], true),
             },
         };
@@ -690,15 +869,24 @@ impl Checker {
         // A qualified name reads its package's own stub without the base
         // database mapping. Its full spelling still reaches the open rungs,
         // where base defines `::` and `:::`.
-        split_qualified(name).is_some_and(|(package, member)| {
-            self.package_typeshed(package)
+        split_qualified_op(name).is_some_and(|(package, member, op)| {
+            self.package_typeshed_owns_qualified(package, member, op)
                 .is_some_and(|typeshed| typeshed.functions.contains_key(member))
-        }) || self
-            .typeshed
-            .globals
-            .ambient_functions
-            .iter()
-            .any(|function| function == name)
+                || (self.base_database_owns_qualified(package, member, op)
+                    && (self.typeshed.functions.contains_key(member)
+                        || self
+                            .typeshed
+                            .globals
+                            .ambient_functions
+                            .iter()
+                            .any(|function| function == member)))
+        }) || (self.base_database_symbol_visible_bare(name, StubLookup::Ordinary)
+            && self
+                .typeshed
+                .globals
+                .ambient_functions
+                .iter()
+                .any(|function| function == name))
             // Treat externally supplied names, including NAMESPACE imports,
             // as possible function candidates outside the local value
             // namespace.
@@ -1413,9 +1601,17 @@ impl CallHeadBinding {
 /// Split `pkg::fun` / `pkg:::fun` into `(package, member)`. The triple-
 /// colon form splits as `("pkg:", "fun")`, so trailing colons are
 /// trimmed to recover the package name.
-pub(crate) fn split_qualified(name: &str) -> Option<(&str, &str)> {
+pub(crate) fn split_qualified_op(name: &str) -> Option<(&str, &str, QualifierOp)> {
     let (pkg_raw, member) = name.rsplit_once("::")?;
-    Some((pkg_raw.trim_end_matches(':'), member))
+    if let Some(pkg) = pkg_raw.strip_suffix(':') {
+        Some((pkg, member, QualifierOp::TripleColon))
+    } else {
+        Some((pkg_raw, member, QualifierOp::DoubleColon))
+    }
+}
+
+pub(crate) fn split_qualified(name: &str) -> Option<(&str, &str)> {
+    split_qualified_op(name).map(|(pkg, member, _)| (pkg, member))
 }
 
 /// Whether a byte span sits where R's lexer does no multibyte

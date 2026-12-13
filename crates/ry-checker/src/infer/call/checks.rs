@@ -442,13 +442,12 @@ impl Checker {
         match expr {
             Expr::Function { .. } => Some("a function literal".to_string()),
             Expr::Ident { name, .. } => {
-                if let Some((pkg, member)) = crate::resolve::split_qualified(name) {
-                    let known = if crate::resolve::BASE_DATABASE_PACKAGES.contains(&pkg) {
-                        self.typeshed.functions.contains_key(member)
-                    } else {
-                        self.package_typeshed(pkg)
-                            .is_some_and(|t| t.functions.contains_key(member))
-                    };
+                if let Some((pkg, member, op)) = crate::resolve::split_qualified_op(name) {
+                    let known = self
+                        .package_typeshed_owns_qualified(pkg, member, op)
+                        .is_some_and(|t| t.functions.contains_key(member))
+                        || (self.base_database_owns_qualified(pkg, member, op)
+                            && self.typeshed.functions.contains_key(member));
                     return known.then(|| format!("the function `{name}`"));
                 }
                 if let Some(ty) = scope.get(name) {
@@ -468,7 +467,9 @@ impl Checker {
                     return (value.mode == Mode::Function)
                         .then(|| format!("the function `{name}`"));
                 }
-                let known = self.typeshed.functions.contains_key(name)
+                let base_visible = self
+                    .base_database_symbol_visible_bare(name, crate::resolve::StubLookup::Ordinary);
+                let known = (base_visible && self.typeshed.functions.contains_key(name))
                     || self.fn_table.functions.binds(name)
                     || self.bare_loaded.iter().any(|pkg| {
                         !self.excluded_namespace_import(pkg, name)
@@ -482,12 +483,13 @@ impl Checker {
                                 .package_typeshed(pkg)
                                 .is_some_and(|t| t.functions.contains_key(name))
                     })
-                    || self
-                        .typeshed
-                        .globals
-                        .ambient_functions
-                        .iter()
-                        .any(|f| f == name);
+                    || (base_visible
+                        && self
+                            .typeshed
+                            .globals
+                            .ambient_functions
+                            .iter()
+                            .any(|f| f == name));
                 known.then(|| format!("the function `{name}`"))
             }
             _ => None,

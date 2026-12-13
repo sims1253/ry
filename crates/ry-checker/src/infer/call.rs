@@ -1204,22 +1204,29 @@ impl Checker {
     /// The argument-inference stage: resolves the call's signatures
     /// (typeshed, inherited S3, project FnTable) and infers each argument's
     /// type, honoring the stub-declared per-parameter evaluation modes.
-    /// Whether `name` (bare or `base::`-qualified) is one of base's
-    /// stubless ambient functions, which evaluate their arguments as usual.
+    /// Whether `name` — bare, `pkg::`/`pkg:::`-qualified for a base-database
+    /// standard package, or bound via `importFrom` — is one of the shared base
+    /// database's stubless ambient functions, which evaluate their arguments
+    /// as usual.
     fn is_ambient_base_callee(&self, name: &str) -> bool {
-        let bare = if name.contains("::") {
-            match crate::semantic_lists::strip_package(name, "base") {
-                Some(bare) => bare,
-                None => return false,
+        let bare = if let Some((pkg, member, op)) = crate::resolve::split_qualified_op(name) {
+            if !self.base_database_owns_qualified(pkg, member, op) {
+                return false;
             }
-        } else if self
-            .imported_from
-            .get(name)
-            .is_some_and(|package| package != "base")
-        {
-            // `importFrom(otherpkg, tracemem)` binds another package's function.
-            return false;
+            member
+        } else if let Some(package) = self.imported_from.get(name) {
+            if !self.base_database_owns_qualified(
+                package,
+                name,
+                crate::resolve::QualifierOp::DoubleColon,
+            ) {
+                return false;
+            }
+            name
         } else {
+            if !self.base_database_symbol_visible_bare(name, crate::resolve::StubLookup::Ordinary) {
+                return false;
+            }
             name
         };
         self.typeshed

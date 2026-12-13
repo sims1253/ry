@@ -179,12 +179,14 @@ impl Checker {
     }
 
     /// Whether a bare head may use `package` provenance without an
-    /// explicit import or attachment. Base-database packages are on
-    /// every search path; other packages must be named by the call or
-    /// a NAMESPACE `importFrom`, or be attached on this file's search
-    /// path. `bare_loaded` is the per-file attachment set the CLI
-    /// installs (`Project::set_bare_loaded` is keyed by path); direct
-    /// `Project` users without precise per-file paths fall back to
+    /// explicit import or attachment. Outside a package `R/` namespace
+    /// base-database packages are on every search path; inside a package
+    /// `R/` namespace the six non-`base` standard packages require
+    /// per-symbol visibility (#1066). Other packages must be named by
+    /// the call or a NAMESPACE `importFrom`, or be attached on this
+    /// file's search path. `bare_loaded` is the per-file attachment set
+    /// the CLI installs (`Project::set_bare_loaded` is keyed by path);
+    /// direct `Project` users without precise per-file paths fall back to
     /// the declared union, the deliberate coarser semantics. The
     /// project-wide `loaded` union does not prove provenance at load
     /// time: another file's `library()` call has not necessarily run
@@ -193,13 +195,21 @@ impl Checker {
         match self.imported_from.get(lookup_name) {
             Some(imported) => imported == package,
             None => {
-                crate::resolve::BASE_DATABASE_PACKAGES.contains(&package)
-                    || (self.bare_loaded.contains(package)
+                if crate::resolve::BASE_DATABASE_PACKAGES.contains(&package) {
+                    package == "base"
+                        || !self.in_package_r_namespace()
+                        || self.base_database_symbol_visible_bare(
+                            lookup_name,
+                            crate::resolve::StubLookup::Ordinary,
+                        )
+                } else {
+                    self.bare_loaded.contains(package)
                         && self.package_may_attach_name(
                             package,
                             lookup_name,
                             crate::resolve::StubLookup::Ordinary,
-                        ))
+                        )
+                }
             }
         }
     }

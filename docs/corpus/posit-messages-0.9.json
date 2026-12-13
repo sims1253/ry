@@ -10,6 +10,15 @@
     "column"
   ],
   "findings": {
+    "broom::RY010::R/mass-rlm.R:49:16": {
+      "package": "broom",
+      "code": "RY010",
+      "path": "R/mass-rlm.R",
+      "line": 49,
+      "column": 16,
+      "severity": "warning",
+      "message": "variable `confint.default` is not bound in this scope"
+    },
     "bslib::RY001::R/navs-legacy.R:241:27": {
       "package": "bslib",
       "code": "RY001",
@@ -18,6 +27,15 @@
       "column": 27,
       "severity": "warning",
       "message": "`if` condition is `union[logical<len=?>, logical<len=0>]`, expected length-1 logical (or a value R coerces to logical)"
+    },
+    "cli::RY010::R/vt.R:79:29": {
+      "package": "cli",
+      "code": "RY010",
+      "path": "R/vt.R",
+      "line": 79,
+      "column": 29,
+      "severity": "warning",
+      "message": "variable `segments` is not bound in this scope"
     },
     "cli::RY040::tests/testthat/test-defer.R:4:11": {
       "package": "cli",

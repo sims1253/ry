@@ -1,186 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797197086151,
+  "lastUpdate": 1797199014747,
   "repoUrl": "https://github.com/sims1253/ry",
   "entries": {
     "ry performance": [
-      {
-        "commit": {
-          "author": {
-            "email": "dev.scholz@mailbox.org",
-            "name": "Maximilian Scholz",
-            "username": "sims1253"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "5bb8caa797ee980793924050cb9207a0ee3ca9d8",
-          "message": "Merge pull request #400 from sims1253/fix/342-root-anchored-invalidation\n\nfix(checker): bound forwarded-default invalidation to root calls",
-          "timestamp": "2026-09-09T15:54:34+02:00",
-          "tree_id": "c14b487468cf48b0bb6f9db227bfdcf7ccd104d0",
-          "url": "https://github.com/sims1253/ry/commit/5bb8caa797ee980793924050cb9207a0ee3ca9d8"
-        },
-        "date": 1788962412598,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "core/check_branch_scopes/1024",
-            "value": 1362279.0293169522,
-            "range": "1359842.48–1365363.31",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_branch_scopes/128",
-            "value": 475371.64469087095,
-            "range": "474669.90–476373.99",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_if_expression_scopes/one_arm/1024",
-            "value": 4978962.083730981,
-            "range": "4969723.45–4989169.35",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_if_expression_scopes/one_arm/128",
-            "value": 703513.5855402055,
-            "range": "702613.48–704452.04",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_if_expression_scopes/two_arms/1024",
-            "value": 8895823.666661767,
-            "range": "8850378.93–8942160.00",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_if_expression_scopes/two_arms/128",
-            "value": 1205986.961362148,
-            "range": "1202202.95–1209862.38",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_project_glue",
-            "value": 11317952.521402229,
-            "range": "11271636.88–11377045.66",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/and/1024",
-            "value": 6112387.189516459,
-            "range": "6103754.43–6120497.95",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/and/128",
-            "value": 1346503.4513628006,
-            "range": "1333760.20–1362202.20",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/assert/1024",
-            "value": 2366569.150057473,
-            "range": "2358818.86–2378543.71",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/assert/128",
-            "value": 838468.5561415505,
-            "range": "837096.68–840158.47",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/or/1024",
-            "value": 6130156.632662312,
-            "range": "6120303.12–6141511.78",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/or/128",
-            "value": 1330108.6238221773,
-            "range": "1327410.28–1333044.05",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_single_synthetic",
-            "value": 78662595.575,
-            "range": "77828185.84–79497657.46",
-            "unit": "ns"
-          },
-          {
-            "name": "core/lsp_edit_sim",
-            "value": 10751929.846908385,
-            "range": "10708834.01–10814299.73",
-            "unit": "ns"
-          },
-          {
-            "name": "core/parse_large",
-            "value": 5874913.613067179,
-            "range": "5844972.71–5902261.41",
-            "unit": "ns"
-          },
-          {
-            "name": "core/warm_edit_dependent",
-            "value": 10750273.397321854,
-            "range": "10696428.33–10810314.19",
-            "unit": "ns"
-          },
-          {
-            "name": "core/warm_edit_leaf",
-            "value": 4070383.8558626333,
-            "range": "4054198.06–4087560.00",
-            "unit": "ns"
-          },
-          {
-            "name": "core/warm_edit_library",
-            "value": 12868345.94515582,
-            "range": "12809601.93–12943772.88",
-            "unit": "ns"
-          },
-          {
-            "name": "core/warm_edit_sparse_callers",
-            "value": 1861704.874387319,
-            "range": "1856089.72–1868857.04",
-            "unit": "ns"
-          },
-          {
-            "name": "cli/executable",
-            "value": 8936360,
-            "unit": "bytes"
-          },
-          {
-            "name": "vscode/javascript",
-            "value": 754975,
-            "unit": "bytes"
-          },
-          {
-            "name": "vscode/vsix-without-server",
-            "value": 213585,
-            "unit": "bytes"
-          },
-          {
-            "name": "zed/wasm",
-            "value": 394760,
-            "unit": "bytes"
-          },
-          {
-            "name": "vscode/activation",
-            "value": 204.18651199992746,
-            "range": "194.18–276.67",
-            "unit": "ms",
-            "extra": "VS Code 1.90.2; median of 5 fresh hosts; samples: 194.17544999998063, 194.5192869999446, 204.18651199992746, 205.75784599990584, 276.6655360000441"
-          },
-          {
-            "name": "vscode/activation-to-first-diagnostic",
-            "value": 555.5225749999518,
-            "range": "545.20–649.66",
-            "unit": "ms",
-            "extra": "VS Code 1.90.2; median of 5 fresh hosts; samples: 545.1993329999968, 551.0540659999242, 555.5225749999518, 555.659389999928, 649.662207000074"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -74518,6 +74340,219 @@ window.BENCHMARK_DATA = {
           {
             "name": "server/unrelated-file/p95",
             "value": 180.851258,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "dev.scholz@mailbox.org",
+            "name": "Maximilian Scholz",
+            "username": "sims1253"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ca176a92fb92859afa290591be1c2987963413df",
+          "message": "feat(checker): interprocedural force propagation and branch-only base shadow detection (#1084)",
+          "timestamp": "2026-12-13T22:42:32+01:00",
+          "tree_id": "2202112508bf85373dba3f6e0f6413d86de28787",
+          "url": "https://github.com/sims1253/ry/commit/ca176a92fb92859afa290591be1c2987963413df"
+        },
+        "date": 1797199014585,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "core/check_branch_scopes/1024",
+            "value": 6040973.406638568,
+            "range": "6030243.62–6053365.10",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_branch_scopes/128",
+            "value": 1528359.7199155164,
+            "range": "1520884.53–1540266.60",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_if_expression_scopes/one_arm/1024",
+            "value": 5379275.447085811,
+            "range": "5366641.16–5393871.21",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_if_expression_scopes/one_arm/128",
+            "value": 863418.0066108694,
+            "range": "861798.25–865168.12",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_if_expression_scopes/two_arms/1024",
+            "value": 5378831.303522713,
+            "range": "5369296.01–5390523.60",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_if_expression_scopes/two_arms/128",
+            "value": 875133.2568960233,
+            "range": "873938.95–876505.67",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_project_glue",
+            "value": 30954485.52,
+            "range": "30907514.66–31007916.31",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/and/1024",
+            "value": 75762588.575,
+            "range": "75259777.75–76440802.91",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/and/128",
+            "value": 13216884.039046692,
+            "range": "13126153.94–13292121.28",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/assert/1024",
+            "value": 76586791.025,
+            "range": "76403076.59–76824333.76",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/assert/128",
+            "value": 14074716.516736278,
+            "range": "13990556.25–14180558.98",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/or/1024",
+            "value": 75443437.775,
+            "range": "75117695.00–75889828.72",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/or/128",
+            "value": 12495522.450365651,
+            "range": "12462154.18–12531582.19",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_single_synthetic",
+            "value": 344382302.1,
+            "range": "342959082.47–345817036.68",
+            "unit": "ns"
+          },
+          {
+            "name": "core/lsp_edit_sim",
+            "value": 28849664.741666667,
+            "range": "28763374.32–28952704.94",
+            "unit": "ns"
+          },
+          {
+            "name": "core/parse_large",
+            "value": 7672876.347803203,
+            "range": "7639549.34–7710762.98",
+            "unit": "ns"
+          },
+          {
+            "name": "core/warm_edit_dependent",
+            "value": 29002541.916666668,
+            "range": "28854376.94–29231669.53",
+            "unit": "ns"
+          },
+          {
+            "name": "core/warm_edit_leaf",
+            "value": 12258427.545206038,
+            "range": "12178529.79–12354700.61",
+            "unit": "ns"
+          },
+          {
+            "name": "core/warm_edit_library",
+            "value": 34155421.26,
+            "range": "33795928.20–34518331.22",
+            "unit": "ns"
+          },
+          {
+            "name": "core/warm_edit_sparse_callers",
+            "value": 1586976.3538634486,
+            "range": "1575347.79–1601226.06",
+            "unit": "ns"
+          },
+          {
+            "name": "cli/executable",
+            "value": 12622120,
+            "unit": "bytes"
+          },
+          {
+            "name": "vscode/javascript",
+            "value": 366344,
+            "unit": "bytes"
+          },
+          {
+            "name": "vscode/vsix-without-server",
+            "value": 221690,
+            "unit": "bytes"
+          },
+          {
+            "name": "zed/wasm",
+            "value": 320068,
+            "unit": "bytes"
+          },
+          {
+            "name": "vscode/activation",
+            "value": 106.86095200001728,
+            "range": "90.88–128.22",
+            "unit": "ms",
+            "extra": "VS Code 1.90.2; median of 5 fresh hosts; samples: 90.88143599999603, 100.11539200006519, 106.86095200001728, 121.10261599998921, 128.2208999999566"
+          },
+          {
+            "name": "vscode/activation-to-first-diagnostic",
+            "value": 519.1467049999628,
+            "range": "496.37–548.33",
+            "unit": "ms",
+            "extra": "VS Code 1.90.2; median of 5 fresh hosts; samples: 496.3674190000165, 509.5664809999289, 519.1467049999628, 524.3074780000607, 548.3311730000423"
+          },
+          {
+            "name": "server/startup-median",
+            "value": 196.374494,
+            "unit": "ms"
+          },
+          {
+            "name": "server/cross-file-caller/median",
+            "value": 181.017281,
+            "unit": "ms"
+          },
+          {
+            "name": "server/cross-file-caller/p95",
+            "value": 181.109209,
+            "unit": "ms"
+          },
+          {
+            "name": "server/local-clean/median",
+            "value": 180.753408,
+            "unit": "ms"
+          },
+          {
+            "name": "server/local-clean/p95",
+            "value": 180.844144,
+            "unit": "ms"
+          },
+          {
+            "name": "server/unrelated-file/median",
+            "value": 180.854272,
+            "unit": "ms"
+          },
+          {
+            "name": "server/unrelated-file/p95",
+            "value": 180.907972,
             "unit": "ms"
           }
         ]

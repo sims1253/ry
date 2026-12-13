@@ -1681,3 +1681,32 @@ fn project_functions_shadow_injecting_stub_signatures() {
         "{diagnostics:?}"
     );
 }
+
+#[test]
+fn box_package_calls_check_members_only_against_complete_inventories() {
+    let source = "box::use(pkg)\npkg$missing()\n";
+    let file = parse_file("test.R", source);
+    for complete in [false, true] {
+        let mut checker = Checker::new(&file.path);
+        checker.run_passes(&file);
+        // No real package inventory proves absence yet.
+        checker.box_package_cache.insert(
+            (file.path.clone().into(), "pkg".into()),
+            Arc::new(box_imports::BoxInventory {
+                complete,
+                ..Default::default()
+            }),
+        );
+        checker.emit_diagnostics(&file);
+        let diagnostics = checker.take_diagnostics();
+        assert_eq!(diagnostics.len(), usize::from(complete), "{diagnostics:?}");
+        if complete {
+            let diagnostic = &diagnostics[0];
+            assert_eq!(diagnostic.code, "RY118");
+            assert_eq!(
+                &source[diagnostic.span.start..diagnostic.span.end],
+                "pkg$missing"
+            );
+        }
+    }
+}

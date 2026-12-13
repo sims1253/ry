@@ -5,7 +5,7 @@
 //! symlinks, non-UTF-8 filenames, case-colliding module spellings, and the
 //! module size limit.
 
-use ry_checker::{Checker, Project};
+use ry_checker::{Checker, Project, Severity};
 use ry_core::types::Mode;
 use ry_core::{RParser, SourceFile};
 use std::collections::BTreeMap;
@@ -112,6 +112,75 @@ fn box_fixtures() {
     assert!(failures.is_empty(), "(expected, found): {failures:#?}");
 }
 
+#[test]
+fn missing_relative_modules_warn_only_on_the_path() {
+    let root = tempfile::tempdir().unwrap();
+    let caller = root.path().join("src/run.R");
+    fs::create_dir(caller.parent().unwrap()).unwrap();
+    let source = "box::use(./mod/nomodule,\n  m = ../missing[foo, bar])\nfoo\nbar\nm$other()\n";
+    fs::write(&caller, source).unwrap();
+    let mut checker = Checker::new(&caller.to_string_lossy());
+    let diagnostics = checker.check(&parse(&caller, source));
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    for (diagnostic, path) in diagnostics.iter().zip(["./mod/nomodule", "../missing"]) {
+        assert_eq!(diagnostic.code, "RY131");
+        assert_eq!(diagnostic.severity, Severity::Warning);
+        assert_eq!(diagnostic.message, format!("box module `{path}` not found"));
+        assert_eq!(&source[diagnostic.span.start..diagnostic.span.end], path);
+    }
+}
+
+#[test]
+fn each_relative_module_spelling_resolves() {
+    for name in ["mod.r", "mod.R", "mod/__init__.r", "mod/__init__.R"] {
+        let root = tempfile::tempdir().unwrap();
+        let caller = root.path().join("run.R");
+        let module = root.path().join(name);
+        fs::create_dir_all(module.parent().unwrap()).unwrap();
+        fs::write(module, "foo <- 1L\n").unwrap();
+        assert!(
+            codes(&caller, "box::use(./mod[foo])\nfoo\n").is_empty(),
+            "{name}"
+        );
+        assert_eq!(
+            codes(&caller, "box::use(./mod[other])\n"),
+            ["RY118"],
+            "{name}"
+        );
+    }
+}
+
+// Unix reports ENOTDIR for this lookup. Other platforms may return NotFound.
+#[cfg(unix)]
+#[test]
+fn a_non_directory_in_the_module_path_stays_opaque() {
+    let root = tempfile::tempdir().unwrap();
+    let caller = root.path().join("run.R");
+    fs::write(root.path().join("mod"), "not a directory").unwrap();
+    assert!(codes(&caller, "box::use(./mod/hello)\n").is_empty());
+}
+
+#[test]
+fn unsaved_module_buffers_preempt_a_missing_file_warning() {
+    let root = tempfile::tempdir().unwrap();
+    let module = root.path().join("mod/__init__.R");
+    let caller = root.path().join("run.R");
+    let source = "box::use(./mod[foo])\nfoo\n";
+    fs::write(&caller, source).unwrap();
+    let mut project = Project::new();
+    add(&mut project, &caller, source);
+    project.set_open_buffer_paths([module.to_string_lossy().into_owned()].into());
+    assert!(project.check()[0].1.is_empty());
+    add(&mut project, &module, "foo <- 1L\n");
+    assert!(project.check()[0].1.is_empty());
+    assert!(!module.exists());
+}
+
+#[test]
+fn a_virtual_document_has_no_directory_for_relative_imports() {
+    assert!(codes(Path::new("untitled:Untitled-1"), "box::use(./missing)\n").is_empty());
+}
+
 /// What the fixture runner's code comparison cannot see: RY118 names the
 /// decoded member, and a plain import binds an opaque module object.
 #[test]
@@ -198,6 +267,8 @@ fn project_module_overlay_replaces_disk_inventory_on_incremental_check() {
     fs::remove_file(&module).unwrap();
     let missing = project.check_incremental();
     assert!(!has(&missing[0].1, "RY118"));
+    assert!(has(&missing[0].1, "RY131"));
+    assert_eq!(missing, project.check());
 }
 
 #[test]
@@ -257,11 +328,7 @@ fn project_module_overlays_are_used_unless_r_cannot_parse_them() {
             "box::use(./mod[foo, missing])\nfoo\n",
         );
         let result = project.check();
-        assert!(
-            !has(&result[1].1, "RY118"),
-            "{boundary}: {:#?}",
-            result[1].1
-        );
+        assert!(result[1].1.is_empty(), "{boundary}: {:#?}", result[1].1);
     }
 }
 

@@ -529,7 +529,7 @@ pub const RULES: &[Rule] = &[
         name: "missing-box-export",
         default_severity: Severity::Warning,
         status: RuleStatus::Stable,
-        summary: "A statically resolved local box module has a complete export inventory, but a selected import or exact `$` access names no export. Missing modules, dynamic export declarations, and package inventories are not proof of absence and stay silent.",
+        summary: "A statically resolved local box module has a complete export inventory, but a selected import or exact `$` access names no export. Dynamic export declarations and package inventories cannot prove absence. RY131 covers missing relative module files.",
         example_source: include_str!("rule_examples/RY118.txt"),
     },
     Rule {
@@ -627,6 +627,14 @@ pub const RULES: &[Rule] = &[
         status: RuleStatus::OptIn,
         summary: "Opt-in audit: after an `is.null(x)` or `length(x)` guard on a function parameter, the other `&&` or `||` operand applies a vectorized predicate to that parameter, whose length is not known to be 1, as in `is.null(x) || x == \"text\"`. R errors if a caller passes a vector, but parameters documented as single values are the common case, so this is off by default. Enable it with `--warn RY130` to harden argument checks against vector input. Proven vector operands stay in RY032.",
         example_source: include_str!("rule_examples/RY130.txt"),
+    },
+    Rule {
+        code: "RY131",
+        name: "missing-box-module",
+        default_severity: Severity::Warning,
+        status: RuleStatus::Stable,
+        summary: "A relative `box::use()` path has no matching module beside the importing file. ry checks `.r`, `.R`, `/__init__.r` and `/__init__.R`. Packages, search-path modules and unreadable files stay silent.",
+        example_source: include_str!("rule_examples/RY131.txt"),
     },
     #[cfg(test)]
     TEST_PREVIEW,

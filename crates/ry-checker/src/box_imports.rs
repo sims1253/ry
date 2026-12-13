@@ -84,7 +84,7 @@ pub(crate) struct BoxInventory {
 #[derive(Debug)]
 enum Target {
     Package(String),
-    Module(Vec<String>),
+    Module(Vec<String>, Span),
     UnresolvedModule,
 }
 
@@ -136,34 +136,43 @@ fn path_segments(expr: &Expr, segments: &mut Vec<String>) -> bool {
     }
 }
 
-/// Collect an import's path and return its `[...]` selection, if any. The
-/// parser attaches an index to the final path component (`./a/b[x]` is
-/// `./a/(b[x])`); other index kinds there select nothing.
-fn import_path<'a>(expr: &'a Expr, segments: &mut Vec<String>) -> Option<Option<&'a [Arg]>> {
+/// Collect an import's path and return its span and optional selection.
+/// The parser attaches an index to the final path component (`./a/b[x]` is
+/// `./a/(b[x])`). Only the single-bracket index selects names.
+fn import_path<'a>(
+    expr: &'a Expr,
+    segments: &mut Vec<String>,
+) -> Option<(Span, Option<&'a [Arg]>)> {
     match expr {
         Expr::Index {
             base, kind, args, ..
-        } => path_segments(base, segments)
-            .then_some((*kind == IndexKind::Single).then_some(args.as_slice())),
+        } => path_segments(base, segments).then_some((
+            infer::span_of(base),
+            (*kind == IndexKind::Single).then_some(args.as_slice()),
+        )),
         Expr::BinOp {
             op: BinOpKind::Div,
             lhs,
             rhs,
-            ..
+            span,
         } if matches!(rhs.as_ref(), Expr::Index { .. }) => {
-            if path_segments(lhs, segments) {
-                import_path(rhs, segments)
-            } else {
-                None
+            if !path_segments(lhs, segments) {
+                return None;
             }
+            let (last, selection) = import_path(rhs, segments)?;
+            let path = Span {
+                end: last.end,
+                ..*span
+            };
+            Some((path, selection))
         }
-        _ => path_segments(expr, segments).then_some(None),
+        _ => path_segments(expr, segments).then_some((infer::span_of(expr), None)),
     }
 }
 
 fn parse_import(argument: &Arg) -> Option<Import> {
     let mut segments = Vec::new();
-    let selected = import_path(&argument.value, &mut segments)?;
+    let (path_span, selected) = import_path(&argument.value, &mut segments)?;
     let mut wildcard = false;
     let mut selection_unknown = false;
     let selection = selected.map(|args| {
@@ -198,7 +207,7 @@ fn parse_import(argument: &Arg) -> Option<Import> {
     };
     let target = match segments.as_slice() {
         [package] if package != "." && package != ".." => Target::Package(package.clone()),
-        [first, ..] if first == "." || first == ".." => Target::Module(segments),
+        [first, ..] if first == "." || first == ".." => Target::Module(segments, path_span),
         // Non-relative modules use box's search path, which is not
         // modeled. Their aliases and selections still bind opaque values.
         _ => Target::UnresolvedModule,
@@ -785,7 +794,19 @@ impl Checker {
         inventory
     }
 
-    fn box_module_inventory(&mut self, segments: &[String]) -> Option<Arc<BoxInventory>> {
+    fn box_module_inventory(
+        &mut self,
+        segments: &[String],
+        span: Span,
+    ) -> Option<Arc<BoxInventory>> {
+        // The LSP keys non-file buffers by URI. They have no directory
+        // against which we can resolve a relative module.
+        if self.native_path.is_none()
+            && self.box_caller().is_relative()
+            && self.path.split('/').next()?.contains(':')
+        {
+            return None;
+        }
         for candidate in module_candidates(self.box_caller(), segments)? {
             let identity = path_identity(&candidate)?;
             // A module that is still loading closes an import cycle.
@@ -830,6 +851,14 @@ impl Checker {
                 .insert(identity, inventory.clone());
             return inventory;
         }
+        // Only NotFound advances to the next candidate. An unreadable
+        // module, an open buffer or a cycle returns above.
+        self.emit(
+            Severity::Warning,
+            span,
+            "RY131",
+            format!("box module `{}` not found", segments.join("/")),
+        );
         None
     }
 
@@ -916,8 +945,8 @@ impl Checker {
                     Some(self.box_package_inventory(&package)),
                     Some(BoxObject::Package(package)),
                 ),
-                Target::Module(segments) => {
-                    let inventory = self.box_module_inventory(&segments);
+                Target::Module(segments, path_span) => {
+                    let inventory = self.box_module_inventory(&segments, path_span);
                     let object = inventory.clone().map(BoxObject::Module);
                     (inventory, object)
                 }
@@ -1006,10 +1035,10 @@ impl Checker {
         span: Span,
         environment_known_before_call: bool,
     ) -> Option<RType> {
-        if let Some((base, object, member)) = box_member(func, scope) {
+        if let Some((_, object, member)) = box_member(func, scope) {
             let resolved = match object {
                 BoxObject::Package(package) => {
-                    self.infer(base, scope);
+                    self.infer(func, scope);
                     let exported = self
                         .box_package_inventory(&package)
                         .exports

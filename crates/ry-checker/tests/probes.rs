@@ -393,6 +393,12 @@ static PROBES: &[Probe] = &[
         positive: "is_text <- function(format) is.null(format) || format == \"text\"\n",
         negative: "is_text <- function(format) is.null(format) || identical(format, \"text\")\n",
     },
+    Probe {
+        code: "RY131",
+        note: "only a relative box path can prove the module file is absent",
+        positive: "box::use(./box_module/nomodule)\n",
+        negative: "box::use(box_module/nomodule)\n",
+    },
 ];
 
 #[test]

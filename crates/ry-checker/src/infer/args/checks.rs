@@ -50,22 +50,53 @@ impl Checker {
     /// - RY092 stays silent without a declared type, for opaque/unknown
     ///   actuals, whenever a union has any compatible overlap, and for R's
     ///   logical/integer/double coercion family.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn check_typeshed_call_arguments(
         &mut self,
         function_name: &str,
+        qualified: bool,
         signature: &FunctionSig,
         args: &[Arg],
         arg_types: &[RType],
         call_span: Span,
     ) {
-        let bindings = match_params(&signature.params, args);
+        let mut bindings = match_params(&signature.params, args);
         // `...` accepts every otherwise-unmatched actual argument. Without
         // it, report only named arguments; excess positionals are outside
         // this rule's deliberately narrow scope.
-        let supports_unknown_argument_check = signature
+        let mut supports_unknown_argument_check = signature
             .params
             .iter()
             .any(|param| param.required || param.default.is_some() || param.type_.is_some());
+        // An unqualified call whose generic has in-scope S3 methods may
+        // dispatch to a method with extra formals or `...` instead of a
+        // narrower same-named base stub (e.g., `intersect.tbl_lazy`, #346).
+        if !qualified
+            && supports_unknown_argument_check
+            && bindings.dots.is_none()
+            && !bindings.unmatched_named.is_empty()
+        {
+            match self.s3_method_arity_support(function_name) {
+                crate::resolve::S3MethodAritySupport::None => {}
+                crate::resolve::S3MethodAritySupport::Open => {
+                    supports_unknown_argument_check = false;
+                }
+                crate::resolve::S3MethodAritySupport::Methods(method_formals) => {
+                    let method_matches: Vec<ArgumentMatch> = method_formals
+                        .iter()
+                        .map(|formals| {
+                            let names: Vec<&str> = formals.iter().map(String::as_str).collect();
+                            match_arguments(&names, args)
+                        })
+                        .collect();
+                    bindings.unmatched_named.retain(|&arg_index| {
+                        !method_matches
+                            .iter()
+                            .any(|matched| matched.param_for_arg[arg_index].is_some())
+                    });
+                }
+            }
+        }
         self.check_call_arity(
             function_name,
             &signature.params,

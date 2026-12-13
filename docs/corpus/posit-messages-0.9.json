@@ -28,33 +28,6 @@
       "severity": "error",
       "message": "cannot apply arithmetic op to `double` and `character`"
     },
-    "dbplyr::RY090::tests/testthat/test-query-set-op.R:7:37": {
-      "package": "dbplyr",
-      "code": "RY090",
-      "path": "tests/testthat/test-query-set-op.R",
-      "line": 7,
-      "column": 37,
-      "severity": "warning",
-      "message": "unknown argument `all` to `intersect`"
-    },
-    "dbplyr::RY090::tests/testthat/test-verb-set-ops.R:106:30": {
-      "package": "dbplyr",
-      "code": "RY090",
-      "path": "tests/testthat/test-verb-set-ops.R",
-      "line": 106,
-      "column": 30,
-      "severity": "warning",
-      "message": "unknown argument `copy` to `intersect`"
-    },
-    "dbplyr::RY090::tests/testthat/test-verb-set-ops.R:114:30": {
-      "package": "dbplyr",
-      "code": "RY090",
-      "path": "tests/testthat/test-verb-set-ops.R",
-      "line": 114,
-      "column": 30,
-      "severity": "warning",
-      "message": "unknown argument `copy` to `intersect`"
-    },
     "dbplyr::RY091::tests/testthat/test-backend-.R:110:36": {
       "package": "dbplyr",
       "code": "RY091",
@@ -260,15 +233,6 @@
       "column": 28,
       "severity": "error",
       "message": "cannot apply arithmetic op to `double` and `character`"
-    },
-    "dplyr::RY090::tests/testthat/test-sets.R:60:25": {
-      "package": "dplyr",
-      "code": "RY090",
-      "path": "tests/testthat/test-sets.R",
-      "line": 60,
-      "column": 25,
-      "severity": "warning",
-      "message": "unknown argument `z` to `intersect`"
     },
     "dplyr::RY109::R/distinct.R:81:16": {
       "package": "dplyr",

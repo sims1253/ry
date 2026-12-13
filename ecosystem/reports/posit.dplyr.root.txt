@@ -4,6 +4,5 @@ tests/testthat/test-conditions.R:11:19 RY040
 tests/testthat/test-conditions.R:21:21 RY040
 tests/testthat/test-conditions.R:8:20 RY040
 tests/testthat/test-select.R:167:34 RY040
-tests/testthat/test-sets.R:60:25 RY090
 tests/testthat/test-slice.R:94:15 RY040
 tests/testthat/test-slice.R:95:28 RY040

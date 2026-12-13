@@ -99,6 +99,154 @@ fn stub_ladder_reads_import_then_search_path_order() {
 }
 
 #[test]
+fn non_base_import_from_does_not_fall_back_to_base_stub() {
+    // Issue #346 Part 1: `importFrom(generics, intersect)` binds `intersect`
+    // in the package's imports environment above base; an unstubbed non-base
+    // package must NOT fall through to `base::intersect(x, y)`.
+    let mut checker = Checker::new("R/sets.R");
+    checker.set_imported_from(HashMap::from([(
+        "intersect".to_string(),
+        "generics".to_string(),
+    )]));
+    assert!(
+        checker.resolve_typeshed_sig("intersect").is_none(),
+        "importFrom(generics, intersect) must not resolve base::intersect"
+    );
+    assert!(
+        checker
+            .resolve_typeshed_sig_with_package("intersect")
+            .is_none(),
+        "resolve_typeshed_sig_with_package must also not fall back to base"
+    );
+    let file = parse_file("R/sets.R", "intersect(1:3, 2:4, z = 3)\n");
+    checker.check(&file);
+    let diags = checker.take_diagnostics();
+    assert!(
+        diags.iter().all(|d| d.code != "RY090"),
+        "re-exported generics::intersect must not trigger base::intersect RY090: {diags:?}"
+    );
+    // Explicit base:: qualification still checks base::intersect(x, y).
+    let mut qual_checker = Checker::new("R/sets.R");
+    qual_checker.set_imported_from(HashMap::from([(
+        "intersect".to_string(),
+        "generics".to_string(),
+    )]));
+    let qual_file = parse_file("R/sets.R", "base::intersect(1:3, 2:4, z = 3)\n");
+    qual_checker.check(&qual_file);
+    assert!(
+        qual_checker
+            .take_diagnostics()
+            .iter()
+            .any(|d| d.code == "RY090"),
+        "qualified base::intersect must still emit RY090"
+    );
+}
+
+#[test]
+fn in_scope_s3_methods_suppress_false_ry090_against_base_stub() {
+    // Issue #346 Part 2: in-scope S3 methods (such as dbplyr's
+    // `intersect.tbl_lazy(x, y, copy = "none", ..., all = FALSE)`) keep
+    // unqualified calls quiet against a narrower same-named base stub, while
+    // closed methods still catch typos and qualified `base::` calls still fire.
+    let run_with_s3 = |src: &str, methods: &[(&str, &str)]| {
+        let file = parse_file("tests/test-sets.R", src);
+        let mut project = Project::new();
+        project.add_file("tests/test-sets.R".to_string(), file);
+        let s3: HashSet<(String, String)> = methods
+            .iter()
+            .map(|(g, c)| ((*g).to_string(), (*c).to_string()))
+            .collect();
+        project.set_external_s3_methods(HashMap::from([("tests/test-sets.R".to_string(), s3)]));
+        project
+            .check()
+            .into_iter()
+            .flat_map(|(_, ds)| ds)
+            .collect::<Vec<_>>()
+    };
+
+    // Method with `...` accepts `all = TRUE` and `copy = "inline"`.
+    let open_src = "\
+intersect.tbl_lazy <- function(x, y, copy = \"none\", ..., all = FALSE) x
+f <- function(lf) intersect(lf, lf, all = TRUE, copy = \"inline\")
+";
+    let open_diags = run_with_s3(open_src, &[("intersect", "tbl_lazy")]);
+    assert!(
+        open_diags.iter().all(|d| d.code != "RY090"),
+        "S3 method with `...` must suppress RY090: {open_diags:?}"
+    );
+
+    // Closed S3 method accepts its declared extra formal `flag`, still flags typos.
+    let closed_src = "\
+intersect.my_cls <- function(x, y, flag = FALSE) x
+ok <- intersect(1:2, 2:3, flag = TRUE)
+bad <- intersect(1:2, 2:3, typo = TRUE)
+";
+    let closed_diags = run_with_s3(closed_src, &[("intersect", "my_cls")]);
+    let ry090s: Vec<_> = closed_diags.iter().filter(|d| d.code == "RY090").collect();
+    assert_eq!(
+        ry090s.len(),
+        1,
+        "expected exactly one RY090 on `typo`, got: {closed_diags:?}"
+    );
+    assert!(
+        ry090s[0].message.contains("typo"),
+        "expected RY090 on `typo`, got: {}",
+        ry090s[0].message
+    );
+
+    // Explicit 3-argument S3method(intersect, custom_cls, custom_intersect)
+    // resolves the named implementation's closed formals instead of widening to Open.
+    let explicit_src = "\
+custom_intersect <- function(x, y, mode = \"fast\") x
+ok <- intersect(1:2, 2:3, mode = \"slow\")
+bad <- intersect(1:2, 2:3, bogus = TRUE)
+";
+    let mut explicit_project = Project::new();
+    explicit_project.add_file(
+        "tests/test-explicit.R".to_string(),
+        parse_file("tests/test-explicit.R", explicit_src),
+    );
+    explicit_project.set_external_s3_methods(HashMap::from([(
+        "tests/test-explicit.R".to_string(),
+        HashSet::from([("intersect".to_string(), "custom_cls".to_string())]),
+    )]));
+    explicit_project.set_external_s3_method_functions(HashMap::from([(
+        "tests/test-explicit.R".to_string(),
+        HashMap::from([(
+            ("intersect".to_string(), "custom_cls".to_string()),
+            "custom_intersect".to_string(),
+        )]),
+    )]));
+    let explicit_diags: Vec<_> = explicit_project
+        .check()
+        .into_iter()
+        .flat_map(|(_, ds)| ds)
+        .filter(|d| d.code == "RY090")
+        .collect();
+    assert_eq!(
+        explicit_diags.len(),
+        1,
+        "3-arg S3method with closed formals must catch bogus arg: {explicit_diags:?}"
+    );
+    assert!(
+        explicit_diags[0].message.contains("bogus"),
+        "expected RY090 on `bogus`, got: {}",
+        explicit_diags[0].message
+    );
+
+    // Qualified `base::intersect` bypasses S3 dispatch and still fires RY090.
+    let qual_src = "\
+intersect.tbl_lazy <- function(x, y, copy = \"none\", ..., all = FALSE) x
+bad <- base::intersect(1:2, 2:3, all = TRUE)
+";
+    let qual_diags = run_with_s3(qual_src, &[("intersect", "tbl_lazy")]);
+    assert!(
+        qual_diags.iter().any(|d| d.code == "RY090"),
+        "qualified base::intersect must still emit RY090: {qual_diags:?}"
+    );
+}
+
+#[test]
 fn attachments_inside_functions_rank_below_top_level_ones() {
     // R attaches Matrix last at top level; an uncalled function's earlier
     // `library(Matrix)` must not move it behind lubridate (#933).

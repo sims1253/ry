@@ -34,6 +34,19 @@ pub(crate) enum StubLookup {
     Schema,
 }
 
+/// Extra argument-matching flexibility contributed by in-scope S3 methods
+/// for an unqualified generic call (#346).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum S3MethodAritySupport {
+    /// No in-scope S3 methods exist for this generic name.
+    None,
+    /// At least one in-scope S3 method accepts `...` or is an external
+    /// registration whose formals are not statically known.
+    Open,
+    /// All in-scope S3 methods have closed, statically known formal lists.
+    Methods(Vec<Vec<String>>),
+}
+
 /// Whether a direct call may use package-specific inference.
 pub(crate) enum SpecialCallProvenance {
     Proven,
@@ -193,14 +206,10 @@ impl Checker {
         };
         let (member, exact, open) = match split_qualified(name) {
             Some((pkg, member)) => (member, exact_rungs(pkg), false),
-            None => {
-                let import = self.imported_from.get(name);
-                (
-                    name,
-                    import.map_or([None, None], |pkg| exact_rungs(pkg)),
-                    true,
-                )
-            }
+            None => match self.imported_from.get(name) {
+                Some(pkg) => (name, exact_rungs(pkg), false),
+                None => (name, [None, None], true),
+            },
         };
         exact
             .into_iter()
@@ -504,10 +513,10 @@ impl Checker {
         };
         let (member, exact, open) = match split_qualified(name) {
             Some((pkg, member)) => (member, exact_rungs(pkg), false),
-            None => {
-                let import = self.imported_from.get(name).map(String::as_str);
-                (name, import.map_or([None, None], exact_rungs), true)
-            }
+            None => match self.imported_from.get(name).map(String::as_str) {
+                Some(pkg) => (name, exact_rungs(pkg), false),
+                None => (name, [None, None], true),
+            },
         };
         exact
             .into_iter()
@@ -591,6 +600,84 @@ impl Checker {
 
     pub(crate) fn resolves_user_s3_dispatch(&self, generic: &str, first: &RType) -> bool {
         self.user_s3_dispatch_return(generic, first).is_some()
+    }
+
+    /// Extra argument-matching flexibility contributed by in-scope S3 methods
+    /// for an unqualified generic call (#346).
+    ///
+    /// When a project or its `NAMESPACE` defines/registers S3 methods for a
+    /// generic whose same-named base stub has no `...` (such as
+    /// `generics::intersect` with `intersect.tbl_lazy(x, y, copy = "none", ..., all = FALSE)`),
+    /// an unqualified call may dispatch to those methods instead of base.
+    pub(crate) fn s3_method_arity_support(&self, generic: &str) -> S3MethodAritySupport {
+        let mut method_formals: Vec<Vec<String>> = Vec::new();
+        let mut seen = HashSet::new();
+        let prefix = format!("{generic}.");
+
+        let inspect_fn = |name: &str,
+                          seen: &mut HashSet<String>,
+                          out: &mut Vec<Vec<String>>,
+                          open: &mut bool,
+                          require_fn: bool| {
+            if !seen.insert(name.to_string()) {
+                return;
+            }
+            if let Some(user_fn) = self.fn_table.functions.live_by_raw(name) {
+                if user_fn.params.iter().any(|p| p.name == "...") {
+                    *open = true;
+                } else {
+                    out.push(user_fn.params.iter().map(|p| p.name.clone()).collect());
+                }
+            } else if require_fn {
+                // External S3method() registration whose implementation is not
+                // a live project function: its formals may accept `...` or
+                // method-specific arguments.
+                *open = true;
+            }
+        };
+
+        let mut open = false;
+        for (reg_generic, class) in self.fn_table.s3_methods.keys() {
+            if reg_generic == generic {
+                let name = format!("{generic}.{class}");
+                inspect_fn(&name, &mut seen, &mut method_formals, &mut open, true);
+                if open {
+                    return S3MethodAritySupport::Open;
+                }
+            }
+        }
+        for (reg_generic, class) in &self.external_s3_methods {
+            if reg_generic == generic {
+                let explicit = self
+                    .external_s3_method_functions
+                    .get(&(reg_generic.clone(), class.clone()));
+                let fallback;
+                let name = match explicit {
+                    Some(fun) => fun.as_str(),
+                    None => {
+                        fallback = format!("{generic}.{class}");
+                        fallback.as_str()
+                    }
+                };
+                inspect_fn(name, &mut seen, &mut method_formals, &mut open, true);
+                if open {
+                    return S3MethodAritySupport::Open;
+                }
+            }
+        }
+        for registered in &self.fn_table.registered_s3_methods {
+            if registered.starts_with(&prefix) {
+                inspect_fn(registered, &mut seen, &mut method_formals, &mut open, true);
+                if open {
+                    return S3MethodAritySupport::Open;
+                }
+            }
+        }
+        if method_formals.is_empty() {
+            S3MethodAritySupport::None
+        } else {
+            S3MethodAritySupport::Methods(method_formals)
+        }
     }
 
     /// Check literal binding names without interpreting `::` as qualification.

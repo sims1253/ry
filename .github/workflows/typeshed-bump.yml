@@ -59,6 +59,11 @@ jobs:
       - name: Sync and validate vendored typeshed
         if: env.SKIP_BUMP != '1'
         run: scripts/sync_typeshed.sh /tmp/r-typeshed
+      - name: Test candidate stubs under embedded SpecialCallProvenance
+        if: env.SKIP_BUMP != '1'
+        run: |
+          cargo build --locked -p ry-cli
+          scripts/test_embedded_typeshed.sh target/debug/ry /tmp/r-typeshed
       - name: Push bump branch on drift
         if: env.SKIP_BUMP != '1'
         run: |

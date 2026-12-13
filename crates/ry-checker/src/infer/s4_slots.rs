@@ -147,6 +147,75 @@ impl Checker {
         self.check_s4_slot_access(base, receiver, args, scope, span, false);
     }
 
+    /// Infer the declared type of an S4 slot read `x@slot` when `x` is a proven
+    /// instance of a project S4 class whose `setClass()` declares a concrete
+    /// slot type (#1018).
+    pub(super) fn infer_s4_slot_type(
+        &self,
+        receiver: &RType,
+        args: &[Arg],
+        scope: &Scope,
+    ) -> Option<RType> {
+        if self.discarding || scope.data_mask.is_some() || !self.s4_slots_allowed() {
+            return None;
+        }
+        let class = receiver.class.exact_s4_class()?;
+        let slot = args.first().and_then(|argument| argument.name.as_deref())?;
+        if slot.starts_with('.') || slot == "class" || slot.contains('\\') {
+            return None;
+        }
+        let chain = self.s4_class_chain(class, scope)?;
+        let declared = chain.slot_type(slot)?;
+        self.s4_slot_class_to_rtype(declared)
+    }
+
+    fn s4_slot_class_to_rtype(&self, declared: &str) -> Option<RType> {
+        match declared {
+            "integer" => Some(RType::new(Mode::Integer, Length::Unknown)),
+            "double" => Some(RType::new(Mode::Double, Length::Unknown)),
+            "numeric" => Some(
+                RType::new(Mode::Integer, Length::Unknown)
+                    .join(RType::new(Mode::Double, Length::Unknown)),
+            ),
+            "character" => Some(RType::new(Mode::Character, Length::Unknown)),
+            "logical" => Some(RType::new(Mode::Logical, Length::Unknown)),
+            "complex" => Some(RType::new(Mode::Complex, Length::Unknown)),
+            "raw" => Some(RType::new(Mode::Raw, Length::Unknown)),
+            "list" => Some(RType::new(Mode::List, Length::Unknown)),
+            "environment" => Some(RType::new(Mode::Environment, Length::Unknown)),
+            "function" => Some(RType::new(Mode::Function, Length::Unknown)),
+            "NULL" => Some(RType::new(Mode::Null, Length::Zero)),
+            "data.frame" => Some(
+                RType::new(Mode::List, Length::Unknown)
+                    .with_class(ClassVector::guard("data.frame")),
+            ),
+            "ANY" => None,
+            other if self.fn_table.functions.s4().class_chain(other).is_some() => {
+                Some(RType::unknown().with_class(ClassVector::guard(other)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Infer the declared type of an S7 property read `x@prop` when `x` carries
+    /// a proven project S7 class (#1018).
+    pub(super) fn infer_s7_property_type(
+        &self,
+        receiver: &RType,
+        args: &[Arg],
+        scope: &Scope,
+    ) -> Option<RType> {
+        if self.discarding || scope.data_mask.is_some() || !self.s4_slots_allowed() {
+            return None;
+        }
+        let class = receiver.class.as_names().next()?;
+        let prop = args.first().and_then(|argument| argument.name.as_deref())?;
+        if prop.starts_with('.') || prop == "class" || prop.contains('\\') {
+            return None;
+        }
+        self.fn_table.s7_operators.property_type(class, prop)
+    }
+
     /// RY060 for `x@name <- v` when `x` holds a proven instance of a project
     /// class that has no slot `name`: R errors with "`name` is not a slot in
     /// class". Returns `Some(class)` when the write targets a declared slot of

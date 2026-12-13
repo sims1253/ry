@@ -59,6 +59,8 @@ pub struct PredicateSpec {
 #[serde(rename_all = "snake_case")]
 pub enum AssertionProvenanceKind {
     StandaloneTypesCheck,
+    CheckmateAssert,
+    VctrsAssert,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -191,6 +193,7 @@ impl ProvenanceSummary {
 #[serde(deny_unknown_fields)]
 pub struct AssertionProvenance {
     pub kind: AssertionProvenanceKind,
+    #[serde(default)]
     pub fingerprint_params: Vec<String>,
 }
 
@@ -203,6 +206,23 @@ pub struct AssertionSpec {
     pub allow_null_param: Option<String>,
     #[serde(default)]
     pub allow_na_param: Option<String>,
+    /// Parameter that switches an assertion from throwing to collecting
+    /// failures (e.g., checkmate's `add = AssertCollection`). When supplied
+    /// and not literal `NULL`, the call may return without proving `target`.
+    #[serde(default)]
+    pub collect_param: Option<String>,
+    /// Parameter constraining length/size (`len` in checkmate, `size` in vctrs).
+    #[serde(default)]
+    pub length_param: Option<String>,
+    /// Parameter allowing missing elements (`any.missing` / `all.missing`).
+    #[serde(default)]
+    pub allow_missing_param: Option<String>,
+    /// Prototype parameter supplying the expected type (`ptype` in `vctrs::vec_assert`).
+    #[serde(default)]
+    pub ptype_param: Option<String>,
+    /// Choices parameter supplying allowed string values (`choices` in `checkmate::assert_choice`).
+    #[serde(default)]
+    pub choices_param: Option<String>,
     pub provenance: AssertionProvenance,
 }
 
@@ -821,6 +841,12 @@ pub struct FunctionSig {
     pub higher_order: Option<HigherOrderSpec>,
     #[serde(default)]
     pub injects: Vec<InjectSpec>,
+    /// Explicit formal-list completeness flag for RY090 checking (#1018).
+    /// When `Some(false)`, abbreviated formals stay quiet for RY090 even if a
+    /// parameter carries a declared type or default. When `None`, RY090 uses
+    /// the legacy completeness heuristic.
+    #[serde(default)]
+    pub complete_params: Option<bool>,
     /// Zero-based literal argument used as a path relative to the current
     /// source file. Consumers may fold the call only when that argument is a
     /// string literal and the target exists.
@@ -1846,16 +1872,40 @@ fn validate_function_semantics(
                 "assertion.allow_na_param",
                 assertion.allow_na_param.as_deref(),
             ),
+            (
+                "assertion.collect_param",
+                assertion.collect_param.as_deref(),
+            ),
+            ("assertion.length_param", assertion.length_param.as_deref()),
+            (
+                "assertion.allow_missing_param",
+                assertion.allow_missing_param.as_deref(),
+            ),
+            ("assertion.ptype_param", assertion.ptype_param.as_deref()),
+            (
+                "assertion.choices_param",
+                assertion.choices_param.as_deref(),
+            ),
         ] {
             if let Some(param) = param {
                 validate_param(report, field, param);
             }
         }
-        if !matches!(
-            assertion.provenance,
-            AssertionProvenance { kind: AssertionProvenanceKind::StandaloneTypesCheck, ref fingerprint_params }
-                if fingerprint_params.iter().map(String::as_str).eq(["arg", "call"])
-        ) {
+        let provenance_valid = match &assertion.provenance {
+            AssertionProvenance {
+                kind: AssertionProvenanceKind::StandaloneTypesCheck,
+                fingerprint_params,
+            } => fingerprint_params
+                .iter()
+                .map(String::as_str)
+                .eq(["arg", "call"]),
+            AssertionProvenance {
+                kind:
+                    AssertionProvenanceKind::CheckmateAssert | AssertionProvenanceKind::VctrsAssert,
+                ..
+            } => true,
+        };
+        if !provenance_valid {
             validation_error(
                 report,
                 path,
@@ -3469,5 +3519,90 @@ mod tests {
         std::fs::write(dir33.path().join("bad33.json"), make_enum_stub("bad33", 33)).unwrap();
         let report33 = validate_stub_dirs(&[dir33.path().to_path_buf()]);
         assert_eq!(report33.error_count(), 1, "{:?}", report33.problems);
+    }
+
+    #[test]
+    fn checkmate_and_vctrs_assertion_provenance_and_complete_params_validate() {
+        let dir = tempfile::tempdir().unwrap();
+        let good_stub = r#"{
+            "schema_version": "2",
+            "package": "mychecks",
+            "version": "0.1.0",
+            "functions": {
+                "assert_str": {
+                    "params": ["x", "na.ok", "null.ok", "add"],
+                    "return": {"mode": "character", "length": "1"},
+                    "assertion": {
+                        "subject_param": "x",
+                        "target": {"mode": "character", "length": "1"},
+                        "allow_null_param": "null.ok",
+                        "allow_na_param": "na.ok",
+                        "collect_param": "add",
+                        "provenance": {
+                            "kind": "checkmate_assert",
+                            "fingerprint_params": ["add"]
+                        }
+                    }
+                },
+                "vec_assert_like": {
+                    "params": [{"name": "x", "required": true}, "ptype", "size", "arg", "call"],
+                    "complete_params": false,
+                    "return": {"mode": "opaque", "length": "unknown"},
+                    "assertion": {
+                        "subject_param": "x",
+                        "target": {"mode": "opaque", "length": "unknown"},
+                        "ptype_param": "ptype",
+                        "length_param": "size",
+                        "provenance": {
+                            "kind": "vctrs_assert",
+                            "fingerprint_params": ["arg", "call"]
+                        }
+                    }
+                }
+            }
+        }"#;
+        std::fs::write(dir.path().join("mychecks.json"), good_stub).unwrap();
+        let report = validate_stub_dirs(&[dir.path().to_path_buf()]);
+        assert_eq!(report.error_count(), 0, "{:?}", report.problems);
+
+        let loaded = load_stub_dir(dir.path()).unwrap();
+        let stub = loaded.get("mychecks").unwrap();
+        assert_eq!(
+            stub.functions["assert_str"]
+                .assertion
+                .as_ref()
+                .unwrap()
+                .provenance
+                .kind,
+            AssertionProvenanceKind::CheckmateAssert
+        );
+        assert_eq!(
+            stub.functions["vec_assert_like"].complete_params,
+            Some(false)
+        );
+
+        // Unknown collect_param / ptype_param must be rejected.
+        let bad_dir = tempfile::tempdir().unwrap();
+        let bad_stub = r#"{
+            "schema_version": "2",
+            "package": "badchecks",
+            "version": "0.1.0",
+            "functions": {
+                "f": {
+                    "params": ["x"],
+                    "return": {"mode": "opaque", "length": "unknown"},
+                    "assertion": {
+                        "subject_param": "x",
+                        "target": {"mode": "character", "length": "1"},
+                        "collect_param": "missing_add",
+                        "ptype_param": "missing_ptype",
+                        "provenance": {"kind": "checkmate_assert"}
+                    }
+                }
+            }
+        }"#;
+        std::fs::write(bad_dir.path().join("badchecks.json"), bad_stub).unwrap();
+        let bad_report = validate_stub_dirs(&[bad_dir.path().to_path_buf()]);
+        assert_eq!(bad_report.error_count(), 2, "{:?}", bad_report.problems);
     }
 }

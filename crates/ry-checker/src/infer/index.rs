@@ -179,9 +179,15 @@ impl Checker {
         match kind {
             IndexKind::Slot => {
                 // `.Data` access can be valid even for atomic receivers.
-                // Pooled S4 declarations do not prove the result. Keep the
-                // existing call-effects policy; explicit accessor overrides
-                // are handled before receiver inference. Slot names are data.
+                // Explicit accessor overrides are handled before receiver
+                // inference; proven S4 slot and S7 property declarations supply
+                // their declared types (#1018). Slot names are data.
+                if let Some(ty) = self.infer_s4_slot_type(&bt, args, scope) {
+                    return ty;
+                }
+                if let Some(ty) = self.infer_s7_property_type(&bt, args, scope) {
+                    return ty;
+                }
                 RType::unknown()
             }
             IndexKind::Dollar => {

@@ -555,3 +555,260 @@ fn unmasked_and_base_qualified_return_still_emit_ry091() {
         );
     }
 }
+
+#[test]
+fn interprocedural_strict_base_calls_and_use_method_emit_ry091() {
+    for (source, expected_formal) in [
+        ("g <- function(sd) base::length(sd); g()", "`sd`"),
+        ("g <- function(sd) length(sd); g()", "`sd`"),
+        ("g <- function(sd) toupper(sd); g()", "`sd`"),
+        ("g <- function(sd) base::toupper(x = sd); g()", "`sd`"),
+        ("g <- function(sd) is.null(sd); g()", "`sd`"),
+        ("g <- function(a, b) UseMethod(\"foo\", b); g(1L)", "`b`"),
+        // googledrive witness: forwarding a missing formal into an S3 generic
+        // forces its promise during `UseMethod()` dispatch even when a default
+        // method exists.
+        (
+            "as_shared_drive <- function(x) UseMethod(\"as_shared_drive\")\n\
+             as_shared_drive.default <- function(x) x\n\
+             shared_drive_get <- function(name = NULL, shared_drive) as_shared_drive(shared_drive)\n\
+             shared_drive_get()",
+            "`shared_drive`",
+        ),
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == "RY091" && d.message.contains(expected_formal)),
+            "{source}: expected RY091 for {expected_formal}, got {diagnostics:?}"
+        );
+    }
+
+    for source in [
+        // Direct call with missing first formal dispatches as class `"NULL"`, not an error.
+        "as_shared_drive <- function(x) UseMethod(\"as_shared_drive\")\n\
+         as_shared_drive.default <- function(x) 1L\n\
+         as_shared_drive()",
+        // Project-level shadow of `toupper` prevents base-builtin assumption.
+        "toupper <- function(x) 1L; g <- function(sd) toupper(sd); g()",
+        // Local body shadow of `length`.
+        "g <- function(sd) { length <- function(x) 1L; length(sd) }; g()",
+        // Formal shadow of `length`.
+        "g <- function(sd, length) length(sd); g(length = function(x) 1L)",
+        // Rebound `::` prevents qualified `base::length` assumption.
+        "`::` <- function(a, b) function(...) 1L; g <- function(sd) base::length(sd); g()",
+        // Formal or local shadow of `::` / `:::` inside caller prevents qualified assumption.
+        "g <- function(x, `::` = function(a, b) function(...) 1L) base::length(x); g()",
+        "g <- function(x, `:::` = function(a, b) function(...) 1L) base:::length(x); g()",
+        // Formal shadow of `::` / `:::` inside a `base::UseMethod` generic suppresses shortcut.
+        "g <- function(x, `::` = function(a, b) function(...) 1L) base::UseMethod(\"g\")\nf <- function(x) g(x)\nf()",
+        "g <- function(x, `:::` = function(a, b) function(...) 1L) base:::UseMethod(\"g\")\nf <- function(x) g(x)\nf()",
+        // Guarded with `missing(sd)` stays silent.
+        "g <- function(sd) if (missing(sd)) 0L else length(sd); g()",
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            diagnostics.iter().all(|d| d.code != "RY091"),
+            "{source}: expected no RY091, got {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn interprocedural_transitive_wrapper_propagation_emits_ry091() {
+    // purrr-style witness: missing `user_env` forwarded through helper into
+    // strict base check.
+    let purrr_witness = "\
+vctrs_vec_compat <- function(x, user_env) {
+  if (!is.environment(user_env)) stop('bad')
+  x
+}
+vctrs_list_compat <- function(x, user_env) vctrs_vec_compat(x, user_env = user_env)
+vctrs_list_compat(list(1L))
+";
+    let diags = check(purrr_witness);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "RY091" && d.message.contains("`user_env`")),
+        "expected RY091 for `user_env`: {diags:?}"
+    );
+
+    // Multi-hop wrapper chain (`a -> b -> c -> toupper(x)`).
+    let chain = "\
+c_fn <- function(z) toupper(z)
+b_fn <- function(y) c_fn(y)
+a_fn <- function(x) b_fn(x)
+a_fn()
+";
+    let diags = check(chain);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "RY091" && d.message.contains("`x`")),
+        "expected RY091 for `x`: {diags:?}"
+    );
+
+    // Calling the same wrapper in both branches of an `if`/`else` still forces
+    // `x` on every path (active recursion stack, not permanent visited set).
+    let both_branches = "\
+h <- function(x) toupper(x)
+f <- function(x, flag) if (flag) h(x) else h(x)
+f(flag = TRUE)
+";
+    let diags = check(both_branches);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "RY091" && d.message.contains("`x`")),
+        "expected RY091 for `x` across both branches: {diags:?}"
+    );
+
+    // Forwarding an omitted formal into a defaulted callee formal still forces
+    // the caller's missing promise in R when the callee does not guard missingness.
+    let defaulted_callee = "\
+bar <- function(x = 1L) x + 1L
+outer <- function(sd) bar(sd)
+outer()
+";
+    let diags = check(defaulted_callee);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "RY091" && d.message.contains("`sd`")),
+        "expected RY091 for `sd`: {diags:?}"
+    );
+
+    // Cross-file wrapper call across project files.
+    let mut project = Project::new();
+    project.add_file(
+        "R/utils.R".into(),
+        parse_file(
+            "R/utils.R",
+            "vctrs_vec_compat <- function(x, user_env) { if (!is.environment(user_env)) stop('bad'); x }\n\
+             vctrs_list_compat <- function(x, user_env) vctrs_vec_compat(x, user_env = user_env)\n",
+        ),
+    );
+    project.add_file(
+        "R/pmap.R".into(),
+        parse_file("R/pmap.R", "vctrs_list_compat(list(1L))\n"),
+    );
+    let diagnostics = project.check();
+    assert!(
+        diagnostics
+            .iter()
+            .flat_map(|(_, ds)| ds)
+            .any(|d| d.code == "RY091" && d.message.contains("`user_env`")),
+        "expected cross-file RY091 for `user_env`: {diagnostics:?}"
+    );
+
+    // Negative controls: missing-guarded callee, recursive cycle, and cross-file
+    // namespace import masking `length`.
+    for source in [
+        "bar <- function(x = 1L) if (missing(x)) 1L else x\nouter <- function(sd) bar(sd)\nouter()",
+        "rec <- function(x) rec(x)\nrec()",
+    ] {
+        let diags = check(source);
+        assert!(
+            diags.iter().all(|d| d.code != "RY091"),
+            "{source}: expected no RY091, got {diags:?}"
+        );
+    }
+
+    let mut masked_pkg = Project::new();
+    masked_pkg.add_file(
+        "R/a.R".into(),
+        parse_file("R/a.R", "f <- function(x) length(x)\n"),
+    );
+    masked_pkg.add_file(
+        "tests/testthat/test-a.R".into(),
+        parse_file("tests/testthat/test-a.R", "f()\n"),
+    );
+    masked_pkg.set_package_facts(HashMap::from([(
+        "R/a.R".into(),
+        ry_workspace::PackageFacts {
+            source_package: Some("mypkg".into()),
+            ..Default::default()
+        },
+    )]));
+    masked_pkg.set_imported_from(HashMap::from([(
+        "R/a.R".into(),
+        HashMap::from([("length".into(), "otherpkg".into())]),
+    )]));
+    let masked_diags = masked_pkg.check();
+    assert!(
+        masked_diags
+            .iter()
+            .flat_map(|(_, ds)| ds)
+            .all(|d| d.code != "RY091"),
+        "importFrom(otherpkg, length) should suppress RY091: {masked_diags:?}"
+    );
+}
+
+#[test]
+fn single_branch_base_function_shadow_emits_ry010() {
+    // duckplyr `rel_try()` witness: `message` is only assigned when `!dplyr_mode`;
+    // on the skipped branch it resolves to `base::message` in value position.
+    let rel_try = "\
+rel_try <- function(dplyr_mode) {
+  if (!dplyr_mode) {
+    message <- 'fallback'
+  }
+  message
+}
+";
+    let diags = check(rel_try);
+    let ry010: Vec<_> = diags.iter().filter(|d| d.code == "RY010").collect();
+    assert_eq!(
+        ry010.len(),
+        1,
+        "expected one RY010 for branch-only `message`: {diags:?}"
+    );
+    assert!(
+        ry010[0].message.contains("base function `message()`"),
+        "unexpected RY010 message: {ry010:?}"
+    );
+
+    // Same when only the `else` arm assigns the local variable, and subsequent
+    // reads do not emit duplicates.
+    let else_only = "\
+f <- function(flag) {
+  if (flag) {
+    x <- 1L
+  } else {
+    message <- 'fallback'
+  }
+  a <- message
+  b <- message
+  list(a, b)
+}
+";
+    let diags = check(else_only);
+    let ry010: Vec<_> = diags.iter().filter(|d| d.code == "RY010").collect();
+    assert_eq!(
+        ry010.len(),
+        1,
+        "expected single RY010 for else-only `message`: {diags:?}"
+    );
+
+    // Negative controls: correlated guard, pre-assigned parent, both branches,
+    // diverging else, literal TRUE, function-valued assignment, call-head use,
+    // and non-base local names.
+    for source in [
+        "f <- function(flag) { if (flag) { message <- 'hi' }; if (flag) { nchar(message) } }",
+        "f <- function(flag) { message <- NULL; if (flag) { message <- 'hi' }; message }",
+        "f <- function(flag) { if (flag) { message <- 'a' } else { message <- 'b' }; message }",
+        "f <- function(flag) { if (flag) { message <- 'a' } else { stop('err') }; message }",
+        "f <- function() { if (TRUE) { message <- 'a' }; message }",
+        "f <- function(flag) { if (flag) { message <- function(...) NULL }; message }",
+        "f <- function(flag) { if (flag) { message <- 'a' }; message('hi') }",
+        "f <- function(flag) { if (flag) { my_local_xyz <- 'a' }; my_local_xyz }",
+    ] {
+        let diags = check(source);
+        assert!(
+            diags.iter().all(|d| d.code != "RY010"),
+            "{source}: expected no RY010, got {diags:?}"
+        );
+    }
+}

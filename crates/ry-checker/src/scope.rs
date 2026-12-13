@@ -291,6 +291,12 @@ pub struct Scope {
     /// Execution cannot continue in this block because a preceding operation
     /// is known to throw. Cloned scopes keep this fact local to that path.
     pub(crate) unreachable: bool,
+    /// Names assigned a non-function value on only one continuing arm of an
+    /// `if` in the current block without a prior local binding, where the
+    /// unassigned path falls through to a base/ambient function (#360, e.g.
+    /// duckplyr `rel_try`'s `message`). Cleared upon reassignment and inside
+    /// nested control-flow arms so correlated guards stay silent.
+    pub(crate) branch_only_base_shadow: FxSet<String>,
     /// Positional argument types for the nearest `...` frame (currently
     /// populated by purrr one-sided formula callbacks). Cleared whenever a
     /// nested frame binds its own `...` formal so `..1` reads the nearest
@@ -333,6 +339,7 @@ impl Scope {
         // A closure may run after the namespace loads, so a failed-load
         // branch fact from the defining frame proves nothing inside it.
         scope.failed_namespaces.clear();
+        scope.branch_only_base_shadow.clear();
         scope.loop_vector_bindings.clear();
         scope.known_strings.clear();
         scope.condition_aliases.clear();
@@ -453,6 +460,7 @@ impl Scope {
             }
         }
         self.failed_namespaces.clear();
+        self.branch_only_base_shadow.clear();
         self.clear_reference_bindings();
         for (_, ty) in self.bindings.iter_mut() {
             *ty = RType::unknown();
@@ -558,6 +566,9 @@ impl Scope {
 
     fn insert_value(&mut self, name: String, t: RType) {
         self.clear_known_string(&name);
+        if !self.branch_only_base_shadow.is_empty() {
+            self.branch_only_base_shadow.remove(&name);
+        }
         let written = semantic_argument_name(&name);
         self.retain_condition_aliases(|read| read != written);
         if !self.uncertainty.escaped_slot_names {

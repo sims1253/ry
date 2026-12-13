@@ -28,6 +28,10 @@ pub(crate) struct UserFn {
     pub(crate) outward_writes: Arc<OnceLock<collect::WriteSet>>,
     /// What a call learns from a one-operation body (#646).
     pub(crate) contract: Option<infer::CallContract>,
+    /// Whether `return` may be masked in this function's own definition
+    /// environment (formals, body writes, default writes, namespace imports,
+    /// or file-level `box::use`).
+    pub(crate) local_return_masked: bool,
     // Currently-inferred return type. Starts as UNKNOWN, refined by
     // each fixpoint iteration. Stored as a slot index so all calls
     // observe the latest refinement without rebuilding the table.

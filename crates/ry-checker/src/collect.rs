@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 
 mod capture;
-mod force_flow;
+pub(crate) mod force_flow;
 mod installers;
 mod parameter_use;
 mod r6;
@@ -636,6 +636,7 @@ impl Checker {
             body,
             outward_writes,
             contract,
+            local_return_masked,
             return_slot: slot,
         };
         if let Some(prev_slot) = fn_table.functions.bind(name.clone(), function) {

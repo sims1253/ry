@@ -864,6 +864,7 @@ impl Checker {
                 // Nested subassignment (`l$a[[1]] <- TRUE`, `l$a$k <- ...`)
                 // mutates the child without updating its inner schema, length,
                 // or coerced mode.
+                field_type.string_values = None;
                 if field_type.mode == Mode::List {
                     field_type.columns = None;
                     field_type.length = Length::Unknown;
@@ -875,6 +876,8 @@ impl Checker {
                         field_type.length = Length::Unknown;
                         field_type.value_facts = ry_core::types::ValueFacts::default();
                     }
+                } else {
+                    field_type.value_facts = ry_core::types::ValueFacts::default();
                 }
                 let presence = crate::name_presence(&root_type, field);
                 let is_plain_list =
@@ -1133,6 +1136,9 @@ impl Checker {
                 }
             } else if !no_selection {
                 updated.value_facts = ry_core::types::ValueFacts::default();
+            }
+            if !no_selection {
+                updated.string_values = None;
             }
             scope.insert(base_name.clone(), updated);
             return true;

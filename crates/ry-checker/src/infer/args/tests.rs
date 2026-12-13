@@ -693,6 +693,14 @@ mod constant_shadowing_tests {
                 .iter()
                 .all(|d| d.code != "RY092")
         );
+        // Nested subassignment into a data-frame column clears stale literal string_values.
+        let df_subassign = run("df <- data.frame(side = \"top\")\n\
+             df$side[1] <- \"left\"\n\
+             myenum::align(df$side)\n");
+        assert!(
+            df_subassign.iter().all(|d| d.code != "RY092"),
+            "nested df$col[1] <- valid must clear stale string_values: {df_subassign:?}"
+        );
     }
 
     #[test]

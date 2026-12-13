@@ -613,6 +613,86 @@ fn run_explain_typeshed() -> Result<ExitCode> {
             drift.library.display()
         );
     }
+    // #994: per-package provenance tier counts and active typeshed-trust policy.
+    let trust_threshold = config.typeshed_trust;
+    let min_tier = match trust_threshold {
+        config::TypeshedTrust::Off => None,
+        config::TypeshedTrust::Authored => Some(ry_typeshed::ProvenanceTier::Authored),
+        config::TypeshedTrust::FormalsAudited => Some(ry_typeshed::ProvenanceTier::FormalsAudited),
+        config::TypeshedTrust::Audited => Some(ry_typeshed::ProvenanceTier::Audited),
+    };
+    let _ = writeln!(
+        buf,
+        "stub provenance trust (typeshed-trust = {}):",
+        trust_threshold.as_str()
+    );
+    let format_counts = |counts: ry_typeshed::ProvenanceCounts| {
+        format!(
+            "{} audited, {} formals-audited, {} authored",
+            counts.audited, counts.formals_audited, counts.authored
+        )
+    };
+    for package in std::iter::once("base").chain(ry_typeshed::known_packages()) {
+        let user_override = user_stubs.contains_key(package);
+        let stub = if let Some(custom) = user_stubs.get(package) {
+            Some(custom)
+        } else if package == "base" {
+            ry_typeshed::load_base_cached().ok()
+        } else {
+            ry_typeshed::load_package(package)
+        };
+        let Some(stub) = stub else {
+            continue;
+        };
+        let summary = stub.provenance_summary();
+        let tiers = if summary.all_entries_uniform {
+            format_counts(summary.return_claims)
+        } else {
+            format!(
+                "return ({}), params ({})",
+                format_counts(summary.return_claims),
+                format_counts(summary.param_claims)
+            )
+        };
+        let status = if user_override {
+            "user stub override, trusted".to_string()
+        } else if let Some(tier) = min_tier {
+            let ret_below = summary.return_claims.below(tier);
+            let param_below = summary.param_claims.below(tier);
+            if ret_below == 0 && param_below == 0 {
+                "all trusted".to_string()
+            } else if summary.all_entries_uniform {
+                format!(
+                    "{ret_below} entries below {}: return and parameter types unknown",
+                    tier.as_str()
+                )
+            } else {
+                format!(
+                    "{ret_below} return, {param_below} param entries below {}: degraded claims unknown",
+                    tier.as_str()
+                )
+            }
+        } else {
+            "all trusted".to_string()
+        };
+        let _ = writeln!(buf, "  {package}: {tiers} ({status})");
+    }
+    for (package, stub) in &user_stubs {
+        if package == "base" || ry_typeshed::is_known_package(package) {
+            continue;
+        }
+        let summary = stub.provenance_summary();
+        let tiers = if summary.all_entries_uniform {
+            format_counts(summary.return_claims)
+        } else {
+            format!(
+                "return ({}), params ({})",
+                format_counts(summary.return_claims),
+                format_counts(summary.param_claims)
+            )
+        };
+        let _ = writeln!(buf, "  {package}: {tiers} (user stub, trusted)");
+    }
     output::write_stdout(&buf)?;
     Ok(ExitCode::SUCCESS)
 }

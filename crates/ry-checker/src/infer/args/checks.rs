@@ -107,16 +107,21 @@ impl Checker {
             call_span,
         );
 
-        // A stub degraded for version drift checks no parameter type (#811).
+        // A stub degraded for version drift (#811) or trust threshold (#994)
+        // checks no parameter type. Check whether a parameter type claim exists
+        // first so entries without parameter types do not spuriously record
+        // degraded use.
         for (argument_index, parameter_index) in bindings.param_for_arg.iter().enumerate() {
-            let Some(parameter_index) = (*parameter_index).filter(|_| !signature.is_degraded())
-            else {
+            let Some(parameter_index) = *parameter_index else {
                 continue;
             };
             let parameter = &signature.params[parameter_index];
             let Some(expected_json) = parameter.type_.as_ref() else {
                 continue;
             };
+            if signature.are_params_degraded() {
+                continue;
+            }
             let expected = json_rtype_to_rtype(expected_json);
             let Some(actual) = arg_types.get(argument_index) else {
                 continue;

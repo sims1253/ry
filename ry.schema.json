@@ -261,6 +261,15 @@
       ],
       "default": "major"
     },
+    "typeshed-trust": {
+      "description": "Minimum provenance tier required to trust embedded stub type claims\n(#994). Default: `off`.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/TypeshedTrust"
+        }
+      ],
+      "default": "off"
+    },
     "typeshed_drift": {
       "description": "Snake-case alias for `typeshed-drift`.",
       "allOf": [
@@ -269,6 +278,15 @@
         }
       ],
       "default": "major"
+    },
+    "typeshed_trust": {
+      "description": "Snake-case alias for `typeshed-trust`.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/TypeshedTrust"
+        }
+      ],
+      "default": "off"
     },
     "verbose": {
       "description": "Verbosity count (cumulative with -v). Default: 0.",
@@ -358,6 +376,14 @@
         "required": [
           "typeshed-drift",
           "typeshed_drift"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "typeshed-trust",
+          "typeshed_trust"
         ]
       }
     }
@@ -611,6 +637,31 @@
           "description": "Never degrade.",
           "type": "string",
           "const": "off"
+        }
+      ]
+    },
+    "TypeshedTrust": {
+      "description": "Minimum provenance tier required to trust an embedded stub's type claims\n(#994). Entries or individual claims below this threshold degrade using\nthe same `Typeshed::degraded` path as version drift (keeping names and\nformals while making their return and/or parameter types unknown).",
+      "oneOf": [
+        {
+          "description": "Trust all embedded stubs regardless of provenance. The default.",
+          "type": "string",
+          "const": "off"
+        },
+        {
+          "description": "Require at least `authored` provenance (explicit floor matching all stubs).",
+          "type": "string",
+          "const": "authored"
+        },
+        {
+          "description": "Require at least `formals-audited` provenance.",
+          "type": "string",
+          "const": "formals-audited"
+        },
+        {
+          "description": "Require `audited` provenance (verified against pinned R examples).",
+          "type": "string",
+          "const": "audited"
         }
       ]
     }

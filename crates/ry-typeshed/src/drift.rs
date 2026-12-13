@@ -76,18 +76,72 @@ fn release(version: &str) -> Option<(u64, u64)> {
     Some((number()?, number()?))
 }
 
+/// Which claims of a [`FunctionSig`](crate::FunctionSig) are degraded:
+/// return type claims, parameter type claims, or both.
+#[derive(Clone, Debug)]
+struct DegradedClaims {
+    return_type: bool,
+    params: bool,
+    used: Arc<AtomicBool>,
+}
+
 /// The degraded mark on a [`FunctionSig`](crate::FunctionSig): absent on
-/// an audited signature, and on a degraded one a flag shared by the whole
-/// degraded stub set, which every read of the mark sets. Marks never take
-/// part in equality.
+/// an audited signature, and on a degraded one the degraded claim mask plus
+/// a flag shared by the whole degraded stub set, which every read of a
+/// degraded claim sets. Marks never take part in equality.
 #[derive(Clone, Debug, Default)]
-pub struct DegradedMark(Option<Arc<AtomicBool>>);
+pub struct DegradedMark(Option<DegradedClaims>);
 
 impl DegradedMark {
+    fn all(used: &Arc<AtomicBool>) -> Self {
+        Self(Some(DegradedClaims {
+            return_type: true,
+            params: true,
+            used: Arc::clone(used),
+        }))
+    }
+
+    fn claims(return_type: bool, params: bool, used: &Arc<AtomicBool>) -> Self {
+        if !return_type && !params {
+            return Self(None);
+        }
+        Self(Some(DegradedClaims {
+            return_type,
+            params,
+            used: Arc::clone(used),
+        }))
+    }
+
     pub(crate) fn consult(&self) -> bool {
-        self.0.as_ref().is_some_and(|used| {
-            used.store(true, Ordering::Relaxed);
-            true
+        self.0.as_ref().is_some_and(|claims| {
+            if claims.return_type || claims.params {
+                claims.used.store(true, Ordering::Relaxed);
+                true
+            } else {
+                false
+            }
+        })
+    }
+
+    pub(crate) fn consult_return(&self) -> bool {
+        self.0.as_ref().is_some_and(|claims| {
+            if claims.return_type {
+                claims.used.store(true, Ordering::Relaxed);
+                true
+            } else {
+                false
+            }
+        })
+    }
+
+    pub(crate) fn consult_params(&self) -> bool {
+        self.0.as_ref().is_some_and(|claims| {
+            if claims.params {
+                claims.used.store(true, Ordering::Relaxed);
+                true
+            } else {
+                false
+            }
         })
     }
 }
@@ -118,9 +172,62 @@ impl Typeshed {
             .values_mut()
             .chain(stub.s3_methods.values_mut())
         {
-            sig.degraded = DegradedMark(Some(Arc::clone(used)));
+            sig.degraded = DegradedMark::all(used);
         }
         stub
+    }
+
+    /// This stub with every claim whose provenance falls below `min_tier`
+    /// marked degraded using the same [`DegradedMark`] mechanism (#994).
+    ///
+    /// Returns `None` when every function and S3 method entry already meets
+    /// `min_tier` for both return and parameter claims. Otherwise returns a
+    /// cloned stub with `stub.degraded = true` (so it does not count as a user
+    /// stub) and per-signature claim masks; each read of a degraded claim sets
+    /// `used`.
+    pub fn degraded_below_trust(
+        &self,
+        min_tier: crate::ProvenanceTier,
+        used: &Arc<AtomicBool>,
+    ) -> Option<Typeshed> {
+        let stub_default = self.provenance.unwrap_or_default();
+        let any_degraded = self
+            .functions
+            .values()
+            .chain(self.s3_methods.values())
+            .any(|sig| {
+                sig.return_provenance(stub_default) < min_tier
+                    || sig.params_provenance(stub_default) < min_tier
+            });
+        if !any_degraded {
+            return None;
+        }
+        let mut stub = self.clone();
+        stub.degraded = true;
+        for sig in stub
+            .functions
+            .values_mut()
+            .chain(stub.s3_methods.values_mut())
+        {
+            let degrade_return = sig.return_provenance(stub_default) < min_tier;
+            let degrade_params = sig.params_provenance(stub_default) < min_tier;
+            sig.degraded = DegradedMark::claims(degrade_return, degrade_params, used);
+        }
+        Some(stub)
+    }
+
+    /// Count functions and S3 methods by their effective return and parameter
+    /// provenance tiers (#994), for `ry explain typeshed`.
+    pub fn provenance_summary(&self) -> crate::ProvenanceSummary {
+        let stub_default = self.provenance.unwrap_or_default();
+        let mut summary = crate::ProvenanceSummary::default();
+        for sig in self.functions.values().chain(self.s3_methods.values()) {
+            summary.record_entry(
+                sig.return_provenance(stub_default),
+                sig.params_provenance(stub_default),
+            );
+        }
+        summary
     }
 }
 
@@ -185,5 +292,109 @@ mod tests {
         assert!(!crate::has_user_stub(&stubs, "p"));
         assert!(crate::has_user_stub(&stubs, "q"));
         assert!(!crate::has_user_stub(&stubs, "r"));
+    }
+
+    #[test]
+    fn claim_specific_trust_degradation_respects_tiers_and_summary() {
+        let stub: Typeshed = serde_json::from_str(
+            r#"{
+                "schema_version": "2",
+                "package": "demo",
+                "version": "0.1.0",
+                "provenance": "formals-audited",
+                "functions": {
+                    "fully_audited": {
+                        "params": [{"name": "x", "type": {"mode": "integer", "length": "1"}}],
+                        "return": {"mode": "integer", "length": "1"},
+                        "provenance": "audited"
+                    },
+                    "return_audited": {
+                        "params": [{"name": "x", "type": {"mode": "integer", "length": "1"}}],
+                        "return": {"mode": "integer", "length": "1"},
+                        "provenance": {"return": "audited"}
+                    },
+                    "inherited_formals": {
+                        "params": ["x"],
+                        "return": {"mode": "character", "length": "1"}
+                    },
+                    "explicit_authored": {
+                        "params": ["x"],
+                        "return": {"mode": "character", "length": "1"},
+                        "provenance": "authored"
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let summary = stub.provenance_summary();
+        assert_eq!(summary.return_claims.audited, 2);
+        assert_eq!(summary.return_claims.formals_audited, 1);
+        assert_eq!(summary.return_claims.authored, 1);
+        assert_eq!(summary.param_claims.audited, 1);
+        assert_eq!(summary.param_claims.formals_audited, 2);
+        assert_eq!(summary.param_claims.authored, 1);
+
+        // Authored threshold degrades nothing.
+        let used_authored = Arc::new(AtomicBool::new(false));
+        assert!(
+            stub.degraded_below_trust(crate::ProvenanceTier::Authored, &used_authored)
+                .is_none()
+        );
+
+        // Formals-audited threshold degrades only `explicit_authored`.
+        let used_formals = Arc::new(AtomicBool::new(false));
+        let deg_formals = stub
+            .degraded_below_trust(crate::ProvenanceTier::FormalsAudited, &used_formals)
+            .expect("explicit_authored should degrade");
+        assert!(deg_formals.degraded);
+        assert!(!deg_formals.functions["fully_audited"].is_degraded());
+        assert!(!deg_formals.functions["return_audited"].is_degraded());
+        assert!(!deg_formals.functions["inherited_formals"].is_degraded());
+        assert!(!used_formals.load(Ordering::Relaxed));
+        assert!(deg_formals.functions["explicit_authored"].is_return_degraded());
+        assert!(used_formals.load(Ordering::Relaxed));
+
+        // Audited threshold preserves `return_audited`'s return type while
+        // degrading its parameter types.
+        let used_audited = Arc::new(AtomicBool::new(false));
+        let deg_audited = stub
+            .degraded_below_trust(crate::ProvenanceTier::Audited, &used_audited)
+            .expect("non-audited entries should degrade");
+        assert!(!deg_audited.functions["fully_audited"].is_degraded());
+        assert!(!deg_audited.functions["return_audited"].is_return_degraded());
+        assert!(!used_audited.load(Ordering::Relaxed));
+        assert!(deg_audited.functions["return_audited"].are_params_degraded());
+        assert!(used_audited.load(Ordering::Relaxed));
+        assert!(deg_audited.functions["inherited_formals"].is_return_degraded());
+        assert!(deg_audited.functions["inherited_formals"].are_params_degraded());
+
+        // Equal totals on disjoint claim-specific entries must not report uniform.
+        let disjoint: Typeshed = serde_json::from_str(
+            r#"{
+                "schema_version": "2",
+                "package": "disjoint",
+                "version": "0.1.0",
+                "functions": {
+                    "ret_only": {
+                        "params": ["x"],
+                        "return": {"mode": "integer", "length": "1"},
+                        "provenance": {"return": "audited"}
+                    },
+                    "params_only": {
+                        "params": ["x"],
+                        "return": {"mode": "integer", "length": "1"},
+                        "provenance": {"params": "audited"}
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let disjoint_summary = disjoint.provenance_summary();
+        assert_eq!(
+            disjoint_summary.return_claims,
+            disjoint_summary.param_claims
+        );
+        assert!(!disjoint_summary.all_entries_uniform);
     }
 }

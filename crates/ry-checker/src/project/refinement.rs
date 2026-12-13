@@ -361,7 +361,7 @@ impl Project {
         };
 
         let tables = TableSnapshot::of(&self.fn_table, self.namespaces());
-        let must_emit: HashSet<&str> = if !self.has_prev_emit
+        let mut must_emit: HashSet<&str> = if !self.has_prev_emit
             || loaded_changed
             || self.prev_tables != tables
             || self.callable_names_changed()
@@ -379,6 +379,9 @@ impl Project {
             }
             dirty
         };
+        for stale in &self.audit_stale_paths {
+            must_emit.insert(stale.as_str());
+        }
 
         // Pass 3. Each emitter shares the refined tables through an `Arc`.
         // Pass 3 never mutates them.
@@ -414,10 +417,28 @@ impl Project {
             .iter()
             .enumerate()
             .filter(|(_, (path, _))| {
-                self.capture_references || self.capture_opacity || must_emit.contains(path.as_str())
+                let wanted = self.capture_references
+                    || self.capture_opacity
+                    || must_emit.contains(path.as_str());
+                wanted
+                    && self
+                        .audit_emit_filter
+                        .as_ref()
+                        .is_none_or(|filter| filter.contains(path.as_str()))
             })
             .map(|(i, _)| i)
             .collect();
+        let next_audit_stale_paths: HashSet<String> = match &self.audit_emit_filter {
+            Some(filter) => self
+                .files
+                .iter()
+                .filter(|(path, _)| {
+                    must_emit.contains(path.as_str()) && !filter.contains(path.as_str())
+                })
+                .map(|(path, _)| path.clone())
+                .collect(),
+            None => HashSet::new(),
+        };
         self.emit_count = emit_indices.len();
         // Only a full pass-2 + pass-3 run re-observes every degraded stub
         // read. On a partial run, keep any earlier degraded mark so unchanged
@@ -618,6 +639,7 @@ impl Project {
             .map(|(name, function)| (name.clone(), function.caller_visible_signature()))
             .collect();
         self.dirty_paths.clear();
+        self.audit_stale_paths = next_audit_stale_paths;
         self.invalidated_fns.clear();
         self.reordered = false;
 

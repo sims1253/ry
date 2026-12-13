@@ -2683,7 +2683,8 @@ fn degraded_stub_incremental_audit_emits_only_affected_files() {
         "degraded dplyr::n() should stay silent: {first:?}"
     );
     assert_eq!(project.emit_count, 4);
-    assert_eq!(project.audit_emit_count, 4);
+    // Only `a.R` produced a candidate diagnostic, so `audit_twin` emits only `a.R`.
+    assert_eq!(project.audit_emit_count, 1);
 
     // Editing one unrelated leaf file must re-emit only that file in both the
     // degraded project and its audited twin.
@@ -2724,4 +2725,135 @@ fn degraded_stub_incremental_audit_emits_only_affected_files() {
     assert_eq!(project.emit_count, 4);
     assert_eq!(project.audit_emit_count, 0);
     assert_eq!(third, make_cold(&sources));
+}
+
+/// #994: `typeshed-trust` degrades `base` and embedded package entries below
+/// the provenance threshold, keeps `audit_twin` cost at zero on clean
+/// workspaces, and bounds `audit_twin` emission to only files with findings.
+#[test]
+fn typeshed_trust_degrades_base_and_bounds_audit_twin() {
+    // 1. Clean multi-file project touching `base::nchar`: under `Audited`,
+    // `base::nchar` degrades so `nchar("a") + "b"` stays silent and `audit_twin`
+    // is never run (0 audit emits).
+    let mut project = Project::new();
+    project.add_file(
+        "a.R".to_string(),
+        parse("a.R", "x <- base::nchar(\"a\") + \"b\"\n"),
+    );
+    project.add_file("b.R".to_string(), parse("b.R", "y <- base::nchar(\"b\")\n"));
+    project.add_file("c.R".to_string(), parse("c.R", "z <- base::nchar(\"c\")\n"));
+    let trusted = project.check();
+    assert!(
+        trusted
+            .iter()
+            .flat_map(|(_, d)| d)
+            .any(|d| d.code == "RY040"),
+        "expected RY040 when typeshed-trust is off: {trusted:?}"
+    );
+
+    project.set_typeshed_trust(Some(ry_typeshed::ProvenanceTier::Audited));
+    let degraded = project.check();
+    assert!(
+        degraded.iter().all(|(_, d)| d.is_empty()),
+        "base::nchar should degrade under Audited trust: {degraded:?}"
+    );
+    assert_eq!(project.audit_emit_count, 0);
+
+    // 2. Adding one file with an unrelated RY040 runs `audit_twin` only on that
+    // single file (1 audit emit out of 4 files).
+    project.add_file("bad.R".to_string(), parse("bad.R", "w <- 1L + \"z\"\n"));
+    let with_finding = project.check();
+    assert!(
+        with_finding
+            .iter()
+            .filter(|(p, _)| p == "bad.R")
+            .flat_map(|(_, d)| d)
+            .any(|d| d.code == "RY040"),
+        "{with_finding:?}"
+    );
+    assert_eq!(project.audit_emit_count, 1);
+
+    // 3. Direct claim-specific degradation: `return: audited` keeps the return
+    // type (`RY040` on `f() + "a"`) while degrading unaudited parameter types
+    // (`f("bad")` stays quiet).
+    let stub: ry_typeshed::Typeshed = serde_json::from_str(
+        r#"{
+            "schema_version": "2",
+            "package": "claimpkg",
+            "version": "0.1.0",
+            "functions": {
+                "ret_only": {
+                    "params": [{"name": "x", "type": {"mode": "integer", "length": "1"}}],
+                    "return": {"mode": "integer", "length": "1"},
+                    "provenance": {"return": "audited"}
+                },
+                "authored_fn": {
+                    "params": [{"name": "x", "type": {"mode": "integer", "length": "1"}}],
+                    "return": {"mode": "integer", "length": "1"}
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let used = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let degraded_stub = stub
+        .degraded_below_trust(ry_typeshed::ProvenanceTier::Audited, &used)
+        .unwrap();
+    let mut checker = ry_checker::Checker::new("claim.R");
+    checker.set_user_stubs(Arc::new(std::collections::BTreeMap::from([(
+        "claimpkg".to_string(),
+        degraded_stub,
+    )])));
+    let src = parse(
+        "claim.R",
+        "a <- claimpkg::ret_only(\"not_int\") + \"bad\"\nb <- claimpkg::authored_fn(\"not_int\") + \"bad\"\n",
+    );
+    let diags = checker.check(&src);
+    // `ret_only`: return type trusted -> RY040 fires; param type degraded -> no RY092.
+    // `authored_fn`: both degraded -> neither RY040 nor RY092 fires.
+    let codes: Vec<&str> = diags.iter().map(|d| d.code).collect();
+    assert_eq!(codes, vec!["RY040"], "{diags:?}");
+
+    // 4. Higher-order callback contract (RY080) is gated by parameter trust,
+    // while return type is gated by return trust.
+    let ho_stub: ry_typeshed::Typeshed = serde_json::from_str(
+        r#"{
+            "schema_version": "2",
+            "package": "hopkg",
+            "version": "0.1.0",
+            "functions": {
+                "map_int_ret_audited": {
+                    "params": [".x", ".f"],
+                    "return": {"mode": "integer", "length": "arg0"},
+                    "provenance": {"return": "audited"},
+                    "higher_order": {
+                        "callback_param": ".f",
+                        "callback_position": 1,
+                        "callback_args": ["element_of_arg0"],
+                        "callback_return_mode": "integer",
+                        "result": {"kind": "vector_of", "mode": "integer", "length_arg": 0}
+                    }
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let ho_used = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let degraded_ho = ho_stub
+        .degraded_below_trust(ry_typeshed::ProvenanceTier::Audited, &ho_used)
+        .unwrap();
+    let mut ho_checker = ry_checker::Checker::new("ho.R");
+    ho_checker.set_user_stubs(Arc::new(std::collections::BTreeMap::from([(
+        "hopkg".to_string(),
+        degraded_ho,
+    )])));
+    let ho_src = parse(
+        "ho.R",
+        "r <- hopkg::map_int_ret_audited(1:3, function(x) \"bad\")\ny <- r + \"bad\"\n",
+    );
+    let ho_diags = ho_checker.check(&ho_src);
+    // Callback return-mode contract is degraded (no RY080), while the audited
+    // integer return type still triggers RY040 on `r + "bad"`.
+    let ho_codes: Vec<&str> = ho_diags.iter().map(|d| d.code).collect();
+    assert_eq!(ho_codes, vec!["RY040"], "{ho_diags:?}");
 }

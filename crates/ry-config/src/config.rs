@@ -427,6 +427,35 @@ pub enum TypeshedDrift {
     Off,
 }
 
+/// Minimum provenance tier required to trust an embedded stub's type claims
+/// (#994). Entries or individual claims below this threshold degrade using
+/// the same `Typeshed::degraded` path as version drift (keeping names and
+/// formals while making their return and/or parameter types unknown).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TypeshedTrust {
+    /// Trust all embedded stubs regardless of provenance. The default.
+    #[default]
+    Off,
+    /// Require at least `authored` provenance (explicit floor matching all stubs).
+    Authored,
+    /// Require at least `formals-audited` provenance.
+    FormalsAudited,
+    /// Require `audited` provenance (verified against pinned R examples).
+    Audited,
+}
+
+impl TypeshedTrust {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Authored => "authored",
+            Self::FormalsAudited => "formals-audited",
+            Self::Audited => "audited",
+        }
+    }
+}
+
 /// Parsed contents of a `ry.toml` project config file. Missing fields take
 /// their value from [`Config::default`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -504,6 +533,10 @@ pub struct Config {
     /// untrusted. Default: `major`.
     #[serde(alias = "typeshed-drift")]
     pub typeshed_drift: TypeshedDrift,
+    /// Minimum provenance tier required to trust embedded stub type claims
+    /// (#994). Default: `off`.
+    #[serde(alias = "typeshed-trust")]
+    pub typeshed_trust: TypeshedTrust,
     /// Baseline file. Relative paths are anchored at the config directory.
     pub baseline: Option<PathBuf>,
     /// Bounded directory discovery limits.
@@ -542,6 +575,7 @@ impl Default for Config {
             reports: ReportsConfig::default(),
             typeshed: Vec::new(),
             typeshed_drift: TypeshedDrift::default(),
+            typeshed_trust: TypeshedTrust::default(),
             baseline: None,
             index: IndexConfig::default(),
             root: None,
@@ -1390,6 +1424,22 @@ paths = ["inst/shiny/**"]
             assert_eq!(cfg.typeshed_drift, expected);
         }
         assert!(toml::from_str::<Config>("typeshed-drift = \"patch\"\n").is_err());
+    }
+
+    #[test]
+    fn typeshed_trust_defaults_to_off_and_parses_each_level() {
+        assert_eq!(Config::default().typeshed_trust, TypeshedTrust::Off);
+        for (text, expected) in [
+            ("off", TypeshedTrust::Off),
+            ("authored", TypeshedTrust::Authored),
+            ("formals-audited", TypeshedTrust::FormalsAudited),
+            ("audited", TypeshedTrust::Audited),
+        ] {
+            let cfg: Config = toml::from_str(&format!("typeshed-trust = \"{text}\"\n")).unwrap();
+            assert_eq!(cfg.typeshed_trust, expected);
+            assert_eq!(cfg.typeshed_trust.as_str(), text);
+        }
+        assert!(toml::from_str::<Config>("typeshed-trust = \"strict\"\n").is_err());
     }
 
     #[test]

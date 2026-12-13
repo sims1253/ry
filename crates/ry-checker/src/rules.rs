@@ -60,6 +60,8 @@ impl Rule {
 pub struct RuleExample {
     /// One sentence on how to fix the flagged code.
     pub fix: &'static str,
+    /// Optional subdirectory for the example file, such as `R`.
+    pub dir: Option<&'static str>,
     /// Extension of the example file, such as `R` or `Rmd`.
     pub extension: &'static str,
     pub flagged: &'static str,
@@ -88,12 +90,17 @@ impl RuleExample {
             let (path, contents) = section.split_once('\n').unwrap_or((section, ""));
             let path = path.trim();
             let contents = contents.trim_end_matches('\n');
-            let repeated = match path.split_once('.') {
-                Some(("flagged", ext)) => flagged.replace((ext, contents)).is_some(),
-                Some(("fixed", ext)) => fixed.replace((ext, contents)).is_some(),
-                _ if path.is_empty() || path.starts_with('/') || path.contains("..") => {
-                    return Err(format!("invalid support path `{path}`"));
-                }
+            if path.is_empty() || path.starts_with('/') || path.contains("..") {
+                return Err(format!("invalid support path `{path}`"));
+            }
+            let (dir, file) = match path.rsplit_once('/') {
+                Some((dir, file)) if !dir.is_empty() => (Some(dir), file),
+                Some(_) => return Err(format!("invalid support path `{path}`")),
+                None => (None, path),
+            };
+            let repeated = match file.split_once('.') {
+                Some(("flagged", ext)) => flagged.replace((dir, ext, contents)).is_some(),
+                Some(("fixed", ext)) => fixed.replace((dir, ext, contents)).is_some(),
                 _ => {
                     let seen = support.iter().any(|(seen, _)| *seen == path);
                     support.push((path, contents));
@@ -104,13 +111,18 @@ impl RuleExample {
                 return Err(format!("repeated section `{path}`"));
             }
         }
-        let (extension, flagged) = flagged.ok_or("missing `--- flagged.<ext>` section")?;
-        let (fixed_extension, fixed) = fixed.ok_or("missing `--- fixed.<ext>` section")?;
+        let (dir, extension, flagged) = flagged.ok_or("missing `--- flagged.<ext>` section")?;
+        let (fixed_dir, fixed_extension, fixed) =
+            fixed.ok_or("missing `--- fixed.<ext>` section")?;
+        if dir != fixed_dir {
+            return Err("flagged and fixed files must share a directory".into());
+        }
         if extension != fixed_extension {
             return Err("flagged and fixed files must share an extension".into());
         }
         Ok(RuleExample {
             fix,
+            dir,
             extension,
             flagged,
             fixed,
@@ -635,6 +647,14 @@ pub const RULES: &[Rule] = &[
         status: RuleStatus::Stable,
         summary: "A relative `box::use()` path has no matching module beside the importing file. ry checks `.r`, `.R`, `/__init__.r` and `/__init__.R`. Packages, search-path modules and unreadable files stay silent.",
         example_source: include_str!("rule_examples/RY131.txt"),
+    },
+    Rule {
+        code: "RY132",
+        name: "undeclared-package-dependency",
+        default_severity: Severity::Warning,
+        status: RuleStatus::Stable,
+        summary: "A literal package reference (`pkg::name`, `pkg:::name`, `library()`, `require()`, `requireNamespace()`, or `box::use()`) in package `R/` or `vignettes/` names a package absent from `DESCRIPTION`'s `Depends`, `Imports`, `Suggests`, and `Enhances` fields. Matches `R CMD check`: `R/` implicitly allows the package itself and the 12 non-`methods`/`stats4` standard base packages, while `vignettes/` allows all 14 standard base packages. Dynamic package names, scripts outside packages, `inst/`/`tests/`, nested subpackages, shadowed operators/callees, and caught `tryCatch()` probes stay silent.",
+        example_source: include_str!("rule_examples/RY132.txt"),
     },
     #[cfg(test)]
     TEST_PREVIEW,

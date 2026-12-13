@@ -279,6 +279,24 @@
       "severity": "warning",
       "message": "parameter `type` has a self-referential default that can never evaluate; forcing the promise errors ('promise already under evaluation')"
     },
+    "ellmer::RY132::R/content.R:123:3": {
+      "package": "ellmer",
+      "code": "RY132",
+      "path": "R/content.R",
+      "line": 123,
+      "column": 3,
+      "severity": "warning",
+      "message": "package `commonmark` is not declared in `DESCRIPTION`"
+    },
+    "ellmer::RY132::R/content.R:424:5": {
+      "package": "ellmer",
+      "code": "RY132",
+      "path": "R/content.R",
+      "line": 424,
+      "column": 5,
+      "severity": "warning",
+      "message": "package `commonmark` is not declared in `DESCRIPTION`"
+    },
     "ggplot2::RY010::R/plot-render.R:297:19": {
       "package": "ggplot2",
       "code": "RY010",
@@ -683,6 +701,15 @@
       "column": 32,
       "severity": "warning",
       "message": "parameter `tz` has a self-referential default that can never evaluate; forcing the promise errors ('promise already under evaluation')"
+    },
+    "pagedown::RY132::R/utils.R:35:9": {
+      "package": "pagedown",
+      "code": "RY132",
+      "path": "R/utils.R",
+      "line": 35,
+      "column": 9,
+      "severity": "warning",
+      "message": "package `knitr` is not declared in `DESCRIPTION`"
     },
     "pak::RY010::R/pak-sitrep-data.R:27:20": {
       "package": "pak",
@@ -1277,6 +1304,15 @@
       "column": 45,
       "severity": "warning",
       "message": "argument `training = TRUE` to `nnf_rrelu` is a constant shadowing the identically-named formal of an enclosing function, so the caller's `training` value is silently ignored; forward it as `training = training` instead"
+    },
+    "torch::RY132::R/utils-data-dataloader.R:804:22": {
+      "package": "torch",
+      "code": "RY132",
+      "path": "R/utils-data-dataloader.R",
+      "line": 804,
+      "column": 22,
+      "severity": "warning",
+      "message": "package `parallelly` is not declared in `DESCRIPTION`"
     },
     "usethis::RY010::R/course.R:532:5": {
       "package": "usethis",

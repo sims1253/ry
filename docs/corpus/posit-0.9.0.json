@@ -215,7 +215,7 @@
       "repo": "tidyverse/ellmer",
       "stars": 612,
       "commit": "f8281bed083ff0228e9064c38fb2164cd594d3f1",
-      "diagnostics": 1
+      "diagnostics": 3
     },
     {
       "name": "corrr",
@@ -236,7 +236,7 @@
       "repo": "mlverse/torch",
       "stars": 567,
       "commit": "c67c2fb2909fc77e8fc127ec2867e1a551ee1bf3",
-      "diagnostics": 6
+      "diagnostics": 7
     },
     {
       "name": "bigrquery",
@@ -327,7 +327,7 @@
       "repo": "rstudio/pagedown",
       "stars": 928,
       "commit": "4fbb005adb8e666d43896ef577e3d2de2b0544e5",
-      "diagnostics": 0
+      "diagnostics": 1
     },
     {
       "name": "shinydashboard",
@@ -712,6 +712,24 @@
       "column": 47,
       "label": "true_positive",
       "audit_group": "ry109-self-defaults"
+    },
+    {
+      "package": "ellmer",
+      "code": "RY132",
+      "path": "R/content.R",
+      "line": 123,
+      "column": 3,
+      "label": "true_positive",
+      "audit_group": "ry132-undeclared-package-deps"
+    },
+    {
+      "package": "ellmer",
+      "code": "RY132",
+      "path": "R/content.R",
+      "line": 424,
+      "column": 5,
+      "label": "true_positive",
+      "audit_group": "ry132-undeclared-package-deps"
     },
     {
       "package": "ellmer",
@@ -1126,6 +1144,15 @@
       "column": 32,
       "label": "true_positive",
       "audit_group": "ry109-self-defaults"
+    },
+    {
+      "package": "pagedown",
+      "code": "RY132",
+      "path": "R/utils.R",
+      "line": 35,
+      "column": 9,
+      "label": "true_positive",
+      "audit_group": "ry132-undeclared-package-deps"
     },
     {
       "package": "pak",
@@ -1714,6 +1741,15 @@
     },
     {
       "package": "torch",
+      "code": "RY132",
+      "path": "R/utils-data-dataloader.R",
+      "line": 804,
+      "column": 22,
+      "label": "true_positive",
+      "audit_group": "ry132-undeclared-package-deps"
+    },
+    {
+      "package": "torch",
       "code": "RY001",
       "path": "tools/torchgen/R/cpp.R",
       "line": 747,
@@ -1759,7 +1795,7 @@
     }
   ],
   "classification": {
-    "true_positive": 101,
+    "true_positive": 105,
     "false_positive": 45
   },
   "audit_group_counts": {
@@ -1772,6 +1808,7 @@
     "ry001-null-union": 3,
     "ry109-self-defaults": 25,
     "ry111-constant-shadowing": 21,
+    "ry132-undeclared-package-deps": 4,
     "test-fixture": 40,
     "type-narrowing": 9,
     "upstream-package": 24

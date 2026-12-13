@@ -72,6 +72,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "RY129",
         "emitted for a file the parser declines, not the checker",
     ),
+    (
+        "RY132",
+        "requires a package DESCRIPTION manifest and package directory layout",
+    ),
 ];
 
 /// The probe matrix. Order follows the rule registry. When you add a rule to

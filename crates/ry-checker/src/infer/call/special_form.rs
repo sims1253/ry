@@ -557,7 +557,7 @@ impl Checker {
                 }
             })
         {
-            return Some(self.infer_attach_call(parsed, args, scope));
+            return Some(self.infer_attach_call(parsed, args, span, scope));
         }
 
         // Formula construction and expression-vector constructors quote
@@ -613,8 +613,17 @@ impl Checker {
 
         // `requireNamespace("pkg")` makes qualified `pkg::name` lookups
         // available, but unlike library/require it does NOT attach the
-        // package or introduce unqualified bindings. Let it fall through
-        // to the base typeshed without adding it to `self.loaded`.
+        // package or introduce unqualified bindings. Check RY132 on literal
+        // package names before letting it fall through to the base typeshed.
+        if unmasked
+            && crate::semantic_lists::bare_name(semantic_name) == "requireNamespace"
+            && self.resolves_to_base_lenient(semantic_name, scope)
+            && !scope.data_mask_unknown
+            && let Some((package, pkg_span)) =
+                crate::infer::narrow::literal_require_namespace_package(args)
+        {
+            self.check_declared_package_dependency(package, pkg_span);
+        }
 
         // Foreign-function-interface primitives (`.Call`, `.C`,
         // `.Fortran`, `.External`, `.External2`, `.Internal`). Their
@@ -920,9 +929,22 @@ impl Checker {
         &mut self,
         parsed: ry_workspace::AttachCall<'_>,
         args: &[Arg],
+        call_span: Span,
         scope: &mut Scope,
     ) -> RType {
         use ry_workspace::{AttachCallKind, TriBool};
+
+        if parsed.valid_match
+            && !parsed.has_dots
+            && !parsed.conflicting_filters
+            && parsed.help_arg.is_none()
+            && let Some(package) = parsed.package
+        {
+            let pkg_span = parsed
+                .package_arg
+                .map_or(call_span, |index| span_of(&args[index].value));
+            self.check_declared_package_dependency(package, pkg_span);
+        }
 
         if parsed.valid_match {
             // Infer ordinary evaluated control arguments before applying

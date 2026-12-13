@@ -526,6 +526,7 @@ impl Checker {
         // local or project function is selected instead (call-head rule),
         // so only an unshadowed qualified head reaches the namespace.
         self.maybe_check_failed_namespace_access(&name, span_of(func), scope);
+        self.maybe_check_undeclared_namespace_access(&name, span_of(func), scope);
         self.note_call_head_namespace(span, &name, scope);
 
         // An explicitly qualified typed package value is known not to be

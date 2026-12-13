@@ -175,6 +175,7 @@ const R7_NA_RULES: &[&str] = &[
     "RY091", "RY092", "RY094", "RY096", "RY097", "RY098", "RY101", "RY102", "RY108", "RY109",
     "RY111", "RY112", "RY113", "RY114", "RY115", "RY116", "RY117", "RY118", "RY120", "RY121",
     "RY122", "RY123", "RY124", "RY125", "RY126", "RY127", "RY128", "RY129", "RY130", "RY131",
+    "RY132",
 ];
 
 /// Run R7 over all applicable rule families and report the classification.
@@ -600,6 +601,10 @@ const VERDICTS: &[Verdict] = &[
     },
     Verdict {
         code: "RY131",
+        verdict: "keep",
+    },
+    Verdict {
+        code: "RY132",
         verdict: "keep",
     },
 ];

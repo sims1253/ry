@@ -1,1 +1,3 @@
+R/content.R:123:3 RY132
+R/content.R:424:5 RY132
 R/provider-claude-files.R:149:36 RY109

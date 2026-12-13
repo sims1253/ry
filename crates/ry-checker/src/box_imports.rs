@@ -83,7 +83,7 @@ pub(crate) struct BoxInventory {
 
 #[derive(Debug)]
 enum Target {
-    Package(String),
+    Package(String, Span),
     Module(Vec<String>, Span),
     UnresolvedModule,
 }
@@ -206,7 +206,9 @@ fn parse_import(argument: &Arg) -> Option<Import> {
         None => None,
     };
     let target = match segments.as_slice() {
-        [package] if package != "." && package != ".." => Target::Package(package.clone()),
+        [package] if package != "." && package != ".." => {
+            Target::Package(package.clone(), path_span)
+        }
         [first, ..] if first == "." || first == ".." => Target::Module(segments, path_span),
         // Non-relative modules use box's search path, which is not
         // modeled. Their aliases and selections still bind opaque values.
@@ -941,10 +943,13 @@ impl Checker {
                 continue;
             };
             let (inventory, object) = match import.target {
-                Target::Package(package) => (
-                    Some(self.box_package_inventory(&package)),
-                    Some(BoxObject::Package(package)),
-                ),
+                Target::Package(package, path_span) => {
+                    self.check_declared_package_dependency(&package, path_span);
+                    (
+                        Some(self.box_package_inventory(&package)),
+                        Some(BoxObject::Package(package)),
+                    )
+                }
                 Target::Module(segments, path_span) => {
                     let inventory = self.box_module_inventory(&segments, path_span);
                     let object = inventory.clone().map(BoxObject::Module);
@@ -1102,7 +1107,13 @@ impl Checker {
             self.infer_args_for_diagnostics(args, scope);
             return Some(RType::unknown());
         }
-        (name == "box::use").then(|| self.infer_box_use(args, scope))
+        (name == "box::use"
+            && !self.qualified_name_bound_locally(name, scope)
+            && !crate::infer::ops_chooser::operator_rebound(self, "::", scope))
+        .then(|| {
+            self.maybe_check_undeclared_namespace_access(name, infer::span_of(func), scope);
+            self.infer_box_use(args, scope)
+        })
     }
 
     fn infer_box_callable(

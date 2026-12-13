@@ -1,0 +1,13 @@
+fix: Add the package to `Imports`, `Depends`, or `Suggests` in `DESCRIPTION`.
+--- DESCRIPTION
+Package: demo
+Version: 0.1.0
+Imports: stats
+--- R/flagged.R
+parse_payload <- function(text) {
+  jsonlite::fromJSON(text)
+}
+--- R/fixed.R
+parse_payload <- function(text) {
+  stats::median(text)
+}

@@ -4,6 +4,7 @@ use super::*;
 
 mod apply;
 mod extract;
+pub(crate) use extract::literal_require_namespace_package;
 #[cfg(test)]
 mod tests;
 

@@ -144,6 +144,11 @@ impl Definitions {
         self.live.contains_key(raw)
     }
 
+    /// Borrow the live project function for an exact raw spelling.
+    pub(crate) fn live_by_raw(&self, raw: &str) -> Option<&UserFn> {
+        self.live.get(raw)
+    }
+
     /// Whether some raw spelling starts with `generic` followed by `.`.
     pub(crate) fn has_method_prefix(&self, generic: &str) -> bool {
         self.method_prefixes.contains(generic)

@@ -382,7 +382,14 @@ impl Checker {
             );
         }
         if !speculative {
-            self.check_typeshed_call_arguments(lookup_name, &signature, args, &arg_types, span);
+            self.check_typeshed_call_arguments(
+                lookup_name,
+                !bare,
+                &signature,
+                args,
+                &arg_types,
+                span,
+            );
         }
         let result = self.apply_sig(&signature, &arg_types, args);
         if self.capturing_uses() {

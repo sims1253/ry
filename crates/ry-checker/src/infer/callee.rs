@@ -39,6 +39,7 @@ pub(super) struct CallHead {
     contract_applies: bool,
     bound_definition: Option<FunctionId>,
     pub(super) base_list_apply: bool,
+    pub(super) qualified: bool,
 }
 
 impl CallHead {
@@ -266,6 +267,7 @@ impl Checker {
             contract_applies,
             bound_definition,
             base_list_apply,
+            qualified,
         }
     }
 
@@ -754,7 +756,14 @@ impl Checker {
                 self.check_contract_demand(lookup_name, head, args, arg_types);
             }
             ResolvedCallee::Stub(signature) => {
-                self.check_typeshed_call_arguments(lookup_name, signature, args, arg_types, span);
+                self.check_typeshed_call_arguments(
+                    lookup_name,
+                    head.qualified,
+                    signature,
+                    args,
+                    arg_types,
+                    span,
+                );
             }
             _ => {}
         }

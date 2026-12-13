@@ -338,3 +338,19 @@ fn complete_stub_library_preserves_widened_call_contracts() {
         "set_bare_loaded(dplyr) must keep widened demand contract RY092: {diags:?}"
     );
 }
+
+#[test]
+fn default_writes_masking_required_base_symbols_suppress_widened_contracts() {
+    let demand = check("f <- function(x, y = { `+` <- paste; NULL }) { z <- y; x + 1L }\nf('a')\n");
+    assert!(
+        demand.iter().all(|d| d.code != "RY092"),
+        "default writing `+` must suppress widened demand contract: {demand:?}"
+    );
+    let identity = check(
+        "id <- function(x, y = { return <- function(v) 10L; NULL }) { z <- y; return(x) }\nr <- id('a')\nr + 1L\n",
+    );
+    assert!(
+        identity.iter().all(|d| d.code != "RY040"),
+        "default writing `return` must suppress widened identity contract: {identity:?}"
+    );
+}

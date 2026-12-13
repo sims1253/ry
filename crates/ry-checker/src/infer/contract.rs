@@ -444,14 +444,15 @@ impl CallContract {
         else {
             return None;
         };
+        let writes = crate::collect::default_local_writes(params);
         let formal_masks = contract.required_base_symbols().any(|symbol| {
             params
                 .iter()
                 .any(|param| semantic_argument_name(&param.name) == symbol)
+                || writes.may_write(symbol)
         });
         let name = semantic_argument_name(&params[contract.formal()].name);
-        (!formal_masks && !crate::collect::default_local_writes(params).may_write(name))
-            .then_some(contract)
+        (!formal_masks && !writes.may_write(name)).then_some(contract)
     }
 
     pub(crate) fn formal(self) -> usize {

@@ -945,6 +945,7 @@ impl Checker {
     pub(crate) fn collect_file_fns(&mut self, file: &SourceFile) -> FileAttachments {
         self.path = file.path.clone();
         self.native_path.clone_from(&file.native_path);
+        self.source = file.source.clone();
         self.collect_fns(&file.stmts);
         let (every, eager, selections) = self.collect_raw_attachments(&file.stmts);
         // `eager` is walked with `fn_bodies: false` and the same callback as

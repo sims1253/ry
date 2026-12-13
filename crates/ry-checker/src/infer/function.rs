@@ -647,7 +647,7 @@ impl Checker {
         body: &[Stmt],
         function_span: Span,
     ) {
-        let possible_default_writes = if self.discarding || !self.declarations.has_contracts() {
+        let possible_default_writes = if self.discarding {
             crate::collect::WriteSet::default()
         } else {
             crate::collect::default_local_writes(params)

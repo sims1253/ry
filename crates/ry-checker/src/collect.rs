@@ -574,7 +574,7 @@ impl Checker {
             || default_writes.may_write("return")
             || self.namespace_may_mask_return()
             || self.file_box_masks_return;
-        let contract = CallContract::derive(params, &body, span);
+        let contract = CallContract::derive(params, &body, span, &self.source);
         // We infer param types from defaults alone; params without a
         // default start as UNKNOWN (callers can refine them later).
         let params: Vec<UserParam> = params

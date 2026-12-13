@@ -1,0 +1,53 @@
+{
+  "schema_version": "2",
+  "package": "carrier",
+  "version": "0.0.1",
+  "functions": {
+    "crate": {
+      "params": [
+        {
+          "name": ".fn",
+          "required": true
+        },
+        "...",
+        ".parent_env",
+        ".error_arg",
+        ".error_call"
+      ],
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false,
+        "class": [
+          "crate"
+        ],
+        "note": "new_crate() returns structure(fn, class = \"crate\") for every non-error path: formulas go through rlang::as_function(), plain closures are re-enveloped, namespace functions and primitives are wrapped in a delegating closure, and existing crates pass through unchanged. Source: carrier 0.4.0 crate() and new_crate() bodies."
+      }
+    },
+    "is_crate": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "logical",
+        "length": "1",
+        "na": false,
+        "note": "inherits(x, \"crate\"). Source: carrier 0.4.0."
+      }
+    }
+  },
+  "s3_methods": [
+    {
+      "generic": "print",
+      "class": "crate",
+      "params": [
+        "x",
+        "..."
+      ],
+      "return": "arg0"
+    }
+  ]
+}

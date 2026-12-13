@@ -1,8 +1,25 @@
 {
   "schema_version": "2",
   "package": "dplyr",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "functions": {
+    "%>%": {
+      "params": [
+        {
+          "name": "lhs",
+          "required": true
+        },
+        {
+          "name": "rhs",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "across": {
       "params": [
         ".cols",
@@ -19,7 +36,9 @@
         "length": "unknown",
         "na": false
       },
-      "injection": {".cols": "full"}
+      "injection": {
+        ".cols": "full"
+      }
     },
     "add_count": {
       "params": [
@@ -38,7 +57,62 @@
         "...": "data_mask",
         "wt": "data_mask"
       },
-      "injection": {"...": "full", "wt": "full"}
+      "injection": {
+        "...": "full",
+        "wt": "full"
+      }
+    },
+    "add_count_": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        },
+        "wt",
+        "sort"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "add_row": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "...",
+        ".before",
+        ".after"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "full"
+      }
+    },
+    "add_rownames": {
+      "params": [
+        {
+          "name": "df",
+          "required": true
+        },
+        "var"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "add_tally": {
       "params": [
@@ -54,7 +128,61 @@
       "eval": {
         "wt": "data_mask"
       },
-      "injection": {"wt": "full"}
+      "injection": {
+        "wt": "full"
+      }
+    },
+    "add_tally_": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "wt",
+          "required": true
+        },
+        "sort"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_equal": {
+      "params": [
+        {
+          "name": "target",
+          "required": true
+        },
+        {
+          "name": "current",
+          "required": true
+        },
+        "ignore_col_order",
+        "ignore_row_order",
+        "convert",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "all_of": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "all_vars": {
       "params": [
@@ -67,7 +195,44 @@
       "eval": {
         "expr": "data_mask"
       },
-      "injection": {"expr": "full"}
+      "injection": {
+        "expr": "full"
+      }
+    },
+    "anti_join": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "by",
+        "copy",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "any_of": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "any_vars": {
       "params": [
@@ -80,7 +245,9 @@
       "eval": {
         "expr": "data_mask"
       },
-      "injection": {"expr": "full"}
+      "injection": {
+        "expr": "full"
+      }
     },
     "arrange": {
       "params": [
@@ -100,7 +267,183 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "arrange_": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "...",
+        ".dots"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "arrange_all": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        ".funs",
+        "...",
+        ".by_group",
+        ".locale"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "arrange_at": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".vars",
+          "required": true
+        },
+        ".funs",
+        "...",
+        ".by_group",
+        ".locale"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "arrange_if": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".predicate",
+          "required": true
+        },
+        ".funs",
+        "...",
+        ".by_group",
+        ".locale"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as.tbl": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_data_frame": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_label": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_tibble": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        ".rows",
+        ".name_repair",
+        "rownames"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "auto_copy": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "copy",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "between": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "left",
+          "required": true
+        },
+        {
+          "name": "right",
+          "required": true
+        },
+        "...",
+        "ptype"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "bind_cols": {
       "params": [
@@ -114,7 +457,9 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "splice"}
+      "injection": {
+        "...": "splice"
+      }
     },
     "bind_rows": {
       "params": [
@@ -129,7 +474,9 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "splice"}
+      "injection": {
+        "...": "splice"
+      }
     },
     "c_across": {
       "params": [
@@ -142,7 +489,174 @@
       "eval": {
         "cols": "tidy_select"
       },
-      "injection": {"cols": "full"}
+      "injection": {
+        "cols": "full"
+      }
+    },
+    "case_match": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        "...",
+        ".default",
+        ".ptype"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "case_when": {
+      "params": [
+        "...",
+        ".default",
+        ".unmatched",
+        ".ptype",
+        ".size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "check_dbplyr": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "coalesce": {
+      "params": [
+        "...",
+        ".ptype",
+        ".size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "collapse": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "collect": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "combine": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "common_by": {
+      "params": [
+        "by",
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "compute": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "consecutive_id": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "contains": {
+      "params": [
+        {
+          "name": "match",
+          "required": true
+        },
+        "ignore.case",
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "copy_to": {
+      "params": [
+        {
+          "name": "dest",
+          "required": true
+        },
+        {
+          "name": "df",
+          "required": true
+        },
+        "name",
+        "overwrite",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "count": {
       "params": [
@@ -164,7 +678,534 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full", "wt": "full"}
+      "injection": {
+        "...": "full",
+        "wt": "full"
+      }
+    },
+    "count_": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        },
+        "wt",
+        "sort",
+        ".drop"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cross_join": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "...",
+        "copy",
+        "suffix"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cumall": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cumany": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cume_dist": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cummean": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cur_column": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cur_data": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cur_data_all": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cur_group": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cur_group_id": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cur_group_rows": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "data_frame": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "full"
+      }
+    },
+    "db_analyze": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_begin": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_commit": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_create_index": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        {
+          "name": "columns",
+          "required": true
+        },
+        "name",
+        "unique",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_create_indexes": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        "indexes",
+        "unique",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_create_table": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        {
+          "name": "types",
+          "required": true
+        },
+        "temporary",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_data_type": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "fields",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_desc": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_drop_table": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        "force",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_explain": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "sql",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_has_table": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_insert_into": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_list_tables": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_query_fields": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "sql",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_query_rows": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "sql",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_rollback": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_save_query": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "sql",
+          "required": true
+        },
+        {
+          "name": "name",
+          "required": true
+        },
+        "temporary",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_write_table": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        {
+          "name": "types",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true
+        },
+        "temporary",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dense_rank": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "desc": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dim_desc": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "distinct": {
       "params": [
@@ -184,7 +1225,105 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "distinct_": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "...",
+        {
+          "name": ".dots",
+          "required": true
+        },
+        ".keep_all"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "distinct_all": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        ".funs",
+        "...",
+        ".keep_all"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "distinct_at": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".vars",
+          "required": true
+        },
+        ".funs",
+        "...",
+        ".keep_all"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "distinct_if": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".predicate",
+          "required": true
+        },
+        ".funs",
+        "...",
+        ".keep_all"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "distinct_prepare": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        },
+        "group_vars",
+        ".keep_all",
+        "caller_env",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "do": {
       "params": [
@@ -198,7 +1337,215 @@
       "eval": {
         "...": "data_mask"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "do_": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "...",
+        ".dots"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dplyr_col_modify": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "cols",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dplyr_reconstruct": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "template",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dplyr_row_slice": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "i",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ends_with": {
+      "params": [
+        {
+          "name": "match",
+          "required": true
+        },
+        "ignore.case",
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "enexpr": {
+      "params": [
+        {
+          "name": "arg",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "enexprs": {
+      "params": [
+        "...",
+        ".named",
+        ".ignore_empty",
+        ".ignore_null",
+        ".unquote_names",
+        ".homonyms",
+        ".check_assign"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "enquo": {
+      "params": [
+        {
+          "name": "arg",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "enquos": {
+      "params": [
+        "...",
+        ".named",
+        ".ignore_empty",
+        ".ignore_null",
+        ".unquote_names",
+        ".homonyms",
+        ".check_assign"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ensym": {
+      "params": [
+        {
+          "name": "arg",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ensyms": {
+      "params": [
+        "...",
+        ".named",
+        ".ignore_empty",
+        ".ignore_null",
+        ".unquote_names",
+        ".homonyms",
+        ".check_assign"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "everything": {
+      "params": [
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "explain": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "expr": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "filter": {
       "params": [
@@ -220,7 +1567,87 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full", ".by": "full"}
+      "injection": {
+        "...": "full",
+        ".by": "full"
+      }
+    },
+    "filter_": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "...",
+        ".dots"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "filter_all": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".vars_predicate",
+          "required": true
+        },
+        ".preserve"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "filter_at": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".vars",
+          "required": true
+        },
+        {
+          "name": ".vars_predicate",
+          "required": true
+        },
+        ".preserve"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "filter_if": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".predicate",
+          "required": true
+        },
+        {
+          "name": ".vars_predicate",
+          "required": true
+        },
+        ".preserve"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "filter_out": {
       "params": [
@@ -237,7 +1664,26 @@
         "...": "data_mask",
         ".by": "tidy_select"
       },
-      "injection": {"...": "full", ".by": "full"}
+      "injection": {
+        "...": "full",
+        ".by": "full"
+      }
+    },
+    "first": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "order_by",
+        "default",
+        "na_rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "full_join": {
       "params": [
@@ -267,7 +1713,39 @@
       "eval": {
         "...": "data_mask"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "funs_": {
+      "params": [
+        {
+          "name": "dots",
+          "required": true
+        },
+        "args",
+        "env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "glimpse": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "width",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "group_by": {
       "params": [
@@ -289,7 +1767,361 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "group_by_": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "...",
+        ".dots",
+        "add"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_by_all": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        ".funs",
+        "...",
+        ".add",
+        ".drop"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_by_at": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".vars",
+          "required": true
+        },
+        ".funs",
+        "...",
+        ".add",
+        ".drop"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_by_drop_default": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_by_if": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".predicate",
+          "required": true
+        },
+        ".funs",
+        "...",
+        ".add",
+        ".drop"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_by_prepare": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "...",
+        ".add",
+        ".dots",
+        "add",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_cols": {
+      "params": [
+        "vars",
+        "data"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_data": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_indices": {
+      "params": [
+        ".data",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_indices_": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "...",
+        ".dots"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_keys": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_map": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".keep"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_modify": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".keep"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_nest": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        "...",
+        ".key",
+        "keep"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_rows": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_size": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_split": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        "...",
+        ".keep"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_trim": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        ".drop"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_vars": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "group_walk": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".keep"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "grouped_df": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        },
+        "drop"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "groups": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ident": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "if_all": {
       "params": [
@@ -305,7 +2137,9 @@
       "eval": {
         ".cols": "tidy_select"
       },
-      "injection": {".cols": "full"}
+      "injection": {
+        ".cols": "full"
+      }
     },
     "if_any": {
       "params": [
@@ -321,7 +2155,34 @@
       "eval": {
         ".cols": "tidy_select"
       },
-      "injection": {".cols": "full"}
+      "injection": {
+        ".cols": "full"
+      }
+    },
+    "if_else": {
+      "params": [
+        {
+          "name": "condition",
+          "required": true
+        },
+        {
+          "name": "true",
+          "required": true
+        },
+        {
+          "name": "false",
+          "required": true
+        },
+        "missing",
+        "...",
+        "ptype",
+        "size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "inner_join": {
       "params": [
@@ -339,6 +2200,76 @@
         ]
       }
     },
+    "intersect": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.grouped_df": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.src": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.tbl": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_grouped_df": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "join_by": {
       "params": [
         "..."
@@ -350,6 +2281,77 @@
         "mode": "opaque",
         "length": "unknown",
         "na": false
+      }
+    },
+    "lag": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n",
+        "default",
+        "order_by",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "last": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "order_by",
+        "default",
+        "na_rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "last_col": {
+      "params": [
+        "offset",
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "last_dplyr_warnings": {
+      "params": [
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lead": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n",
+        "default",
+        "order_by",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "left_join": {
@@ -366,6 +2368,62 @@
         "class": [
           "data.frame"
         ]
+      }
+    },
+    "lst": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "full"
+      }
+    },
+    "make_tbl": {
+      "params": [
+        {
+          "name": "subclass",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "matches": {
+      "params": [
+        {
+          "name": "match",
+          "required": true
+        },
+        "ignore.case",
+        "perl",
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "min_rank": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "mutate": {
@@ -385,7 +2443,126 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "mutate_": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "...",
+        ".dots"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mutate_all": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".funs",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mutate_at": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".vars",
+          "required": true
+        },
+        {
+          "name": ".funs",
+          "required": true
+        },
+        "...",
+        ".cols"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mutate_each": {
+      "params": [
+        {
+          "name": "tbl",
+          "required": true
+        },
+        {
+          "name": "funs",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mutate_each_": {
+      "params": [
+        {
+          "name": "tbl",
+          "required": true
+        },
+        {
+          "name": "funs",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mutate_if": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".predicate",
+          "required": true
+        },
+        {
+          "name": ".funs",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "n": {
       "params": [],
@@ -393,6 +2570,65 @@
         "mode": "integer",
         "length": "1",
         "na": false
+      }
+    },
+    "n_distinct": {
+      "params": [
+        "...",
+        "na.rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "n_groups": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "na_if": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "near": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "tol"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "nest_by": {
@@ -409,7 +2645,161 @@
       "eval": {
         "...": "data_mask"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "nest_join": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "by",
+        "copy",
+        "keep",
+        "name",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "new_grouped_df": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "groups",
+          "required": true
+        },
+        "...",
+        "class"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "new_rowwise_df": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        "group_data",
+        "...",
+        "class"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "nth": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "n",
+          "required": true
+        },
+        "order_by",
+        "default",
+        "na_rm"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ntile": {
+      "params": [
+        "x",
+        {
+          "name": "n",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "num_range": {
+      "params": [
+        {
+          "name": "prefix",
+          "required": true
+        },
+        {
+          "name": "range",
+          "required": true
+        },
+        "suffix",
+        "width",
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "one_of": {
+      "params": [
+        "...",
+        ".vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "order_by": {
+      "params": [
+        {
+          "name": "order_by",
+          "required": true
+        },
+        {
+          "name": "call",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "percent_rank": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "pick": {
       "params": [
@@ -426,7 +2816,23 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "progress_estimated": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        "min_time"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "pull": {
       "params": [
@@ -441,7 +2847,100 @@
         "length": "unknown",
         "na": false
       },
-      "injection": {"var": "full"}
+      "injection": {
+        "var": "full"
+      }
+    },
+    "quo": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "quo_name": {
+      "params": [
+        {
+          "name": "quo",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "quos": {
+      "params": [
+        "...",
+        ".named",
+        ".ignore_empty",
+        ".unquote_names"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "recode": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        "...",
+        ".default",
+        ".missing"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "recode_factor": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        "...",
+        ".default",
+        ".missing",
+        ".ordered"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "recode_values": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "from",
+        "to",
+        "default",
+        "unmatched",
+        "ptype"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "reframe": {
       "params": [
@@ -462,7 +2961,10 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full", ".by": "full"}
+      "injection": {
+        "...": "full",
+        ".by": "full"
+      }
     },
     "relocate": {
       "params": [
@@ -485,7 +2987,11 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full", ".before": "full", ".after": "full"}
+      "injection": {
+        "...": "full",
+        ".before": "full",
+        ".after": "full"
+      }
     },
     "rename": {
       "params": [
@@ -504,7 +3010,77 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "rename_": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "...",
+        ".dots"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rename_all": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        ".funs",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rename_at": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".vars",
+          "required": true
+        },
+        ".funs",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rename_if": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".predicate",
+          "required": true
+        },
+        ".funs",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "rename_with": {
       "params": [
@@ -521,7 +3097,40 @@
         "...": "tidy_select",
         ".cols": "tidy_select"
       },
-      "injection": {"...": "full", ".cols": "full"}
+      "injection": {
+        "...": "full",
+        ".cols": "full"
+      }
+    },
+    "replace_values": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "from",
+        "to"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "replace_when": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "right_join": {
       "params": [
@@ -539,6 +3148,145 @@
         ]
       }
     },
+    "row_number": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rows_append": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "...",
+        "copy",
+        "in_place"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rows_delete": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "by",
+        "...",
+        "unmatched",
+        "copy",
+        "in_place"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rows_insert": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "by",
+        "...",
+        "conflict",
+        "copy",
+        "in_place"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rows_patch": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "by",
+        "...",
+        "unmatched",
+        "copy",
+        "in_place"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rows_update": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "by",
+        "...",
+        "unmatched",
+        "copy",
+        "in_place"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rows_upsert": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "by",
+        "...",
+        "copy",
+        "in_place"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "rowwise": {
       "params": [
         "data",
@@ -551,7 +3299,26 @@
       "eval": {
         "...": "tidy_select"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "same_src": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "sample_frac": {
       "params": [
@@ -570,7 +3337,10 @@
         "size": "tidy_select",
         "weight": "tidy_select"
       },
-      "injection": {"size": "full", "weight": "full"}
+      "injection": {
+        "size": "full",
+        "weight": "full"
+      }
     },
     "sample_n": {
       "params": [
@@ -589,7 +3359,10 @@
         "size": "tidy_select",
         "weight": "tidy_select"
       },
-      "injection": {"size": "full", "weight": "full"}
+      "injection": {
+        "size": "full",
+        "weight": "full"
+      }
     },
     "select": {
       "params": [
@@ -608,7 +3381,147 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "select_": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "...",
+        ".dots"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "select_all": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        ".funs",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "select_at": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".vars",
+          "required": true
+        },
+        ".funs",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "select_if": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".predicate",
+          "required": true
+        },
+        ".funs",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "semi_join": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "by",
+        "copy",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "setdiff": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "setequal": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "show_query": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "slice": {
       "params": [
@@ -630,7 +3543,25 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full", ".by": "full"}
+      "injection": {
+        "...": "full",
+        ".by": "full"
+      }
+    },
+    "slice_": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "...",
+        ".dots"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "slice_head": {
       "params": [
@@ -648,7 +3579,10 @@
         "...": "data_mask",
         "by": "tidy_select"
       },
-      "injection": {"...": "full", "by": "full"}
+      "injection": {
+        "...": "full",
+        "by": "full"
+      }
     },
     "slice_max": {
       "params": [
@@ -675,7 +3609,11 @@
           "data.frame"
         ]
       },
-      "injection": {"order_by": "full", "by": "full", "...": "full"}
+      "injection": {
+        "order_by": "full",
+        "by": "full",
+        "...": "full"
+      }
     },
     "slice_min": {
       "params": [
@@ -702,7 +3640,11 @@
           "data.frame"
         ]
       },
-      "injection": {"order_by": "full", "by": "full", "...": "full"}
+      "injection": {
+        "order_by": "full",
+        "by": "full",
+        "...": "full"
+      }
     },
     "slice_sample": {
       "params": [
@@ -723,7 +3665,11 @@
         "by": "tidy_select",
         "weight_by": "data_mask"
       },
-      "injection": {"...": "full", "by": "full", "weight_by": "full"}
+      "injection": {
+        "...": "full",
+        "by": "full",
+        "weight_by": "full"
+      }
     },
     "slice_tail": {
       "params": [
@@ -741,7 +3687,307 @@
         "...": "data_mask",
         "by": "tidy_select"
       },
-      "injection": {"...": "full", "by": "full"}
+      "injection": {
+        "...": "full",
+        "by": "full"
+      }
+    },
+    "sql": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_escape_ident": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_escape_string": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_join": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        },
+        "type",
+        "by",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_select": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "select",
+          "required": true
+        },
+        {
+          "name": "from",
+          "required": true
+        },
+        "where",
+        "group_by",
+        "having",
+        "order_by",
+        "limit",
+        "distinct",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_semi_join": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "anti",
+        "by",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_set_op": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "method",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_subquery": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "from",
+          "required": true
+        },
+        "name",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_translate_env": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "src": {
+      "params": [
+        {
+          "name": "subclass",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "src_df": {
+      "params": [
+        "pkg",
+        "env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "src_local": {
+      "params": [
+        {
+          "name": "tbl",
+          "required": true
+        },
+        "pkg",
+        "env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "src_mysql": {
+      "params": [
+        {
+          "name": "dbname",
+          "required": true
+        },
+        "host",
+        "port",
+        "username",
+        "password",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "src_postgres": {
+      "params": [
+        "dbname",
+        "host",
+        "port",
+        "user",
+        "password",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "src_sqlite": {
+      "params": [
+        {
+          "name": "path",
+          "required": true
+        },
+        "create"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "src_tbls": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "starts_with": {
+      "params": [
+        {
+          "name": "match",
+          "required": true
+        },
+        "ignore.case",
+        "vars"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "summarise": {
       "params": [
@@ -763,7 +4009,127 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full", ".by": "full"}
+      "injection": {
+        "...": "full",
+        ".by": "full"
+      }
+    },
+    "summarise_": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "...",
+        ".dots"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "summarise_all": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".funs",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "summarise_at": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".vars",
+          "required": true
+        },
+        {
+          "name": ".funs",
+          "required": true
+        },
+        "...",
+        ".cols"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "summarise_each": {
+      "params": [
+        {
+          "name": "tbl",
+          "required": true
+        },
+        {
+          "name": "funs",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "summarise_each_": {
+      "params": [
+        {
+          "name": "tbl",
+          "required": true
+        },
+        {
+          "name": "funs",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "summarise_if": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".predicate",
+          "required": true
+        },
+        {
+          "name": ".funs",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "summarize": {
       "params": [
@@ -785,7 +4151,171 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full", ".by": "full"}
+      "injection": {
+        "...": "full",
+        ".by": "full"
+      }
+    },
+    "summarize_": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "...",
+        ".dots"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "summarize_all": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".funs",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "summarize_at": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".vars",
+          "required": true
+        },
+        {
+          "name": ".funs",
+          "required": true
+        },
+        "...",
+        ".cols"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "summarize_each": {
+      "params": [
+        {
+          "name": "tbl",
+          "required": true
+        },
+        {
+          "name": "funs",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "summarize_each_": {
+      "params": [
+        {
+          "name": "tbl",
+          "required": true
+        },
+        {
+          "name": "funs",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "summarize_if": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".predicate",
+          "required": true
+        },
+        {
+          "name": ".funs",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sym": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "symdiff": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "syms": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "tally": {
       "params": [
@@ -801,7 +4331,93 @@
       "eval": {
         "wt": "data_mask"
       },
-      "injection": {"wt": "full"}
+      "injection": {
+        "wt": "full"
+      }
+    },
+    "tally_": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "wt",
+          "required": true
+        },
+        "sort"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tbl": {
+      "params": [
+        {
+          "name": "src",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tbl_df": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tbl_nongroup_vars": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tbl_ptype": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tbl_vars": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "tibble": {
       "params": [
@@ -817,7 +4433,51 @@
           "data.frame"
         ]
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "top_frac": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "wt",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "top_n": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "wt",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "transmute": {
       "params": [
@@ -832,7 +4492,110 @@
         "...": "data_mask"
       },
       "schema_effect": "transmute",
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "transmute_": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "...",
+        ".dots"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "transmute_all": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".funs",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "transmute_at": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".vars",
+          "required": true
+        },
+        {
+          "name": ".funs",
+          "required": true
+        },
+        "...",
+        ".cols"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "transmute_if": {
+      "params": [
+        {
+          "name": ".tbl",
+          "required": true
+        },
+        {
+          "name": ".predicate",
+          "required": true
+        },
+        {
+          "name": ".funs",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tribble": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "type_sum": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "ungroup": {
       "params": [
@@ -850,7 +4613,72 @@
       "eval": {
         "...": "data_mask"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "union": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "union_all": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "validate_grouped_df": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "check_bounds"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "validate_rowwise_df": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "vars": {
       "params": [
@@ -863,7 +4691,46 @@
       "eval": {
         "...": "tidy_select"
       },
-      "injection": {"...": "full"}
+      "injection": {
+        "...": "full"
+      }
+    },
+    "when_all": {
+      "params": [
+        "...",
+        "na_rm",
+        "size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "when_any": {
+      "params": [
+        "...",
+        "na_rm",
+        "size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "where": {
+      "params": [
+        {
+          "name": "fn",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "with_groups": {
       "params": [
@@ -879,7 +4746,76 @@
       "eval": {
         ".groups": "tidy_select"
       },
-      "injection": {".groups": "full"}
+      "injection": {
+        ".groups": "full"
+      }
+    },
+    "with_order": {
+      "params": [
+        {
+          "name": "order_by",
+          "required": true
+        },
+        {
+          "name": "fun",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "wrap_dbplyr_obj": {
+      "params": [
+        {
+          "name": "obj_name",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    }
+  },
+  "datasets": {
+    ".data": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "band_instruments": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "band_instruments2": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "band_members": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "starwars": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
+    },
+    "storms": {
+      "mode": "opaque",
+      "length": "unknown",
+      "na": true
     }
   }
 }

@@ -200,3 +200,44 @@ fn native_caller_directory_drives_relative_module_lookup_in_cli() {
     std::fs::remove_file(unicode_dir.join("mod.r")).unwrap();
     check(&[root.path()], false);
 }
+
+#[test]
+fn box_installed_package_without_complete_stub_stays_conservative_for_loader_hooks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = tmp.path().join("library");
+    // An installed package with a literal NAMESPACE can still export names at
+    // load time via `.onLoad()` / `namespaceExport()`, so without a complete
+    // stub its inventory stays open (no false RY118).
+    let hook = lib.join("hookpkg");
+    std::fs::create_dir_all(&hook).unwrap();
+    std::fs::write(
+        hook.join("DESCRIPTION"),
+        "Package: hookpkg\nVersion: 0.1.0\n",
+    )
+    .unwrap();
+    std::fs::write(hook.join("NAMESPACE"), "export(good)\n").unwrap();
+
+    // `dplyr` has a complete embedded stub (`partial: false`), so missing
+    // exports emit RY118 even when a local NAMESPACE omits lazydata/hooks.
+    let script = tmp.path().join("use.R");
+    std::fs::write(
+        &script,
+        concat!(
+            "box::use(hookpkg[good, late])\n",
+            "box::use(hookpkg)\n",
+            "hookpkg$late()\n",
+            "box::use(dplyr[filtr, filter, starwars])\n",
+            "box::use(dplyr)\n",
+            "dplyr$filtr()\n",
+        ),
+    )
+    .unwrap();
+
+    let out = check()
+        .cwd(tmp.path())
+        .args(["use.R", "--output-format", "json"])
+        .env_remove("RY_NO_INSTALLED_LIBRARIES")
+        .env("R_LIBS", &lib)
+        .run();
+    assert_eq!(out.codes(), vec!["RY118", "RY118"], "{out:?}");
+}

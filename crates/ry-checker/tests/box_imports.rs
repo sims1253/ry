@@ -498,3 +498,134 @@ fn unsaved_unicode_module_overlay_does_not_borrow_raw_filename_source() {
         );
     }
 }
+
+#[test]
+fn box_package_missing_exports_respect_completeness_and_degradation() {
+    let root = tempfile::tempdir().unwrap();
+    let caller = root.path().join("run.R");
+
+    // 1. Complete embedded stub (`dplyr`, `partial: false`): missing attach-list
+    // and `$` member emit RY118, while exported functions and lazydata stay quiet.
+    let mut project = Project::new();
+    add(
+        &mut project,
+        &caller,
+        "box::use(dplyr[filtr, filter, starwars])\nbox::use(dplyr)\nd <- data.frame(mpg = c(21, 22.8))\ndplyr$filter(d, mpg > 21)\ndplyr$filtr(d)\n",
+    );
+    let diags = &project.check()[0].1;
+    let ry118: Vec<&str> = diags
+        .iter()
+        .filter(|d| d.code == "RY118")
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(
+        ry118,
+        vec![
+            "package `dplyr` does not export `filtr`",
+            "package `dplyr` does not export `filtr`",
+        ],
+        "{diags:#?}"
+    );
+
+    // 2. Partial user stub (`partial: true`) stays silent.
+    let partial_stub: ry_typeshed::Typeshed = serde_json::from_str(
+        r#"{
+            "schema_version": "2",
+            "package": "partialpkg",
+            "version": "0.1.0",
+            "partial": true,
+            "functions": {
+                "ok": {"params": ["x"], "return": {"mode": "integer", "length": "1"}}
+            }
+        }"#,
+    )
+    .unwrap();
+    let mut partial_project = Project::new();
+    partial_project.set_user_stubs(Arc::new(std::collections::BTreeMap::from([(
+        "partialpkg".to_string(),
+        partial_stub,
+    )])));
+    add(
+        &mut partial_project,
+        &caller,
+        "box::use(partialpkg[missing])\nbox::use(partialpkg)\npartialpkg$missing()\n",
+    );
+    assert!(
+        !has(&partial_project.check()[0].1, "RY118"),
+        "partial stub must not emit RY118"
+    );
+
+    // 3. Degraded embedded stub (version drift) stays silent on missing exports.
+    let mut drifted = Project::new();
+    drifted.set_degraded_stubs(std::collections::BTreeSet::from(["dplyr".to_string()]));
+    add(
+        &mut drifted,
+        &caller,
+        "box::use(dplyr[filtr])\nbox::use(dplyr)\ndplyr$filtr()\n",
+    );
+    assert!(
+        !has(&drifted.check()[0].1, "RY118"),
+        "drifted stub must not emit RY118"
+    );
+
+    // 4. `base` has no NAMESPACE file and its flattened stub stays conservative
+    // until #1066 lands per-package standard-package ownership.
+    let mut base_project = Project::new();
+    add(
+        &mut base_project,
+        &caller,
+        "box::use(base[definitely_not_exported])\n",
+    );
+    assert!(!has(&base_project.check()[0].1, "RY118"));
+
+    // 5. Unaudited embedded stubs (e.g. `stringr`, whose lazydata datasets such
+    // as `words` are not yet enumerated) stay open (no false RY118).
+    let mut stringr_project = Project::new();
+    add(
+        &mut stringr_project,
+        &caller,
+        "box::use(stringr[words, fruit, sentences])\nbox::use(stringr)\nstringr$words\n",
+    );
+    assert!(
+        !has(&stringr_project.check()[0].1, "RY118"),
+        "unaudited stringr stub must not emit false RY118 for lazydata"
+    );
+
+    // 6. A user stub opting in with `"exports_complete": true` enables RY118.
+    let complete_stub: ry_typeshed::Typeshed = serde_json::from_str(
+        r#"{
+            "schema_version": "2",
+            "package": "completepkg",
+            "version": "0.1.0",
+            "exports_complete": true,
+            "functions": {
+                "ok": {"params": ["x"], "return": {"mode": "integer", "length": "1"}}
+            }
+        }"#,
+    )
+    .unwrap();
+    let mut complete_project = Project::new();
+    complete_project.set_user_stubs(Arc::new(std::collections::BTreeMap::from([(
+        "completepkg".to_string(),
+        complete_stub,
+    )])));
+    add(
+        &mut complete_project,
+        &caller,
+        "box::use(completepkg[ok, typo])\nbox::use(completepkg)\ncompletepkg$typo()\n",
+    );
+    let complete_diags = &complete_project.check()[0].1;
+    let complete_ry118: Vec<&str> = complete_diags
+        .iter()
+        .filter(|d| d.code == "RY118")
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(
+        complete_ry118,
+        vec![
+            "package `completepkg` does not export `typo`",
+            "package `completepkg` does not export `typo`",
+        ],
+        "{complete_diags:#?}"
+    );
+}

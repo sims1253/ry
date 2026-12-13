@@ -1,9 +1,1777 @@
 {
   "schema_version": "2",
   "package": "shiny",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "partial": true,
   "functions": {
+    "..stacktraceoff..": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "..stacktraceon..": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "HTML": {
+      "params": [
+        {
+          "name": "text",
+          "required": true
+        },
+        "...",
+        ".noWS"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "NS": {
+      "params": [
+        {
+          "name": "namespace",
+          "required": true
+        },
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "a": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "absolutePanel": {
+      "params": [
+        "...",
+        "top",
+        "left",
+        "right",
+        "bottom",
+        "width",
+        "height",
+        "draggable",
+        "fixed",
+        "cursor"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "actionButton": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "label",
+          "required": true
+        },
+        "icon",
+        "width",
+        "disabled",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "actionLink": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "label",
+          "required": true
+        },
+        "icon",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "addResourcePath": {
+      "params": [
+        {
+          "name": "prefix",
+          "required": true
+        },
+        {
+          "name": "directoryPath",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "animationOptions": {
+      "params": [
+        "interval",
+        "loop",
+        "playButton",
+        "pauseButton"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "appendTab": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "tab",
+          "required": true
+        },
+        "select",
+        "menuName",
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as.shiny.appobj": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "basicPage": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bindCache": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "cache"
+      ],
+      "eval": {
+        "...": "quoted_expression"
+      },
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bindEvent": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "ignoreNULL",
+        "ignoreInit",
+        "once",
+        "label"
+      ],
+      "eval": {
+        "...": "quoted_expression"
+      },
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bookmarkButton": {
+      "params": [
+        "label",
+        "icon",
+        "title",
+        "...",
+        "id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bootstrapLib": {
+      "params": [
+        "theme"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bootstrapPage": {
+      "params": [
+        "...",
+        "title",
+        "theme",
+        "lang"
+      ],
+      "injection": {
+        "...": "splice"
+      },
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "br": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "browserViewer": {
+      "params": [
+        "browser"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "brushOpts": {
+      "params": [
+        {
+          "name": "id",
+          "required": true
+        },
+        "fill",
+        "stroke",
+        "opacity",
+        "delay",
+        "delayType",
+        "clip",
+        "direction",
+        "resetOnNew"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "brushedPoints": {
+      "params": [
+        {
+          "name": "df",
+          "required": true
+        },
+        {
+          "name": "brush",
+          "required": true
+        },
+        "xvar",
+        "yvar",
+        "panelvar1",
+        "panelvar2",
+        "allRows"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "busyIndicatorOptions": {
+      "params": [
+        "...",
+        "spinner_type",
+        "spinner_color",
+        "spinner_size",
+        "spinner_delay",
+        "spinner_selector",
+        "fade_opacity",
+        "fade_selector",
+        "pulse_background",
+        "pulse_height",
+        "pulse_speed"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "callModule": {
+      "params": [
+        {
+          "name": "module",
+          "required": true
+        },
+        {
+          "name": "id",
+          "required": true
+        },
+        "...",
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "captureStackTraces": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "checkboxGroupInput": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "label",
+          "required": true
+        },
+        "choices",
+        "selected",
+        "inline",
+        "width",
+        "choiceNames",
+        "choiceValues"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "checkboxInput": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "label",
+          "required": true
+        },
+        "value",
+        "width"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "clickOpts": {
+      "params": [
+        {
+          "name": "id",
+          "required": true
+        },
+        "clip"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "code": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "column": {
+      "params": [
+        {
+          "name": "width",
+          "required": true
+        },
+        "...",
+        "offset"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "conditionStackTrace": {
+      "params": [
+        {
+          "name": "cond",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "conditionStackTrace<-": {
+      "params": [
+        {
+          "name": "cond",
+          "required": true
+        },
+        {
+          "name": "value",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "conditionalPanel": {
+      "params": [
+        {
+          "name": "condition",
+          "required": true
+        },
+        "...",
+        "ns"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "createRenderFunction": {
+      "params": [
+        {
+          "name": "func",
+          "required": true
+        },
+        "transform",
+        "outputFunc",
+        "outputArgs",
+        "cacheHint",
+        "cacheWriteHook",
+        "cacheReadHook"
+      ],
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "createWebDependency": {
+      "params": [
+        {
+          "name": "dependency",
+          "required": true
+        },
+        "scrubFile"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dataTableOutput": {
+      "params": [
+        {
+          "name": "outputId",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dateInput": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "label",
+          "required": true
+        },
+        "value",
+        "min",
+        "max",
+        "format",
+        "startview",
+        "weekstart",
+        "language",
+        "width",
+        "autoclose",
+        "datesdisabled",
+        "daysofweekdisabled"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dateRangeInput": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "label",
+          "required": true
+        },
+        "start",
+        "end",
+        "min",
+        "max",
+        "format",
+        "startview",
+        "weekstart",
+        "language",
+        "separator",
+        "width",
+        "autoclose"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dblclickOpts": {
+      "params": [
+        {
+          "name": "id",
+          "required": true
+        },
+        "clip",
+        "delay"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "debounce": {
+      "params": [
+        {
+          "name": "r",
+          "required": true
+        },
+        {
+          "name": "millis",
+          "required": true
+        },
+        "priority",
+        "domain"
+      ],
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "devmode": {
+      "params": [
+        "devmode",
+        "verbose"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialogViewer": {
+      "params": [
+        {
+          "name": "dialogName",
+          "required": true
+        },
+        "width",
+        "height"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "diskCache": {
+      "params": [
+        "dir",
+        "max_size",
+        "max_age",
+        "max_n",
+        "evict",
+        "destroy_on_finalize",
+        "missing",
+        "exec_missing",
+        "logfile"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "div": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "downloadButton": {
+      "params": [
+        {
+          "name": "outputId",
+          "required": true
+        },
+        "label",
+        "class",
+        "...",
+        "icon",
+        "enabled"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "downloadHandler": {
+      "params": [
+        {
+          "name": "filename",
+          "required": true
+        },
+        {
+          "name": "content",
+          "required": true
+        },
+        "contentType",
+        "outputArgs"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "downloadLink": {
+      "params": [
+        {
+          "name": "outputId",
+          "required": true
+        },
+        "label",
+        "class",
+        "...",
+        "enabled"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "em": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "enableBookmarking": {
+      "params": [
+        "store"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "eventReactive": {
+      "params": [
+        {
+          "name": "eventExpr",
+          "required": true
+        },
+        {
+          "name": "valueExpr",
+          "required": true
+        },
+        "event.env",
+        "event.quoted",
+        "value.env",
+        "value.quoted",
+        "...",
+        "label",
+        "domain",
+        "ignoreNULL",
+        "ignoreInit"
+      ],
+      "eval": {
+        "eventExpr": "quoted_expression",
+        "valueExpr": "quoted_expression"
+      },
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "exportTestValues": {
+      "params": [
+        "...",
+        "quoted_",
+        "env_",
+        "session_"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "exprToFunction": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        },
+        "env",
+        "quoted"
+      ],
+      "eval": {
+        "expr": "quoted_expression"
+      },
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "fileInput": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "label",
+          "required": true
+        },
+        "multiple",
+        "accept",
+        "width",
+        "buttonLabel",
+        "placeholder",
+        "capture"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "fillCol": {
+      "params": [
+        "...",
+        "flex",
+        "width",
+        "height"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "fillPage": {
+      "params": [
+        "...",
+        "padding",
+        "title",
+        "bootstrap",
+        "theme",
+        "lang"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "fillRow": {
+      "params": [
+        "...",
+        "flex",
+        "width",
+        "height"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "fixedPage": {
+      "params": [
+        "...",
+        "title",
+        "theme",
+        "lang"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "fixedPanel": {
+      "params": [
+        "...",
+        "top",
+        "left",
+        "right",
+        "bottom",
+        "width",
+        "height",
+        "draggable",
+        "cursor"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "fixedRow": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "flowLayout": {
+      "params": [
+        "...",
+        "cellArgs"
+      ],
+      "injection": {
+        "...": "splice"
+      },
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "fluidPage": {
+      "params": [
+        "...",
+        "title",
+        "theme",
+        "lang"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "fluidRow": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "freezeReactiveVal": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "null",
+        "length": "0",
+        "na": false
+      }
+    },
+    "freezeReactiveValue": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "name",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "null",
+        "length": "0",
+        "na": false
+      }
+    },
+    "getCurrentOutputInfo": {
+      "params": [
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "getCurrentTheme": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "getDefaultReactiveDomain": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "getQueryString": {
+      "params": [
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "getShinyOption": {
+      "params": [
+        {
+          "name": "name",
+          "required": true
+        },
+        "default"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "getUrlHash": {
+      "params": [
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "get_devmode_option": {
+      "params": [
+        {
+          "name": "name",
+          "required": true
+        },
+        "default",
+        "devmode_default",
+        "devmode_message"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "h1": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "h2": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "h3": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "h4": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "h5": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "h6": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "headerPanel": {
+      "params": [
+        {
+          "name": "title",
+          "required": true
+        },
+        "windowTitle"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "helpText": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "hideTab": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "target",
+          "required": true
+        },
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "hoverOpts": {
+      "params": [
+        {
+          "name": "id",
+          "required": true
+        },
+        "delay",
+        "delayType",
+        "clip",
+        "nullOutside"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "hr": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "htmlOutput": {
+      "params": [
+        {
+          "name": "outputId",
+          "required": true
+        },
+        "inline",
+        "container",
+        "fill",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "htmlTemplate": {
+      "params": [
+        "filename",
+        "...",
+        "text_",
+        "document_"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "httpResponse": {
+      "params": [
+        "status",
+        "content_type",
+        "content",
+        "headers"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "icon": {
+      "params": [
+        {
+          "name": "name",
+          "required": true
+        },
+        "class",
+        "lib",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "imageOutput": {
+      "params": [
+        {
+          "name": "outputId",
+          "required": true
+        },
+        "width",
+        "height",
+        "click",
+        "dblclick",
+        "hover",
+        "brush",
+        "inline",
+        "fill"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "img": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "in_devmode": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "incProgress": {
+      "params": [
+        "amount",
+        "message",
+        "detail",
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "includeCSS": {
+      "params": [
+        {
+          "name": "path",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "includeHTML": {
+      "params": [
+        {
+          "name": "path",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "includeMarkdown": {
+      "params": [
+        {
+          "name": "path",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "includeScript": {
+      "params": [
+        {
+          "name": "path",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "includeText": {
+      "params": [
+        {
+          "name": "path",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "inputPanel": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "insertTab": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "tab",
+          "required": true
+        },
+        "target",
+        "position",
+        "select",
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "insertUI": {
+      "params": [
+        {
+          "name": "selector",
+          "required": true
+        },
+        "where",
+        {
+          "name": "ui",
+          "required": true
+        },
+        "multiple",
+        "immediate",
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "installExprFunction": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        },
+        {
+          "name": "name",
+          "required": true
+        },
+        "eval.env",
+        "quoted",
+        "assign.env",
+        "label",
+        "wrappedWithLabel",
+        "..stacktraceon"
+      ],
+      "eval": {
+        "expr": "quoted_expression"
+      },
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "invalidateLater": {
+      "params": [
+        {
+          "name": "millis",
+          "required": true
+        },
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.key_missing": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "logical",
+        "length": "1",
+        "na": false
+      }
+    },
+    "is.reactive": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "logical",
+        "length": "1",
+        "na": false
+      }
+    },
+    "is.reactivevalues": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "logical",
+        "length": "1",
+        "na": false
+      }
+    },
+    "is.shiny.appobj": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "logical",
+        "length": "1",
+        "na": false
+      }
+    },
+    "is.singleton": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "logical",
+        "length": "1",
+        "na": false
+      }
+    },
+    "isRunning": {
+      "params": [],
+      "return": {
+        "mode": "logical",
+        "length": "1",
+        "na": false
+      }
+    },
+    "isTruthy": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "logical",
+        "length": "1",
+        "na": false
+      }
+    },
+    "isolate": {
+      "params": [
+        "expr"
+      ],
+      "eval": {
+        "expr": "quoted_expression"
+      },
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": false
+      }
+    },
+    "key_missing": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "loadSupport": {
+      "params": [
+        "appDir",
+        "renv",
+        "globalrenv"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "localOtelCollect": {
+      "params": [
+        {
+          "name": "collect",
+          "required": true
+        },
+        "envir"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "mainPanel": {
+      "params": [
+        "...",
+        "width"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "makeReactiveBinding": {
+      "params": [
+        {
+          "name": "symbol",
+          "required": true
+        },
+        "env"
+      ],
+      "return": {
+        "mode": "null",
+        "length": "0",
+        "na": false
+      }
+    },
+    "markRenderFunction": {
+      "params": [
+        {
+          "name": "uiFunc",
+          "required": true
+        },
+        {
+          "name": "renderFunc",
+          "required": true
+        },
+        "outputArgs",
+        "cacheHint",
+        "cacheWriteHook",
+        "cacheReadHook"
+      ],
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "markdown": {
+      "params": [
+        {
+          "name": "mds",
+          "required": true
+        },
+        "extensions",
+        ".noWS",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "maskReactiveContext": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "memoryCache": {
+      "params": [
+        "max_size",
+        "max_age",
+        "max_n",
+        "evict",
+        "missing",
+        "exec_missing",
+        "logfile"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "modalButton": {
+      "params": [
+        {
+          "name": "label",
+          "required": true
+        },
+        "icon"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "modalDialog": {
+      "params": [
+        "...",
+        "title",
+        "footer",
+        "size",
+        "easyClose",
+        "fade"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "moduleServer": {
       "params": [
         "id",
@@ -28,11 +1796,1923 @@
         "na": false
       }
     },
+    "navbarMenu": {
+      "params": [
+        {
+          "name": "title",
+          "required": true
+        },
+        "...",
+        "menuName",
+        "icon"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "navbarPage": {
+      "params": [
+        {
+          "name": "title",
+          "required": true
+        },
+        "...",
+        "id",
+        "selected",
+        "position",
+        "header",
+        "footer",
+        "inverse",
+        "collapsible",
+        "fluid",
+        "theme",
+        "windowTitle",
+        "lang"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "navlistPanel": {
+      "params": [
+        "...",
+        "id",
+        "selected",
+        "header",
+        "footer",
+        "well",
+        "fluid",
+        "widths"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "nearPoints": {
+      "params": [
+        {
+          "name": "df",
+          "required": true
+        },
+        {
+          "name": "coordinfo",
+          "required": true
+        },
+        "xvar",
+        "yvar",
+        "panelvar1",
+        "panelvar2",
+        "threshold",
+        "maxpoints",
+        "addDist",
+        "allRows"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "need": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        },
+        "message",
+        "label"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "numericInput": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "label",
+          "required": true
+        },
+        {
+          "name": "value",
+          "required": true
+        },
+        "min",
+        "max",
+        "step",
+        "width",
+        "...",
+        "updateOn"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "observe": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "env",
+        "quoted",
+        "...",
+        "label",
+        "suspended",
+        "priority",
+        "domain",
+        "autoDestroy",
+        "..stacktraceon"
+      ],
+      "eval": {
+        "x": "quoted_expression"
+      },
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": false
+      }
+    },
+    "observeEvent": {
+      "params": [
+        {
+          "name": "eventExpr",
+          "required": true
+        },
+        {
+          "name": "handlerExpr",
+          "required": true
+        },
+        "event.env",
+        "event.quoted",
+        "handler.env",
+        "handler.quoted",
+        "...",
+        "label",
+        "suspended",
+        "priority",
+        "domain",
+        "autoDestroy",
+        "ignoreNULL",
+        "ignoreInit",
+        "once"
+      ],
+      "eval": {
+        "eventExpr": "quoted_expression",
+        "handlerExpr": "quoted_expression"
+      },
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": false
+      }
+    },
+    "onBookmark": {
+      "params": [
+        {
+          "name": "fun",
+          "required": true
+        },
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "onBookmarked": {
+      "params": [
+        {
+          "name": "fun",
+          "required": true
+        },
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "onFlush": {
+      "params": [
+        {
+          "name": "fun",
+          "required": true
+        },
+        "once",
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "onFlushed": {
+      "params": [
+        {
+          "name": "fun",
+          "required": true
+        },
+        "once",
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "onReactiveDomainEnded": {
+      "params": [
+        {
+          "name": "domain",
+          "required": true
+        },
+        {
+          "name": "callback",
+          "required": true
+        },
+        "failIfNull"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "onRestore": {
+      "params": [
+        {
+          "name": "fun",
+          "required": true
+        },
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "onRestored": {
+      "params": [
+        {
+          "name": "fun",
+          "required": true
+        },
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "onSessionEnded": {
+      "params": [
+        {
+          "name": "fun",
+          "required": true
+        },
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "onStop": {
+      "params": [
+        {
+          "name": "fun",
+          "required": true
+        },
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "onUnhandledError": {
+      "params": [
+        {
+          "name": "fun",
+          "required": true
+        },
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "outputOptions": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "name",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "p": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pageWithSidebar": {
+      "params": [
+        {
+          "name": "headerPanel",
+          "required": true
+        },
+        {
+          "name": "sidebarPanel",
+          "required": true
+        },
+        {
+          "name": "mainPanel",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "paneViewer": {
+      "params": [
+        "minHeight"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "parseQueryString": {
+      "params": [
+        {
+          "name": "str",
+          "required": true
+        },
+        "nested"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "passwordInput": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "label",
+          "required": true
+        },
+        "value",
+        "width",
+        "placeholder",
+        "...",
+        "updateOn"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "plotOutput": {
+      "params": [
+        {
+          "name": "outputId",
+          "required": true
+        },
+        "width",
+        "height",
+        "click",
+        "dblclick",
+        "hover",
+        "brush",
+        "inline",
+        "fill"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "plotPNG": {
+      "params": [
+        {
+          "name": "func",
+          "required": true
+        },
+        "filename",
+        "width",
+        "height",
+        "res",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pre": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "prependTab": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "tab",
+          "required": true
+        },
+        "select",
+        "menuName",
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "printError": {
+      "params": [
+        {
+          "name": "cond",
+          "required": true
+        },
+        "full",
+        "offset"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "printStackTrace": {
+      "params": [
+        {
+          "name": "cond",
+          "required": true
+        },
+        "full",
+        "offset"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "quoToFunction": {
+      "params": [
+        {
+          "name": "q",
+          "required": true
+        },
+        "label",
+        "..stacktraceon"
+      ],
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "radioButtons": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "label",
+          "required": true
+        },
+        "choices",
+        "selected",
+        "inline",
+        "width",
+        "choiceNames",
+        "choiceValues"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "reactive": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "env",
+        "quoted",
+        "...",
+        "label",
+        "domain",
+        "..stacktraceon"
+      ],
+      "eval": {
+        "x": "quoted_expression"
+      },
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "reactiveConsole": {
+      "params": [
+        {
+          "name": "enabled",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "reactiveFileReader": {
+      "params": [
+        {
+          "name": "intervalMillis",
+          "required": true
+        },
+        {
+          "name": "session",
+          "required": true
+        },
+        {
+          "name": "filePath",
+          "required": true
+        },
+        {
+          "name": "readFunc",
+          "required": true
+        },
+        "..."
+      ],
+      "injection": {
+        "...": "splice"
+      },
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "reactivePoll": {
+      "params": [
+        {
+          "name": "intervalMillis",
+          "required": true
+        },
+        {
+          "name": "session",
+          "required": true
+        },
+        {
+          "name": "checkFunc",
+          "required": true
+        },
+        {
+          "name": "valueFunc",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "reactiveTimer": {
+      "params": [
+        "intervalMs",
+        "session"
+      ],
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "reactiveVal": {
+      "params": [
+        "value",
+        "label"
+      ],
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "reactiveValues": {
+      "params": [
+        "..."
+      ],
+      "injection": {
+        "...": "splice"
+      },
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "reactiveValuesToList": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "all.names"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "reactlog": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "reactlogAddMark": {
+      "params": [
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "reactlogReset": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "reactlogShow": {
+      "params": [
+        "time"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "registerInputHandler": {
+      "params": [
+        {
+          "name": "type",
+          "required": true
+        },
+        {
+          "name": "fun",
+          "required": true
+        },
+        "force"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "registerThemeDependency": {
+      "params": [
+        {
+          "name": "func",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "register_devmode_option": {
+      "params": [
+        {
+          "name": "name",
+          "required": true
+        },
+        "devmode_message",
+        "devmode_default"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "removeInputHandler": {
+      "params": [
+        {
+          "name": "type",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "removeModal": {
+      "params": [
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "removeNotification": {
+      "params": [
+        {
+          "name": "id",
+          "required": true
+        },
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "removeResourcePath": {
+      "params": [
+        {
+          "name": "prefix",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "removeTab": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "target",
+          "required": true
+        },
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "removeUI": {
+      "params": [
+        {
+          "name": "selector",
+          "required": true
+        },
+        "multiple",
+        "immediate",
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "renderCachedPlot": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        },
+        {
+          "name": "cacheKeyExpr",
+          "required": true
+        },
+        "sizePolicy",
+        "res",
+        "cache",
+        "...",
+        "alt",
+        "outputArgs",
+        "width",
+        "height"
+      ],
+      "eval": {
+        "expr": "quoted_expression",
+        "cacheKeyExpr": "quoted_expression"
+      },
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "renderDataTable": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        },
+        "options",
+        "searchDelay",
+        "callback",
+        "escape",
+        "env",
+        "quoted",
+        "outputArgs"
+      ],
+      "eval": {
+        "expr": "quoted_expression"
+      },
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "renderImage": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        },
+        "env",
+        "quoted",
+        {
+          "name": "deleteFile",
+          "required": false,
+          "default": false
+        },
+        "outputArgs"
+      ],
+      "eval": {
+        "expr": "quoted_expression"
+      },
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "renderPlot": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        },
+        "width",
+        "height",
+        "res",
+        "...",
+        "alt",
+        "env",
+        "quoted",
+        "execOnResize",
+        "outputArgs"
+      ],
+      "eval": {
+        "expr": "quoted_expression"
+      },
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "renderPrint": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        },
+        "env",
+        "quoted",
+        "width",
+        "outputArgs"
+      ],
+      "eval": {
+        "expr": "quoted_expression"
+      },
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "renderTable": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        },
+        "striped",
+        "hover",
+        "bordered",
+        "spacing",
+        "width",
+        "align",
+        "rownames",
+        "colnames",
+        "digits",
+        "na",
+        "...",
+        "env",
+        "quoted",
+        "outputArgs"
+      ],
+      "eval": {
+        "expr": "quoted_expression"
+      },
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "renderText": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        },
+        "env",
+        "quoted",
+        "outputArgs",
+        "sep"
+      ],
+      "eval": {
+        "expr": "quoted_expression"
+      },
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "renderUI": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        },
+        "env",
+        "quoted",
+        "outputArgs"
+      ],
+      "eval": {
+        "expr": "quoted_expression"
+      },
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "repeatable": {
+      "params": [
+        {
+          "name": "rngfunc",
+          "required": true
+        },
+        "seed"
+      ],
+      "return": {
+        "mode": "function",
+        "length": "1",
+        "na": false
+      }
+    },
+    "req": {
+      "params": [
+        "...",
+        "cancelOutput"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "resourcePaths": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "restoreInput": {
+      "params": [
+        {
+          "name": "id",
+          "required": true
+        },
+        {
+          "name": "default",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "runApp": {
+      "params": [
+        "appDir",
+        "port",
+        "launch.browser",
+        "host",
+        "workerId",
+        "quiet",
+        "display.mode",
+        "test.mode"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "runExample": {
+      "params": [
+        "example",
+        "port",
+        "launch.browser",
+        "host",
+        "display.mode",
+        "package"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "runGadget": {
+      "params": [
+        {
+          "name": "app",
+          "required": true
+        },
+        "server",
+        "port",
+        "viewer",
+        "stopOnCancel"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "runGist": {
+      "params": [
+        {
+          "name": "gist",
+          "required": true
+        },
+        "destdir",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "runGitHub": {
+      "params": [
+        {
+          "name": "repo",
+          "required": true
+        },
+        "username",
+        "ref",
+        "subdir",
+        "destdir",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "runTests": {
+      "params": [
+        "appDir",
+        "filter",
+        "assert",
+        "envir"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "runUrl": {
+      "params": [
+        {
+          "name": "url",
+          "required": true
+        },
+        "filetype",
+        "subdir",
+        "destdir",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "safeError": {
+      "params": [
+        {
+          "name": "error",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "selectInput": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "label",
+          "required": true
+        },
+        {
+          "name": "choices",
+          "required": true
+        },
+        "selected",
+        "multiple",
+        "selectize",
+        "width",
+        "size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "selectizeInput": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "...",
+        "options",
+        "width"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "serverInfo": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "setBookmarkExclude": {
+      "params": [
+        "names",
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "setProgress": {
+      "params": [
+        "value",
+        "message",
+        "detail",
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "setSerializer": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "fun",
+          "required": true
+        },
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "shinyApp": {
+      "params": [
+        {
+          "name": "ui",
+          "required": true
+        },
+        {
+          "name": "server",
+          "required": true
+        },
+        "onStart",
+        "options",
+        "uiPattern",
+        "enableBookmarking"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "shinyAppDir": {
+      "params": [
+        {
+          "name": "appDir",
+          "required": true
+        },
+        "options"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "shinyAppFile": {
+      "params": [
+        {
+          "name": "appFile",
+          "required": true
+        },
+        "options"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "shinyAppTemplate": {
+      "params": [
+        "path",
+        "examples",
+        "dryrun"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "shinyOptions": {
+      "params": [
+        "..."
+      ],
+      "injection": {
+        "...": "splice"
+      },
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "shinyServer": {
+      "params": [
+        {
+          "name": "func",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "shinyUI": {
+      "params": [
+        {
+          "name": "ui",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "showBookmarkUrlModal": {
+      "params": [
+        {
+          "name": "url",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "showModal": {
+      "params": [
+        {
+          "name": "ui",
+          "required": true
+        },
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "showNotification": {
+      "params": [
+        {
+          "name": "ui",
+          "required": true
+        },
+        "action",
+        "duration",
+        "closeButton",
+        "id",
+        "type",
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "showTab": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "target",
+          "required": true
+        },
+        "select",
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sidebarLayout": {
+      "params": [
+        {
+          "name": "sidebarPanel",
+          "required": true
+        },
+        {
+          "name": "mainPanel",
+          "required": true
+        },
+        "position",
+        "fluid"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sidebarPanel": {
+      "params": [
+        "...",
+        "width"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "singleton": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "value"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sizeGrowthRatio": {
+      "params": [
+        "width",
+        "height",
+        "growthRate"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sliderInput": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "label",
+          "required": true
+        },
+        {
+          "name": "min",
+          "required": true
+        },
+        {
+          "name": "max",
+          "required": true
+        },
+        {
+          "name": "value",
+          "required": true
+        },
+        "step",
+        "round",
+        "ticks",
+        "animate",
+        "width",
+        "sep",
+        "pre",
+        "post",
+        "timeFormat",
+        "timezone",
+        "dragRange"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "snapshotExclude": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "snapshotPreprocessInput": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "fun",
+          "required": true
+        },
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "snapshotPreprocessOutput": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "fun",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "span": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "splitLayout": {
+      "params": [
+        "...",
+        "cellWidths",
+        "cellArgs"
+      ],
+      "injection": {
+        "...": "splice"
+      },
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "startApp": {
+      "params": [
+        "appDir",
+        "port",
+        "launch.browser",
+        "host",
+        "workerId",
+        "quiet",
+        "display.mode",
+        "test.mode"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "stopApp": {
+      "params": [
+        "returnValue"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "strong": {
+      "params": [
+        "...",
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "submitButton": {
+      "params": [
+        "text",
+        "icon",
+        "width"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "suppressDependencies": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tabPanel": {
+      "params": [
+        {
+          "name": "title",
+          "required": true
+        },
+        "...",
+        "value",
+        "icon"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tabPanelBody": {
+      "params": [
+        {
+          "name": "value",
+          "required": true
+        },
+        "...",
+        "icon"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tableOutput": {
+      "params": [
+        {
+          "name": "outputId",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tabsetPanel": {
+      "params": [
+        "...",
+        "id",
+        "selected",
+        "type",
+        "header",
+        "footer"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tag": {
+      "params": [
+        {
+          "name": "_tag_name",
+          "required": true
+        },
+        {
+          "name": "varArgs",
+          "required": true
+        },
+        ".noWS",
+        ".renderHook"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tagAppendAttributes": {
+      "params": [
+        {
+          "name": "tag",
+          "required": true
+        },
+        "...",
+        ".cssSelector"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tagAppendChild": {
+      "params": [
+        {
+          "name": "tag",
+          "required": true
+        },
+        {
+          "name": "child",
+          "required": true
+        },
+        ".cssSelector"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tagAppendChildren": {
+      "params": [
+        {
+          "name": "tag",
+          "required": true
+        },
+        "...",
+        ".cssSelector",
+        "list"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tagGetAttribute": {
+      "params": [
+        {
+          "name": "tag",
+          "required": true
+        },
+        {
+          "name": "attr",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tagHasAttribute": {
+      "params": [
+        {
+          "name": "tag",
+          "required": true
+        },
+        {
+          "name": "attr",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tagList": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tagSetChildren": {
+      "params": [
+        {
+          "name": "tag",
+          "required": true
+        },
+        "...",
+        ".cssSelector",
+        "list"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "testServer": {
       "params": [
         "app",
-        "expr",
-        "..."
+        {
+          "name": "expr",
+          "required": true
+        },
+        "args",
+        "session"
       ],
       "eval": {
         "expr": "quoted_expression"
@@ -55,69 +3735,644 @@
         "na": false
       }
     },
-    "reactive": {
+    "textAreaInput": {
       "params": [
-        "x",
-        "..."
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "label",
+          "required": true
+        },
+        "value",
+        "width",
+        "height",
+        "cols",
+        "rows",
+        "placeholder",
+        "resize",
+        "...",
+        "autoresize",
+        "updateOn"
       ],
-      "eval": {
-        "x": "quoted_expression"
-      },
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "textInput": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "label",
+          "required": true
+        },
+        "value",
+        "width",
+        "placeholder",
+        "...",
+        "updateOn"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "textOutput": {
+      "params": [
+        {
+          "name": "outputId",
+          "required": true
+        },
+        "container",
+        "inline"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "throttle": {
+      "params": [
+        {
+          "name": "r",
+          "required": true
+        },
+        {
+          "name": "millis",
+          "required": true
+        },
+        "priority",
+        "domain"
+      ],
       "return": {
         "mode": "function",
         "length": "1",
         "na": false
       }
     },
-    "observe": {
+    "titlePanel": {
       "params": [
-        "x",
+        {
+          "name": "title",
+          "required": true
+        },
+        "windowTitle"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "uiOutput": {
+      "params": [
+        {
+          "name": "outputId",
+          "required": true
+        },
+        "inline",
+        "container",
+        "fill",
         "..."
       ],
-      "eval": {
-        "x": "quoted_expression"
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateActionButton": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "label",
+        "icon",
+        "disabled"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateActionLink": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "label",
+        "icon"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateCheckboxGroupInput": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "label",
+        "choices",
+        "selected",
+        "inline",
+        "choiceNames",
+        "choiceValues"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateCheckboxInput": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "label",
+        "value"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateDateInput": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "label",
+        "value",
+        "min",
+        "max"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateDateRangeInput": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "label",
+        "start",
+        "end",
+        "min",
+        "max"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateNavbarPage": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "selected"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateNavlistPanel": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "selected"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateNumericInput": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "label",
+        "value",
+        "min",
+        "max",
+        "step"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateQueryString": {
+      "params": [
+        {
+          "name": "queryString",
+          "required": true
+        },
+        "mode",
+        "session"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateRadioButtons": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "label",
+        "choices",
+        "selected",
+        "inline",
+        "choiceNames",
+        "choiceValues"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateSelectInput": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "label",
+        "choices",
+        "selected"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateSelectizeInput": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "label",
+        "choices",
+        "selected",
+        "options",
+        "server"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateSliderInput": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "label",
+        "value",
+        "min",
+        "max",
+        "step",
+        "timeFormat",
+        "timezone"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateTabsetPanel": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "selected"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateTextAreaInput": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "label",
+        "value",
+        "placeholder"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateTextInput": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "label",
+        "value",
+        "placeholder"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateVarSelectInput": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "label",
+        "data",
+        "selected"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "updateVarSelectizeInput": {
+      "params": [
+        "session",
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "label",
+        "data",
+        "selected",
+        "options",
+        "server"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "urlModal": {
+      "params": [
+        {
+          "name": "url",
+          "required": true
+        },
+        "title",
+        "subtitle"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "useBusyIndicators": {
+      "params": [
+        "...",
+        "spinners",
+        "pulse",
+        "fade"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "validate": {
+      "params": [
+        "...",
+        "errorClass"
+      ],
+      "injection": {
+        "...": "splice"
       },
       "return": {
         "mode": "opaque",
         "length": "unknown",
-        "na": false
+        "na": true
       }
     },
-    "observeEvent": {
+    "validateCssUnit": {
       "params": [
-        "eventExpr",
-        "handlerExpr",
-        "..."
+        {
+          "name": "x",
+          "required": true
+        }
       ],
-      "eval": {
-        "eventExpr": "quoted_expression",
-        "handlerExpr": "quoted_expression"
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "varSelectInput": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        {
+          "name": "label",
+          "required": true
+        },
+        {
+          "name": "data",
+          "required": true
+        },
+        "selected",
+        "multiple",
+        "selectize",
+        "width",
+        "size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "varSelectizeInput": {
+      "params": [
+        {
+          "name": "inputId",
+          "required": true
+        },
+        "...",
+        "options",
+        "width"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "verbatimTextOutput": {
+      "params": [
+        {
+          "name": "outputId",
+          "required": true
+        },
+        "placeholder"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "verticalLayout": {
+      "params": [
+        "...",
+        "fluid"
+      ],
+      "injection": {
+        "...": "splice"
       },
       "return": {
         "mode": "opaque",
         "length": "unknown",
-        "na": false
+        "na": true
       }
     },
-    "eventReactive": {
+    "wellPanel": {
       "params": [
-        "eventExpr",
-        "valueExpr",
         "..."
       ],
-      "eval": {
-        "eventExpr": "quoted_expression",
-        "valueExpr": "quoted_expression"
-      },
       "return": {
-        "mode": "function",
-        "length": "1",
-        "na": false
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
-    "isolate": {
+    "withLogErrors": {
       "params": [
-        "expr"
+        {
+          "name": "expr",
+          "required": true
+        },
+        "full",
+        "offset"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "withMathJax": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "withOtelCollect": {
+      "params": [
+        {
+          "name": "collect",
+          "required": true
+        },
+        {
+          "name": "expr",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "withProgress": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        },
+        "min",
+        "max",
+        "value",
+        "message",
+        "detail",
+        "style",
+        "session",
+        "env",
+        "quoted"
       ],
       "eval": {
         "expr": "quoted_expression"
@@ -125,105 +4380,59 @@
       "return": {
         "mode": "opaque",
         "length": "unknown",
-        "na": false
+        "na": true
       }
     },
-    "renderText": {
+    "withReactiveDomain": {
       "params": [
-        "expr",
-        "..."
+        {
+          "name": "domain",
+          "required": true
+        },
+        {
+          "name": "expr",
+          "required": true
+        }
       ],
-      "eval": {
-        "expr": "quoted_expression"
-      },
       "return": {
-        "mode": "function",
-        "length": "1",
-        "na": false
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
-    "renderPrint": {
+    "withTags": {
       "params": [
-        "expr",
-        "..."
+        {
+          "name": "code",
+          "required": true
+        },
+        ".noWS"
       ],
       "eval": {
-        "expr": "quoted_expression"
+        "code": "quoted_expression"
       },
       "return": {
-        "mode": "function",
-        "length": "1",
-        "na": false
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
-    "renderUI": {
+    "with_devmode": {
       "params": [
-        "expr",
-        "..."
+        {
+          "name": "devmode",
+          "required": true
+        },
+        {
+          "name": "code",
+          "required": true
+        },
+        "verbose"
       ],
-      "eval": {
-        "expr": "quoted_expression"
-      },
       "return": {
-        "mode": "function",
-        "length": "1",
-        "na": false
-      }
-    },
-    "renderPlot": {
-      "params": [
-        "expr",
-        "..."
-      ],
-      "eval": {
-        "expr": "quoted_expression"
-      },
-      "return": {
-        "mode": "function",
-        "length": "1",
-        "na": false
-      }
-    },
-    "renderTable": {
-      "params": [
-        "expr",
-        "..."
-      ],
-      "eval": {
-        "expr": "quoted_expression"
-      },
-      "return": {
-        "mode": "function",
-        "length": "1",
-        "na": false
-      }
-    },
-    "renderDataTable": {
-      "params": [
-        "expr",
-        "..."
-      ],
-      "eval": {
-        "expr": "quoted_expression"
-      },
-      "return": {
-        "mode": "function",
-        "length": "1",
-        "na": false
-      }
-    },
-    "renderImage": {
-      "params": [
-        "expr",
-        "..."
-      ],
-      "eval": {
-        "expr": "quoted_expression"
-      },
-      "return": {
-        "mode": "function",
-        "length": "1",
-        "na": false
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     }
   },

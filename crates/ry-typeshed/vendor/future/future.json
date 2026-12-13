@@ -1,7 +1,7 @@
 {
   "schema_version": "2",
   "package": "future",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "datasets": {
     "FUTURE": {
       "mode": "character",
@@ -718,6 +718,7 @@
         "na.rm",
         "logical",
         "default",
+        "threadsPerWorker",
         "which",
         "fraction",
         "omit",
@@ -736,6 +737,7 @@
         "na.rm",
         "logical",
         "default",
+        "threadsPerWorker",
         "which",
         "..."
       ],

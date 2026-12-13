@@ -1548,14 +1548,18 @@ fn read_namespace(path: &Path) -> NamespaceMetadata {
 }
 
 fn parse_namespace(path: &Path) -> NamespaceMetadata {
+    let failed = || NamespaceMetadata {
+        dynamic_exports: true,
+        ..NamespaceMetadata::default()
+    };
     let Ok(src) = read_r_source(path) else {
-        return NamespaceMetadata::default();
+        return failed();
     };
     let Ok(mut parser) = ry_core::RParser::new() else {
-        return NamespaceMetadata::default();
+        return failed();
     };
     let Ok(file) = parser.parse(&path.to_string_lossy(), &src) else {
-        return NamespaceMetadata::default();
+        return failed();
     };
     packages::namespace_metadata(&file)
 }
@@ -2011,7 +2015,9 @@ pub fn installed_exports_for_file(package: &str, file: &Path) -> Option<HashSet<
             )
         })
         .map(|namespace| read_namespace(&namespace))
-        .filter(|metadata| !metadata.export_patterns)
+        .filter(|metadata| {
+            metadata.has_namespace_file && !metadata.export_patterns && !metadata.dynamic_exports
+        })
         .map(|metadata| metadata.exports)
 }
 

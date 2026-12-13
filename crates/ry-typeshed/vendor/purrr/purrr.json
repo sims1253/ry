@@ -1,8 +1,42 @@
 {
   "schema_version": "2",
   "package": "purrr",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "functions": {
+    "%>%": {
+      "params": [
+        {
+          "name": "lhs",
+          "required": true
+        },
+        {
+          "name": "rhs",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "%||%": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "accumulate": {
       "params": [
         ".x",
@@ -12,6 +46,62 @@
         ".dir",
         ".simplify",
         ".ptype"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "accumulate2": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".y",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        {
+          "name": ".init",
+          "required": true
+        },
+        ".simplify",
+        ".ptype"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "array_branch": {
+      "params": [
+        {
+          "name": "array",
+          "required": true
+        },
+        "margin"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "array_tree": {
+      "params": [
+        {
+          "name": "array",
+          "required": true
+        },
+        "margin"
       ],
       "return": {
         "mode": "opaque",
@@ -30,16 +120,181 @@
         "na": false
       }
     },
+    "as_vector": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        ".type"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "assign_in": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "where",
+          "required": true
+        },
+        {
+          "name": "value",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "attr_getter": {
+      "params": [
+        {
+          "name": "attr",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "auto_browse": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "chuck": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "compact": {
       "params": [
         ".x",
         ".p"
       ],
-      "higher_order": {"callback_param": ".p", "callback_position": 1, "callback_args": ["element_of_arg0"], "result": {"kind": "same_as_arg0", "source_arg": 0, "unknown_length": true}},
+      "higher_order": {
+        "callback_param": ".p",
+        "callback_position": 1,
+        "callback_args": [
+          "element_of_arg0"
+        ],
+        "result": {
+          "kind": "same_as_arg0",
+          "source_arg": 0,
+          "unknown_length": true
+        }
+      },
       "return": {
         "mode": "arg0",
         "length": "unknown",
         "na": false
+      }
+    },
+    "compose": {
+      "params": [
+        "...",
+        ".dir"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cross": {
+      "params": [
+        {
+          "name": ".l",
+          "required": true
+        },
+        ".filter"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cross2": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".y",
+          "required": true
+        },
+        ".filter"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cross3": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".y",
+          "required": true
+        },
+        {
+          "name": ".z",
+          "required": true
+        },
+        ".filter"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cross_df": {
+      "params": [
+        {
+          "name": ".l",
+          "required": true
+        },
+        ".filter"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "detect": {
@@ -72,11 +327,49 @@
         ".p",
         "..."
       ],
-      "higher_order": {"callback_param": ".p", "callback_position": 1, "callback_args": ["element_of_arg0"], "result": {"kind": "same_as_arg0", "source_arg": 0, "unknown_length": true}},
+      "higher_order": {
+        "callback_param": ".p",
+        "callback_position": 1,
+        "callback_args": [
+          "element_of_arg0"
+        ],
+        "result": {
+          "kind": "same_as_arg0",
+          "source_arg": 0,
+          "unknown_length": true
+        }
+      },
       "return": {
         "mode": "arg0",
         "length": "unknown",
         "na": false
+      }
+    },
+    "discard_at": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "at",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "done": {
+      "params": [
+        "x"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "every": {
@@ -89,6 +382,24 @@
         "mode": "logical",
         "length": "1",
         "na": false
+      }
+    },
+    "exec": {
+      "params": [
+        {
+          "name": ".fn",
+          "required": true
+        },
+        "...",
+        ".env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      },
+      "injection": {
+        "...": "splice"
       }
     },
     "flatten": {
@@ -121,6 +432,47 @@
         "na": false
       }
     },
+    "flatten_df": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        ".id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "flatten_dfc": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "flatten_dfr": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        ".id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "flatten_int": {
       "params": [
         ".x"
@@ -141,6 +493,36 @@
         "na": false
       }
     },
+    "flatten_raw": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "has_element": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".y",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "head_while": {
       "params": [
         ".x",
@@ -158,11 +540,186 @@
         ".f",
         "..."
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 1, "callback_args": ["element_of_arg0", "unknown"], "result": {"kind": "list_of_callback_return", "length_arg": 0, "include_callback_schema": true}},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 1,
+        "callback_args": [
+          "element_of_arg0",
+          "unknown"
+        ],
+        "result": {
+          "kind": "list_of_callback_return",
+          "length_arg": 0,
+          "include_callback_schema": true
+        }
+      },
       "return": {
         "mode": "list",
         "length": "arg0",
         "na": false
+      }
+    },
+    "imap_chr": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "imap_dbl": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "imap_dfc": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "imap_dfr": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "imap_int": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "imap_lgl": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "imap_raw": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "imap_vec": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "imodify": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "in_parallel": {
@@ -170,11 +727,588 @@
         ".f",
         "..."
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 0, "callback_args": [], "result": {"kind": "callback_identity"}},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 0,
+        "callback_args": [],
+        "result": {
+          "kind": "callback_identity"
+        }
+      },
       "return": {
         "mode": "arg0",
         "length": "arg0",
         "na": false
+      }
+    },
+    "insistently": {
+      "params": [
+        {
+          "name": "f",
+          "required": true
+        },
+        "rate",
+        "quiet"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "invoke": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        },
+        ".x",
+        "...",
+        ".env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "invoke_map": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        },
+        ".x",
+        "...",
+        ".env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "invoke_map_chr": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        },
+        ".x",
+        "...",
+        ".env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "invoke_map_dbl": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        },
+        ".x",
+        "...",
+        ".env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "invoke_map_df": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        },
+        ".x",
+        "...",
+        ".env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "invoke_map_dfc": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        },
+        ".x",
+        "...",
+        ".env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "invoke_map_dfr": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        },
+        ".x",
+        "...",
+        ".env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "invoke_map_int": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        },
+        ".x",
+        "...",
+        ".env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "invoke_map_lgl": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        },
+        ".x",
+        "...",
+        ".env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "invoke_map_raw": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        },
+        ".x",
+        "...",
+        ".env"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_atomic": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_bare_atomic": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_bare_character": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_bare_double": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_bare_integer": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_bare_list": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_bare_logical": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_bare_numeric": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_bare_vector": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_character": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_double": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n",
+        "finite"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_empty": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_formula": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "scoped",
+        "lhs"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_function": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_integer": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_list": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_logical": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_null": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "logical",
+        "length": "1",
+        "na": false
+      },
+      "predicate": {
+        "subject_param": "x",
+        "target": {
+          "mode": "null",
+          "length": "0",
+          "na": false
+        }
+      }
+    },
+    "is_rate": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_scalar_atomic": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_scalar_character": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_scalar_double": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_scalar_integer": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_scalar_list": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_scalar_logical": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_scalar_vector": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_vector": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "iwalk": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "keep": {
@@ -183,11 +1317,39 @@
         ".p",
         "..."
       ],
-      "higher_order": {"callback_param": ".p", "callback_position": 1, "callback_args": ["element_of_arg0"], "result": {"kind": "same_as_arg0", "source_arg": 0, "unknown_length": true}},
+      "higher_order": {
+        "callback_param": ".p",
+        "callback_position": 1,
+        "callback_args": [
+          "element_of_arg0"
+        ],
+        "result": {
+          "kind": "same_as_arg0",
+          "source_arg": 0,
+          "unknown_length": true
+        }
+      },
       "return": {
         "mode": "arg0",
         "length": "unknown",
         "na": false
+      }
+    },
+    "keep_at": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "at",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "lift": {
@@ -198,6 +1360,185 @@
         "mode": "function",
         "length": "1",
         "na": false
+      }
+    },
+    "lift_dl": {
+      "params": [
+        {
+          "name": "..f",
+          "required": true
+        },
+        "...",
+        ".unnamed"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lift_dv": {
+      "params": [
+        {
+          "name": "..f",
+          "required": true
+        },
+        "...",
+        ".unnamed"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lift_ld": {
+      "params": [
+        {
+          "name": "..f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lift_lv": {
+      "params": [
+        {
+          "name": "..f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lift_vd": {
+      "params": [
+        {
+          "name": "..f",
+          "required": true
+        },
+        "...",
+        ".type"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lift_vl": {
+      "params": [
+        {
+          "name": "..f",
+          "required": true
+        },
+        "...",
+        ".type"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_along": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_assign": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        "...",
+        ".is_node"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_c": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "ptype"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_cbind": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "name_repair",
+        "size"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_flatten": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "is_node",
+        "name_spec",
+        "name_repair"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_merge": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        "...",
+        ".is_node"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "list_modify": {
@@ -211,6 +1552,119 @@
         "na": false
       }
     },
+    "list_rbind": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "names_to",
+        "ptype"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_simplify": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "strict",
+        "ptype"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "list_transpose": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "template",
+        "simplify",
+        "ptype",
+        "default"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lmap": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lmap_at": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".at",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lmap_if": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".p",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".else"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "map": {
       "params": [
         ".x",
@@ -218,7 +1672,18 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 1, "callback_args": ["element_of_arg0"], "result": {"kind": "list_of_callback_return", "length_arg": 0, "include_callback_schema": true}},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 1,
+        "callback_args": [
+          "element_of_arg0"
+        ],
+        "result": {
+          "kind": "list_of_callback_return",
+          "length_arg": 0,
+          "include_callback_schema": true
+        }
+      },
       "return": {
         "mode": "list",
         "length": "arg0",
@@ -233,7 +1698,18 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 2, "callback_args": ["element_of_arg0", "element_of_arg1"], "result": {"kind": "list_of_callback_return", "include_callback_schema": true}},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 2,
+        "callback_args": [
+          "element_of_arg0",
+          "element_of_arg1"
+        ],
+        "result": {
+          "kind": "list_of_callback_return",
+          "include_callback_schema": true
+        }
+      },
       "return": {
         "mode": "list",
         "length": "unknown",
@@ -248,7 +1724,19 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 2, "callback_args": ["element_of_arg0", "element_of_arg1"], "result": {"kind": "vector_of", "mode": "character"}, "callback_return_mode": "character"},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 2,
+        "callback_args": [
+          "element_of_arg0",
+          "element_of_arg1"
+        ],
+        "result": {
+          "kind": "vector_of",
+          "mode": "character"
+        },
+        "callback_return_mode": "character"
+      },
       "return": {
         "mode": "character",
         "length": "unknown",
@@ -263,9 +1751,89 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 2, "callback_args": ["element_of_arg0", "element_of_arg1"], "result": {"kind": "vector_of", "mode": "double"}, "callback_return_mode": "double"},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 2,
+        "callback_args": [
+          "element_of_arg0",
+          "element_of_arg1"
+        ],
+        "result": {
+          "kind": "vector_of",
+          "mode": "double"
+        },
+        "callback_return_mode": "double"
+      },
       "return": {
         "mode": "double",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "map2_df": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".y",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "map2_dfc": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".y",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "map2_dfr": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".y",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".id"
+      ],
+      "return": {
+        "mode": "opaque",
         "length": "unknown",
         "na": true
       }
@@ -278,7 +1846,19 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 2, "callback_args": ["element_of_arg0", "element_of_arg1"], "result": {"kind": "vector_of", "mode": "integer"}, "callback_return_mode": "integer"},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 2,
+        "callback_args": [
+          "element_of_arg0",
+          "element_of_arg1"
+        ],
+        "result": {
+          "kind": "vector_of",
+          "mode": "integer"
+        },
+        "callback_return_mode": "integer"
+      },
       "return": {
         "mode": "integer",
         "length": "unknown",
@@ -293,9 +1873,90 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 2, "callback_args": ["element_of_arg0", "element_of_arg1"], "result": {"kind": "vector_of", "mode": "logical"}, "callback_return_mode": "logical"},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 2,
+        "callback_args": [
+          "element_of_arg0",
+          "element_of_arg1"
+        ],
+        "result": {
+          "kind": "vector_of",
+          "mode": "logical"
+        },
+        "callback_return_mode": "logical"
+      },
       "return": {
         "mode": "logical",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "map2_raw": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".y",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "map2_vec": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".y",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".ptype",
+        ".progress"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "map_at": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".at",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".progress"
+      ],
+      "return": {
+        "mode": "opaque",
         "length": "unknown",
         "na": true
       }
@@ -307,7 +1968,19 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 1, "callback_args": ["element_of_arg0"], "result": {"kind": "vector_of", "mode": "character", "length_arg": 0}, "callback_return_mode": "character"},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 1,
+        "callback_args": [
+          "element_of_arg0"
+        ],
+        "result": {
+          "kind": "vector_of",
+          "mode": "character",
+          "length_arg": 0
+        },
+        "callback_return_mode": "character"
+      },
       "return": {
         "mode": "character",
         "length": "arg0",
@@ -321,10 +1994,102 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 1, "callback_args": ["element_of_arg0"], "result": {"kind": "vector_of", "mode": "double", "length_arg": 0}, "callback_return_mode": "double"},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 1,
+        "callback_args": [
+          "element_of_arg0"
+        ],
+        "result": {
+          "kind": "vector_of",
+          "mode": "double",
+          "length_arg": 0
+        },
+        "callback_return_mode": "double"
+      },
       "return": {
         "mode": "double",
         "length": "arg0",
+        "na": true
+      }
+    },
+    "map_depth": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".depth",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".ragged",
+        ".is_node"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "map_df": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "map_dfc": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "map_dfr": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
         "na": true
       }
     },
@@ -349,7 +2114,19 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 1, "callback_args": ["element_of_arg0"], "result": {"kind": "vector_of", "mode": "integer", "length_arg": 0}, "callback_return_mode": "integer"},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 1,
+        "callback_args": [
+          "element_of_arg0"
+        ],
+        "result": {
+          "kind": "vector_of",
+          "mode": "integer",
+          "length_arg": 0
+        },
+        "callback_return_mode": "integer"
+      },
       "return": {
         "mode": "integer",
         "length": "arg0",
@@ -363,10 +2140,40 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 1, "callback_args": ["element_of_arg0"], "result": {"kind": "vector_of", "mode": "logical", "length_arg": 0}, "callback_return_mode": "logical"},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 1,
+        "callback_args": [
+          "element_of_arg0"
+        ],
+        "result": {
+          "kind": "vector_of",
+          "mode": "logical",
+          "length_arg": 0
+        },
+        "callback_return_mode": "logical"
+      },
       "return": {
         "mode": "logical",
         "length": "arg0",
+        "na": true
+      }
+    },
+    "map_raw": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
         "na": true
       }
     },
@@ -378,10 +2185,170 @@
         ".ptype",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 1, "callback_args": ["element_of_arg0"], "result": {"kind": "vector_of", "mode": "opaque", "length_arg": 0}},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 1,
+        "callback_args": [
+          "element_of_arg0"
+        ],
+        "result": {
+          "kind": "vector_of",
+          "mode": "opaque",
+          "length_arg": 0
+        }
+      },
       "return": {
         "mode": "opaque",
         "length": "arg0",
+        "na": true
+      }
+    },
+    "modify": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "modify2": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".y",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "modify_at": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".at",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "modify_depth": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".depth",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".ragged",
+        ".is_node"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "modify_if": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".p",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".else"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "modify_in": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".where",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "modify_tree": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "leaf",
+        "is_node",
+        "pre",
+        "post"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
         "na": true
       }
     },
@@ -428,7 +2395,55 @@
         "length": "unknown",
         "na": false
       },
-      "injection": {"...": "splice"}
+      "injection": {
+        "...": "splice"
+      }
+    },
+    "pluck<-": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        "...",
+        {
+          "name": "value",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pluck_depth": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "is_node"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pluck_exists": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
     },
     "pmap": {
       "params": [
@@ -437,7 +2452,17 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 1, "callback_args": ["elements_of_arg0"], "result": {"kind": "list_of_callback_return", "include_callback_schema": true}},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 1,
+        "callback_args": [
+          "elements_of_arg0"
+        ],
+        "result": {
+          "kind": "list_of_callback_return",
+          "include_callback_schema": true
+        }
+      },
       "return": {
         "mode": "list",
         "length": "unknown",
@@ -451,7 +2476,18 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 1, "callback_args": ["elements_of_arg0"], "result": {"kind": "vector_of", "mode": "character"}, "callback_return_mode": "character"},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 1,
+        "callback_args": [
+          "elements_of_arg0"
+        ],
+        "result": {
+          "kind": "vector_of",
+          "mode": "character"
+        },
+        "callback_return_mode": "character"
+      },
       "return": {
         "mode": "character",
         "length": "unknown",
@@ -465,9 +2501,76 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 1, "callback_args": ["elements_of_arg0"], "result": {"kind": "vector_of", "mode": "double"}, "callback_return_mode": "double"},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 1,
+        "callback_args": [
+          "elements_of_arg0"
+        ],
+        "result": {
+          "kind": "vector_of",
+          "mode": "double"
+        },
+        "callback_return_mode": "double"
+      },
       "return": {
         "mode": "double",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pmap_df": {
+      "params": [
+        {
+          "name": ".l",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pmap_dfc": {
+      "params": [
+        {
+          "name": ".l",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pmap_dfr": {
+      "params": [
+        {
+          "name": ".l",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".id"
+      ],
+      "return": {
+        "mode": "opaque",
         "length": "unknown",
         "na": true
       }
@@ -479,7 +2582,18 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 1, "callback_args": ["elements_of_arg0"], "result": {"kind": "vector_of", "mode": "integer"}, "callback_return_mode": "integer"},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 1,
+        "callback_args": [
+          "elements_of_arg0"
+        ],
+        "result": {
+          "kind": "vector_of",
+          "mode": "integer"
+        },
+        "callback_return_mode": "integer"
+      },
       "return": {
         "mode": "integer",
         "length": "unknown",
@@ -493,9 +2607,91 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 1, "callback_args": ["elements_of_arg0"], "result": {"kind": "vector_of", "mode": "logical"}, "callback_return_mode": "logical"},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 1,
+        "callback_args": [
+          "elements_of_arg0"
+        ],
+        "result": {
+          "kind": "vector_of",
+          "mode": "logical"
+        },
+        "callback_return_mode": "logical"
+      },
       "return": {
         "mode": "logical",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pmap_raw": {
+      "params": [
+        {
+          "name": ".l",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "pmap_vec": {
+      "params": [
+        {
+          "name": ".l",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        ".ptype",
+        ".progress"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "possibly": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        },
+        "otherwise",
+        "quiet"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "prepend": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true
+        },
+        "before"
+      ],
+      "return": {
+        "mode": "opaque",
         "length": "unknown",
         "na": true
       }
@@ -507,11 +2703,118 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 1, "callback_args": ["element_of_arg0"], "result": {"kind": "first_arg", "source_arg": 0}},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 1,
+        "callback_args": [
+          "element_of_arg0"
+        ],
+        "result": {
+          "kind": "first_arg",
+          "source_arg": 0
+        }
+      },
       "return": {
         "mode": "opaque",
         "length": "unknown",
         "na": false
+      }
+    },
+    "quietly": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rate_backoff": {
+      "params": [
+        "pause_base",
+        "pause_cap",
+        "pause_min",
+        "max_times",
+        "jitter"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rate_delay": {
+      "params": [
+        "pause",
+        "max_times"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rate_reset": {
+      "params": [
+        {
+          "name": "rate",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rate_sleep": {
+      "params": [
+        {
+          "name": "rate",
+          "required": true
+        },
+        "quiet"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rbernoulli": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        "p"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rdunif": {
+      "params": [
+        {
+          "name": "n",
+          "required": true
+        },
+        {
+          "name": "b",
+          "required": true
+        },
+        "a"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "reduce": {
@@ -522,7 +2825,88 @@
         ".init",
         ".dir"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 1, "callback_args": ["accumulator_and_element"], "result": {"kind": "callback_return"}},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 1,
+        "callback_args": [
+          "accumulator_and_element"
+        ],
+        "result": {
+          "kind": "callback_return"
+        }
+      },
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "reduce2": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        {
+          "name": ".y",
+          "required": true
+        },
+        {
+          "name": ".f",
+          "required": true
+        },
+        "...",
+        {
+          "name": ".init",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rep_along": {
+      "params": [
+        {
+          "name": "along",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rerun": {
+      "params": [
+        {
+          "name": ".n",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "safely": {
+      "params": [
+        {
+          "name": ".f",
+          "required": true
+        },
+        "otherwise",
+        "quiet"
+      ],
       "return": {
         "mode": "opaque",
         "length": "unknown",
@@ -539,6 +2923,49 @@
         "mode": "arg0",
         "length": "arg0",
         "na": false
+      }
+    },
+    "simplify": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        ".type"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simplify_all": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        ".type"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "slowly": {
+      "params": [
+        {
+          "name": "f",
+          "required": true
+        },
+        "rate",
+        "quiet"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     },
     "some": {
@@ -584,6 +3011,33 @@
         "na": false
       }
     },
+    "update_list": {
+      "params": [
+        {
+          "name": ".x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "vec_depth": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "walk": {
       "params": [
         ".x",
@@ -591,7 +3045,17 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 1, "callback_args": ["element_of_arg0"], "result": {"kind": "first_arg", "source_arg": 0}},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 1,
+        "callback_args": [
+          "element_of_arg0"
+        ],
+        "result": {
+          "kind": "first_arg",
+          "source_arg": 0
+        }
+      },
       "return": {
         "mode": "opaque",
         "length": "arg0",
@@ -606,11 +3070,44 @@
         "...",
         ".progress"
       ],
-      "higher_order": {"callback_param": ".f", "callback_position": 2, "callback_args": ["element_of_arg0", "element_of_arg1"], "result": {"kind": "first_arg", "source_arg": 0}},
+      "higher_order": {
+        "callback_param": ".f",
+        "callback_position": 2,
+        "callback_args": [
+          "element_of_arg0",
+          "element_of_arg1"
+        ],
+        "result": {
+          "kind": "first_arg",
+          "source_arg": 0
+        }
+      },
       "return": {
         "mode": "opaque",
         "length": "arg0",
         "na": false
+      }
+    },
+    "when": {
+      "params": [
+        {
+          "name": ".",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "zap": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     }
   }

@@ -270,17 +270,17 @@ fn custom_base_override_and_r_special_calls_enforce_standard_package_ownership()
 
 #[test]
 fn non_base_import_from_does_not_fall_back_to_base_stub() {
-    // Issue #346 Part 1: `importFrom(generics, intersect)` binds `intersect`
-    // in the package's imports environment above base; an unstubbed non-base
-    // package must NOT fall through to `base::intersect(x, y)`.
+    // Issue #346 Part 1: `importFrom(pkg, intersect)` binds `intersect` in the
+    // package's imports environment above base; an unstubbed non-base package
+    // must NOT fall through to `base::intersect(x, y)`.
     let mut checker = Checker::new("R/sets.R");
     checker.set_imported_from(HashMap::from([(
         "intersect".to_string(),
-        "generics".to_string(),
+        "unstubbedpkg".to_string(),
     )]));
     assert!(
         checker.resolve_typeshed_sig("intersect").is_none(),
-        "importFrom(generics, intersect) must not resolve base::intersect"
+        "importFrom(unstubbedpkg, intersect) must not resolve base::intersect"
     );
     assert!(
         checker
@@ -293,7 +293,26 @@ fn non_base_import_from_does_not_fall_back_to_base_stub() {
     let diags = checker.take_diagnostics();
     assert!(
         diags.iter().all(|d| d.code != "RY090"),
-        "re-exported generics::intersect must not trigger base::intersect RY090: {diags:?}"
+        "unstubbed non-base intersect must not trigger base::intersect RY090: {diags:?}"
+    );
+    // `generics` now has a stub with `intersect(x, y, ...)`: it resolves to
+    // `generics` (not `base`) and still accepts extra method arguments.
+    let mut generics_checker = Checker::new("R/sets.R");
+    generics_checker.set_imported_from(HashMap::from([(
+        "intersect".to_string(),
+        "generics".to_string(),
+    )]));
+    assert_eq!(
+        generics_checker
+            .resolve_typeshed_sig_with_package("intersect")
+            .map(|(_, pkg)| pkg),
+        Some(Some("generics"))
+    );
+    generics_checker.check(&file);
+    let generics_diags = generics_checker.take_diagnostics();
+    assert!(
+        generics_diags.iter().all(|d| d.code != "RY090"),
+        "re-exported generics::intersect must not trigger base::intersect RY090: {generics_diags:?}"
     );
     // Explicit base:: qualification still checks base::intersect(x, y).
     let mut qual_checker = Checker::new("R/sets.R");

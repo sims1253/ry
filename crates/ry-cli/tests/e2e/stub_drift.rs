@@ -255,26 +255,27 @@ fn ry_typeshed_audited(package: &str) -> String {
 #[test]
 fn typeshed_trust_degrades_base_and_explains_provenance() {
     let tmp = tempfile::tempdir().unwrap();
-    let src = "x <- base::nchar(\"abc\") + \"bad\"\nbase::nchar(\"abc\", bogus = 1)\n";
+    let src = "x <- base::sub(\"a\", \"b\", \"abc\") + 1L\nbase::sub(\"a\", \"b\", \"abc\", bogus = 1)\ny <- base::nchar(\"abc\") + \"bad\"\n";
     fs::write(tmp.path().join("main.R"), src).unwrap();
 
-    // Default (`typeshed-trust = "off"`): both return type (RY040) and formals (RY090) fire.
+    // Default (`typeshed-trust = "off"`): both return types (RY040) and formals (RY090) fire.
     let default_codes = check()
         .cwd(tmp.path())
         .args(["main.R", "--output-format", "json"])
         .run()
         .codes();
-    assert_eq!(default_codes, ["RY040", "RY090"]);
+    assert_eq!(default_codes, ["RY040", "RY090", "RY040"]);
 
-    // With `typeshed-trust = "audited"`: vendored `base` entries default to
-    // `authored`, so return type degrades (no RY040) while formals stay (RY090).
+    // With `typeshed-trust = "audited"`: `authored` `base::sub` degrades its
+    // return type while keeping formals (RY090), whereas `base::nchar` carries
+    // `provenance.return = "audited"` in r-typeshed 0.9.0 and keeps RY040.
     fs::write(tmp.path().join("ry.toml"), "typeshed-trust = \"audited\"\n").unwrap();
     let audited_codes = check()
         .cwd(tmp.path())
         .args(["main.R", "--output-format", "json"])
         .run()
         .codes();
-    assert_eq!(audited_codes, ["RY090"]);
+    assert_eq!(audited_codes, ["RY090", "RY040"]);
 
     // `ry explain typeshed` reports the active threshold and per-package tiers.
     let explain = ry!().args(["explain", "typeshed"]).cwd(tmp.path()).run();

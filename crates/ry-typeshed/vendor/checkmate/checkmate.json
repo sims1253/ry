@@ -1,7 +1,7 @@
 {
   "schema_version": "2",
   "package": "checkmate",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "functions": {
     "%??%": {
       "params": [
@@ -213,6 +213,24 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "character",
+          "length": "unknown",
+          "na": false
+        },
+        "allow_null_param": "null.ok",
+        "collect_param": "add",
+        "allow_missing_param": "any.missing",
+        "provenance": {
+          "kind": "checkmate_assert",
+          "fingerprint_params": [
+            "add"
+          ]
+        },
+        "length_param": "len"
       }
     },
     "assert_choice": {
@@ -228,6 +246,22 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "opaque",
+          "length": "unknown"
+        },
+        "allow_null_param": "null.ok",
+        "collect_param": "add",
+        "choices_param": "choices",
+        "provenance": {
+          "kind": "checkmate_assert",
+          "fingerprint_params": [
+            "add"
+          ]
+        }
       }
     },
     "assert_class": {
@@ -281,6 +315,27 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "union",
+          "length": "1",
+          "na": false,
+          "members": [
+            "integer",
+            "double"
+          ]
+        },
+        "allow_null_param": "null.ok",
+        "allow_na_param": "na.ok",
+        "collect_param": "add",
+        "provenance": {
+          "kind": "checkmate_assert",
+          "fingerprint_params": [
+            "add"
+          ]
+        }
       }
     },
     "assert_data_frame": {
@@ -305,6 +360,26 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "list",
+          "length": "unknown",
+          "na": false,
+          "class": [
+            "data.frame"
+          ]
+        },
+        "allow_null_param": "null.ok",
+        "collect_param": "add",
+        "allow_missing_param": "any.missing",
+        "provenance": {
+          "kind": "checkmate_assert",
+          "fingerprint_params": [
+            "add"
+          ]
+        }
       }
     },
     "assert_data_table": {
@@ -417,6 +492,24 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "double",
+          "length": "unknown",
+          "na": false
+        },
+        "allow_null_param": "null.ok",
+        "collect_param": "add",
+        "allow_missing_param": "any.missing",
+        "provenance": {
+          "kind": "checkmate_assert",
+          "fingerprint_params": [
+            "add"
+          ]
+        },
+        "length_param": "len"
       }
     },
     "assert_environment": {
@@ -512,6 +605,23 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "logical",
+          "length": "1",
+          "na": false
+        },
+        "allow_null_param": "null.ok",
+        "allow_na_param": "na.ok",
+        "collect_param": "add",
+        "provenance": {
+          "kind": "checkmate_assert",
+          "fingerprint_params": [
+            "add"
+          ]
+        }
       }
     },
     "assert_formula": {
@@ -541,6 +651,22 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "function",
+          "length": "unknown",
+          "na": false
+        },
+        "allow_null_param": "null.ok",
+        "collect_param": "add",
+        "provenance": {
+          "kind": "checkmate_assert",
+          "fingerprint_params": [
+            "add"
+          ]
+        }
       }
     },
     "assert_int": {
@@ -559,6 +685,27 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "union",
+          "length": "1",
+          "na": false,
+          "members": [
+            "integer",
+            "double"
+          ]
+        },
+        "allow_null_param": "null.ok",
+        "allow_na_param": "na.ok",
+        "collect_param": "add",
+        "provenance": {
+          "kind": "checkmate_assert",
+          "fingerprint_params": [
+            "add"
+          ]
+        }
       }
     },
     "assert_integer": {
@@ -583,6 +730,24 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "integer",
+          "length": "unknown",
+          "na": false
+        },
+        "allow_null_param": "null.ok",
+        "collect_param": "add",
+        "allow_missing_param": "any.missing",
+        "provenance": {
+          "kind": "checkmate_assert",
+          "fingerprint_params": [
+            "add"
+          ]
+        },
+        "length_param": "len"
       }
     },
     "assert_integerish": {
@@ -630,6 +795,24 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "list",
+          "length": "unknown",
+          "na": false
+        },
+        "allow_null_param": "null.ok",
+        "collect_param": "add",
+        "allow_missing_param": "any.missing",
+        "provenance": {
+          "kind": "checkmate_assert",
+          "fingerprint_params": [
+            "add"
+          ]
+        },
+        "length_param": "len"
       }
     },
     "assert_logical": {
@@ -651,6 +834,24 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "logical",
+          "length": "unknown",
+          "na": false
+        },
+        "allow_null_param": "null.ok",
+        "collect_param": "add",
+        "allow_missing_param": "any.missing",
+        "provenance": {
+          "kind": "checkmate_assert",
+          "fingerprint_params": [
+            "add"
+          ]
+        },
+        "length_param": "len"
       }
     },
     "assert_matrix": {
@@ -750,6 +951,27 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "union",
+          "length": "1",
+          "na": false,
+          "members": [
+            "integer",
+            "double"
+          ]
+        },
+        "allow_null_param": "null.ok",
+        "allow_na_param": "na.ok",
+        "collect_param": "add",
+        "provenance": {
+          "kind": "checkmate_assert",
+          "fingerprint_params": [
+            "add"
+          ]
+        }
       }
     },
     "assert_numeric": {
@@ -775,6 +997,28 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "union",
+          "length": "unknown",
+          "na": false,
+          "members": [
+            "integer",
+            "double"
+          ]
+        },
+        "allow_null_param": "null.ok",
+        "collect_param": "add",
+        "allow_missing_param": "any.missing",
+        "provenance": {
+          "kind": "checkmate_assert",
+          "fingerprint_params": [
+            "add"
+          ]
+        },
+        "length_param": "len"
       }
     },
     "assert_os": {
@@ -934,6 +1178,23 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "character",
+          "length": "1",
+          "na": false
+        },
+        "allow_null_param": "null.ok",
+        "allow_na_param": "na.ok",
+        "collect_param": "add",
+        "provenance": {
+          "kind": "checkmate_assert",
+          "fingerprint_params": [
+            "add"
+          ]
+        }
       }
     },
     "assert_subset": {

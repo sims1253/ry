@@ -1,7 +1,7 @@
 {
   "schema_version": "2",
   "package": "mirai",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "datasets": {
     ".flat": {
       "mode": "opaque",
@@ -504,6 +504,9 @@
         "length": "unknown",
         "na": false,
         "note": "Named list: connections (integer), daemons (character URL or 0L); mirai (named integer) and memory (named numeric) present only under a dispatcher. Source: mirai 2.7.2 R/daemons.R status(); runtime checked on mirai 2.7.1 / R 4.6.1."
+      },
+      "provenance": {
+        "return": "audited"
       }
     },
     "stop_cluster": {

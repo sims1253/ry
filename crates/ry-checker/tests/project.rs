@@ -2732,16 +2732,23 @@ fn degraded_stub_incremental_audit_emits_only_affected_files() {
 /// workspaces, and bounds `audit_twin` emission to only files with findings.
 #[test]
 fn typeshed_trust_degrades_base_and_bounds_audit_twin() {
-    // 1. Clean multi-file project touching `base::nchar`: under `Audited`,
-    // `base::nchar` degrades so `nchar("a") + "b"` stays silent and `audit_twin`
-    // is never run (0 audit emits).
+    // 1. Clean multi-file project touching `base::sub` (still `authored` in
+    // `r-typeshed` 0.9.0): under `Audited`, `base::sub` degrades so
+    // `sub("a", "b", "abc") + 1L` stays silent and `audit_twin` is never run
+    // (0 audit emits).
     let mut project = Project::new();
     project.add_file(
         "a.R".to_string(),
-        parse("a.R", "x <- base::nchar(\"a\") + \"b\"\n"),
+        parse("a.R", "x <- base::sub(\"a\", \"b\", \"abc\") + 1L\n"),
     );
-    project.add_file("b.R".to_string(), parse("b.R", "y <- base::nchar(\"b\")\n"));
-    project.add_file("c.R".to_string(), parse("c.R", "z <- base::nchar(\"c\")\n"));
+    project.add_file(
+        "b.R".to_string(),
+        parse("b.R", "y <- base::sub(\"a\", \"b\", \"abc\")\n"),
+    );
+    project.add_file(
+        "c.R".to_string(),
+        parse("c.R", "z <- base::sub(\"a\", \"b\", \"abc\")\n"),
+    );
     let trusted = project.check();
     assert!(
         trusted
@@ -2755,7 +2762,7 @@ fn typeshed_trust_degrades_base_and_bounds_audit_twin() {
     let degraded = project.check();
     assert!(
         degraded.iter().all(|(_, d)| d.is_empty()),
-        "base::nchar should degrade under Audited trust: {degraded:?}"
+        "authored base::sub should degrade under Audited trust: {degraded:?}"
     );
     assert_eq!(project.audit_emit_count, 0);
 

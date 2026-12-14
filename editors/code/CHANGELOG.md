@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-14
+
+- Bundle ry 0.16.0 with `RY131` (`missing-box-module`), `RY132`
+  (`undeclared-package-dependency`), class-vector openness and closed
+  string-literal enums, `match.arg()` / S4 / S7 / `checkmate` / `vctrs` type
+  signal harvesting, claim-level typeshed provenance trust tiers, per-package
+  standard-library ownership, widened call contracts, interprocedural `RY091`
+  force propagation, and `r-typeshed` 0.9.0. See the core `CHANGELOG.md`.
+
 ## [0.15.1] - 2026-12-06
 
 - Bundle ry 0.15.1 with `r-typeshed` 0.8.1, fixing false-positive RY091 warnings

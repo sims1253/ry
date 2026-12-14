@@ -4,26 +4,94 @@ All notable changes to ry are documented in this file.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-14
+
+This release adds `RY131` (`missing-box-module`) and `RY132`
+(`undeclared-package-dependency`), expands the type vocabulary with
+class-vector openness (`exact`, `prefix`, `contains`) and closed string-literal
+enums, harvests type signal from `base::match.arg()`, S4 `setClass()` slots,
+S7 `new_class()` properties, and `checkmate`/`vctrs` assertions, introduces
+claim-level typeshed provenance trust tiers and per-package ownership across
+R's seven standard packages, widens user-function call contracts and
+interprocedural force propagation (`RY091`), and strengthens argument, generic,
+and `library()` checking.
+
+The vendored typeshed moves to the tagged `r-typeshed` 0.9.0 release
+(reference R 4.6.2), which emits the per-package `standard_packages` ownership
+index, completes export and lazydata inventories for `dplyr`, `purrr`, `tidyr`,
+`recipes`, `bayesplot`, `posterior`, `brms`, `shiny`, `generics`, and
+`carrier`, fixes `base::match.arg()`, and pilots `checkmate`/`vctrs` assertion
+provenance and claim-specific `"audited"` provenance.
+
 ### Added
 
 - Add `RY131` (`missing-box-module`) to warn when a relative `box::use()` module
   path does not resolve to any candidate file on disk (`.r`, `.R`,
   `/__init__.r`, or `/__init__.R`), while staying silent on open/virtual
   buffers, cycles, R-rejected source, I/O errors, and non-relative imports
-  (#1063).
+  (#1063, #1072).
+- Add `RY132` (`undeclared-package-dependency`) to warn when top-level package
+  `R/` or `vignettes/` code references an external package via `::`, `:::`,
+  `library()`, `require()`, `requireNamespace()`, `loadNamespace()`, or
+  `box::use()` that is not declared in `DESCRIPTION` (`Depends`, `Imports`,
+  `Suggests`, `LinkingTo`, `Enhances`), respecting shadowed operators,
+  `library(..., help = ...)`, and `requireNamespace()` guards (#813, #1083).
+- Add class-vector openness (`exact`, `prefix`, `contains`) and closed
+  string-literal `enum` constraints across `ry-core`, declarations, and
+  typeshed schema v2, retaining class and string-value evidence through
+  inference and validating enum arguments in `RY092` (#818, #1079).
+- Harvest static type signal from `base::match.arg()` (narrowing default
+  `several.ok = FALSE` returns to scalar character with closed enum choices
+  while respecting `NULL` / non-character choices and non-FALSE `several.ok`),
+  S4 `setClass()` slot types, S7 `new_class()` property types (respecting
+  inheritance and custom getter overrides), and generalized `checkmate` /
+  `vctrs` assertion provenance (`AssertionProvenanceKind`, `complete_params`,
+  `na.ok`, `null.ok`, `add`, and forwarded `...` guards) (#1018, #1085).
+- Add claim-level typeshed provenance trust tiers (`authored`, `audited`,
+  `oracle`), base stub degradation under `--typeshed-trust` /
+  `typeshed_trust`, `ry explain typeshed` provenance reporting, and a bounded
+  audit twin (#994, #1080).
+- Add interprocedural force propagation for `RY091` across transitive wrappers,
+  strict sole-argument base builtins, `ForceSpec::SoleArgument` stubs, and
+  `UseMethod()` dispatch, compound `!missing()` guard suppression, and
+  single-branch base-function shadow detection (`RY010`) (#360, #1084).
+- Add declarative `network_call` and `format_template` tags in typeshed schema
+  v2 so `RY124` and `cli`/format-template rules read stub metadata instead of
+  hardcoded lists (#1022, #1077).
+- Add an embedded `SpecialCallProvenance` typeshed inference gate in CI
+  (`scripts/test_embedded_typeshed.sh`) so vendored stubs are tested without
+  `--typeshed` overrides (#1067, #1076).
+
+### Changed
+
+- Enforce per-package export, lazydata, and namespace-internal ownership across
+  R's seven standard packages (`base`, `datasets`, `grDevices`, `graphics`,
+  `methods`, `stats`, `utils`) for `::`, `:::`, bare package `R/` visibility,
+  and `box::use()` inventories (#1066, #1081).
+- Widen user-function call contracts to braced and multi-statement bodies behind
+  a unified `CallHead` identity check and search-path-aware `BaseEnvProof`
+  (#989, #1078).
 
 ### Fixed
 
-- Route `box::use()` package member calls (`pkg$member(...)`) through the same
-  member-checking path as local module calls so `RY118` applies consistently
-  once complete package export inventories are available (#1063).
+- Report `RY118` (`missing-box-export`) for missing package exports on audited
+  complete stubs and route `box::use()` package member calls (`pkg$member(...)`)
+  through the same member-checking path as local module calls, staying silent
+  when installed `NAMESPACE` files use dynamic exports, S4 exports, or load
+  hooks (#1063, #1072, #1082).
 - Model `base::library()` and `base::require()` return contracts and selective
   attachment (`include.only`, `exclude`, `attach.required`) with exact R
   three-pass argument matching, including `logical.return = TRUE` returning
   scalar `logical(1)`, `library(pkg)` returning a non-empty `character` vector,
   zero-argument `library()` returning a `"libraryIQR"` list, closed
   `include.only` scoping without opening partial/unknown stubs, and
-  first-attach-wins search-path semantics (#1065).
+  first-attach-wins search-path semantics (#1065, #1073).
+- Audit argument-type rules (`RY092` / `RY040`) against OOPSLA'20
+  contract-failure classes, preserving factor-to-character compatibility and
+  checking union members across generic dispatch (#819, #1074).
+- Resolve generics via non-base `importFrom()` bindings and in-scope S3 method
+  arities so valid extra method arguments do not trigger false-positive `RY090`
+  diagnostics (#346, #1075).
 
 ## [0.15.1] - 2026-12-06
 
@@ -3487,7 +3555,8 @@ in under a second in release mode.
 
 - Initial release.
 
-[Unreleased]: https://github.com/sims1253/ry/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/sims1253/ry/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/sims1253/ry/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/sims1253/ry/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/sims1253/ry/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/sims1253/ry/compare/v0.13.0...v0.14.0

@@ -1,7 +1,7 @@
 {
   "schema_version": "2",
   "package": "vctrs",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "functions": {
     "%0%": {
       "params": [
@@ -563,6 +563,9 @@
         "mode": "logical",
         "length": "1",
         "na": false
+      },
+      "provenance": {
+        "return": "audited"
       }
     },
     "obj_is_vector": {
@@ -1016,6 +1019,22 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "opaque",
+          "length": "unknown"
+        },
+        "length_param": "size",
+        "ptype_param": "ptype",
+        "provenance": {
+          "kind": "vctrs_assert",
+          "fingerprint_params": [
+            "arg",
+            "call"
+          ]
+        }
       }
     },
     "vec_assign": {
@@ -1392,6 +1411,21 @@
         "mode": "opaque",
         "length": "unknown",
         "na": true
+      },
+      "assertion": {
+        "subject_param": "x",
+        "target": {
+          "mode": "opaque",
+          "length": "unknown"
+        },
+        "length_param": "size",
+        "provenance": {
+          "kind": "vctrs_assert",
+          "fingerprint_params": [
+            "arg",
+            "call"
+          ]
+        }
       }
     },
     "vec_chop": {
@@ -1661,6 +1695,9 @@
         "mode": "logical",
         "length": "unknown",
         "na": true
+      },
+      "provenance": {
+        "return": "audited"
       }
     },
     "vec_init": {
@@ -2541,6 +2578,9 @@
         "mode": "integer",
         "length": "1",
         "na": false
+      },
+      "provenance": {
+        "return": "audited"
       }
     },
     "vec_size_common": {
@@ -2589,6 +2629,9 @@
         "mode": "arg0",
         "length": "unknown",
         "na": true
+      },
+      "provenance": {
+        "return": "audited"
       }
     },
     "vec_slice<-": {

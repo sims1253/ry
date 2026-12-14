@@ -96,14 +96,6 @@ for fixture in "$fixture_dir"/dump-*.R; do
     fail "dump $stem: missing or invalid expectation in $dump_expectations"
     continue
   fi
-  # #1018 narrows `match.arg("a", c("a", "b"))` (several.ok = FALSE) to
-  # `character<len=1>` while keeping `several.ok = TRUE` at `character<len=?>`.
-  # Upstream r-typeshed@a064a48 still expects `character<len=?>` for both until
-  # r-typeshed#181 updates dump-expectations.json; assert the stricter #1018
-  # expectation here so regressions on either `a` or `b` still fail the gate.
-  if [ "$stem" = "match-arg" ] && [ "$expected" = '{"a": "character<len=?>", "b": "character<len=?>"}' ]; then
-    expected='{"a": "character<len=1>", "b": "character<len=?>"}'
-  fi
   if [ "$actual" = "$expected" ]; then
     pass "dump $stem"
   else

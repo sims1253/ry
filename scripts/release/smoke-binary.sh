@@ -17,10 +17,46 @@ case "$target" in
     ;;
 esac
 
+# Extract a Windows .zip archive without assuming `unzip` is on PATH (newer
+# GitHub Actions windows-2022 images omit `unzip` from Git Bash).
+extract_zip() {
+  local archive=$1
+  local dest=$2
+  local ps=
+  if command -v unzip > /dev/null 2>&1; then
+    unzip -q "$archive" -d "$dest"
+    return
+  fi
+  if command -v powershell.exe > /dev/null 2>&1; then
+    ps=powershell.exe
+  elif command -v pwsh > /dev/null 2>&1; then
+    ps=pwsh
+  fi
+  if [[ -n $ps ]]; then
+    local win_archive=$archive
+    local win_dest=$dest
+    if command -v cygpath > /dev/null 2>&1; then
+      win_archive=$(cygpath -aw "$archive")
+      win_dest=$(cygpath -aw "$dest")
+    fi
+    # shellcheck disable=SC2016
+    RY_SMOKE_ARCHIVE=$win_archive RY_SMOKE_DEST=$win_dest \
+      "$ps" -NoProfile -NonInteractive -Command \
+      '$ErrorActionPreference = "Stop"; Expand-Archive -LiteralPath $env:RY_SMOKE_ARCHIVE -DestinationPath $env:RY_SMOKE_DEST -Force'
+  elif command -v python3 > /dev/null 2>&1; then
+    python3 -m zipfile -e "$archive" "$dest"
+  elif command -v python > /dev/null 2>&1; then
+    python -m zipfile -e "$archive" "$dest"
+  else
+    echo "::error::$target: no zip extractor found (tried unzip, powershell.exe, pwsh, python3, python)"
+    exit 1
+  fi
+}
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 if [[ $target == *-windows-* ]]; then
-  unzip -q "$artifacts/ry-cli-$target.zip" -d "$work"
+  extract_zip "$artifacts/ry-cli-$target.zip" "$work"
   ry=$work/ry.exe
 else
   tar -xzf "$artifacts/ry-cli-$target.tar.gz" -C "$work"

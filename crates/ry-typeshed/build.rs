@@ -67,7 +67,7 @@ fn main() {
         packages.len()
     );
     for name in packages {
-        let blob = out_dir.join(format!("{name}.json.deflate"));
+        let blob = format!("{name}.json.deflate");
         specs.push_str(&format!(
             "PackageSpec::new({name:?}, include_bytes!({blob:?})),\n"
         ));

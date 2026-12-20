@@ -62,6 +62,7 @@ pub(super) struct CallHead {
     bound_definition: Option<FunctionId>,
     pub(super) base_list_apply: bool,
     pub(super) qualified: bool,
+    pub(super) script_bound: bool,
 }
 
 impl CallHead {
@@ -173,7 +174,7 @@ impl Checker {
         let script_bound = !qualified
             && function
                 .as_ref()
-                .is_some_and(|function| self.script_entrypoint_binds(lookup_name, function));
+                .is_some_and(|function| self.script_entrypoint_binds(lookup_name, function, scope));
         let check_project_arguments = script_bound
             || (!qualified
                 && self.fn_table.functions.has_single_contract(lookup_name)
@@ -277,6 +278,7 @@ impl Checker {
             bound_definition,
             base_list_apply,
             qualified,
+            script_bound,
         }
     }
 

@@ -1032,3 +1032,278 @@ fn editor_facts_for_does_not_overwrite_cached_entrypoint_report() {
         "editor_facts_for must not persist a report ahead of diagnostics"
     );
 }
+
+#[test]
+fn non_regular_and_oversized_source_files_degrade_without_hanging() {
+    let tmp = tempfile::tempdir().unwrap();
+
+    // Oversized regular file (> 8 MiB).
+    let huge = tmp.path().join("huge.R");
+    {
+        let file = std::fs::File::create(&huge).unwrap();
+        file.set_len(8 * 1024 * 1024 + 1).unwrap();
+    }
+    let entry_huge = tmp.path().join("entry_huge.R");
+    let huge_src = "source(\"huge.R\")\nunknown_after_huge\n";
+    std::fs::write(&entry_huge, huge_src).unwrap();
+    let (all, reports) = check_entrypoint_files(
+        tmp.path(),
+        &[(&entry_huge, huge_src)],
+        SourceBudgets::default(),
+    );
+    assert!(
+        report_for(&reports, &entry_huge)
+            .events
+            .iter()
+            .any(|e| matches!(e.fallback, Some(SourceFallbackReason::UnreadableFile(_)))),
+        "oversized file must report UnreadableFile: {:?}",
+        report_for(&reports, &entry_huge).events
+    );
+    assert!(
+        diags_for(&all, &entry_huge)
+            .iter()
+            .all(|d| d.code != "RY010")
+    );
+
+    // Unix FIFO (named pipe) must be rejected before open() so it cannot hang.
+    #[cfg(unix)]
+    {
+        let pipe = tmp.path().join("pipe.R");
+        let status = Command::new("mkfifo").arg(&pipe).status();
+        if status.is_ok_and(|s| s.success()) {
+            let entry_pipe = tmp.path().join("entry_pipe.R");
+            let pipe_src = "source(\"pipe.R\")\nunknown_after_pipe\n";
+            std::fs::write(&entry_pipe, pipe_src).unwrap();
+            let (all, reports) = check_entrypoint_files(
+                tmp.path(),
+                &[(&entry_pipe, pipe_src)],
+                SourceBudgets::default(),
+            );
+            assert!(
+                report_for(&reports, &entry_pipe)
+                    .events
+                    .iter()
+                    .any(|e| matches!(e.fallback, Some(SourceFallbackReason::UnreadableFile(_)))),
+                "FIFO must report UnreadableFile without hanging: {:?}",
+                report_for(&reports, &entry_pipe).events
+            );
+            assert!(
+                diags_for(&all, &entry_pipe)
+                    .iter()
+                    .all(|d| d.code != "RY010")
+            );
+        }
+    }
+}
+
+#[test]
+fn parameter_shadowing_top_level_script_fn_does_not_inherit_arity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let entry = tmp.path().join("entry.R");
+    let src = "\
+f <- function(required) required
+g <- function(f) f()
+g(function() 1L)
+";
+    std::fs::write(&entry, src).unwrap();
+
+    let (all, _) = check_entrypoint_files(tmp.path(), &[(&entry, src)], SourceBudgets::default());
+    let diags = diags_for(&all, &entry);
+    assert!(
+        diags.is_empty(),
+        "parameter f inside g must not inherit top-level f's required arg: {diags:?}"
+    );
+}
+
+#[test]
+fn duplicate_source_arguments_degrade_conservatively() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a.R");
+    let b = tmp.path().join("b.R");
+    let entry = tmp.path().join("entry.R");
+    std::fs::write(&a, "x <- 1L\n").unwrap();
+    std::fs::write(&b, "x <- \"b\"\n").unwrap();
+    let src = "source(file = \"a.R\", file = \"b.R\")\nunknown_after_dup\n";
+    std::fs::write(&entry, src).unwrap();
+
+    let (all, reports) =
+        check_entrypoint_files(tmp.path(), &[(&entry, src)], SourceBudgets::default());
+    let report = report_for(&reports, &entry);
+    assert_eq!(report.sourced_files, 0);
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|e| e.fallback == Some(SourceFallbackReason::UnsupportedArgs)),
+        "duplicate file= args must degrade with UnsupportedArgs: {:?}",
+        report.events
+    );
+    assert!(diags_for(&all, &entry).iter().all(|d| d.code != "RY010"));
+}
+
+#[test]
+fn bare_source_after_opaque_effect_stays_uncertain_while_base_source_expands() {
+    let tmp = tempfile::tempdir().unwrap();
+    let helpers = tmp.path().join("helpers.R");
+    std::fs::write(&helpers, "x <- \"from_helpers\"\n").unwrap();
+
+    let bare_entry = tmp.path().join("bare.R");
+    let bare_src = "source(\"missing.R\")\nsource(\"helpers.R\")\nx + 1L\n";
+    std::fs::write(&bare_entry, bare_src).unwrap();
+    let (bare_all, bare_reports) = check_entrypoint_files(
+        tmp.path(),
+        &[(&bare_entry, bare_src)],
+        SourceBudgets::default(),
+    );
+    let bare_report = report_for(&bare_reports, &bare_entry);
+    assert_eq!(bare_report.sourced_files, 0);
+    assert!(
+        bare_report
+            .events
+            .iter()
+            .any(|e| e.fallback == Some(SourceFallbackReason::UncertainSource)),
+        "bare source() after opaque effect must report UncertainSource: {:?}",
+        bare_report.events
+    );
+    assert!(
+        diags_for(&bare_all, &bare_entry)
+            .iter()
+            .all(|d| d.code != "RY040"),
+        "uncertain bare source() must not expand helpers.R: {:?}",
+        diags_for(&bare_all, &bare_entry)
+    );
+
+    let qual_entry = tmp.path().join("qual.R");
+    let qual_src = "source(\"missing.R\")\nbase::source(\"helpers.R\")\nx + 1L\n";
+    std::fs::write(&qual_entry, qual_src).unwrap();
+    let (_, qual_reports) = check_entrypoint_files(
+        tmp.path(),
+        &[(&qual_entry, qual_src)],
+        SourceBudgets::default(),
+    );
+    let qual_report = report_for(&qual_reports, &qual_entry);
+    assert_eq!(qual_report.sourced_files, 1);
+    assert!(
+        qual_report.events.iter().any(|e| e.fallback.is_none()
+            && e.target_path
+                .as_ref()
+                .is_some_and(|p| p.ends_with("helpers.R"))),
+        "qualified base::source() may still expand after opaque effect: {:?}",
+        qual_report.events
+    );
+}
+
+#[test]
+fn setwd_invalidates_relative_source_but_keeps_absolute_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sub = tmp.path().join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let root_helper = tmp.path().join("helper.R");
+    let abs_helper = sub.join("abs_helper.R");
+    std::fs::write(&root_helper, "x <- \"stale_root\"\n").unwrap();
+    std::fs::write(&abs_helper, "y <- \"from_abs\"\n").unwrap();
+
+    let rel_entry = tmp.path().join("rel.R");
+    let rel_src = "setwd(\"sub\")\nsource(\"helper.R\")\nx + 1L\n";
+    std::fs::write(&rel_entry, rel_src).unwrap();
+    let (rel_all, rel_reports) = check_entrypoint_files(
+        tmp.path(),
+        &[(&rel_entry, rel_src)],
+        SourceBudgets::default(),
+    );
+    let rel_report = report_for(&rel_reports, &rel_entry);
+    assert_eq!(rel_report.sourced_files, 0);
+    assert!(
+        rel_report
+            .events
+            .iter()
+            .any(|e| e.fallback == Some(SourceFallbackReason::UnknownWorkingDir)),
+        "relative source() after setwd() must report UnknownWorkingDir: {:?}",
+        rel_report.events
+    );
+    assert!(
+        diags_for(&rel_all, &rel_entry)
+            .iter()
+            .all(|d| d.code != "RY040" && d.code != "RY010"),
+        "stale root helper.R must not expand after setwd(): {:?}",
+        diags_for(&rel_all, &rel_entry)
+    );
+
+    let abs_entry = tmp.path().join("abs.R");
+    let abs_path = abs_helper.to_string_lossy().replace('\\', "/");
+    let abs_src = format!("setwd(\"sub\")\nsource(\"{abs_path}\")\ny + 1L\n");
+    std::fs::write(&abs_entry, &abs_src).unwrap();
+    let (abs_all, abs_reports) = check_entrypoint_files(
+        tmp.path(),
+        &[(&abs_entry, &abs_src)],
+        SourceBudgets::default(),
+    );
+    assert_eq!(report_for(&abs_reports, &abs_entry).sourced_files, 1);
+    assert!(
+        diags_for(&abs_all, &abs_entry)
+            .iter()
+            .any(|d| d.code == "RY040"),
+        "absolute source() after setwd() remains supported: {:?}",
+        diags_for(&abs_all, &abs_entry)
+    );
+}
+
+#[test]
+fn deferred_source_effect_propagates_only_when_function_is_called() {
+    let tmp = tempfile::tempdir().unwrap();
+    let entry = tmp.path().join("entry.R");
+    let src = "\
+f <- function() source(\"defs.R\")
+unused_before
+f()
+after_call
+";
+    std::fs::write(&entry, src).unwrap();
+
+    let (all, _) = check_entrypoint_files(tmp.path(), &[(&entry, src)], SourceBudgets::default());
+    let ry010: Vec<&str> = diags_for(&all, &entry)
+        .iter()
+        .filter(|d| d.code == "RY010")
+        .map(|d| d.message.as_str())
+        .collect();
+    assert!(
+        ry010.iter().any(|m| m.contains("unused_before")),
+        "unused_before prior to f() must still flag RY010: {ry010:?}"
+    );
+    assert!(
+        ry010.iter().all(|m| !m.contains("after_call")),
+        "after_call following f() must degrade conservatively: {ry010:?}"
+    );
+}
+
+#[test]
+fn missing_source_calls_charge_graph_budget() {
+    let tmp = tempfile::tempdir().unwrap();
+    let entry = tmp.path().join("entry.R");
+    let src = "\
+source(\"missing_1.R\")
+source(\"missing_2.R\")
+source(\"missing_3.R\")
+";
+    std::fs::write(&entry, src).unwrap();
+
+    let (_, reports) = check_entrypoint_files(
+        tmp.path(),
+        &[(&entry, src)],
+        SourceBudgets {
+            max_files: 1,
+            max_depth: 4,
+            max_steps: 1,
+        },
+    );
+    let report = report_for(&reports, &entry);
+    assert_eq!(report.sourced_files, 0);
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|e| matches!(e.fallback, Some(SourceFallbackReason::MissingFile(_)))),
+        "expected MissingFile on first source: {:?}",
+        report.events
+    );
+}

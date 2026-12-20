@@ -69,6 +69,10 @@ impl ScriptEntrypointOptions {
     }
 }
 
+/// Maximum byte size read from a sourced file on disk before falling back
+/// conservatively.
+const MAX_SOURCE_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
 /// Why a `source()` call was not expanded statically (and instead degraded
 /// conservatively).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,13 +85,18 @@ pub enum SourceFallbackReason {
     DynamicChdir,
     /// Call uses `...`, unknown named arguments, unmatched positionals, or `exprs`.
     UnsupportedArgs,
+    /// Bare `source()` ran after an unknown effect that may have rebound `source`.
+    UncertainSource,
+    /// Relative `source()` ran after an unmodeled `setwd()` invalidated the
+    /// modeled working directory.
+    UnknownWorkingDir,
     /// `source()` appeared inside a branch, loop, nested expression, or
     /// deferred function body rather than an unconditional top-level statement.
     NonTopLevel,
     /// Sourced file does not exist.
     MissingFile(PathBuf),
-    /// Sourced file exists (or could not be stat'd) but failed to read with a
-    /// non-`NotFound` I/O error.
+    /// Sourced file is not a regular file, exceeds [`MAX_SOURCE_FILE_BYTES`],
+    /// or failed to read with a non-`NotFound` I/O error.
     UnreadableFile(PathBuf),
     /// Sourced file is open in an editor as an unavailable/over-cap buffer.
     UnavailableOverlay(PathBuf),
@@ -204,17 +213,25 @@ impl ScriptSourceGraph {
     ) -> HashSet<PathBuf> {
         let mut reachable = HashSet::new();
         reachable.insert(root.to_path_buf());
+        if budgets.max_steps == 0 || budgets.max_depth == 0 || budgets.max_files == 0 {
+            return reachable;
+        }
         let mut stack: Vec<(PathBuf, PathBuf, usize)> =
             vec![(root.to_path_buf(), start_wd.to_path_buf(), 0)];
         let mut visited_states: HashSet<(PathBuf, PathBuf)> = HashSet::new();
         visited_states.insert((root.to_path_buf(), start_wd.to_path_buf()));
         let mut expanded = 0usize;
+        let mut steps = 0usize;
 
         while let Some((current, wd, depth)) = stack.pop() {
             if depth >= budgets.max_depth || expanded >= budgets.max_files {
                 continue;
             }
             if !self.summaries.contains_key(&current) {
+                if steps >= budgets.max_steps {
+                    break;
+                }
+                steps += 1;
                 match load_source_file(&current, sources, Some(&self.parsed_disk)) {
                     Ok((file, from_disk)) => {
                         self.summaries
@@ -232,9 +249,13 @@ impl ScriptSourceGraph {
                 .map(|summary| summary.source_calls.clone())
                 .unwrap_or_default();
             for (raw_path, chdir) in calls {
-                if expanded >= budgets.max_files {
+                if expanded >= budgets.max_files || steps >= budgets.max_steps {
                     break;
                 }
+                // Charge file expansion and inspection BEFORE touching the
+                // filesystem so repeated missing targets cannot bypass budgets.
+                expanded += 1;
+                steps += 1;
                 let target = resolve_source_path(&wd, &raw_path);
                 let next_wd = if chdir {
                     target
@@ -257,7 +278,6 @@ impl ScriptSourceGraph {
                         Err(_) => continue,
                     }
                 }
-                expanded += 1;
                 reachable.insert(target.clone());
                 if visited_states.insert((target.clone(), next_wd.clone())) {
                     stack.push((target, next_wd, depth + 1));
@@ -300,6 +320,8 @@ fn summarize_file(file: &SourceFile, source_formals: &[&str]) -> FileSourceSumma
     let mut top_level_bindings = assigned_names_in_body(&file.stmts);
     let mut source_calls = Vec::new();
     let mut source_shadowed = false;
+    let mut setwd_shadowed = false;
+    let mut wd_unknown = false;
     let mut source_aliases: HashMap<String, String> = HashMap::new();
     for stmt in &file.stmts {
         let call = match stmt {
@@ -319,9 +341,14 @@ fn summarize_file(file: &SourceFile, source_formals: &[&str]) -> FileSourceSumma
                 .unwrap_or(raw_name.as_str());
             let is_source = matches!(semantic_name, "base::source" | "base:::source")
                 || (semantic_name == "source" && !source_shadowed);
-            if is_source
+            let is_setwd = matches!(semantic_name, "base::setwd" | "base:::setwd")
+                || (semantic_name == "setwd" && !setwd_shadowed);
+            if is_setwd {
+                wd_unknown = true;
+            } else if is_source
                 && let SourceCallSpec::Literal { file, chdir, .. } =
                     parse_source_call(args, source_formals)
+                && (!wd_unknown || Path::new(file).is_absolute())
             {
                 source_calls.push((file.to_string(), chdir));
             }
@@ -331,6 +358,9 @@ fn summarize_file(file: &SourceFile, source_formals: &[&str]) -> FileSourceSumma
         {
             top_level_bindings.insert(name.to_string());
             let semantic = semantic_argument_name(name);
+            if semantic == "setwd" {
+                setwd_shadowed = true;
+            }
             let new_alias = match value {
                 Expr::Ident { name: rhs, .. } => {
                     let resolved = source_aliases
@@ -400,9 +430,42 @@ fn collect_body_callees(params: &[ry_core::ast::Param], body: &[Stmt]) -> HashSe
     refs
 }
 
+/// Deferred opaque script effects inside a script-bound top-level function
+/// body, propagated when that function is invoked at top level.
+#[derive(Debug, Clone, Copy, Default)]
+struct DeferredScriptEffects {
+    has_source: bool,
+    has_setwd: bool,
+}
+
+fn body_script_effects(body: &[Stmt]) -> DeferredScriptEffects {
+    let mut effects = DeferredScriptEffects::default();
+    let _ = walk_stmts(body, Walk::ALL, |node, _| {
+        match node {
+            AstNode::Expr(Expr::Function { .. }) => {
+                // Constructing a nested closure does not execute its body.
+                return ControlFlow::<(), _>::Continue(Descend::Skip);
+            }
+            AstNode::Expr(Expr::Call { func, .. }) => {
+                if let Some(name) = callee_name(func) {
+                    if is_source_head_name(&name) {
+                        effects.has_source = true;
+                    } else if is_setwd_head_name(&name) {
+                        effects.has_setwd = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+        ControlFlow::<(), _>::Continue(Descend::Into)
+    });
+    effects
+}
+
 /// Runtime state carried on [`Checker`] while executing a script entrypoint.
 pub(crate) struct ScriptEntrypointState {
     working_dir: PathBuf,
+    working_dir_unknown: bool,
     budgets: SourceBudgets,
     sources: Arc<ScriptSources>,
     graph: Option<Arc<ScriptSourceGraph>>,
@@ -413,6 +476,9 @@ pub(crate) struct ScriptEntrypointState {
     /// Live top-level function definitions keyed by raw binding spelling, with
     /// each entry grounded in `(source_path, definition_span)` via [`FunctionId`].
     live_defs: HashMap<String, FunctionId>,
+    /// Deferred `source()` / `setwd()` effects inside live script-bound
+    /// function bodies, propagated when invoked at top level.
+    fn_effects: HashMap<String, DeferredScriptEffects>,
     /// Top-level bindings reachable from this entrypoint (self, forward
     /// `source()` closure, and callers in the group that reach this file).
     /// Consulted ONLY inside deferred function bodies (`in_fn_body > 0`).
@@ -448,6 +514,7 @@ impl ScriptEntrypointState {
             .unwrap_or_else(|| options.working_dir.clone());
         Self {
             working_dir,
+            working_dir_unknown: false,
             budgets: options.budgets,
             sources,
             graph: Some(graph),
@@ -456,6 +523,7 @@ impl ScriptEntrypointState {
             steps_used: 0,
             budget_exhausted: false,
             live_defs: HashMap::new(),
+            fn_effects: HashMap::new(),
             deferred_globals,
             refinement_deps: HashMap::new(),
             syntactic_callers: HashMap::new(),
@@ -522,6 +590,28 @@ impl ScriptEntrypointState {
         }
     }
 
+    pub(crate) fn note_setwd(&mut self) {
+        if self.in_fn_body == 0 && !self.in_refinement_walk {
+            self.working_dir_unknown = true;
+        }
+    }
+
+    pub(crate) fn propagate_fn_effects(&mut self, name: &str, scope: &mut Scope) {
+        if self.in_fn_body > 0 || self.in_refinement_walk {
+            return;
+        }
+        let Some(&effects) = self.fn_effects.get(name) else {
+            return;
+        };
+        if effects.has_source {
+            self.opaque_source_seen = true;
+            scope.mark_search_path_unknown();
+        }
+        if effects.has_setwd {
+            self.working_dir_unknown = true;
+        }
+    }
+
     fn into_report(self) -> ScriptEntrypointReport {
         ScriptEntrypointReport {
             events: self.events,
@@ -563,8 +653,7 @@ fn parse_source_call<'a>(args: &'a [Arg], formals: &[&str]) -> SourceCallSpec<'a
     let exprs_pos = formals.iter().position(|&name| name == "exprs");
     let chdir_pos = formals.iter().position(|&name| name == "chdir");
     let matched = match_arguments(formals, args);
-    if matched.param_for_arg.iter().any(Option::is_none)
-        || exprs_pos.is_some_and(|pos| matched.arg_for_param(pos).is_some())
+    if !matched.is_one_to_one() || exprs_pos.is_some_and(|pos| matched.arg_for_param(pos).is_some())
     {
         return SourceCallSpec::Unsupported {
             reason: SourceFallbackReason::UnsupportedArgs,
@@ -625,6 +714,10 @@ fn is_source_head_name(name: &str) -> bool {
     matches!(name, "source" | "base::source" | "base:::source")
 }
 
+fn is_setwd_head_name(name: &str) -> bool {
+    matches!(name, "setwd" | "base::setwd" | "base:::setwd")
+}
+
 fn resolve_source_path(working_dir: &Path, raw: &str) -> PathBuf {
     let candidate = Path::new(raw);
     let joined = if candidate.is_absolute() {
@@ -663,17 +756,53 @@ fn load_source_file(
     if let Some(cached) = disk_cache.and_then(|cache| cache.get(target)) {
         return Ok((Arc::clone(cached), false));
     }
-    let file = ry_workspace::parse_source_file(target, None).map_err(|error| match error {
-        ry_workspace::SourceError::Read(err) if err.kind() == std::io::ErrorKind::NotFound => {
+    // Check metadata before opening so non-regular files (e.g. FIFOs/named
+    // pipes, sockets, directories, devices) cannot hang the checker, and bound
+    // oversized regular files before reading and parsing.
+    let meta = std::fs::metadata(target).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
             SourceFallbackReason::MissingFile(target.to_path_buf())
-        }
-        ry_workspace::SourceError::Read(_) => {
+        } else {
             SourceFallbackReason::UnreadableFile(target.to_path_buf())
         }
-        ry_workspace::SourceError::Parse { .. } => {
-            SourceFallbackReason::UnparseableFile(target.to_path_buf())
+    })?;
+    if !meta.is_file() || meta.len() > MAX_SOURCE_FILE_BYTES {
+        return Err(SourceFallbackReason::UnreadableFile(target.to_path_buf()));
+    }
+    let file_handle = std::fs::File::open(target).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            SourceFallbackReason::MissingFile(target.to_path_buf())
+        } else {
+            SourceFallbackReason::UnreadableFile(target.to_path_buf())
         }
     })?;
+    let opened_meta = file_handle
+        .metadata()
+        .map_err(|_| SourceFallbackReason::UnreadableFile(target.to_path_buf()))?;
+    if !opened_meta.is_file() || opened_meta.len() > MAX_SOURCE_FILE_BYTES {
+        return Err(SourceFallbackReason::UnreadableFile(target.to_path_buf()));
+    }
+    let mut bytes = Vec::with_capacity(opened_meta.len().min(MAX_SOURCE_FILE_BYTES) as usize);
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(file_handle, MAX_SOURCE_FILE_BYTES + 1),
+        &mut bytes,
+    )
+    .map_err(|_| SourceFallbackReason::UnreadableFile(target.to_path_buf()))?;
+    if bytes.len() as u64 > MAX_SOURCE_FILE_BYTES {
+        return Err(SourceFallbackReason::UnreadableFile(target.to_path_buf()));
+    }
+    let file =
+        ry_workspace::parse_source_file(target, Some(&bytes)).map_err(|error| match error {
+            ry_workspace::SourceError::Read(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                SourceFallbackReason::MissingFile(target.to_path_buf())
+            }
+            ry_workspace::SourceError::Read(_) => {
+                SourceFallbackReason::UnreadableFile(target.to_path_buf())
+            }
+            ry_workspace::SourceError::Parse { .. } => {
+                SourceFallbackReason::UnparseableFile(target.to_path_buf())
+            }
+        })?;
     if box_imports::rejected_by_r(&file) {
         return Err(SourceFallbackReason::UnparseableFile(target.to_path_buf()));
     }
@@ -737,8 +866,20 @@ impl Checker {
     }
     /// Whether `function` is the unique live definition bound to `name` at
     /// this execution point in script-entrypoint mode (grounded in
-    /// `(source_path, definition_span)`).
-    pub(crate) fn script_entrypoint_binds(&self, name: &str, function: &crate::UserFn) -> bool {
+    /// `(source_path, definition_span)` and rejecting lexical shadows such as
+    /// function parameters or local bindings).
+    pub(crate) fn script_entrypoint_binds(
+        &self,
+        name: &str,
+        function: &crate::UserFn,
+        scope: &Scope,
+    ) -> bool {
+        if scope.is_parameter(name)
+            || (scope.get(name).is_some()
+                && scope.lexical_definition(name) != Some(function.definition_span))
+        {
+            return false;
+        }
         self.script_entrypoint
             .as_ref()
             .is_some_and(|state| state.live_def(name) == Some(&function.id()))
@@ -880,6 +1021,45 @@ impl Checker {
         true
     }
 
+    fn source_dispatch_uncertain(&self, func: &Expr, scope: &Scope) -> bool {
+        let Some(raw_name) = callee_name(func) else {
+            return false;
+        };
+        let semantic_name = scope.function_alias(&raw_name).unwrap_or(&raw_name);
+        if semantic_name != "source" {
+            return false;
+        }
+        scope.search_path_unknown
+            || self
+                .script_entrypoint
+                .as_ref()
+                .is_some_and(|state| state.opaque_source_seen)
+    }
+
+    fn record_uncertain_source_call(
+        &mut self,
+        args: &[Arg],
+        span: Span,
+        scope: &mut Scope,
+    ) -> RType {
+        let caller_path = self.path.clone();
+        for arg in args {
+            let _ = self.infer(&arg.value, scope);
+        }
+        if let Some(state) = self.script_entrypoint.as_mut() {
+            state.opaque_source_seen = false;
+            state.events.push(SourceEvent {
+                caller_path,
+                span,
+                target_path: None,
+                chdir: false,
+                fallback: Some(SourceFallbackReason::UncertainSource),
+            });
+        }
+        self.degrade_script_source_effect(scope);
+        RType::new(Mode::List, Length::Unknown)
+    }
+
     fn walk_script_top_level_stmt(&mut self, stmt: &Stmt, scope: &mut Scope) {
         if scope.unreachable {
             if matches!(
@@ -901,7 +1081,11 @@ impl Checker {
         if let Stmt::Expr(Expr::Call { func, args, span }) = stmt
             && self.is_unshadowed_source_call(func, scope)
         {
-            let _ = self.expand_script_source_call(args, *span, scope);
+            if self.source_dispatch_uncertain(func, scope) {
+                let _ = self.record_uncertain_source_call(args, *span, scope);
+            } else {
+                let _ = self.expand_script_source_call(args, *span, scope);
+            }
             return;
         }
 
@@ -913,7 +1097,11 @@ impl Checker {
         } = stmt
             && self.is_unshadowed_source_call(func, scope)
         {
-            let result = self.expand_script_source_call(args, *span, scope);
+            let result = if self.source_dispatch_uncertain(func, scope) {
+                self.record_uncertain_source_call(args, *span, scope)
+            } else {
+                self.expand_script_source_call(args, *span, scope)
+            };
             if let Some(name) = binding_name(target) {
                 self.remove_script_live_def(name);
             }
@@ -935,10 +1123,16 @@ impl Checker {
         {
             let raw_name = name.to_string();
             let id = FunctionId::new(&self.path, *span);
+            let effects = body_script_effects(body);
             let _ = self.record_fn(raw_name.clone(), params, body.clone(), *span);
             self.fn_rebind_cache.clear();
             if let Some(state) = self.script_entrypoint.as_mut() {
                 state.live_defs.insert(raw_name.clone(), id);
+                if effects.has_source || effects.has_setwd {
+                    state.fn_effects.insert(raw_name.clone(), effects);
+                } else {
+                    state.fn_effects.remove(&raw_name);
+                }
                 state.record_syntactic_refs(&raw_name, params, body);
             }
             self.script_refine_live_fns(&raw_name);
@@ -990,9 +1184,11 @@ impl Checker {
             self.fn_rebind_cache.clear();
             let semantic = semantic_argument_name(name);
             if let Some(state) = self.script_entrypoint.as_mut() {
+                state.fn_effects.remove(name);
                 state.refinement_deps.remove(name);
                 if semantic != name {
                     state.live_defs.remove(semantic);
+                    state.fn_effects.remove(semantic);
                     state.refinement_deps.remove(semantic);
                 }
             }
@@ -1118,6 +1314,7 @@ impl Checker {
         table.unproven_top_level = true;
         self.fn_rebind_cache.clear();
         if let Some(state) = self.script_entrypoint.as_mut() {
+            state.fn_effects.clear();
             state.refinement_deps.clear();
             state.syntactic_callers.clear();
         }
@@ -1163,8 +1360,11 @@ impl Checker {
                 .script_entrypoint
                 .as_mut()
                 .expect("script entrypoint state active");
+            let is_absolute = Path::new(&file_raw).is_absolute();
             let target = resolve_source_path(&state.working_dir, &file_raw);
-            let error = if state.active_stack.contains(&target) {
+            let error = if !is_absolute && state.working_dir_unknown {
+                Some(SourceFallbackReason::UnknownWorkingDir)
+            } else if state.active_stack.contains(&target) {
                 Some(SourceFallbackReason::Cycle(target.clone()))
             } else if state.active_stack.len() > state.budgets.max_depth {
                 state.budget_exhausted = true;

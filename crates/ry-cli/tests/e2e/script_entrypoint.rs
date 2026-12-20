@@ -120,3 +120,55 @@ fn package_groups_remain_pooled_when_script_mode_is_entrypoint() {
         "package namespace pooling must remain unchanged: {diags:#?}"
     );
 }
+
+#[test]
+fn dump_facts_context_id_tracks_disk_only_sourced_dependency() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(
+        tmp.path(),
+        &[
+            ("ry.toml", b"script-mode = \"entrypoint\"\n"),
+            ("disk_helper.R", b"x <- 1L\n"),
+            ("entry.R", b"source(\"disk_helper.R\")\nx + 1L\n"),
+        ],
+    );
+
+    let first_out = ry_testkit::ry!()
+        .arg("dump-facts")
+        .arg(tmp.path().join("entry.R"))
+        .env("RY_NO_INSTALLED_LIBRARIES", "1")
+        .run();
+    assert!(
+        first_out.success(),
+        "dump-facts failed:\nstdout:\n{}\nstderr:\n{}",
+        first_out.stdout(),
+        first_out.stderr()
+    );
+    let first: Value = serde_json::from_str(&first_out.stdout()).unwrap();
+    let first_id = first["contexts"][0]["id"].as_str().unwrap().to_string();
+    assert!(
+        first["contexts"][0]["inputs"]["script_sources"]
+            .as_array()
+            .is_some_and(|arr| !arr.is_empty()),
+        "expected script_sources in entrypoint context: {first:#?}"
+    );
+
+    write(tmp.path(), &[("disk_helper.R", b"x <- \"changed\"\n")]);
+    let second_out = ry_testkit::ry!()
+        .arg("dump-facts")
+        .arg(tmp.path().join("entry.R"))
+        .env("RY_NO_INSTALLED_LIBRARIES", "1")
+        .run();
+    assert!(
+        second_out.success(),
+        "dump-facts failed:\nstdout:\n{}\nstderr:\n{}",
+        second_out.stdout(),
+        second_out.stderr()
+    );
+    let second: Value = serde_json::from_str(&second_out.stdout()).unwrap();
+    let second_id = second["contexts"][0]["id"].as_str().unwrap().to_string();
+    assert_ne!(
+        first_id, second_id,
+        "editing disk-only sourced helper must change dump-facts context_id"
+    );
+}

@@ -250,6 +250,9 @@ pub(super) struct ProjectCache {
     /// Version and snapshot of every installed file. Indexed files all
     /// carry version zero, so `Arc` identity also decides freshness.
     files: HashMap<String, (i32, Arc<SourceFile>)>,
+    /// Literal sourced dependency paths observed in the last script-entrypoint
+    /// check, used to invalidate the cache when watched non-R dependencies edit.
+    script_sourced_paths: HashSet<PathBuf>,
 }
 
 pub(super) struct ProjectCheckResult {
@@ -332,6 +335,7 @@ impl ProjectCache {
     pub(super) fn check_with_workspace(&mut self, sync: WorkspaceSync<'_>) -> ProjectCheckResult {
         let checked_files = self.sync_workspace(sync);
         let mut diagnostics = self.project.check_incremental();
+        self.script_sourced_paths = self.project.script_sourced_paths().into_iter().collect();
         ry_checker::append_declaration_diagnostics(
             &mut diagnostics,
             self.project.declaration_findings(),
@@ -340,6 +344,15 @@ impl ProjectCache {
             diagnostics,
             files: checked_files,
         }
+    }
+
+    pub(super) fn references_script_dep(&self, path: &Path) -> bool {
+        self.script_sourced_paths.contains(path)
+    }
+
+    pub(super) fn invalidate_script_sources(&mut self) -> Vec<String> {
+        self.project.invalidate_script_sources();
+        self.files.keys().cloned().collect()
     }
 
     pub(super) fn editor_facts_for_with_workspace(

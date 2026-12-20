@@ -571,6 +571,31 @@ impl Project {
         self.script_entrypoint_reports.get(path)
     }
 
+    /// Unique resolved target paths referenced by literal `source()` events in
+    /// the last script-entrypoint check.
+    pub fn script_sourced_paths(&self) -> Vec<std::path::PathBuf> {
+        let mut seen = BTreeSet::new();
+        for report in self.script_entrypoint_reports.values() {
+            for event in &report.events {
+                if let Some(target) = &event.target_path {
+                    seen.insert(
+                        ry_config::scoped_path_identity(target).unwrap_or_else(|| target.clone()),
+                    );
+                }
+            }
+        }
+        seen.into_iter().collect()
+    }
+
+    /// Drop the cached script source graph and mark every file dirty so the
+    /// next check re-reads sourced dependencies from disk.
+    pub fn invalidate_script_sources(&mut self) {
+        self.script_source_cache = None;
+        if self.script_entrypoint.is_some() {
+            self.mark_all_dirty();
+        }
+    }
+
     fn build_script_sources(&self) -> Arc<crate::script_entrypoint::ScriptSources> {
         let mut sources = HashMap::new();
         for path in &self.open_buffer_paths {
@@ -587,9 +612,14 @@ impl Project {
         Arc::new(sources)
     }
 
-    fn build_script_checker(&self, path: &str) -> Checker {
+    fn build_script_checker(
+        &self,
+        path: &str,
+        box_modules: Arc<crate::box_imports::BoxModules>,
+    ) -> Checker {
         let mut checker = Checker::new(path);
         checker.set_shared_declarations(Arc::clone(&self.declarations));
+        checker.set_box_modules(box_modules);
         let bare = self
             .bare_loaded
             .get(path)
@@ -652,6 +682,7 @@ impl Project {
         options: crate::ScriptEntrypointOptions,
     ) -> Vec<(String, Vec<Diagnostic>)> {
         let (sources, graph) = self.script_sources_and_graph(&options);
+        let box_modules = self.build_box_modules();
         let emit_indices: Vec<usize> = self
             .files
             .iter()
@@ -689,7 +720,7 @@ impl Project {
             .par_iter()
             .map(|&i| {
                 let (path, file) = &self.files[i];
-                let mut checker = self.build_script_checker(path);
+                let mut checker = self.build_script_checker(path, Arc::clone(&box_modules));
                 if capture_scopes {
                     checker.enable_scope_capture();
                 }
@@ -1011,10 +1042,11 @@ impl Project {
                 return EditorFacts::default();
             }
             let (sources, graph) = self.script_sources_and_graph(&options);
+            let box_modules = self.build_box_modules();
             let Some((_, file)) = self.files.iter().find(|(p, _)| p == target_path) else {
                 return EditorFacts::default();
             };
-            let mut checker = self.build_script_checker(target_path);
+            let mut checker = self.build_script_checker(target_path, box_modules);
             checker.enable_assignment_capture();
             checker.enable_use_capture();
             let (_, report) = checker.emit_script_entrypoint(file, &options, sources, Some(graph));

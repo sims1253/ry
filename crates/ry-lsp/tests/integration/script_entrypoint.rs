@@ -16,6 +16,24 @@ fn diag_codes(params: &Value) -> Vec<String> {
         .collect()
 }
 
+fn normalized_diags(params: &Value) -> Vec<(Value, Value, Value, Value)> {
+    let mut diags: Vec<_> = params.get("params").unwrap_or(params)["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|d| {
+            (
+                d["range"].clone(),
+                d["severity"].clone(),
+                d["code"].clone(),
+                d["message"].clone(),
+            )
+        })
+        .collect();
+    diags.sort_by_key(|d| format!("{d:?}"));
+    diags
+}
+
 #[test]
 fn lsp_entrypoint_mode_tracks_unsaved_sourced_overlay_and_watched_file_edits() {
     let fixture = FixtureProject::empty().unwrap();
@@ -69,9 +87,22 @@ fn lsp_entrypoint_mode_tracks_unsaved_sourced_overlay_and_watched_file_edits() {
     let after_close = session
         .published_diagnostics_after(&entry_uri, mark)
         .unwrap();
+    let after_close_diags = normalized_diags(&after_close);
+    assert_eq!(
+        after_close_diags,
+        normalized_diags(&initial),
+        "closing helpers.R must restore initial diagnostics exactly: {after_close:#?}"
+    );
     assert!(
-        !diag_codes(&after_close).contains(&"RY040".to_string()),
-        "closing helpers.R must revert to disk x <- 1L: {after_close:#?}"
+        after_close["params"]["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|d| d["code"] == "RY010"
+                && d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("neighbor_only"))),
+        "closing helpers.R must preserve RY010 for neighbor_only: {after_close:#?}"
     );
 
     // Watched-file edit on disk changes helpers.R to x <- "disk_oops" -> entry.R emits RY040.
@@ -164,6 +195,41 @@ fn lsp_entrypoint_matches_materialized_cli_diagnostics() {
         .collect();
     cli_codes.sort();
     assert_eq!(lsp_codes, cli_codes);
+
+    join_session(session, server);
+}
+
+#[test]
+fn lsp_entrypoint_invalidates_when_watched_non_r_sourced_file_changes() {
+    let fixture = FixtureProject::empty().unwrap();
+    fixture
+        .write_file("ry.toml", "script-mode = \"entrypoint\"\n")
+        .unwrap();
+    fixture.write_file("helper.inc", "x <- 1L\n").unwrap();
+    let entry_text = "source(\"helper.inc\")\nx + 1L\n";
+    fixture.write_file("entry.R", entry_text).unwrap();
+
+    let (mut session, server) = spawn_watching_session(&[fixture.root()]);
+    let entry_uri = file_uri(&fixture.path("entry.R"));
+    let helper_uri = file_uri(&fixture.path("helper.inc"));
+
+    let initial = open_published(&mut session, &entry_uri, 1, entry_text);
+    assert!(
+        !diag_codes(&initial).contains(&"RY040".to_string()),
+        "initial helper.inc defines integer x: {initial:#?}"
+    );
+
+    sync_barrier(&mut session, &entry_uri);
+    let mark = session.publication_mark();
+    fixture.write_file("helper.inc", "x <- \"oops\"\n").unwrap();
+    notify_changed(&mut session, &helper_uri);
+    let after_edit = session
+        .published_diagnostics_after(&entry_uri, mark)
+        .unwrap();
+    assert!(
+        diag_codes(&after_edit).contains(&"RY040".to_string()),
+        "watched non-R helper.inc edit must invalidate script cache and update entry.R: {after_edit:#?}"
+    );
 
     join_session(session, server);
 }

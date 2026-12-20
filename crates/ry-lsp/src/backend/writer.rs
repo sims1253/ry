@@ -1080,12 +1080,38 @@ impl IndexWriter {
                     || path.ends_with(".RData")
                     || path.ends_with(".rdata")
             });
+        let changed_paths: Vec<PathBuf> = changes
+            .iter()
+            .filter_map(|change| uri_to_file_path(&change.uri))
+            .map(identity)
+            .collect();
         let sources: Vec<PathBuf> = changes
             .iter()
             .filter_map(|change| uri_to_file_path(&change.uri))
             .filter(|path| ry_workspace::is_source_path(path))
             .collect();
-        if !resolution_changed && sources.is_empty() {
+        let candidate_caches: Vec<Arc<Mutex<ProjectCache>>> = if changed_paths.is_empty() {
+            Vec::new()
+        } else {
+            let state = lock(&self.state);
+            state
+                .folder_contexts
+                .iter()
+                .chain(std::iter::once(&state.fallback))
+                .flat_map(|ctx| ctx.package_caches.values().cloned())
+                .collect()
+        };
+        let mut invalidated_script_files: Vec<String> = Vec::new();
+        for cache in candidate_caches {
+            let mut guard = lock(&cache);
+            if changed_paths
+                .iter()
+                .any(|path| guard.references_script_dep(path))
+            {
+                invalidated_script_files.extend(guard.invalidate_script_sources());
+            }
+        }
+        if !resolution_changed && sources.is_empty() && invalidated_script_files.is_empty() {
             return;
         }
         if config_or_baseline_changed {
@@ -1106,6 +1132,7 @@ impl IndexWriter {
                     publish.push(path.to_string_lossy().into_owned());
                 }
             }
+            publish.extend(invalidated_script_files);
             if publish.is_empty() {
                 return;
             }

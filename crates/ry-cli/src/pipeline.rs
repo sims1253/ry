@@ -91,6 +91,7 @@ pub(crate) struct CapturedFacts {
     pub scopes: Vec<(String, Vec<ry_checker::ScopeRecord>)>,
     pub references: Vec<(String, ry_checker::ReferenceFacts)>,
     pub opacity: Vec<(String, ry_checker::FileOpacity)>,
+    pub script_sourced_paths: Vec<PathBuf>,
 }
 
 /// Which optional facts a capture run records besides scope snapshots.
@@ -107,6 +108,7 @@ pub(crate) fn check_project_with_facts_capture(
     options: CaptureOptions,
     records: Vec<DeclarationRecord>,
 ) -> CapturedFacts {
+    let is_script_entrypoint = input.script_entrypoint.is_some();
     let mut project = input.into_project(records);
     project.enable_scope_capture();
     if options.references {
@@ -116,10 +118,16 @@ pub(crate) fn check_project_with_facts_capture(
         project.enable_opacity_capture();
     }
     project.check_facts();
+    let script_sourced_paths = if is_script_entrypoint {
+        project.script_sourced_paths()
+    } else {
+        Vec::new()
+    };
     CapturedFacts {
         scopes: project.take_scope_records(),
         references: project.take_reference_facts(),
         opacity: project.take_opacity(),
+        script_sourced_paths,
     }
 }
 

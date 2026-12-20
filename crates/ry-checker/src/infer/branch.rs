@@ -605,10 +605,12 @@ impl Checker {
                 } else {
                     original_value_origin.clone()
                 };
-                let merged_value_origin = match (then_value_origin, else_value_origin) {
-                    (Some(a), Some(b)) if a == b => Some(a),
-                    _ => None,
-                };
+                let merged_value_origin = join_feasible_value_origin(
+                    then_side_reaches && !then_diverges,
+                    else_side_reaches && !else_diverges,
+                    then_value_origin.as_ref(),
+                    else_value_origin.as_ref(),
+                );
                 let list_origin = (then_binding.ty.is_none() || then_binding.list_origin)
                     && (else_binding.ty.is_none() || else_binding.list_origin);
                 let then_ty = then_changed.then(|| {
@@ -824,6 +826,25 @@ pub(super) fn join_branch_tail(
             (None, Some(b)) => Some(b),
             (None, None) => None,
         },
+    }
+}
+
+/// Keep a value origin across a branch join only when every feasible
+/// continuing path agrees on the exact same origin.
+pub(super) fn join_feasible_value_origin(
+    then_reaches: bool,
+    else_reaches: bool,
+    then_origin: Option<&crate::value_origin::ValueOrigin>,
+    else_origin: Option<&crate::value_origin::ValueOrigin>,
+) -> Option<crate::value_origin::ValueOrigin> {
+    match (then_reaches, else_reaches) {
+        (true, false) => then_origin.cloned(),
+        (false, true) => else_origin.cloned(),
+        (true, true) => match (then_origin, else_origin) {
+            (Some(a), Some(b)) if a == b => Some(a.clone()),
+            _ => None,
+        },
+        (false, false) => None,
     }
 }
 

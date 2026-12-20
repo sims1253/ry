@@ -152,6 +152,9 @@ impl Checker {
                 && !else_diverges
                 && !then_return_diverges
                 && !else_return_diverges,
+            literal_cond,
+            then_diverges,
+            else_diverges,
         );
         // Mirror the journal join: a continuing arm keeps a scalar fact only
         // if it still holds it, and passes on its binding uncertainty.
@@ -265,10 +268,11 @@ impl Checker {
         narrowed: &HashSet<String>,
     ) {
         self.merge_branch_bindings_with_shadow(
-            scope, then_scope, else_scope, branches, narrowed, true,
+            scope, then_scope, else_scope, branches, narrowed, true, None, false, false,
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn merge_branch_bindings_with_shadow(
         &self,
         scope: &mut Scope,
@@ -277,6 +281,9 @@ impl Checker {
         branches: (&[Stmt], Option<&[Stmt]>),
         narrowed: &HashSet<String>,
         allow_branch_shadow: bool,
+        literal_cond: Option<bool>,
+        then_diverges: bool,
+        else_diverges: bool,
     ) {
         let has_else = branches.1.is_some();
         // Types can compare equal after replacing a literal function. Do not
@@ -294,6 +301,12 @@ impl Checker {
         // for a one-arm `if` whose then branch can continue.
         let then_reaches = !then_scope.unreachable;
         let else_reaches = has_else && !else_scope.unreachable;
+        let then_vo_reaches = then_reaches && literal_cond != Some(false) && !then_diverges;
+        let else_vo_reaches = if has_else {
+            else_reaches && literal_cond != Some(true) && !else_diverges
+        } else {
+            literal_cond != Some(true) && !else_diverges
+        };
         let (then_merges, else_merges) = merging_arms(
             scope.loop_frame.is_some(),
             has_else,
@@ -438,10 +451,12 @@ impl Checker {
             } else {
                 else_scope.value_origin(name)
             };
-            let merged_value_origin = match (then_value_origin, else_value_origin) {
-                (Some(a), Some(b)) if a == b => Some(a.clone()),
-                _ => None,
-            };
+            let merged_value_origin = super::branch::join_feasible_value_origin(
+                then_vo_reaches,
+                else_vo_reaches,
+                then_value_origin,
+                else_value_origin,
+            );
             let (merged, merged_origin) = match (then_t, else_t) {
                 (Some(a), Some(b)) => {
                     let joined = a.clone().join(b.clone());
@@ -542,10 +557,12 @@ impl Checker {
             } else {
                 else_scope.value_origin(&name)
             };
-            let merged_value_origin = match (then_value_origin, else_value_origin) {
-                (Some(a), Some(b)) if a == b => Some(a.clone()),
-                _ => None,
-            };
+            let merged_value_origin = super::branch::join_feasible_value_origin(
+                then_vo_reaches,
+                else_vo_reaches,
+                then_value_origin,
+                else_value_origin,
+            );
             if merged_value_origin != original_value_origin {
                 match merged_value_origin {
                     Some(vo) => scope.set_value_origin(name, vo),

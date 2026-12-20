@@ -766,6 +766,25 @@ impl Scope {
         self.value_origins.remove(name);
     }
 
+    pub(crate) fn retain_value_origins(&mut self, keep: impl Fn(&str) -> bool) {
+        if self.value_origins.is_empty() {
+            return;
+        }
+        let lost: Vec<String> = self
+            .value_origins
+            .keys()
+            .filter(|name| !keep(name))
+            .cloned()
+            .collect();
+        for name in lost {
+            self.clear_value_origin(&name);
+        }
+    }
+
+    pub(crate) fn clear_value_origins(&mut self) {
+        self.retain_value_origins(|_| false);
+    }
+
     pub(crate) fn mark_list_origin(&mut self, name: impl Into<String>) {
         let name = name.into();
         self.journal_marker(&name, scope_journal::MarkerKind::ListOrigin);

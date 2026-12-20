@@ -299,7 +299,7 @@ impl Checker {
                     Expr::Function { span, .. } if !self.discarding => Some(*span),
                     _ => None,
                 };
-                let slot_receiver_origin = self.slot_write_receiver_origin(target, scope);
+                let pre_slot_receiver_origin = self.slot_write_receiver_origin(target, scope);
                 let prev_deferred =
                     deferred_fn.map(|span| self.symbol_set_deferred_fn_span(Some(span)));
                 let rhs_value_origin = if self.tracking_value_origins()
@@ -361,6 +361,11 @@ impl Checker {
                 // A fresh `result <- map(data, helper)` verdict binding
                 // records its provenance for the `all(result)` hooks.
                 self.note_vacuous_map_result(target, value, scope);
+                let slot_receiver_origin = self.resolve_slot_write_receiver_origin(
+                    pre_slot_receiver_origin,
+                    target,
+                    scope,
+                );
                 if self.try_assign_value(
                     target,
                     vt,
@@ -1032,7 +1037,7 @@ impl Checker {
                 span: stmt_span,
             } => {
                 let class_write = self.prepare_class_attribute(target, value, scope);
-                let slot_receiver_origin = self.slot_write_receiver_origin(target, scope);
+                let pre_slot_receiver_origin = self.slot_write_receiver_origin(target, scope);
                 let rhs_value_origin = if self.tracking_value_origins()
                     && binding_name(target).is_some()
                     && !crate::symbols::is_super_assign_stmt(*stmt_span, value)
@@ -1043,6 +1048,11 @@ impl Checker {
                 };
                 let vt = self.infer(value, scope);
                 let rhs_unseen = std::mem::take(&mut self.tail_unseen_exit_nulls);
+                let slot_receiver_origin = self.resolve_slot_write_receiver_origin(
+                    pre_slot_receiver_origin,
+                    target,
+                    scope,
+                );
                 if self.try_assign_value(
                     target,
                     vt.clone(),
@@ -1550,7 +1560,7 @@ impl Checker {
                         scope.invalidate_ops_environment();
                     }
                     let class_write = self.prepare_class_attribute(lhs, rhs, scope);
-                    let slot_receiver_origin = self.slot_write_receiver_origin(lhs, scope);
+                    let pre_slot_receiver_origin = self.slot_write_receiver_origin(lhs, scope);
                     let rhs_value_origin = if self.tracking_value_origins()
                         && *op == BinOpKind::Assign
                         && binding_name(lhs).is_some()
@@ -1569,6 +1579,11 @@ impl Checker {
                                 && !ops_chooser::operator_rebound(self, "=", scope)
                         })
                         .map(Arc::<str>::from);
+                    let slot_receiver_origin = self.resolve_slot_write_receiver_origin(
+                        pre_slot_receiver_origin,
+                        lhs,
+                        scope,
+                    );
                     if self.try_assign_value(
                         lhs,
                         rt.clone(),

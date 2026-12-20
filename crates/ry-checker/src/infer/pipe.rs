@@ -147,6 +147,7 @@ impl Checker {
         &mut self,
         e: &Expr,
         lhs_t: RType,
+        lhs_origin: Option<&crate::value_origin::ValueOrigin>,
         form: PipeForm,
         span: Span,
         scope: &mut Scope,
@@ -160,9 +161,9 @@ impl Checker {
         let base_t = if form.is_placeholder(base) {
             lhs_t
         } else {
-            self.infer_placeholder_chain(base, lhs_t, form, span_of(base), scope)?
+            self.infer_placeholder_chain(base, lhs_t, lhs_origin, form, span_of(base), scope)?
         };
-        Some(self.infer_index(base_t, *kind, args, span, false, None, scope))
+        Some(self.infer_index(base_t, *kind, args, span, false, lhs_origin, scope))
     }
 
     pub(crate) fn infer_pipe(
@@ -186,14 +187,15 @@ impl Checker {
             self.in_leading_dot_chain = true;
             let lhs_t = self.infer(lhs, scope);
             self.in_leading_dot_chain = false;
-            let _ = self.infer_pipe_with_lhs_type(lhs, rhs, span, lhs_t, form, scope);
+            let _ = self.infer_pipe_with_lhs_type(lhs, rhs, span, lhs_t, None, form, scope);
             scope.replace_binding_only(".", previous);
             self.tail_unseen_exit_nulls.clear();
             return RType::scalar(Mode::Function);
         }
         // Infer the LHS so diagnostics fire on it (e.g. unbound name).
+        let lhs_origin = self.value_origin_for_expr(lhs, scope);
         let lhs_t = self.infer(lhs, scope);
-        self.infer_pipe_with_lhs_type(lhs, rhs, span, lhs_t, form, scope)
+        self.infer_pipe_with_lhs_type(lhs, rhs, span, lhs_t, lhs_origin.as_ref(), form, scope)
     }
 
     /// Infer a pipe RHS after its LHS has already been inferred in `scope`.
@@ -201,12 +203,14 @@ impl Checker {
     /// The pipe desugaring injects a clone of `lhs` as a call argument. Keep
     /// its type available only for the duration of that call so `infer` can
     /// reuse it instead of recursively re-inferencing the whole pipe chain.
+    #[allow(clippy::too_many_arguments)]
     fn infer_pipe_with_lhs_type(
         &mut self,
         lhs: &Expr,
         rhs: &Expr,
         span: Span,
         lhs_t: RType,
+        lhs_origin: Option<&crate::value_origin::ValueOrigin>,
         form: PipeForm,
         scope: &mut Scope,
     ) -> RType {
@@ -224,7 +228,7 @@ impl Checker {
                 let chain_t = lhs_t.clone();
                 let result = self.with_dot_bound(form, &lhs_t, scope, |checker, scope| {
                     checker
-                        .infer_placeholder_chain(rhs, chain_t, form, span, scope)
+                        .infer_placeholder_chain(rhs, chain_t, lhs_origin, form, span, scope)
                         .unwrap_or_else(RType::unknown)
                 });
                 self.tail_unseen_exit_nulls.clear();
@@ -345,6 +349,7 @@ impl Checker {
                 rhs,
                 span_of(rhs),
                 lhs_t,
+                None,
                 PipeForm::Magrittr,
                 scope,
             );
@@ -352,12 +357,14 @@ impl Checker {
             self.tail_unseen_exit_nulls.clear();
             return RType::scalar(Mode::Function);
         }
+        let lhs_origin = self.value_origin_for_expr(lhs, scope);
         let lhs_t = self.infer(lhs, scope);
         let _ = self.infer_pipe_with_lhs_type(
             lhs,
             rhs,
             span_of(rhs),
             lhs_t.clone(),
+            lhs_origin.as_ref(),
             PipeForm::Magrittr,
             scope,
         );

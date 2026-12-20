@@ -38,6 +38,23 @@ impl Checker {
         }
     }
 
+    /// Resolve the S4 receiver's value origin after RHS inference: prefer a
+    /// rebound post-RHS origin when the RHS replaced the receiver binding, and
+    /// fall back to the pre-RHS origin when the RHS merely invalidated origins
+    /// via unknown effects without rebinding it.
+    pub(super) fn resolve_slot_write_receiver_origin(
+        &self,
+        pre: Option<crate::value_origin::ValueOrigin>,
+        target: &Expr,
+        scope: &Scope,
+    ) -> Option<crate::value_origin::ValueOrigin> {
+        let post = self.slot_write_receiver_origin(target, scope);
+        match (&pre, &post) {
+            (_, Some(post_origin)) if pre.as_ref() != Some(post_origin) => post,
+            _ => pre,
+        }
+    }
+
     pub(super) fn try_assign_value(
         &mut self,
         target: &Expr,

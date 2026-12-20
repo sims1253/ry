@@ -596,3 +596,125 @@ fn related_locations_are_deterministic_and_capped() {
     assert_eq!(d.related[1].path, "a.R");
     assert_eq!(d.related[2].path, "a.R");
 }
+
+#[test]
+fn slot_write_rhs_rebinding_uses_post_rhs_receiver_origin() {
+    let classes = concat!(
+        "methods::setClass(\"A\", slots = c(a = \"integer\"))\n",
+        "methods::setClass(\"B\", slots = c(b = \"integer\"))\n",
+    );
+    let use_src = concat!(
+        "use <- function() {\n",
+        "  x <- methods::new(\"A\")\n",
+        "  x@missing <- { x <- methods::new(\"B\"); 1L }\n",
+        "}\n",
+    );
+    let results = project_diags(&[("R/classes.R", classes), ("R/use.R", use_src)]);
+    let d = find_diag(project_file_diags(&results, "R/use.R"), "RY060");
+    assert_eq!(d.related.len(), 2, "{d:?}");
+    assert_eq!(d.related[0].path, "R/classes.R");
+    assert_eq!(d.related[0].message, "class `B` is defined here");
+    assert_eq!(d.related[1].path, "R/use.R");
+    assert_eq!(
+        d.related[1].span.start..d.related[1].span.end,
+        nth(use_src, "x <- methods::new(\"B\")", 0)
+    );
+}
+
+#[test]
+fn branch_origin_merges_exclude_dead_and_diverging_paths() {
+    // Literal TRUE: only the then arm is feasible.
+    let src = "x <- \"a\"\nif (TRUE) x <- \"b\"\nx + 1L\n";
+    let d = find_diag(&check(src), "RY040");
+    assert_eq!(d.related.len(), 1, "{d:?}");
+    assert_eq!(
+        d.related[0].span.start..d.related[0].span.end,
+        nth(src, "x <- \"b\"", 0)
+    );
+
+    // Literal FALSE: only the implicit else arm is feasible.
+    let src = "x <- \"a\"\nif (FALSE) x <- \"b\"\nx + 1L\n";
+    let d = find_diag(&check(src), "RY040");
+    assert_eq!(d.related.len(), 1, "{d:?}");
+    assert_eq!(
+        d.related[0].span.start..d.related[0].span.end,
+        nth(src, "x <- \"a\"", 0)
+    );
+
+    // Diverging then arm with no else: only the implicit else arm continues.
+    let src = "f <- function(flag) {\n  x <- \"a\"\n  if (flag) {\n    x <- \"b\"\n    stop(\"boom\")\n  }\n  x + 1L\n}\n";
+    let d = find_diag(&check(src), "RY040");
+    assert_eq!(d.related.len(), 1, "{d:?}");
+    assert_eq!(
+        d.related[0].span.start..d.related[0].span.end,
+        nth(src, "x <- \"a\"", 0)
+    );
+}
+
+#[test]
+fn data_masked_arguments_never_cite_same_named_caller_bindings() {
+    let stub_json = r#"{
+      "schema_version": "2",
+      "package": "demo",
+      "version": "0.1.0",
+      "functions": {
+        "pick": {
+          "params": [
+            {"name": "data", "type": {"mode": "list", "length": "unknown", "class": ["data.frame"]}, "required": true},
+            {"name": "wt", "type": {"mode": "double", "length": "unknown"}, "required": true}
+          ],
+          "eval": {"wt": "data_mask"},
+          "data_mask_source": "data",
+          "return": {"mode": "opaque", "length": "unknown"}
+        }
+      }
+    }"#;
+    let stub: ry_typeshed::Typeshed = serde_json::from_str(stub_json).unwrap();
+    let mut stubs = std::collections::BTreeMap::new();
+    stubs.insert("demo".to_string(), stub);
+    let stubs = Arc::new(stubs);
+
+    // Masked column `x` must not cite caller binding `x <- "caller"`.
+    let src = "x <- \"caller\"\ndf <- data.frame(x = \"col\")\ndemo::pick(df, wt = x)\n";
+    let mut checker = Checker::new("test.R");
+    checker.set_user_stubs(Arc::clone(&stubs));
+    let diags = checker.check(&parse_file("test.R", src));
+    let d = find_diag(diags, "RY092");
+    assert!(
+        d.related.is_empty(),
+        "data-masked arg must not cite caller variable: {d:?}"
+    );
+
+    // The data argument itself still cites its caller origin.
+    let src = "d <- 1L\ndemo::pick(d, wt = 1L)\n";
+    let mut checker = Checker::new("test.R");
+    checker.set_user_stubs(stubs);
+    let diags = checker.check(&parse_file("test.R", src));
+    let d = find_diag(diags, "RY092");
+    assert_eq!(d.related.len(), 1, "{d:?}");
+    assert_eq!(
+        d.related[0].span.start..d.related[0].span.end,
+        nth(src, "d <- 1L", 0)
+    );
+}
+
+#[test]
+fn pipe_placeholder_index_propagates_lhs_origin() {
+    let src = "v <- 1L\nv |> _$foo\n";
+    let d = find_diag(&check(src), "RY061");
+    assert_eq!(d.related.len(), 1, "{d:?}");
+    assert_eq!(
+        d.related[0].span.start..d.related[0].span.end,
+        nth(src, "v <- 1L", 0)
+    );
+}
+
+#[test]
+fn unknown_call_invalidates_prior_value_origins() {
+    let src = "x <- \"a\"\nunknown_call()\nx + 1L\n";
+    let d = find_diag(&check(src), "RY040");
+    assert!(
+        d.related.is_empty(),
+        "unknown_call() must invalidate prior value origins: {d:?}"
+    );
+}

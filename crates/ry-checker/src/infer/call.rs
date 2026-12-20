@@ -1384,10 +1384,20 @@ impl Checker {
         let mut arg_origins: Vec<Option<crate::value_origin::ValueOrigin>> =
             Vec::with_capacity(args.len());
         for (index, a) in args.iter().enumerate() {
-            let arg_origin = self.value_origin_for_expr(&a.value, scope);
             let declared_mode = declared_binding
                 .as_ref()
                 .and_then(|(signature, bindings)| eval_mode_for_arg(signature, bindings, index));
+            let is_masked_arg = matches!(
+                declared_mode,
+                Some(EvalMode::DataMask | EvalMode::TidySelect)
+            ) && supplied_data_mask_source
+                .as_ref()
+                .is_some_and(|(source_index, _, _)| *source_index != index);
+            let arg_origin = if is_masked_arg {
+                None
+            } else {
+                self.value_origin_for_expr(&a.value, scope)
+            };
             let user_dispatch = head.inherited_s3_metadata
                 || user_function.is_some()
                 || supplied_data_mask_source

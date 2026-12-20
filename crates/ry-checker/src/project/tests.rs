@@ -1452,6 +1452,35 @@ fn pass2_pruning_handles_cycle_losing_base_case_and_new_cycle() {
         multi_edge_cycle.prev_fn_returns["c"],
         ry_core::RType::unknown()
     );
+
+    // Three-function, two-seed edit closing a baseless cycle through an
+    // evaluated seed (a -> b -> c -> a where b was pruned at integer).
+    let mut two_seed_cycle = Project::new();
+    two_seed_cycle.add_file("a.R".into(), parse_file("a.R", "a <- function() 1L\n"));
+    two_seed_cycle.add_file("b.R".into(), parse_file("b.R", "b <- function() c()\n"));
+    two_seed_cycle.add_file("c.R".into(), parse_file("c.R", "c <- function() 1L\n"));
+    two_seed_cycle.check();
+    two_seed_cycle.update_file(
+        "a.R".into(),
+        parse_file("a.R", "a <- function() b()\n").into(),
+    );
+    two_seed_cycle.update_file(
+        "c.R".into(),
+        parse_file("c.R", "c <- function() a()\n").into(),
+    );
+    assert_matches_cold(&mut two_seed_cycle);
+    assert_eq!(
+        two_seed_cycle.prev_fn_returns["a"],
+        ry_core::RType::unknown()
+    );
+    assert_eq!(
+        two_seed_cycle.prev_fn_returns["b"],
+        ry_core::RType::unknown()
+    );
+    assert_eq!(
+        two_seed_cycle.prev_fn_returns["c"],
+        ry_core::RType::unknown()
+    );
 }
 
 #[test]
@@ -1617,4 +1646,27 @@ fn caller_visible_signature_tracks_force_divergence_writes_and_masked_return() {
     );
     assert_matches_cold(&mut mask_proj);
     assert!(mask_proj.prev_fn_signatures["rfn"].local_return_masked);
+
+    // 5. Defaulted formal interprocedural force propagation (#1084).
+    let mut defaulted_force = Project::new();
+    defaulted_force.add_file(
+        "helper.R".into(),
+        parse_file(
+            "helper.R",
+            "h <- function(x = NULL) { if (getOption('strict')) force(x); 1L }\n",
+        ),
+    );
+    defaulted_force.add_file(
+        "wrap.R".into(),
+        parse_file("wrap.R", "w <- function(x) { h(x); 1L }\n"),
+    );
+    defaulted_force.add_file("call.R".into(), parse_file("call.R", "w()\n"));
+    let initial = defaulted_force.check();
+    assert_eq!(count(&initial, "call.R", "RY091"), 0, "{initial:?}");
+    defaulted_force.update_file(
+        "helper.R".into(),
+        parse_file("helper.R", "h <- function(x = NULL) { force(x); 1L }\n").into(),
+    );
+    let updated = assert_matches_cold(&mut defaulted_force);
+    assert_eq!(count(&updated, "call.R", "RY091"), 1, "{updated:?}");
 }

@@ -136,6 +136,9 @@ fn same_path_buffer_replaces_its_own_disk_bytes() {
     // the debounce lands between them.
     let open_mark = session.publication_mark();
     session.open(&a_uri, 1, A_CHAR).unwrap();
+    session
+        .published_diagnostics_after(&a_uri, open_mark)
+        .unwrap();
     let open_updates = session
         .drain_diagnostics_idle(open_mark, std::time::Duration::from_millis(500))
         .unwrap();
@@ -185,6 +188,9 @@ fn open_buffer_does_not_outrank_a_later_sorted_closed_file() {
 
     let open_a_mark = session.publication_mark();
     session.open(&a_uri, 1, A_CHAR).unwrap();
+    session
+        .published_diagnostics_after(&a_uri, open_a_mark)
+        .unwrap();
     let updates = session
         .drain_diagnostics_idle(open_a_mark, std::time::Duration::from_millis(500))
         .unwrap();

@@ -168,6 +168,7 @@ impl Backend {
         let document = params.text_document;
         let path = uri_to_path(&document.uri);
         let mut state = lock(&self.state);
+        state.published_generation.remove(&document.uri);
         state
             .docs
             .open(document.uri, document.text, document.version);
@@ -229,6 +230,7 @@ impl Backend {
         let uri = params.text_document.uri;
         let path = uri_to_path(&uri);
         let mut state = lock(&self.state);
+        state.published_generation.remove(&uri);
         state.docs.close(&uri);
         let shared = state.docs.contains(&path);
         state.diag_generation = state.diag_generation.wrapping_add(1);

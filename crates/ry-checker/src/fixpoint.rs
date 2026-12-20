@@ -427,25 +427,27 @@ impl Checker {
                                     // Record newly observed edges before cycle
                                     // detection so cycles formed through edited
                                     // or freshly added functions are caught.
-                                    if let Err(pos) = prev_deps[index].binary_search(&dep_idx) {
-                                        prev_deps[index].insert(pos, dep_idx);
-                                    }
+                                    let inserted = match prev_deps[index].binary_search(&dep_idx) {
+                                        Ok(_) => false,
+                                        Err(pos) => {
+                                            prev_deps[index].insert(pos, dep_idx);
+                                            true
+                                        }
+                                    };
                                     prev_callers_by_idx[dep_idx].insert(index);
-                                    if pruned[dep_idx]
+                                    if (pruned[dep_idx] || inserted)
                                         && let Some(cycle) =
                                             find_cycle_members(dep_idx, index, &prev_deps, &active)
                                     {
-                                        // Newly formed cycle with a pruned
-                                        // caller: wipe every cycle member back
-                                        // to bottom so stale seeds cannot
-                                        // self-justify.
+                                        // Newly formed cycle with a pruned or
+                                        // newly connected member: wipe every
+                                        // active cycle member back to bottom
+                                        // so stale values cannot self-justify.
                                         woke_cycle = true;
                                         for member in cycle {
                                             if active[member] {
-                                                if pruned[member] {
-                                                    pruned[member] = false;
-                                                    self.uncomputed_returns.insert(slots[member]);
-                                                }
+                                                pruned[member] = false;
+                                                self.uncomputed_returns.insert(slots[member]);
                                                 pending.insert(member);
                                             }
                                         }

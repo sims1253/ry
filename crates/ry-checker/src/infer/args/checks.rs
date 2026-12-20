@@ -468,8 +468,7 @@ impl Checker {
             .params
             .iter()
             .map(|parameter| {
-                if parameter.defaulted
-                    || parameter.name == "..."
+                if parameter.name == "..."
                     || parameter.quoting
                     || parameter.defused
                     || parameter.unforced

@@ -192,6 +192,17 @@ fn events_queued_behind_a_scan_converge() {
 fn event_burst_converges() {
     let mut settled = settled("x <- 1L\n");
     let (b_uri, c_uri) = (settled.b_uri.clone(), settled.c_uri.clone());
+    // Seed c.R with an error before the burst so the final clean c.R is a
+    // real transition and must publish an empty diagnostics notification.
+    settled
+        .fixture
+        .write_file("c.R", "p <- never_bound_initial\n")
+        .unwrap();
+    settled.watched(&c_uri);
+    let initial_c = await_diagnostics_where(&mut settled.session, &c_uri, has_ry010, 6);
+    assert!(has_ry010(&initial_c));
+
+    let burst_mark = settled.session.publication_mark();
     for index in 0..6 {
         settled
             .fixture
@@ -217,7 +228,17 @@ fn event_burst_converges() {
         has_ry010(&b),
         "the burst's final broken b.R must reach the client"
     );
-    let c = await_diagnostics_where(&mut settled.session, &c_uri, |d| !has_ry010(d), 6);
+    // c.R may have already been published in the same pass while awaiting b.R;
+    // drain any remaining notifications from `burst_mark` and require that a
+    // c.R publication was actually observed.
+    let c_store = settled
+        .session
+        .drain_diagnostics_idle(burst_mark, std::time::Duration::from_millis(500))
+        .unwrap();
+    let c = c_store
+        .get(&c_uri)
+        .map(|diags| harness::sorted_diagnostics(diags))
+        .expect("expected a c.R publication during the burst");
     assert!(
         !has_ry010(&c),
         "the burst's final clean c.R must reach the client"

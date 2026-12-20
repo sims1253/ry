@@ -213,6 +213,14 @@ struct TableSnapshot {
     /// Another file's registration, or literal binding, changes whether a
     /// method gets its dispatch bindings.
     registered_s3_methods: FxSet<String>,
+    /// Project S3 method registrations `(generic, class) -> owner names`.
+    /// Adding, removing, or remapping a registration changes dispatch
+    /// resolution (R6 member guards, group-generic existence, RY050 checks).
+    s3_methods: BTreeMap<(String, String), Vec<String>>,
+    /// Project `length.<class>` methods whose body does not match
+    /// `length(unclass(x))` (#701). Flipping one affects global `length(x) == 1`
+    /// guards even in files that do not directly call the method.
+    untrusted_length_methods: BTreeSet<String>,
     unrecorded_global_literals: FxSet<String>,
     /// A write-only edit can change which captured declaration is provable.
     capture_rebounds: FxSet<(String, usize, usize)>,
@@ -252,6 +260,8 @@ impl TableSnapshot {
             known_vars: table.known_vars.clone(),
             namespaces,
             registered_s3_methods: table.registered_s3_methods.clone(),
+            s3_methods: Self::s3_method_map(table),
+            untrusted_length_methods: Self::untrusted_length_methods(table),
             unrecorded_global_literals: table.unrecorded_global_literals.clone(),
             capture_rebounds: table.rebound_after_capture.clone(),
             unproven_top_level: table.unproven_top_level,
@@ -270,11 +280,55 @@ impl TableSnapshot {
         }
     }
 
+    fn s3_method_map(table: &FnTable) -> BTreeMap<(String, String), Vec<String>> {
+        let mut by_slot: HashMap<usize, Vec<String>> = HashMap::new();
+        for (name, function) in table.functions.live() {
+            by_slot
+                .entry(function.return_slot)
+                .or_default()
+                .push(name.clone());
+        }
+        for owners in by_slot.values_mut() {
+            owners.sort_unstable();
+        }
+        table
+            .s3_methods
+            .iter()
+            .map(|(key, &slot)| (key.clone(), by_slot.get(&slot).cloned().unwrap_or_default()))
+            .collect()
+    }
+
     fn has_arithmetic_method_uses(table: &FnTable) -> bool {
         table.r6.uses.iter().any(|(name, uses)| {
             (uses.bindings > 0 || uses.dynamic_writes)
                 && crate::infer::binop::is_arithmetic_method_name(name)
         })
+    }
+
+    fn untrusted_length_methods(table: &FnTable) -> BTreeSet<String> {
+        let mut names: BTreeSet<String> = table
+            .s3_methods
+            .keys()
+            .filter(|(generic, _)| generic == "length")
+            .map(|(_, class)| format!("length.{class}"))
+            .chain(
+                table
+                    .functions
+                    .names()
+                    .filter(|name| {
+                        name.strip_prefix("length.")
+                            .is_some_and(|class| !class.is_empty())
+                    })
+                    .cloned(),
+            )
+            .collect();
+        names.retain(|name| {
+            let Some(function) = table.functions.live_named(name) else {
+                return true;
+            };
+            !crate::infer::binop::body_is_storage_length(function)
+        });
+        names
     }
 }
 

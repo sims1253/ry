@@ -208,6 +208,22 @@ impl S4Inventory {
         self.computed_name || self.generics.contains_key(name)
     }
 
+    /// Generics that register `fn_name` as one of their S4 methods.
+    pub(crate) fn generics_for_method<'a, 'b>(
+        &'a self,
+        fn_name: &'b str,
+    ) -> impl Iterator<Item = &'a str> + 'a
+    where
+        'b: 'a,
+    {
+        self.generics.iter().filter_map(move |(generic, info)| {
+            info.methods
+                .iter()
+                .any(|method| method.function.as_deref() == Some(fn_name))
+                .then_some(generic.as_str())
+        })
+    }
+
     /// Whether the project registers a method, interpretable or not, for a
     /// generic `generic` accepts.
     pub(crate) fn defines_method(&self, generic: impl Fn(&str) -> bool) -> bool {
@@ -479,16 +495,6 @@ impl Definitions {
                 .map_or(S4Selection::Uncertain, S4Selection::Method),
             _ => S4Selection::Uncertain,
         }
-    }
-
-    /// The return slots of every recorded method definition.
-    pub(crate) fn s4_method_slots(&self) -> impl Iterator<Item = usize> + '_ {
-        self.s4
-            .generics
-            .values()
-            .flat_map(|generic| &generic.methods)
-            .filter_map(|method| self.live.get(method.function.as_deref()?))
-            .map(|function| function.return_slot)
     }
 
     /// Seed each method's dispatch formals with the classes its signature

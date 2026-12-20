@@ -256,7 +256,7 @@ impl Checker {
 
 /// Whether a one-formal function's whole body is `length(unclass(x))` on
 /// that formal, which reports what base `length` would without the method.
-fn body_is_storage_length(function: &UserFn) -> bool {
+pub(crate) fn body_is_storage_length(function: &UserFn) -> bool {
     fn single(body: &[Stmt]) -> Option<&Expr> {
         match body {
             [Stmt::Expr(Expr::Block { body, .. })] => single(body),

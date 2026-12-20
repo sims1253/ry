@@ -2,6 +2,18 @@
 
 use super::*;
 
+fn helper_divergence_writes(function: &UserFn) -> crate::collect::WriteSet {
+    let mut writes = crate::collect::default_local_writes(&function.source_params);
+    for param in &function.params {
+        if param.name != "..." {
+            writes
+                .names
+                .insert(semantic_argument_name(&param.name).to_string());
+        }
+    }
+    writes
+}
+
 impl Checker {
     /// Whether every path through a statement block stops executing the
     /// surrounding block. This is intentionally syntactic and conservative:
@@ -23,6 +35,17 @@ impl Checker {
     /// [`Self::block_diverges_for_continuation`].
     pub(super) fn block_diverges(&self, stmts: &[Stmt]) -> bool {
         self.block_diverges_with_visited(stmts, &mut HashSet::new(), DivergenceView::Full, None)
+    }
+
+    pub(crate) fn user_fn_diverges_return_blind(&self, function: &UserFn) -> bool {
+        let mut writes = helper_divergence_writes(function);
+        let mut visited = HashSet::new();
+        self.block_diverges_with_visited(
+            &function.body,
+            &mut visited,
+            DivergenceView::ReturnBlind,
+            Some(&mut writes),
+        )
     }
 
     /// Single-expression entry for the [`DivergenceView::Full`] view
@@ -255,14 +278,7 @@ impl Checker {
             if !visited.insert(member.to_string()) {
                 return false;
             }
-            let mut writes = crate::collect::default_local_writes(&function.source_params);
-            for param in &function.params {
-                if param.name != "..." {
-                    writes
-                        .names
-                        .insert(semantic_argument_name(&param.name).to_string());
-                }
-            }
+            let mut writes = helper_divergence_writes(function);
             let diverges = self.block_diverges_with_visited(
                 &function.body,
                 visited,

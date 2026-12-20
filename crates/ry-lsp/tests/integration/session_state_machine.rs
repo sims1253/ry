@@ -452,13 +452,12 @@ fn collect_snapshot(
     session: &mut ClientSession,
     target_uri: &str,
     mark: u64,
-) -> BTreeMap<String, Vec<Value>> {
-    let raw = session
-        .quiesce_diagnostics(target_uri, mark, DRAIN_IDLE)
-        .unwrap_or_default();
-    raw.into_iter()
+) -> std::io::Result<BTreeMap<String, Vec<Value>>> {
+    let raw = session.quiesce_diagnostics(target_uri, mark, DRAIN_IDLE)?;
+    Ok(raw
+        .into_iter()
         .map(|(uri, diags)| (uri, sorted_diagnostics(&diags)))
-        .collect()
+        .collect())
 }
 
 /// Spawn a fresh server on the model's current workspace state, open the
@@ -491,7 +490,7 @@ fn fresh_server_snapshot(
             .open(&file_uri_str(fixture, slot), model.version, text)
             .unwrap();
     }
-    let snapshot = collect_snapshot(&mut session, &target_uri, mark);
+    let snapshot = collect_snapshot(&mut session, &target_uri, mark).unwrap();
     join_session(session, server);
     snapshot
 }
@@ -511,6 +510,8 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
     let roots: Vec<&Path> = vec![fixture.root()];
     let (mut live, mut live_server) = spawn_session(&roots, json!({}), None);
     let mut model = SessionModel::default();
+    let mut live_store: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut step_mark = live.publication_mark();
 
     for (step, operation) in operations.into_iter().enumerate() {
         // Correct an invalid operation by retargeting it within the same
@@ -599,6 +600,8 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                 let (new_live, new_server) = spawn_session(&root_refs, json!({}), None);
                 live = new_live;
                 live_server = new_server;
+                live_store.clear();
+                step_mark = live.publication_mark();
                 for (&file, text) in &model.open_docs {
                     live.open(&file_uri_str(&fixture, file), model.version, text)
                         .unwrap();
@@ -817,8 +820,33 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
         if let Some(slot) = target_slot {
             let target_uri = file_uri_str(&fixture, slot);
             sync_barrier(&mut live, &target_uri);
-            let mark = live.publication_mark();
-            let live_snap = collect_snapshot(&mut live, &target_uri, mark);
+            let updates = match &operation {
+                Operation::Open { .. }
+                | Operation::FullEdit { .. }
+                | Operation::IncrementalEdit { .. }
+                | Operation::RapidEdit { .. } => {
+                    collect_snapshot(&mut live, &target_uri, step_mark).map_err(|error| {
+                        TestCaseError::fail(format!(
+                            "diagnostics quiesce failed after step {step} ({operation:?}): {error}"
+                        ))
+                    })?
+                }
+                _ => live
+                    .drain_diagnostics_idle(step_mark, Duration::from_millis(400))
+                    .map_err(|error| {
+                        TestCaseError::fail(format!(
+                            "diagnostics drain failed after step {step} ({operation:?}): {error}"
+                        ))
+                    })?
+                    .into_iter()
+                    .map(|(uri, diags)| (uri, sorted_diagnostics(&diags)))
+                    .collect(),
+            };
+            for (uri, diags) in updates {
+                live_store.insert(uri, diags);
+            }
+            step_mark = live.publication_mark();
+            let live_snap = &live_store;
             let fresh_snap = fresh_server_snapshot(&fixture, &model, slot);
             // Filter empty diagnostics: a URI with [] is equivalent to an
             // absent URI. This handles the didClose empty-publish for

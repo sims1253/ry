@@ -315,36 +315,28 @@ impl LspSession {
             .publications)
     }
 
-    /// Like [`Self::quiesce_diagnostics`], but retain the first target
-    /// publication and its receipt time. A benchmark can stop its timer at
-    /// that notification while still validating the settled multi-URI state.
-    pub fn quiesce_diagnostics_timed(
+    fn collect_publish_message(
+        msg: &Value,
+        result: &mut std::collections::BTreeMap<String, Vec<Value>>,
+    ) {
+        if msg.get("method") == Some(&json!("textDocument/publishDiagnostics"))
+            && let Some(uri) = msg.pointer("/params/uri").and_then(Value::as_str)
+        {
+            let diags = msg
+                .pointer("/params/diagnostics")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            result.insert(uri.to_string(), diags);
+        }
+    }
+
+    fn drain_diagnostics_into(
         &mut self,
-        target_uri: &str,
         mark: u64,
         idle_timeout: std::time::Duration,
-    ) -> io::Result<QuiescedDiagnostics> {
-        let target = self.published_diagnostics_after(target_uri, mark)?;
-        let first_received_at = Instant::now();
-        let mut result: std::collections::BTreeMap<String, Vec<Value>> =
-            std::collections::BTreeMap::new();
-        let collect = |msg: &Value, result: &mut std::collections::BTreeMap<String, Vec<Value>>| {
-            if msg.get("method") == Some(&json!("textDocument/publishDiagnostics"))
-                && let Some(uri) = msg.pointer("/params/uri").and_then(Value::as_str)
-            {
-                let diags = msg
-                    .pointer("/params/diagnostics")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                result.insert(uri.to_string(), diags);
-            }
-        };
-        collect(&target, &mut result);
-
-        // Drain pending publications that arrived AFTER the mark (arrived
-        // while waiting for the target). Older publications from prior
-        // steps are left in the queue and ignored.
+        result: &mut std::collections::BTreeMap<String, Vec<Value>>,
+    ) -> io::Result<()> {
         let min_seq = mark.saturating_add(1);
         let pending_diags: Vec<Value> = self
             .pending
@@ -356,15 +348,13 @@ impl LspSession {
             .map(|m| m.value.clone())
             .collect();
         for msg in &pending_diags {
-            collect(msg, &mut result);
+            Self::collect_publish_message(msg, result);
         }
         self.pending.retain(|m| {
             !(m.sequence >= min_seq
                 && m.value.get("method") == Some(&json!("textDocument/publishDiagnostics")))
         });
 
-        // Drain the stream with an idle timeout: keep reading while messages
-        // arrive within `idle_timeout` of each other; stop on the first gap.
         let hard_deadline = Instant::now() + std::time::Duration::from_secs(3);
         let mut last_received = Instant::now();
         loop {
@@ -374,7 +364,7 @@ impl LspSession {
                     self.sequence = self.sequence.wrapping_add(1);
                     last_received = Instant::now();
                     if value.get("method") == Some(&json!("textDocument/publishDiagnostics")) {
-                        collect(&value, &mut result);
+                        Self::collect_publish_message(&value, result);
                     } else {
                         self.pending.push_back(RoutedMessage {
                             sequence: self.sequence,
@@ -388,11 +378,42 @@ impl LspSession {
                 Err(e) if e.kind() == io::ErrorKind::TimedOut => break,
                 Err(e) => {
                     return Err(io::Error::other(format!(
-                        "receive error during quiesce drain: {e}"
+                        "receive error during diagnostics drain: {e}"
                     )));
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Drain every `publishDiagnostics` notification with sequence > `mark`
+    /// until `idle_timeout` elapses without a new message (capped at 3s).
+    /// Unlike [`Self::quiesce_diagnostics`], this does not require a target
+    /// URI to republish when unchanged files are deduplicated.
+    pub fn drain_diagnostics_idle(
+        &mut self,
+        mark: u64,
+        idle_timeout: std::time::Duration,
+    ) -> io::Result<std::collections::BTreeMap<String, Vec<Value>>> {
+        let mut result = std::collections::BTreeMap::new();
+        self.drain_diagnostics_into(mark, idle_timeout, &mut result)?;
+        Ok(result)
+    }
+
+    /// Like [`Self::quiesce_diagnostics`], but retain the first target
+    /// publication and its receipt time. A benchmark can stop its timer at
+    /// that notification while still validating the settled multi-URI state.
+    pub fn quiesce_diagnostics_timed(
+        &mut self,
+        target_uri: &str,
+        mark: u64,
+        idle_timeout: std::time::Duration,
+    ) -> io::Result<QuiescedDiagnostics> {
+        let target = self.published_diagnostics_after(target_uri, mark)?;
+        let first_received_at = Instant::now();
+        let mut result = std::collections::BTreeMap::new();
+        Self::collect_publish_message(&target, &mut result);
+        self.drain_diagnostics_into(mark, idle_timeout, &mut result)?;
         Ok(QuiescedDiagnostics {
             first: target,
             first_received_at,

@@ -95,10 +95,12 @@ impl Project {
         refiner
     }
 
-    /// The function names that need fixpoint refinement, or `None` for
-    /// all of them. The set holds dirty-file definitions and their observed
-    /// callers, including forwarding and S3 metadata dependencies.
-    pub(super) fn compute_fixpoint_scope(&self) -> Option<HashSet<String>> {
+    /// Returns `(direct_seeds, full_scope)` for fixpoint refinement, or `None`
+    /// for a full run. `direct_seeds` contains dirty-file definitions,
+    /// removed/renamed definitions, and registered S3 methods; `full_scope`
+    /// extends it with observed callers, including forwarding and S3 metadata
+    /// dependencies.
+    pub(super) fn compute_fixpoint_scope(&self) -> Option<(HashSet<String>, HashSet<String>)> {
         if !self.has_prev_emit || self.refinement_discovered_attachments {
             return None;
         }
@@ -130,18 +132,19 @@ impl Project {
             || prev.members != self.fn_table.member_fingerprint()
             // A registration changes another file's method frame.
             || prev.registered_s3_methods != self.fn_table.registered_s3_methods
+            || prev.s3_methods != TableSnapshot::s3_method_map(&self.fn_table)
         {
             return None;
         }
         if self.dirty_paths.is_empty() {
-            return Some(HashSet::new());
+            return Some((HashSet::new(), HashSet::new()));
         }
         // Functions defined in dirty files, plus definitions removed or
         // renamed by those edits, seed the affected set.
-        let mut affected = self.invalidated_fns.clone();
+        let mut seeds = self.invalidated_fns.clone();
         // Any file's write can withdraw a registered method's dispatch
         // bindings (#348).
-        affected.extend(
+        seeds.extend(
             self.fn_table
                 .functions
                 .names()
@@ -154,10 +157,11 @@ impl Project {
         );
         for dirty_path in &self.dirty_paths {
             if let Some(collected) = self.collected_files.get(dirty_path) {
-                affected.extend(collected.fn_table.functions.names().cloned());
+                seeds.extend(collected.fn_table.functions.names().cloned());
             }
         }
-        Some(self.with_refinement_callers(affected))
+        let full_scope = self.with_refinement_callers(seeds.clone());
+        Some((seeds, full_scope))
     }
 
     fn with_refinement_callers(&self, mut affected: HashSet<String>) -> HashSet<String> {
@@ -279,11 +283,19 @@ impl Project {
         // starts from fresh collection, like a cold check, because old
         // metadata can belong to a replaced or shadowed definition and
         // recursive returns can preserve an old seed.
-        if let Some(ref scope) = fixpoint_scope {
-            refiner.seed_return_types(&self.prev_fn_returns, scope);
+        let mut computed_signatures = if let Some((ref seeds, ref scope)) = fixpoint_scope {
+            refiner.seed_return_types(&self.prev_fn_returns, seeds);
             refiner.seed_caller_visible_signatures(&self.prev_fn_signatures, scope);
-        }
-        refiner.run_fixpoint_scoped(fixpoint_scope.as_ref());
+            let prune = crate::fixpoint::PruneConfig {
+                seeds,
+                prev_returns: &self.prev_fn_returns,
+                prev_signatures: &self.prev_fn_signatures,
+                prev_dependencies: &self.refinement_dependencies,
+            };
+            refiner.run_fixpoint_with_pruning(Some(scope), Some(prune))
+        } else {
+            refiner.run_fixpoint_with_pruning(None, None)
+        };
         let refiner_attachments_changed =
             *refiner.loaded != self.loaded || *refiner.loaded_selections != self.loaded_selections;
         if fixpoint_scope.is_some() && refiner_attachments_changed {
@@ -295,7 +307,7 @@ impl Project {
             let (table, slots, _, _) = self.merge_collected(self.cached_in_order());
             refiner = self.refiner(table, slots, &box_modules);
             prev_degraded_use |= self.degraded_use.swap(false, Ordering::Relaxed);
-            refiner.run_fixpoint_scoped(None);
+            computed_signatures = refiner.run_fixpoint_with_pruning(None, None);
             #[cfg(test)]
             for (name, count) in attempted_counts {
                 *refiner.refinement_counts.entry(name).or_default() += count;
@@ -311,6 +323,33 @@ impl Project {
             .extend(refiner.refinement_dependencies.take().unwrap());
         self.refinement_dependencies
             .retain(|name, _| refiner.fn_table.functions.binds(name));
+        // Build complete CallerVisibleSignatures for every live function:
+        // reuse cached entries from pruning and `prev_fn_signatures` for
+        // functions outside the refinement scope, cloning `UserFn` lazily
+        // only when computing a fresh signature.
+        let current_signatures: HashMap<String, CallerVisibleSignature> = {
+            let names: Vec<String> = refiner.fn_table.functions.names().cloned().collect();
+            let scoped_set = fixpoint_scope.as_ref().map(|(_, scope)| scope);
+            let mut sigs = HashMap::with_capacity(names.len());
+            for name in names {
+                if let Some(sig) = computed_signatures.remove(&name) {
+                    sigs.insert(name, sig);
+                } else if scoped_set.is_some_and(|scope| !scope.contains(&name))
+                    && let Some(prev_sig) = self.prev_fn_signatures.get(&name)
+                {
+                    let mut sig = prev_sig.clone();
+                    let params = &refiner.fn_table.functions[&name].params;
+                    if sig.parameters != *params {
+                        sig.parameters = params.clone();
+                    }
+                    sigs.insert(name, sig);
+                } else {
+                    let function = refiner.fn_table.functions[&name].clone();
+                    sigs.insert(name, refiner.caller_visible_signature(&function));
+                }
+            }
+            sigs
+        };
         #[cfg(test)]
         {
             self.last_refinement_counts = std::mem::take(&mut refiner.refinement_counts);
@@ -330,8 +369,8 @@ impl Project {
                 .is_none_or(|prev| prev != &self.loaded_selections);
 
         // Compute functions whose return type or complete caller-visible
-        // parameter signature changed. Snapshots are keyed by name because
-        // slot indices shift when functions are inserted or removed.
+        // signature changed. Snapshots are keyed by name because slot
+        // indices shift when functions are inserted or removed.
         let directly_changed_fns: HashSet<String> = self
             .fn_table
             .functions
@@ -342,32 +381,58 @@ impl Project {
                     .prev_fn_returns
                     .get(name)
                     .is_none_or(|previous| current_return != Some(previous));
-                let current_signature = function.caller_visible_signature();
                 let signature_changed = self
                     .prev_fn_signatures
                     .get(name)
-                    .is_none_or(|previous| previous != &current_signature);
+                    .is_none_or(|previous| current_signatures.get(name) != Some(previous));
                 (return_changed || signature_changed).then(|| name.clone())
             })
             .collect();
-        let changed_fns = self.with_transitive_callers(
-            directly_changed_fns
-                .into_iter()
-                .chain(self.invalidated_fns.iter().cloned())
-                .collect(),
-        );
 
-        // S3/S4 methods: conservatively re-emit all when any callable state changed.
-        let changed_s3: HashSet<usize> = if changed_fns.is_empty() {
-            HashSet::new()
-        } else {
-            self.fn_table
-                .s3_methods
-                .values()
-                .copied()
-                .chain(self.fn_table.functions.s4_method_slots())
-                .collect()
-        };
+        // Map changed S3 and S4 methods to their generic names so callers of
+        // those generics re-emit without invalidating unrelated files.
+        // Live entries in `invalidated_fns` were already compared above in
+        // `directly_changed_fns`, so signature-stable body edits do not
+        // re-emit callers; only removed/renamed definitions stay seeded.
+        let mut changed_seeds: HashSet<String> = directly_changed_fns
+            .iter()
+            .cloned()
+            .chain(
+                self.invalidated_fns
+                    .iter()
+                    .filter(|name| !self.fn_table.functions.binds(name))
+                    .cloned(),
+            )
+            .collect();
+        if !directly_changed_fns.is_empty() {
+            let mut s3_generics_by_slot: HashMap<usize, Vec<&str>> = HashMap::new();
+            for ((generic, _), &slot) in &self.fn_table.s3_methods {
+                s3_generics_by_slot
+                    .entry(slot)
+                    .or_default()
+                    .push(generic.as_str());
+            }
+            for name in &directly_changed_fns {
+                if let Some(function) = self.fn_table.functions.live_named(name)
+                    && let Some(generics) = s3_generics_by_slot.get(&function.return_slot)
+                {
+                    for &generic in generics {
+                        changed_seeds.insert(generic.to_string());
+                    }
+                }
+            }
+            for (generic, methods) in crate::fixpoint::s3_evaluation_methods(&self.fn_table) {
+                if methods.iter().any(|m| directly_changed_fns.contains(m)) {
+                    changed_seeds.insert(generic);
+                }
+            }
+            for name in &directly_changed_fns {
+                for generic in self.fn_table.functions.s4().generics_for_method(name) {
+                    changed_seeds.insert(generic.to_string());
+                }
+            }
+        }
+        let changed_fns = self.with_transitive_callers(changed_seeds);
 
         let tables = TableSnapshot::of(&self.fn_table, self.namespaces());
         let mut must_emit: HashSet<&str> = if !self.has_prev_emit
@@ -379,10 +444,7 @@ impl Project {
         } else {
             let mut dirty: HashSet<&str> = self.dirty_paths.iter().map(|s| s.as_str()).collect();
             for (path, _) in &self.files {
-                // A file re-emits when it reads a changed function. S3
-                // dispatch is dynamic, so a changed S3/S4 method slot
-                // conservatively re-emits every file.
-                if !changed_s3.is_empty() || self.file_depends_on(path, &changed_fns) {
+                if self.file_depends_on(path, &changed_fns) {
                     dirty.insert(path.as_str());
                 }
             }
@@ -643,12 +705,7 @@ impl Project {
             .live()
             .map(|(name, uf)| (name.clone(), self.return_slots.get(uf.return_slot)))
             .collect();
-        self.prev_fn_signatures = self
-            .fn_table
-            .functions
-            .live()
-            .map(|(name, function)| (name.clone(), function.caller_visible_signature()))
-            .collect();
+        self.prev_fn_signatures = current_signatures;
         self.dirty_paths.clear();
         self.audit_stale_paths = next_audit_stale_paths;
         self.invalidated_fns.clear();

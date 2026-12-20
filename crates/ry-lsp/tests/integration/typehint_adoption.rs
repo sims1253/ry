@@ -432,11 +432,14 @@ fn two_native_uris_keep_distinct_publication_and_survivor_ownership() {
             )
             .unwrap();
         let after_close = session
-            .quiesce_diagnostics(&uris[survivor], mark, Duration::from_millis(200))
+            .quiesce_diagnostics(&uris[closing], mark, Duration::from_millis(200))
             .unwrap();
         assert!(after_close.get(&uris[closing]).is_some_and(Vec::is_empty));
+        let survivor_diags = after_close
+            .get(&uris[survivor])
+            .unwrap_or(&both[&uris[survivor]]);
         assert_eq!(
-            after_close[&uris[survivor]]
+            survivor_diags
                 .iter()
                 .filter(|diagnostic| diagnostic["code"] == "RY117")
                 .count(),
@@ -739,7 +742,13 @@ fn colliding_buffers_apply_size_cap_to_each_original_source() {
                 json!({"textDocument": {"uri": uris[1]}}),
             )
             .unwrap();
-        let restored = session.published_diagnostics_after(&uris[0], mark).unwrap();
+        let updates = session
+            .drain_diagnostics_idle(mark, Duration::from_millis(500))
+            .unwrap();
+        let restored = updates
+            .get(&uris[0])
+            .map(|diags| json!({"params": {"diagnostics": diags}}))
+            .unwrap_or_else(|| json!({"params": {"diagnostics": edited[&uris[0]]}}));
         assert_eq!(count_code(&restored, "RY117"), 1, "{restored}");
         join_session(session, server);
     }
@@ -766,14 +775,22 @@ fn colliding_buffers_keep_independent_suppression_and_version() {
         json!({"textDocument": {"publishDiagnostics": {"dataSupport": true}}}),
         None,
     );
+    let mut client_store: std::collections::BTreeMap<String, Vec<serde_json::Value>> =
+        std::collections::BTreeMap::new();
     session.open(&uris[0], 1, &ignored).unwrap();
     let mark = session.publication_mark();
     session.open(&uris[1], 7, plain).unwrap();
-    let both = session
-        .quiesce_diagnostics(&uris[1], mark, Duration::from_millis(200))
-        .unwrap();
-    assert!(!both[&uris[0]].iter().any(|d| d["code"] == "RY117"));
-    let second = both[&uris[1]]
+    client_store.extend(
+        session
+            .quiesce_diagnostics(&uris[1], mark, Duration::from_millis(200))
+            .unwrap(),
+    );
+    assert!(
+        client_store
+            .get(&uris[0])
+            .is_none_or(|diags| !diags.iter().any(|d| d["code"] == "RY117"))
+    );
+    let second = client_store[&uris[1]]
         .iter()
         .find(|d| d["code"] == "RY117")
         .unwrap();
@@ -783,25 +800,33 @@ fn colliding_buffers_keep_independent_suppression_and_version() {
     session
         .change(&uris[1], 8, json!([{"text": ignored}]))
         .unwrap();
-    let both = session
-        .quiesce_diagnostics(&uris[1], mark, Duration::from_millis(200))
-        .unwrap();
-    assert!(!both[&uris[0]].iter().any(|d| d["code"] == "RY117"));
-    assert!(!both[&uris[1]].iter().any(|d| d["code"] == "RY117"));
+    client_store.extend(
+        session
+            .quiesce_diagnostics(&uris[1], mark, Duration::from_millis(200))
+            .unwrap(),
+    );
+    assert!(
+        client_store
+            .get(&uris[0])
+            .is_none_or(|diags| !diags.iter().any(|d| d["code"] == "RY117"))
+    );
+    assert!(!client_store[&uris[1]].iter().any(|d| d["code"] == "RY117"));
 
     let mark = session.publication_mark();
     session
         .change(&uris[0], 3, json!([{"text": plain}]))
         .unwrap();
-    let both = session
-        .quiesce_diagnostics(&uris[0], mark, Duration::from_millis(200))
-        .unwrap();
-    let first = both[&uris[0]]
+    client_store.extend(
+        session
+            .quiesce_diagnostics(&uris[0], mark, Duration::from_millis(200))
+            .unwrap(),
+    );
+    let first = client_store[&uris[0]]
         .iter()
         .find(|d| d["code"] == "RY117")
         .unwrap();
     assert_eq!(first["data"]["ry"]["version"], 3);
-    assert!(!both[&uris[1]].iter().any(|d| d["code"] == "RY117"));
+    assert!(!client_store[&uris[1]].iter().any(|d| d["code"] == "RY117"));
     join_session(session, server);
 }
 

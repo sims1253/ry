@@ -66,12 +66,28 @@ pub(crate) struct UserParam {
 
 /// The complete portion of a user-defined function signature that can affect
 /// how a caller is analyzed. Keep this snapshot separate from return slots:
-/// callers depend on argument matching and evaluation semantics even when a
-/// function's inferred return type is unchanged.
+/// callers depend on argument matching, evaluation semantics, frame effects,
+/// divergence, and interprocedural force propagation even when a function's
+/// inferred return type is unchanged.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CallerVisibleSignature {
-    parameters: Vec<UserParam>,
-    contract: Option<infer::CallContract>,
+    pub(crate) parameters: Vec<UserParam>,
+    pub(crate) contract: Option<infer::CallContract>,
+    /// Whether `return` may be masked in the function's own definition
+    /// environment (#1084).
+    pub(crate) local_return_masked: bool,
+    /// Writes outside the function's frame, read by `call_effect`.
+    pub(crate) outward_writes: collect::WriteSet,
+    /// Local writes made by parameter defaults, read by force-flow and divergence.
+    pub(crate) default_local_writes: collect::WriteSet,
+    /// Direct outward rebind mask and callee names (`infer/call.rs`).
+    pub(crate) outward_rebind_mask: u8,
+    pub(crate) outward_rebind_callees: std::collections::BTreeSet<String>,
+    /// Whether the body provably diverges under `DivergenceView::ReturnBlind`.
+    pub(crate) diverges_return_blind: bool,
+    /// Per-formal 4-bit interprocedural force-propagation summary across
+    /// unmasked/masked `return` and depth 0 / depth > 0 (#1084).
+    pub(crate) force_summary: Vec<u8>,
 }
 
 impl UserFn {
@@ -89,13 +105,6 @@ impl UserFn {
                 .iter()
                 .zip(&other.params)
                 .all(|(left, right)| left.name == right.name && left.required == right.required)
-    }
-
-    pub(crate) fn caller_visible_signature(&self) -> CallerVisibleSignature {
-        CallerVisibleSignature {
-            parameters: self.params.clone(),
-            contract: self.contract,
-        }
     }
 
     /// Returns whether the seed wrote any parameter metadata.

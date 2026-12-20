@@ -68,9 +68,19 @@ fn watched_creation_follows_discovery_admission() {
         fixture.write_file(created, DEFS).unwrap();
         let event_mark = session.publication_mark();
         notify_created(&mut session, &file_uri(&fixture.path(created)));
-        let after = session
-            .published_diagnostics_after(&main_uri, event_mark)
-            .unwrap();
+        let after = if expected == 0 {
+            session
+                .published_diagnostics_after(&main_uri, event_mark)
+                .unwrap()
+        } else {
+            let updates = session
+                .drain_diagnostics_idle(event_mark, std::time::Duration::from_millis(500))
+                .unwrap();
+            updates
+                .get(&main_uri)
+                .map(|diags| json!({"params": {"diagnostics": diags}}))
+                .unwrap_or_else(|| first.clone())
+        };
         assert_eq!(count_code(&after, "RY010"), expected, "{created}: {after}");
         let (fresh, fresh_server, fresh_publish) = open_main(&fixture);
         join_session(fresh, fresh_server);
@@ -108,9 +118,13 @@ fn through_symlink_directory_stays_out_of_the_watched_index() {
     let link_uri = format!("{}/link/defs.R", file_uri(fixture.root()).as_str());
     let event_mark = session.publication_mark();
     notify_created(&mut session, &link_uri);
-    let after = session
-        .published_diagnostics_after(&main_uri, event_mark)
+    let updates = session
+        .drain_diagnostics_idle(event_mark, std::time::Duration::from_millis(500))
         .unwrap();
+    let after = updates
+        .get(&main_uri)
+        .map(|diags| json!({"params": {"diagnostics": diags}}))
+        .unwrap_or_else(|| first.clone());
     assert_eq!(
         count_code(&after, "RY010"),
         1,

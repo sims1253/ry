@@ -459,6 +459,47 @@ impl Checker {
         );
     }
 
+    /// Per-formal 4-bit summary of [`Self::user_fn_must_force_formal`] across
+    /// `(depth = 0 | depth = 1) x (return_masked = false | true)` for
+    /// caller-visible signature comparison (#1025, #1084).
+    pub(crate) fn user_fn_force_summary(&self, function: &UserFn) -> Vec<u8> {
+        let scope = Scope::default();
+        function
+            .params
+            .iter()
+            .map(|parameter| {
+                if parameter.name == "..."
+                    || parameter.quoting
+                    || parameter.defused
+                    || parameter.unforced
+                    || parameter.missing_only
+                {
+                    return 0u8;
+                }
+                let mut bits = 0u8;
+                for (shift, (depth, return_masked)) in
+                    [(0, false), (0, true), (1, false), (1, true)]
+                        .into_iter()
+                        .enumerate()
+                {
+                    let mut visited = FxSet::default();
+                    if self.user_fn_must_force_formal(
+                        function,
+                        &parameter.name,
+                        return_masked,
+                        false,
+                        depth,
+                        &scope,
+                        &mut visited,
+                    ) {
+                        bits |= 1 << shift;
+                    }
+                }
+                bits
+            })
+            .collect()
+    }
+
     /// Interprocedural force propagation (#360): whether calling `function`
     /// with a missing promise for `formal_name` must force it through a proven
     /// unmasked strict base/typeshed call (`ForceSpec::SoleArgument` or strict

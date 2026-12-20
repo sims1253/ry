@@ -60,9 +60,104 @@ pub(super) enum SettingsUpdate {
     Panic,
 }
 
-/// What a pass sent for one display path: every destination URI, and those
-/// that received diagnostics.
-type Published = (String, HashSet<Uri>, HashSet<Uri>);
+/// What was last sent to the client for one URI via
+/// `textDocument/publishDiagnostics`.
+#[derive(Clone, Debug, PartialEq)]
+struct LastPublished {
+    version: Option<i32>,
+    normalized_diagnostics: Vec<LspDiagnostic>,
+}
+
+/// Compare two `data.ry` origin objects ignoring `generation`.
+fn ry_origin_eq_without_generation(left: &serde_json::Value, right: &serde_json::Value) -> bool {
+    let (Some(l), Some(r)) = (left.as_object(), right.as_object()) else {
+        return left == right;
+    };
+    let l_len = l.len() - usize::from(l.contains_key("generation"));
+    let r_len = r.len() - usize::from(r.contains_key("generation"));
+    if l_len != r_len {
+        return false;
+    }
+    l.iter()
+        .filter(|(k, _)| k.as_str() != "generation")
+        .all(|(k, lv)| r.get(k) == Some(lv))
+}
+
+fn json_eq_without_ry_generation(left: &serde_json::Value, right: &serde_json::Value) -> bool {
+    match (left, right) {
+        (serde_json::Value::Object(l), serde_json::Value::Object(r)) => {
+            if l.len() != r.len() {
+                return false;
+            }
+            l.iter().all(|(k, lv)| {
+                let Some(rv) = r.get(k) else {
+                    return false;
+                };
+                if k == "ry" {
+                    ry_origin_eq_without_generation(lv, rv)
+                } else {
+                    lv == rv
+                }
+            })
+        }
+        _ => left == right,
+    }
+}
+
+fn diagnostic_eq_without_generation(left: &LspDiagnostic, right: &LspDiagnostic) -> bool {
+    left.range == right.range
+        && left.severity == right.severity
+        && left.code == right.code
+        && left.code_description == right.code_description
+        && left.source == right.source
+        && left.message == right.message
+        && left.related_information == right.related_information
+        && left.tags == right.tags
+        && match (&left.data, &right.data) {
+            (Some(l), Some(r)) => json_eq_without_ry_generation(l, r),
+            (None, None) => true,
+            _ => false,
+        }
+}
+
+impl LastPublished {
+    fn matches(&self, version: Option<i32>, diagnostics: &[LspDiagnostic]) -> bool {
+        self.version == version
+            && self.normalized_diagnostics.len() == diagnostics.len()
+            && self
+                .normalized_diagnostics
+                .iter()
+                .zip(diagnostics)
+                .all(|(prev, current)| diagnostic_eq_without_generation(prev, current))
+    }
+}
+
+/// Strip `data.ry.generation` when storing a published snapshot so stored
+/// entries stay generation-independent when `publishDiagnostics.dataSupport`
+/// is enabled.
+fn normalize_for_dedup(diagnostics: &[LspDiagnostic]) -> Vec<LspDiagnostic> {
+    diagnostics
+        .iter()
+        .map(|diag| {
+            let mut copy = diag.clone();
+            if let Some(serde_json::Value::Object(root)) = &mut copy.data
+                && let Some(serde_json::Value::Object(ry)) = root.get_mut("ry")
+            {
+                ry.remove("generation");
+            }
+            copy
+        })
+        .collect()
+}
+
+/// What a pass checked for one display path: every destination URI, those
+/// that currently carry diagnostics, and notifications actually sent.
+struct Published {
+    path: String,
+    destinations: HashSet<Uri>,
+    non_empty: HashSet<Uri>,
+    sent: Vec<(Uri, LastPublished)>,
+}
 
 /// Replies to asynchronous server-initiated requests routed back from the
 /// main loop so the writer never blocks waiting on the client (#976).
@@ -166,6 +261,9 @@ pub(super) struct IndexWriter {
     /// URIs whose last publication carried diagnostics, keyed by display
     /// path. A URI that stops receiving publications gets an empty one.
     published_uris: HashMap<String, HashSet<Uri>>,
+    /// Last diagnostics and version actually sent per URI, used to skip
+    /// redundant `textDocument/publishDiagnostics` notifications (#1025).
+    last_published: HashMap<Uri, LastPublished>,
 }
 
 impl IndexWriter {
@@ -188,6 +286,7 @@ impl IndexWriter {
             deadline: None,
             indexed: false,
             published_uris: HashMap::new(),
+            last_published: HashMap::new(),
         }
     }
 
@@ -397,6 +496,8 @@ impl IndexWriter {
         if reload {
             self.reload_folder_contexts();
         }
+        self.last_published.clear();
+        lock(&self.state).published_generation.clear();
         // Register before the scan reads, so an edit after the read produces
         // an event. If registration is still in flight, defer the scan until
         // it settles without blocking the writer loop.
@@ -904,6 +1005,11 @@ impl IndexWriter {
         }
         self.published_uris
             .retain(|path, _| !under_removed_root(path));
+        self.last_published
+            .retain(|uri, _| !under_removed_root(&uri_to_path(uri)));
+        lock(&self.state)
+            .published_generation
+            .retain(|uri, _| !under_removed_root(&uri_to_path(uri)));
         self.clear(to_clear);
         if had_added && self.pending_pull.is_some() {
             // Reissue the in-flight pull so newly added folders receive the
@@ -985,6 +1091,8 @@ impl IndexWriter {
         if config_or_baseline_changed {
             self.reload_folder_contexts();
             self.refresh_watchers();
+            self.last_published.clear();
+            lock(&self.state).published_generation.clear();
         }
 
         // Closed files to republish alongside every open document.
@@ -1770,6 +1878,7 @@ impl IndexWriter {
         }
 
         let mut published: Vec<Published> = Vec::new();
+        let mut to_send: Vec<(Uri, Vec<LspDiagnostic>, Option<i32>)> = Vec::new();
         for (path, diagnostics) in outgoing {
             let uris = publication_uris(&path);
             let active = open_uris.get(&path).map(|(_, active)| active);
@@ -1777,6 +1886,7 @@ impl IndexWriter {
             let mut diagnostics = diagnostics.unwrap_or_default();
             let mut warnings = collision_diagnostics.remove(&path).unwrap_or_default();
             let mut non_empty = HashSet::new();
+            let mut sent = Vec::new();
             for uri in &uris {
                 // The active document owns the check results. Other URIs at
                 // the path get only their own RY117, never its findings.
@@ -1794,10 +1904,37 @@ impl IndexWriter {
                     .get(&path)
                     .copied()
                     .filter(|_| owner && checked);
-                self.client
-                    .publish_diagnostics(uri.clone(), for_uri, version);
+                let unchanged = self
+                    .last_published
+                    .get(uri)
+                    .is_some_and(|prev| prev.matches(version, &for_uri));
+                if !unchanged {
+                    let snapshot = LastPublished {
+                        version,
+                        normalized_diagnostics: normalize_for_dedup(&for_uri),
+                    };
+                    to_send.push((uri.clone(), for_uri, version));
+                    sent.push((uri.clone(), snapshot));
+                }
             }
-            published.push((path, uris.into_iter().collect(), non_empty));
+            published.push(Published {
+                path,
+                destinations: uris.into_iter().collect(),
+                non_empty,
+                sent,
+            });
+        }
+        if !to_send.is_empty() {
+            let mut state = lock(&self.state);
+            if state.diag_generation != generation {
+                return None;
+            }
+            for (uri, _, _) in &to_send {
+                state.published_generation.insert(uri.clone(), generation);
+            }
+        }
+        for (uri, for_uri, version) in to_send {
+            self.client.publish_diagnostics(uri, for_uri, version);
         }
         Some(published)
     }
@@ -1808,11 +1945,14 @@ impl IndexWriter {
     /// cap), and tracked paths that are no longer eligible, open, or indexed.
     fn reconcile(&mut self, requested: &HashSet<String>, published: Vec<Published>) {
         let mut stale: HashSet<Uri> = HashSet::new();
-        for (path, destinations, non_empty) in published {
-            let previous = self.published_uris.remove(&path).unwrap_or_default();
-            stale.extend(previous.difference(&destinations).cloned());
-            if !non_empty.is_empty() {
-                self.published_uris.insert(path, non_empty);
+        for item in published {
+            let previous = self.published_uris.remove(&item.path).unwrap_or_default();
+            stale.extend(previous.difference(&item.destinations).cloned());
+            if !item.non_empty.is_empty() {
+                self.published_uris.insert(item.path, item.non_empty);
+            }
+            for (uri, snapshot) in item.sent {
+                self.last_published.insert(uri, snapshot);
             }
         }
         {
@@ -1835,12 +1975,27 @@ impl IndexWriter {
             for path in dropped {
                 stale.extend(self.published_uris.remove(&path).unwrap_or_default());
             }
+            self.last_published.retain(|uri, _| {
+                let path = uri_to_path(uri);
+                state.docs.contains(&path) || state.disk_files.contains_key(path.as_str())
+            });
         }
         self.clear(stale);
     }
 
-    fn clear(&self, uris: impl IntoIterator<Item = Uri>) {
+    fn clear(&mut self, uris: impl IntoIterator<Item = Uri>) {
+        let uris: Vec<Uri> = uris.into_iter().collect();
+        if uris.is_empty() {
+            return;
+        }
+        {
+            let mut state = lock(&self.state);
+            for uri in &uris {
+                state.published_generation.remove(uri);
+            }
+        }
         for uri in uris {
+            self.last_published.remove(&uri);
             self.client.publish_diagnostics(uri, Vec::new(), None);
         }
     }

@@ -177,10 +177,16 @@ pub struct Project {
         Arc<crate::script_entrypoint::ScriptSources>,
         Arc<crate::script_entrypoint::ScriptSourceGraph>,
     )>,
-    /// Exact `SourceFile` snapshots captured during the latest symbol
-    /// navigation query (used so LSP range conversion reads the exact text
-    /// that produced sourced-file spans without re-reading disk).
+    /// Exact `SourceFile` snapshots captured during symbol navigation queries
+    /// (used so LSP range conversion reads the exact text that produced
+    /// sourced-file spans without re-reading disk).
     last_symbol_sources: HashMap<String, Arc<SourceFile>>,
+    /// Cached per-file [`crate::FileSymbolFacts`] for the current project
+    /// state, invalidated on any project mutation.
+    symbol_facts_cache: HashMap<String, crate::FileSymbolFacts>,
+    /// Cached [`crate::symbols::ProjectSymbols`] shared across symbol queries
+    /// in pooled/package mode, invalidated alongside `symbol_facts_cache`.
+    cached_project_symbols: Option<Arc<crate::symbols::ProjectSymbols>>,
     /// How many files the last `refine_and_emit` emitted rather than
     /// served from cache. Tests assert on it.
     #[doc(hidden)]
@@ -368,6 +374,7 @@ impl Project {
         }
         self.declarations = Arc::new(DeclarationSet::new(records));
         self.declaration_findings.clear();
+        self.clear_symbol_cache();
         self.dirty_paths
             .extend(self.files.iter().map(|(path, _)| path.clone()));
     }
@@ -397,6 +404,7 @@ impl Project {
         }
         self.dirty_paths.insert(path.clone());
         self.files.push((path, file));
+        self.clear_symbol_cache();
         if self.script_entrypoint.is_some() {
             self.mark_all_dirty();
         }
@@ -415,6 +423,7 @@ impl Project {
         }
         self.file_known_vars.remove(&path);
         self.dirty_paths.insert(path.clone());
+        self.clear_symbol_cache();
         if let Some((_, existing)) = self
             .files
             .iter_mut()
@@ -458,6 +467,7 @@ impl Project {
             return;
         }
         self.reordered = true;
+        self.clear_symbol_cache();
         // Only a name defined in more than one file can change its winner.
         // A name defined twice in one file resolves inside that file's
         // collection.
@@ -565,6 +575,7 @@ impl Project {
         self.script_entrypoint = options;
         self.script_entrypoint_reports.clear();
         self.script_source_cache = None;
+        self.clear_symbol_cache();
         self.collected_files.clear();
         self.mark_all_dirty();
     }
@@ -595,6 +606,7 @@ impl Project {
     /// next check re-reads sourced dependencies from disk.
     pub fn invalidate_script_sources(&mut self) {
         self.script_source_cache = None;
+        self.clear_symbol_cache();
         if self.script_entrypoint.is_some() {
             self.mark_all_dirty();
         }
@@ -839,10 +851,16 @@ impl Project {
         }
     }
 
+    fn clear_symbol_cache(&mut self) {
+        self.last_symbol_sources.clear();
+        self.symbol_facts_cache.clear();
+        self.cached_project_symbols = None;
+    }
+
     /// Mark every file dirty so the next incremental check re-emits all.
     fn mark_all_dirty(&mut self) {
         self.script_source_cache = None;
-        self.last_symbol_sources.clear();
+        self.clear_symbol_cache();
         let paths: Vec<String> = self.files.iter().map(|(p, _)| p.clone()).collect();
         for p in paths {
             self.dirty_paths.insert(p);
@@ -1147,16 +1165,21 @@ impl Project {
         results
     }
 
-    fn build_project_symbols(&self) -> Arc<crate::symbols::ProjectSymbols> {
-        Arc::new(crate::symbols::ProjectSymbols::from_files(
+    fn build_project_symbols(&mut self) -> Arc<crate::symbols::ProjectSymbols> {
+        if let Some(cached) = &self.cached_project_symbols {
+            return Arc::clone(cached);
+        }
+        let symbols = Arc::new(crate::symbols::ProjectSymbols::from_files(
             &self.files,
             |path| self.source_package(path),
-        ))
+        ));
+        self.cached_project_symbols = Some(Arc::clone(&symbols));
+        symbols
     }
 
     /// Return the exact source text for `path` from the current project
-    /// snapshot (`self.files`, the latest symbol query's sourced snapshots,
-    /// or the cached `ScriptSourceGraph::parsed_disk`), avoiding disk
+    /// snapshot (`self.files`, cached symbol query sourced snapshots, or
+    /// the cached `ScriptSourceGraph::parsed_disk`), avoiding disk
     /// re-reads during LSP range conversion.
     pub fn source_text_for(&self, path: &str) -> Option<&str> {
         if let Some((_, file)) = self.files.iter().find(|(p, _)| p == path) {
@@ -1179,9 +1202,12 @@ impl Project {
     }
 
     /// Capture resolved symbol navigation facts (definitions and references)
-    /// for a single file in the project.
+    /// for a single file in the project, reusing cached facts until the next
+    /// project mutation.
     pub fn symbol_facts_for(&mut self, target_path: &str) -> crate::FileSymbolFacts {
-        self.last_symbol_sources.clear();
+        if let Some(cached) = self.symbol_facts_cache.get(target_path) {
+            return cached.clone();
+        }
         if let Some(options) = self.script_entrypoint.clone() {
             let Some((_, file)) = self.files.iter().find(|(p, _)| p == target_path) else {
                 return crate::FileSymbolFacts::default();
@@ -1193,7 +1219,9 @@ impl Project {
             checker.enable_symbol_capture(Arc::new(crate::symbols::ProjectSymbols::default()));
             let _ = checker.emit_script_entrypoint(&file, &options, sources, Some(graph));
             let (facts, sourced_files) = checker.take_symbol_facts();
-            self.last_symbol_sources = sourced_files;
+            self.last_symbol_sources.extend(sourced_files);
+            self.symbol_facts_cache
+                .insert(target_path.to_string(), facts.clone());
             return facts;
         }
         if !self.files.iter().any(|(p, _)| p == target_path) {
@@ -1204,15 +1232,19 @@ impl Project {
             return crate::FileSymbolFacts::default();
         };
         let project_symbols = self.build_project_symbols();
-        self.run_with_shared_emitters(&[index], |emitter, file| {
-            emitter.enable_symbol_capture(Arc::clone(&project_symbols));
-            emitter.emit_diagnostics(file);
-            emitter.take_symbol_facts().0
-        })
-        .into_iter()
-        .next()
-        .map(|(_, facts)| facts)
-        .unwrap_or_default()
+        let facts = self
+            .run_with_shared_emitters(&[index], |emitter, file| {
+                emitter.enable_symbol_capture(Arc::clone(&project_symbols));
+                emitter.emit_diagnostics(file);
+                emitter.take_symbol_facts().0
+            })
+            .into_iter()
+            .next()
+            .map(|(_, facts)| facts)
+            .unwrap_or_default();
+        self.symbol_facts_cache
+            .insert(target_path.to_string(), facts.clone());
+        facts
     }
 
     /// Resolve the definition location of the symbol at `(path, byte_offset)`
@@ -1259,12 +1291,19 @@ impl Project {
         } else if let Some(options) = self.script_entrypoint.clone() {
             let (sources, graph) = self.script_sources_and_graph(&options);
             let box_modules = self.build_box_modules();
-            self.files
+            let missing: Vec<(String, Arc<SourceFile>)> = self
+                .files
+                .iter()
+                .filter(|(file_path, _)| !self.symbol_facts_cache.contains_key(file_path))
+                .map(|(file_path, file)| (file_path.clone(), Arc::clone(file)))
+                .collect();
+            let computed: Vec<(
+                String,
+                crate::FileSymbolFacts,
+                HashMap<String, Arc<SourceFile>>,
+            )> = missing
                 .par_iter()
                 .map(|(file_path, file)| {
-                    if file_path == path {
-                        return (file_path.clone(), target_facts.clone());
-                    }
                     let mut checker =
                         self.build_script_checker(file_path, Arc::clone(&box_modules));
                     checker
@@ -1275,25 +1314,47 @@ impl Project {
                         Arc::clone(&sources),
                         Some(Arc::clone(&graph)),
                     );
-                    (file_path.clone(), checker.take_symbol_facts().0)
+                    let (facts, sourced) = checker.take_symbol_facts();
+                    (file_path.clone(), facts, sourced)
+                })
+                .collect();
+            for (file_path, facts, sourced) in computed {
+                self.last_symbol_sources.extend(sourced);
+                self.symbol_facts_cache.insert(file_path, facts);
+            }
+            self.files
+                .iter()
+                .filter_map(|(file_path, _)| {
+                    let facts = self.symbol_facts_cache.get(file_path)?.clone();
+                    Some((file_path.clone(), facts))
                 })
                 .collect()
         } else {
-            let other_indices: Vec<usize> = self
+            let missing_indices: Vec<usize> = self
                 .files
                 .iter()
                 .enumerate()
-                .filter(|(_, (file_path, _))| file_path != path)
+                .filter(|(_, (file_path, _))| !self.symbol_facts_cache.contains_key(file_path))
                 .map(|(idx, _)| idx)
                 .collect();
-            let project_symbols = self.build_project_symbols();
-            let mut gathered = self.run_with_shared_emitters(&other_indices, |emitter, file| {
-                emitter.enable_symbol_capture(Arc::clone(&project_symbols));
-                emitter.emit_diagnostics(file);
-                emitter.take_symbol_facts().0
-            });
-            gathered.push((path.to_string(), target_facts));
-            gathered
+            if !missing_indices.is_empty() {
+                let project_symbols = self.build_project_symbols();
+                let gathered = self.run_with_shared_emitters(&missing_indices, |emitter, file| {
+                    emitter.enable_symbol_capture(Arc::clone(&project_symbols));
+                    emitter.emit_diagnostics(file);
+                    emitter.take_symbol_facts().0
+                });
+                for (file_path, facts) in gathered {
+                    self.symbol_facts_cache.insert(file_path, facts);
+                }
+            }
+            self.files
+                .iter()
+                .filter_map(|(file_path, _)| {
+                    let facts = self.symbol_facts_cache.get(file_path)?.clone();
+                    Some((file_path.clone(), facts))
+                })
+                .collect()
         };
 
         for (file_path, facts) in all_facts {

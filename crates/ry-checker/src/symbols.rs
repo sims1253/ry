@@ -173,13 +173,30 @@ pub(crate) fn is_super_assign_stmt(stmt_span: Span, value: &Expr) -> bool {
     )
 }
 
+/// Unwrap a chain of right-nested assignments (`f <- g <- function(...) ...`)
+/// to locate the underlying function literal's span, if any.
+pub(crate) fn unwrap_fn_literal_span(mut expr: &Expr) -> Option<Span> {
+    loop {
+        match expr {
+            Expr::Function { span, .. } => return Some(*span),
+            Expr::BinOp {
+                op: BinOpKind::Assign,
+                rhs,
+                ..
+            } => expr = rhs,
+            _ => return None,
+        }
+    }
+}
+
 /// Project-wide top-level symbol table built once per query in pooled/package
 /// mode from the project's canonical file order (e.g. `DESCRIPTION` `Collate:`).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ProjectSymbols {
-    /// Maps a collected function literal's [`FunctionId`] to its binding
-    /// identifier [`SymbolId`].
-    pub(crate) fn_ids: HashMap<FunctionId, SymbolId>,
+    /// Maps `(FunctionId, canonical_binding_name)` to the binding identifier's
+    /// [`SymbolId`], so chained assignments (`f <- g <- function(...)`) keep
+    /// distinct identities for `f` and `g`.
+    pub(crate) fn_ids: HashMap<(FunctionId, String), SymbolId>,
     /// Maps `(source_package, canonical_binding_name)` to the winning top-level
     /// variable [`SymbolId`]. Within a single file the first definition wins
     /// (matching `record_symbol_binding`); later files in project order
@@ -215,8 +232,22 @@ impl ProjectSymbols {
         symbols
     }
 
-    pub(crate) fn resolve_fn(&self, id: &FunctionId) -> Option<&SymbolId> {
-        self.fn_ids.get(id)
+    pub(crate) fn resolve_fn(&self, id: &FunctionId, name: Option<&str>) -> Option<&SymbolId> {
+        if let Some(name) = name
+            && let Some(sym) = self
+                .fn_ids
+                .get(&(id.clone(), canonical_key(name).to_string()))
+        {
+            return Some(sym);
+        }
+        // Fall back only when a single binding owns this literal.
+        let mut matches = self
+            .fn_ids
+            .iter()
+            .filter(|((fn_id, _), _)| fn_id == id)
+            .map(|(_, sym)| sym);
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
     }
 
     pub(crate) fn resolve_var(&self, namespace: Option<&str>, name: &str) -> Option<&SymbolId> {
@@ -353,7 +384,10 @@ fn record_top_level_assign(
         Expr::Function { span: fn_span, .. } => {
             let fn_id = FunctionId::new(path, *fn_span);
             let sym_id = SymbolId::new(path, *span, SymbolKind::Function);
-            symbols.fn_ids.entry(fn_id).or_insert(sym_id);
+            symbols
+                .fn_ids
+                .entry((fn_id, canonical_key(name).to_string()))
+                .or_insert(sym_id);
         }
         Expr::BinOp {
             op: BinOpKind::Assign,
@@ -363,10 +397,13 @@ fn record_top_level_assign(
         } => {
             // Chained assignment: `f <- g <- function(...) ...`.
             record_top_level_assign(symbols, file_vars, path, source, pkg, lhs, rhs);
-            if let Expr::Function { span: fn_span, .. } = rhs.as_ref() {
-                let fn_id = FunctionId::new(path, *fn_span);
+            if let Some(fn_span) = unwrap_fn_literal_span(rhs) {
+                let fn_id = FunctionId::new(path, fn_span);
                 let sym_id = SymbolId::new(path, *span, SymbolKind::Function);
-                symbols.fn_ids.entry(fn_id).or_insert(sym_id);
+                symbols
+                    .fn_ids
+                    .entry((fn_id, canonical_key(name).to_string()))
+                    .or_insert(sym_id);
             } else {
                 let key = (pkg.map(str::to_string), canonical_key(name).to_string());
                 let id = SymbolId::new(path, *span, SymbolKind::Variable);
@@ -432,9 +469,9 @@ struct FrameBindings {
 pub(crate) struct SymbolCapture {
     /// Project-level symbols shared across files in pooled/package mode.
     project: Arc<ProjectSymbols>,
-    /// Dynamic map of `FunctionId -> SymbolId` populated during
-    /// `script-entrypoint` `source()` expansion.
-    sourced_fn_ids: HashMap<FunctionId, SymbolId>,
+    /// Dynamic map of `(FunctionId, canonical_name) -> SymbolId` populated
+    /// during `script-entrypoint` `source()` expansion and top-level registration.
+    sourced_fn_ids: HashMap<(FunctionId, String), SymbolId>,
     /// Exact `SourceFile` snapshots loaded via `source()` during this walk so
     /// LSP range conversion uses the exact text that produced the spans.
     sourced_files: HashMap<String, Arc<SourceFile>>,
@@ -450,6 +487,10 @@ pub(crate) struct SymbolCapture {
     /// inferred, so `Expr::Function` defers to `enter_function_body` (which
     /// runs with the binding name and S3 context).
     deferred_fn_span: Option<Span>,
+    /// Unresolved bare call heads observed inside deferred function bodies
+    /// during `script-entrypoint` mode, resolved once the file's top-level
+    /// bindings finish executing (`caller <- function() late_helper(); late_helper <- function() 1L`).
+    deferred_calls: Vec<(String, Span)>,
     /// Recorded definitions for the target file.
     definitions: Vec<SymbolDefinition>,
     /// Recorded references for the target file.
@@ -466,6 +507,7 @@ impl SymbolCapture {
             saved_frames: Vec::new(),
             walked_fn_bodies: HashSet::new(),
             deferred_fn_span: None,
+            deferred_calls: Vec::new(),
             definitions: Vec::new(),
             references: Vec::new(),
         }
@@ -521,10 +563,24 @@ impl SymbolCapture {
         self.frames.last()?.local.get(key)
     }
 
-    fn resolve_fn_symbol(&self, id: &FunctionId) -> Option<&SymbolId> {
-        self.sourced_fn_ids
-            .get(id)
-            .or_else(|| self.project.resolve_fn(id))
+    fn resolve_fn_symbol(&self, id: &FunctionId, name: Option<&str>) -> Option<&SymbolId> {
+        if let Some(name) = name
+            && let Some(sym) = self
+                .sourced_fn_ids
+                .get(&(id.clone(), canonical_key(name).to_string()))
+        {
+            return Some(sym);
+        }
+        if let Some(sym) = self.project.resolve_fn(id, name) {
+            return Some(sym);
+        }
+        let mut matches = self
+            .sourced_fn_ids
+            .iter()
+            .filter(|((fn_id, _), _)| fn_id == id)
+            .map(|(_, sym)| sym);
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
     }
 
     pub(crate) fn push_frame(&mut self) {
@@ -652,14 +708,16 @@ impl Checker {
         self.symbol_capture.is_some() && !self.discarding
     }
 
-    /// True when symbol capture is tracking bindings for `script-entrypoint`
-    /// `source()` expansion (which runs with `discarding = true`).
+    /// True when symbol capture is tracking top-level bindings during
+    /// `script-entrypoint` `source()` expansion (which runs with
+    /// `discarding = true`). Never fires inside a sourced function body or
+    /// refinement walk so locals/loop binders cannot leak into top-level scope.
     fn capturing_script_source(&self) -> bool {
         self.symbol_capture.is_some()
             && self
                 .script_entrypoint
                 .as_ref()
-                .is_some_and(|state| !state.in_refinement_walk())
+                .is_some_and(|state| !state.in_refinement_walk() && !state.in_fn_body())
     }
 
     pub(crate) fn symbol_record_sourced_file(&mut self, file: &Arc<SourceFile>) {
@@ -1035,7 +1093,7 @@ impl Checker {
             let id = if is_top_level {
                 capture
                     .project
-                    .resolve_fn(&fn_id)
+                    .resolve_fn(&fn_id, Some(&key))
                     .cloned()
                     .unwrap_or_else(|| {
                         SymbolId::new(path.clone(), target_span, SymbolKind::Function)
@@ -1044,7 +1102,9 @@ impl Checker {
                 SymbolId::new(path.clone(), target_span, SymbolKind::Function)
             };
             if track_sourced || is_top_level {
-                capture.sourced_fn_ids.insert(fn_id, id.clone());
+                capture
+                    .sourced_fn_ids
+                    .insert((fn_id, key.clone()), id.clone());
             }
             let frame = capture.current_frame_mut();
             frame.shadowed.remove(&key);
@@ -1118,7 +1178,7 @@ impl Checker {
                 .and_then(|user_fn| {
                     self.symbol_capture
                         .as_ref()?
-                        .resolve_fn_symbol(&user_fn.id())
+                        .resolve_fn_symbol(&user_fn.id(), Some(member))
                         .cloned()
                 })
                 .or_else(|| {
@@ -1165,31 +1225,8 @@ impl Checker {
             return;
         }
 
-        // 2. External / typeshed value / typeshed function / attached package
-        //    function shadow project-wide names in R's search path.
-        if self.resolve_typeshed_value(name).is_some()
-            || self.external_bindings.contains(name)
-            || self.is_selectively_attached_binding(name)
-        {
-            return;
-        }
-        let base_visible =
-            self.base_database_symbol_visible_bare(name, crate::resolve::StubLookup::Ordinary);
-        if base_visible && self.typeshed.functions.contains_key(name) {
-            return;
-        }
-        if self.bare_loaded.iter().any(|pkg| {
-            !self.excluded_namespace_import(pkg, name)
-                && self.package_may_attach_name(pkg, name, crate::resolve::StubLookup::Ordinary)
-                && self.package_is_known(pkg)
-                && self
-                    .package_typeshed(pkg)
-                    .is_some_and(|t| t.functions.contains_key(name))
-        }) {
-            return;
-        }
-
-        // 3. Project function used as a value (`lapply(xs, helper)`).
+        // 2. Project symbols shadow attached/base exports in R's namespace and
+        //    global environment lookup order.
         if let Some(user_fn) = self
             .fn_table
             .functions
@@ -1197,11 +1234,11 @@ impl Checker {
             && (self.script_entrypoint.is_none()
                 || self.script_entrypoint_binds(name, user_fn, scope))
         {
-            if let Some(target) = self
-                .symbol_capture
-                .as_ref()
-                .and_then(|capture| capture.resolve_fn_symbol(&user_fn.id()).cloned())
-                && let Some(capture) = self.symbol_capture.as_mut()
+            if let Some(target) = self.symbol_capture.as_ref().and_then(|capture| {
+                capture
+                    .resolve_fn_symbol(&user_fn.id(), Some(name))
+                    .cloned()
+            }) && let Some(capture) = self.symbol_capture.as_mut()
             {
                 capture.references.push(SymbolReference {
                     target,
@@ -1212,7 +1249,7 @@ impl Checker {
             return;
         }
 
-        // 4. Cross-file top-level variable in pooled/package mode.
+        // 3. Cross-file top-level variable in pooled/package mode.
         if self.script_entrypoint.is_none()
             && (self.known_vars.contains(name) || self.known_vars.contains(canonical_key(name)))
             && let Some(target) = self.symbol_capture.as_ref().and_then(|capture| {
@@ -1228,6 +1265,44 @@ impl Checker {
                 span,
                 is_write: false,
             });
+            return;
+        }
+
+        // 4. External / typeshed / attached package exports have no project
+        //    source location, so record nothing.
+        let _ = (
+            self.resolve_typeshed_value(name),
+            self.external_bindings.contains(name),
+        );
+    }
+
+    pub(crate) fn symbol_resolve_deferred_calls(&mut self) {
+        let Some(capture) = self.symbol_capture.as_mut() else {
+            return;
+        };
+        let Some(top_frame) = capture.frames.first() else {
+            return;
+        };
+        if top_frame.invalidated {
+            capture.deferred_calls.clear();
+            return;
+        }
+        let pending = std::mem::take(&mut capture.deferred_calls);
+        for (name, span) in pending {
+            let key = canonical_key(&name);
+            if !top_frame.shadowed.contains(key)
+                && let Some(target) = top_frame
+                    .local
+                    .get(key)
+                    .filter(|id| id.kind == SymbolKind::Function)
+                    .cloned()
+            {
+                capture.references.push(SymbolReference {
+                    target,
+                    span,
+                    is_write: false,
+                });
+            }
         }
     }
 
@@ -1279,6 +1354,7 @@ impl Checker {
         }
 
         // Project function (bare or current-package qualified `pkg::sym`).
+        let member_name = callee.member();
         if let Some(user_fn) = self
             .fn_table
             .functions
@@ -1286,10 +1362,11 @@ impl Checker {
             && (qualified
                 || self.script_entrypoint.is_none()
                 || self.script_entrypoint_binds(lookup_name, user_fn, scope))
-            && let Some(target) = self
-                .symbol_capture
-                .as_ref()
-                .and_then(|capture| capture.resolve_fn_symbol(&user_fn.id()).cloned())
+            && let Some(target) = self.symbol_capture.as_ref().and_then(|capture| {
+                capture
+                    .resolve_fn_symbol(&user_fn.id(), Some(member_name))
+                    .cloned()
+            })
             && let Some(capture) = self.symbol_capture.as_mut()
         {
             capture.references.push(SymbolReference {
@@ -1297,6 +1374,19 @@ impl Checker {
                 span,
                 is_write: false,
             });
+            return;
+        }
+
+        // In script-entrypoint mode, a bare call inside a deferred function
+        // body may target a function defined later in the entrypoint (or a
+        // later top-level `source()`). Defer resolution until top-level
+        // execution finishes; top-level calls stay strictly order-sensitive.
+        if !qualified
+            && self.script_entrypoint.is_some()
+            && let Some(capture) = self.symbol_capture.as_mut()
+            && !capture.is_top_level()
+        {
+            capture.deferred_calls.push((lookup_name.to_string(), span));
         }
         // External / stub / unknown call head: record nothing.
     }

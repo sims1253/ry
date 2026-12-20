@@ -356,10 +356,7 @@ impl Checker {
                     && let Some(name) = binding_name(target)
                 {
                     if !crate::symbols::is_super_assign_stmt(*stmt_span, value) {
-                        let fn_literal_span = match value {
-                            Expr::Function { span, .. } => Some(*span),
-                            _ => None,
-                        };
+                        let fn_literal_span = crate::symbols::unwrap_fn_literal_span(value);
                         self.record_symbol_binding(name, span_of(target), fn_literal_span);
                     }
                     // Preserve ordinary raw-key scope inference. Only the
@@ -1008,10 +1005,7 @@ impl Checker {
                     && let Some(name) = binding_name(target)
                     && !crate::symbols::is_super_assign_stmt(*stmt_span, value)
                 {
-                    let fn_literal_span = match value {
-                        Expr::Function { span, .. } => Some(*span),
-                        _ => None,
-                    };
+                    let fn_literal_span = crate::symbols::unwrap_fn_literal_span(value);
                     self.record_symbol_binding(name, span_of(target), fn_literal_span);
                 }
                 self.tail_unseen_exit_nulls = rhs_unseen;
@@ -1506,10 +1500,7 @@ impl Checker {
                         if *op == BinOpKind::SuperAssign {
                             self.record_symbol_superassign(name, span_of(lhs));
                         } else {
-                            let fn_literal_span = match rhs.as_ref() {
-                                Expr::Function { span, .. } => Some(*span),
-                                _ => None,
-                            };
+                            let fn_literal_span = crate::symbols::unwrap_fn_literal_span(rhs);
                             self.record_symbol_binding(name, span_of(lhs), fn_literal_span);
                         }
                         if let Some(value) = known_string {

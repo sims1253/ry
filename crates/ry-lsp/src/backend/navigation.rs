@@ -17,19 +17,17 @@ impl Backend {
         if lock(&self.state).analysis_disabled(&path) {
             return None;
         }
-        let (location, snapshot_source, checked_files) =
+        let lsp_location =
             self.with_project_navigation(&path, |cache, sync, checked_files, text| {
                 let offset = position_to_byte_offset(
                     text,
                     position.position.line,
                     position.position.character,
                 )?;
-                let (location, snapshot_source) =
-                    cache.goto_definition_with_workspace(&path, offset, sync)?;
-                Some((location, snapshot_source, checked_files.clone()))
+                cache.goto_definition_with_workspace(&path, offset, sync, |loc, snapshot| {
+                    self.symbol_location_to_lsp(loc, snapshot, checked_files)
+                })
             })?;
-        let lsp_location =
-            self.symbol_location_to_lsp(&location, snapshot_source.as_deref(), &checked_files)?;
         Some(GotoDefinitionResponse::Scalar(lsp_location))
     }
 
@@ -40,26 +38,24 @@ impl Backend {
         if lock(&self.state).analysis_disabled(&path) {
             return None;
         }
-        let (raw_locations, checked_files) =
+        let mut locations =
             self.with_project_navigation(&path, |cache, sync, checked_files, text| {
                 let offset = position_to_byte_offset(
                     text,
                     position.position.line,
                     position.position.character,
                 )?;
-                let locations =
-                    cache.find_references_with_workspace(&path, offset, include_declaration, sync);
-                Some((locations, checked_files.clone()))
+                Some(cache.find_references_with_workspace(
+                    &path,
+                    offset,
+                    include_declaration,
+                    sync,
+                    |loc, snapshot| self.symbol_location_to_lsp(loc, snapshot, checked_files),
+                ))
             })?;
-        if raw_locations.is_empty() {
+        if locations.is_empty() {
             return None;
         }
-        let mut locations: Vec<Location> = raw_locations
-            .iter()
-            .filter_map(|(loc, snapshot_source)| {
-                self.symbol_location_to_lsp(loc, snapshot_source.as_deref(), &checked_files)
-            })
-            .collect();
         locations.sort_by(|a, b| {
             a.uri
                 .as_str()
@@ -70,15 +66,11 @@ impl Backend {
                 .then(a.range.end.character.cmp(&b.range.end.character))
         });
         locations.dedup();
-        if locations.is_empty() {
-            None
-        } else {
-            Some(locations)
-        }
+        Some(locations)
     }
 
     /// Convert a resolved [`SymbolLocation`] into an LSP [`Location`] using
-    /// the exact analyzed source snapshot (from `Project::source_text_for` or
+    /// the exact borrowed source snapshot (from `Project::source_text_for` or
     /// `checked_files`), falling back to in-memory `docs`/`disk_files` only if
     /// absent. Never re-reads disk or falls back to an empty string.
     fn symbol_location_to_lsp(

@@ -726,3 +726,169 @@ fn script_entrypoint_source_text_matches_analyzed_snapshot() {
         .unwrap();
     assert_eq!(project.source_text_for(&helper_path), Some(helper_src));
 }
+
+#[test]
+fn sourced_function_locals_do_not_leak_into_entry_top_level() {
+    let fixture = ry_testkit::FixtureProject::empty().unwrap();
+    let helpers_src = "\
+helper <- function() {
+  total <- 1L
+  for (i in 1:2) {
+    total <- total + i
+  }
+  total
+}
+";
+    let entry_src = "\
+source(\"helpers.R\")
+total <- 2L
+total + 1L
+";
+    fixture.write_file("helpers.R", helpers_src).unwrap();
+    fixture.write_file("entry.R", entry_src).unwrap();
+    let entry_path = fixture.path("entry.R").to_string_lossy().into_owned();
+
+    let mut project = Project::new();
+    project.set_script_entrypoint(Some(ScriptEntrypointOptions::new(
+        fixture.root().to_path_buf(),
+    )));
+    project.add_file(entry_path.clone(), parse(&entry_path, entry_src));
+
+    let entry_total_def = nth_offset(entry_src, "total <- 2L", 0);
+    let entry_total_use = nth_offset(entry_src, "total + 1L", 0);
+    let resolved = project
+        .goto_definition(&entry_path, entry_total_use)
+        .unwrap();
+    assert_eq!(resolved.path, entry_path);
+    assert_eq!(resolved.span.start, entry_total_def);
+}
+
+#[test]
+fn script_entrypoint_self_recursion_and_forward_refs_resolve() {
+    let fixture = ry_testkit::FixtureProject::empty().unwrap();
+    let src = "\
+fact <- function(n) {
+  if (n <= 1L) 1L else n * fact(n - 1L)
+}
+caller <- function() {
+  late_helper()
+}
+late_helper <- function() 1L
+";
+    fixture.write_file("entry.R", src).unwrap();
+    let entry_path = fixture.path("entry.R").to_string_lossy().into_owned();
+
+    let mut project = Project::new();
+    project.set_script_entrypoint(Some(ScriptEntrypointOptions::new(
+        fixture.root().to_path_buf(),
+    )));
+    project.add_file(entry_path.clone(), parse(&entry_path, src));
+
+    let fact_def = nth_offset(src, "fact <-", 0);
+    let fact_call = nth_offset(src, "fact(n - 1L)", 0);
+    assert_eq!(
+        project
+            .goto_definition(&entry_path, fact_call)
+            .unwrap()
+            .span
+            .start,
+        fact_def
+    );
+    let fact_refs = project.find_references(&entry_path, fact_def, true);
+    assert_eq!(
+        fact_refs.iter().map(|l| l.span.start).collect::<Vec<_>>(),
+        vec![fact_def, fact_call]
+    );
+
+    let helper_call = nth_offset(src, "late_helper()", 0);
+    let helper_def = nth_offset(src, "late_helper <-", 0);
+    assert_eq!(
+        project
+            .goto_definition(&entry_path, helper_call)
+            .unwrap()
+            .span
+            .start,
+        helper_def
+    );
+}
+
+#[test]
+fn project_symbols_shadow_attached_and_base_exports_in_value_position() {
+    let a = "\
+mean <- function(x) x
+map <- function(x) x
+";
+    let b = "\
+library(purrr)
+r1 <- lapply(1:3, mean)
+r2 <- lapply(1:3, map)
+";
+    let mut project = pkg_project_with("shad", &[("R/a.R", a), ("R/b.R", b)]);
+    let mean_def = nth_offset(a, "mean", 0);
+    let map_def = nth_offset(a, "map", 0);
+    let mean_val = nth_offset(b, "mean", 0);
+    let map_val = nth_offset(b, "map", 0);
+
+    let r1_def = project.goto_definition("R/b.R", mean_val).unwrap();
+    assert_eq!(r1_def.path, "R/a.R");
+    assert_eq!(r1_def.span.start, mean_def);
+
+    let r2_def = project.goto_definition("R/b.R", map_val).unwrap();
+    assert_eq!(r2_def.path, "R/a.R");
+    assert_eq!(r2_def.span.start, map_def);
+}
+
+#[test]
+fn chained_function_assignments_keep_distinct_identities() {
+    let a = "f <- g <- function(x) x + 1L\n";
+    let b = "\
+u1 <- f(1L)
+u2 <- g(2L)
+";
+    let mut project = pkg_project_with("chain", &[("R/a.R", a), ("R/b.R", b)]);
+    let f_def = nth_offset(a, "f <-", 0);
+    let g_def = nth_offset(a, "g <-", 0);
+    let f_call = nth_offset(b, "f(1L)", 0);
+    let g_call = nth_offset(b, "g(2L)", 0);
+
+    let f_target = project.goto_definition("R/b.R", f_call).unwrap();
+    assert_eq!(f_target.path, "R/a.R");
+    assert_eq!(f_target.span.start, f_def);
+
+    let g_target = project.goto_definition("R/b.R", g_call).unwrap();
+    assert_eq!(g_target.path, "R/a.R");
+    assert_eq!(g_target.span.start, g_def);
+
+    let f_refs = project.find_references("R/a.R", f_def, true);
+    assert_eq!(
+        f_refs
+            .iter()
+            .map(|l| (l.path.as_str(), l.span.start))
+            .collect::<Vec<_>>(),
+        vec![("R/a.R", f_def), ("R/b.R", f_call)]
+    );
+    let g_refs = project.find_references("R/a.R", g_def, true);
+    assert_eq!(
+        g_refs
+            .iter()
+            .map(|l| (l.path.as_str(), l.span.start))
+            .collect::<Vec<_>>(),
+        vec![("R/a.R", g_def), ("R/b.R", g_call)]
+    );
+
+    // Updating a file invalidates cached symbol facts.
+    let updated_b = "\n\nu1 <- f(1L)\nu2 <- g(2L)\n";
+    project.update_file(
+        "R/b.R".to_string(),
+        std::sync::Arc::new(parse("R/b.R", updated_b)),
+    );
+    let updated_f_call = nth_offset(updated_b, "f(1L)", 0);
+    let f_refs_after = project.find_references("R/a.R", f_def, false);
+    assert_eq!(
+        f_refs_after
+            .iter()
+            .map(|l| l.span.start)
+            .collect::<Vec<_>>(),
+        vec![updated_f_call]
+    );
+}

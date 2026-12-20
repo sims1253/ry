@@ -562,6 +562,10 @@ impl ScriptEntrypointState {
         self.in_refinement_walk
     }
 
+    pub(crate) fn in_fn_body(&self) -> bool {
+        self.in_fn_body > 0
+    }
+
     pub(crate) fn enter_fn_body(&mut self) {
         self.in_fn_body += 1;
     }
@@ -983,6 +987,7 @@ impl Checker {
         for stmt in &file.stmts {
             self.walk_script_top_level_stmt(stmt, &mut scope);
         }
+        self.symbol_resolve_deferred_calls();
 
         let report = self
             .script_entrypoint
@@ -1155,10 +1160,8 @@ impl Checker {
                 }
                 state.record_syntactic_refs(&raw_name, params, body);
             }
+            self.record_symbol_binding(&raw_name, crate::infer::span_of(target), Some(*span));
             self.script_refine_live_fns(&raw_name);
-            if self.discarding {
-                self.record_symbol_binding(&raw_name, crate::infer::span_of(target), Some(*span));
-            }
             self.walk_stmt(stmt, scope, None);
             if let Some(state) = self.script_entrypoint.as_mut()
                 && state.opaque_source_seen

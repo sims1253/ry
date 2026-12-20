@@ -371,14 +371,12 @@ impl ProjectCache {
         target_path: &str,
         byte_offset: usize,
         sync: WorkspaceSync<'_>,
-    ) -> Option<(ry_checker::SymbolLocation, Option<String>)> {
+        convert: impl FnOnce(&ry_checker::SymbolLocation, Option<&str>) -> Option<Location>,
+    ) -> Option<Location> {
         let _ = self.sync_workspace(sync);
         let location = self.project.goto_definition(target_path, byte_offset)?;
-        let source = self
-            .project
-            .source_text_for(&location.path)
-            .map(str::to_owned);
-        Some((location, source))
+        let source = self.project.source_text_for(&location.path);
+        convert(&location, source)
     }
 
     pub(super) fn find_references_with_workspace(
@@ -387,19 +385,15 @@ impl ProjectCache {
         byte_offset: usize,
         include_declaration: bool,
         sync: WorkspaceSync<'_>,
-    ) -> Vec<(ry_checker::SymbolLocation, Option<String>)> {
+        convert: impl Fn(&ry_checker::SymbolLocation, Option<&str>) -> Option<Location>,
+    ) -> Vec<Location> {
         let _ = self.sync_workspace(sync);
-        let locations = self
-            .project
-            .find_references(target_path, byte_offset, include_declaration);
-        locations
+        self.project
+            .find_references(target_path, byte_offset, include_declaration)
             .into_iter()
-            .map(|location| {
-                let source = self
-                    .project
-                    .source_text_for(&location.path)
-                    .map(str::to_owned);
-                (location, source)
+            .filter_map(|location| {
+                let source = self.project.source_text_for(&location.path);
+                convert(&location, source)
             })
             .collect()
     }
@@ -789,22 +783,21 @@ impl Backend {
                 metadata_buffers,
             )
         };
+        let effective_fallback =
+            effective_fallback_root(&fallback_root, &group_files).to_path_buf();
         let (workspace, fresh_entry) = {
             let overlays = build_metadata_overlays(metadata_buffers);
-            let effective_fallback = effective_fallback_root(&fallback_root, &group_files);
-            let resolution_root = group_resolution_root(target_key.as_deref(), effective_fallback);
-            let cache_hit = cached_workspace
-                .as_ref()
-                .zip(cached_input.as_ref())
-                .is_some_and(|(_, input)| input.matches(&resolution_root, &group_files, &overlays));
-            if cache_hit {
-                (cached_workspace.expect("checked above"), None)
+            let resolution_root = group_resolution_root(target_key.as_deref(), &effective_fallback);
+            if let (Some(cached), Some(input)) = (cached_workspace.as_ref(), cached_input.as_ref())
+                && input.matches(&resolution_root, &group_files, &overlays)
+            {
+                (cached.clone(), None)
             } else {
                 let refs: Vec<&SourceFile> =
                     group_files.iter().map(|(_, _, f)| f.as_ref()).collect();
                 match resolve_group_live(
                     target_key.as_deref(),
-                    effective_fallback,
+                    &effective_fallback,
                     &refs,
                     &config,
                     &user_stubs,
@@ -848,7 +841,7 @@ impl Backend {
             .map(|(p, _, f)| (p.clone(), Arc::clone(f)))
             .collect();
         let mut guard = lock(&cache);
-        catch_unwind(|| {
+        catch_unwind("editor navigation", || {
             let adoptable: Vec<Arc<SourceFile>> = group_files
                 .iter()
                 .filter(|(p, _, _)| !colliding.contains(p))
@@ -859,7 +852,7 @@ impl Backend {
                 target_key.as_deref(),
                 &workspace,
                 &config,
-                effective_fallback_root(&fallback_root, &group_files),
+                &effective_fallback,
             );
             query(
                 &mut guard,
@@ -961,7 +954,7 @@ impl Backend {
             let analysis = if !eligible {
                 // Over-cap buffers stay out of project-wide state while still
                 // serving local hints and hover.
-                catch_unwind(|| {
+                catch_unwind("editor analysis", || {
                     let mut checker = ry_checker::Checker::new(path);
                     checker.set_user_stubs(Arc::clone(&user_stubs));
                     checker.enable_assignment_capture();
@@ -1106,7 +1099,7 @@ impl Backend {
                 if lock(&self.state).diag_generation != generation {
                     continue;
                 }
-                catch_unwind(|| {
+                catch_unwind("editor analysis", || {
                     let adoptable: Vec<Arc<SourceFile>> = group_files
                         .iter()
                         .filter(|(p, _, _)| !colliding.contains(p))
@@ -1164,7 +1157,8 @@ impl Backend {
     }
 }
 
-/// Run a hint computation, turning a panic into `None` after logging it.
+/// Partition candidate open and disk files into the target file's package
+/// group.
 fn group_candidates(
     path: &str,
     candidate_open: &[(String, i32)],
@@ -1199,9 +1193,10 @@ fn group_candidates(
     (key, matched_open, matched_disk)
 }
 
-fn catch_unwind<T>(f: impl FnOnce() -> T) -> Option<T> {
-    // One analysis serves inlay hints and hover.
-    crate::server::contain("editor analysis", f)
+/// Run an editor request computation, turning a panic into `None` after
+/// logging it under `label`.
+fn catch_unwind<T>(label: &str, f: impl FnOnce() -> T) -> Option<T> {
+    crate::server::contain(label, f)
 }
 
 fn watched_paths(state: &State) -> WatchedPaths {

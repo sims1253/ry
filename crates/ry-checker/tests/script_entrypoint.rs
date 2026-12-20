@@ -62,7 +62,7 @@ fn diags_for<'a>(all: &'a [(String, Vec<Diagnostic>)], path: &Path) -> &'a [Diag
     all.iter()
         .find(|(p, _)| p == key.as_ref())
         .map(|(_, d)| d.as_slice())
-        .unwrap_or(&[])
+        .unwrap_or_else(|| panic!("missing diagnostics entry for {key}"))
 }
 
 fn report_for<'a>(
@@ -89,8 +89,40 @@ fn run_rscript_in(dir: &Path, script: &Path) -> std::process::Output {
         .arg("--vanilla")
         .arg(script)
         .current_dir(dir)
+        .env("LC_ALL", "C")
+        .env("LANGUAGE", "C")
         .output()
         .expect("run Rscript --vanilla")
+}
+
+fn format_r_output(out: &std::process::Output) -> String {
+    format!(
+        "status: {}\nstdout:\n{}\nstderr:\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn assert_r_ok(dir: &Path, script: &Path) {
+    let out = run_rscript_in(dir, script);
+    assert!(
+        out.status.success(),
+        "{} failed:\n{}",
+        script.display(),
+        format_r_output(&out)
+    );
+}
+
+fn assert_r_err_contains(dir: &Path, script: &Path, expected: &str) {
+    let out = run_rscript_in(dir, script);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains(expected),
+        "{} expected error containing `{expected}`:\n{}",
+        script.display(),
+        format_r_output(&out)
+    );
 }
 
 #[test]
@@ -584,13 +616,7 @@ fn r_witness_panel_confirms_ground_truth_source_semantics() {
     std::fs::write(tmp.path().join("helpers.R"), "helper <- function() 1L\n").unwrap();
     let before = tmp.path().join("w_before.R");
     std::fs::write(&before, "helper()\nsource(\"helpers.R\")\nhelper()\n").unwrap();
-    let out = run_rscript_in(tmp.path(), &before);
-    assert!(!out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("could not find function \"helper\""),
-        "{stderr}"
-    );
+    assert_r_err_contains(tmp.path(), &before, "could not find function \"helper\"");
 
     let after = tmp.path().join("w_after.R");
     std::fs::write(
@@ -598,7 +624,7 @@ fn r_witness_panel_confirms_ground_truth_source_semantics() {
         "source(\"helpers.R\")\nstopifnot(identical(helper(), 1L))\n",
     )
     .unwrap();
-    assert!(run_rscript_in(tmp.path(), &after).status.success());
+    assert_r_ok(tmp.path(), &after);
 
     // 2. Rebinding order and value-type propagation across source()
     std::fs::write(
@@ -613,25 +639,17 @@ fn r_witness_panel_confirms_ground_truth_source_semantics() {
         "source(\"a.R\")\nstopifnot(identical(x, \"oops\"), identical(helper(), \"text\"))\nsource(\"b.R\")\nstopifnot(identical(x + 1L, 2L), identical(helper() + 1L, 3L))\n",
     )
     .unwrap();
-    assert!(run_rscript_in(tmp.path(), &rebind).status.success());
+    assert_r_ok(tmp.path(), &rebind);
 
     let type_err = tmp.path().join("w_type_err.R");
     std::fs::write(&type_err, "source(\"a.R\")\nx + 1L\n").unwrap();
-    let out = run_rscript_in(tmp.path(), &type_err);
-    assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("non-numeric argument"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_r_err_contains(tmp.path(), &type_err, "non-numeric argument");
 
     // 3. Unrelated-file isolation & duplicate names
     std::fs::write(tmp.path().join("unused.R"), "neighbor_only <- 1L\n").unwrap();
     let iso = tmp.path().join("w_iso.R");
     std::fs::write(&iso, "print(neighbor_only)\n").unwrap();
-    let out = run_rscript_in(tmp.path(), &iso);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("object 'neighbor_only' not found"));
+    assert_r_err_contains(tmp.path(), &iso, "object 'neighbor_only' not found");
 
     // 4. chdir = TRUE vs chdir = FALSE
     std::fs::write(tmp.path().join("nested.R"), "x <- \"from_root\"\n").unwrap();
@@ -651,12 +669,7 @@ stopifnot(identical(x, \"from_root\"))
 ",
     )
     .unwrap();
-    let out = run_rscript_in(tmp.path(), &chdir_witness);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_r_ok(tmp.path(), &chdir_witness);
 
     // 5. Helper shadowing (shadowing `source` keeps it from sourcing helpers.R)
     let shadow = tmp.path().join("w_shadow.R");
@@ -665,5 +678,204 @@ stopifnot(identical(x, \"from_root\"))
         "source <- function(path) path\nstopifnot(identical(source(\"helpers.R\"), \"helpers.R\"))\nstopifnot(!exists(\"helper\", inherits = FALSE))\n",
     )
     .unwrap();
-    assert!(run_rscript_in(tmp.path(), &shadow).status.success());
+    assert_r_ok(tmp.path(), &shadow);
+
+    // 6. Deferred function bodies reading globals bound later (same file & caller)
+    let deferred_same = tmp.path().join("w_deferred_same.R");
+    std::fs::write(
+        &deferred_same,
+        "f <- function() total\ntotal <- 1\nstopifnot(identical(f(), 1))\n",
+    )
+    .unwrap();
+    assert_r_ok(tmp.path(), &deferred_same);
+
+    std::fs::write(
+        tmp.path().join("deferred_helpers.R"),
+        "h <- function() later\n",
+    )
+    .unwrap();
+    let deferred_cross = tmp.path().join("w_deferred_cross.R");
+    std::fs::write(
+        &deferred_cross,
+        "source(\"deferred_helpers.R\")\nlater <- 1L\nstopifnot(identical(h(), 1L))\n",
+    )
+    .unwrap();
+    assert_r_ok(tmp.path(), &deferred_cross);
+
+    // 7. Forward-sourced global read inside function body & transitive source chain
+    std::fs::write(tmp.path().join("w_later.R"), "from_later <- 7L\n").unwrap();
+    let fwd_source = tmp.path().join("w_fwd_source.R");
+    std::fs::write(
+        &fwd_source,
+        "f <- function() from_later\nsource(\"w_later.R\")\nstopifnot(identical(f(), 7L))\n",
+    )
+    .unwrap();
+    assert_r_ok(tmp.path(), &fwd_source);
+
+    std::fs::write(tmp.path().join("w_leaf.R"), "get_cfg <- function() cfg\n").unwrap();
+    std::fs::write(tmp.path().join("w_mid.R"), "source(\"w_leaf.R\")\n").unwrap();
+    let chain = tmp.path().join("w_chain.R");
+    std::fs::write(
+        &chain,
+        "source(\"w_mid.R\")\ncfg <- 9L\nstopifnot(identical(get_cfg(), 9L))\n",
+    )
+    .unwrap();
+    assert_r_ok(tmp.path(), &chain);
+}
+
+#[test]
+fn deferred_function_bodies_see_later_globals_across_source_edges_without_neighbor_leak() {
+    let tmp = tempfile::tempdir().unwrap();
+    let helpers = tmp.path().join("helpers.R");
+    let later = tmp.path().join("later.R");
+    let leaf = tmp.path().join("leaf.R");
+    let mid = tmp.path().join("mid.R");
+    let entry = tmp.path().join("entry.R");
+    let unused = tmp.path().join("unused.R");
+
+    let helpers_src = "h <- function() later_from_entry\n";
+    let later_src = "from_later <- 7L\n";
+    let leaf_src = "get_cfg <- function() chain_cfg\n";
+    let mid_src = "source(\"leaf.R\")\n";
+    let unused_src = "secret <- 1L\n";
+    let entry_src = "\
+f_same <- function() total
+total <- 1
+f_same()
+source(\"helpers.R\")
+later_from_entry <- 1L
+h()
+f_fwd <- function() from_later
+source(\"later.R\")
+f_fwd()
+source(\"mid.R\")
+chain_cfg <- 9L
+get_cfg()
+";
+    for (p, s) in [
+        (&helpers, helpers_src),
+        (&later, later_src),
+        (&leaf, leaf_src),
+        (&mid, mid_src),
+        (&unused, unused_src),
+        (&entry, entry_src),
+    ] {
+        std::fs::write(p, s).unwrap();
+    }
+
+    let (all, _) = check_entrypoint_files(
+        tmp.path(),
+        &[
+            (&helpers, helpers_src),
+            (&later, later_src),
+            (&leaf, leaf_src),
+            (&mid, mid_src),
+            (&unused, unused_src),
+            (&entry, entry_src),
+        ],
+        SourceBudgets::default(),
+    );
+    for file in [&helpers, &later, &leaf, &mid, &entry] {
+        let diags = diags_for(&all, file);
+        assert!(
+            diags.is_empty(),
+            "{}: expected no diagnostics for deferred reachable globals, got {diags:?}",
+            file.display()
+        );
+    }
+
+    // Negative controls: unrelated neighbor secret, genuine typo, and
+    // top-level use-before-definition must all still flag RY010.
+    let neg_entry = tmp.path().join("neg.R");
+    let neg_src = "\
+print(top_total + 1)
+top_total <- 1
+f_secret <- function() secret
+f_typo <- function() definitely_unbound
+";
+    std::fs::write(&neg_entry, neg_src).unwrap();
+    let (neg_all, _) = check_entrypoint_files(
+        tmp.path(),
+        &[(&unused, unused_src), (&neg_entry, neg_src)],
+        SourceBudgets::default(),
+    );
+    let ry010_names: Vec<String> = diags_for(&neg_all, &neg_entry)
+        .iter()
+        .filter(|d| d.code == "RY010")
+        .map(|d| d.message.clone())
+        .collect();
+    assert!(
+        ry010_names.iter().any(|m| m.contains("top_total")),
+        "top-level use-before-definition must still flag RY010: {ry010_names:?}"
+    );
+    assert!(
+        ry010_names.iter().any(|m| m.contains("secret")),
+        "unrelated neighbor must not leak even into function bodies: {ry010_names:?}"
+    );
+    assert!(
+        ry010_names.iter().any(|m| m.contains("definitely_unbound")),
+        "genuine typo inside function body must still flag RY010: {ry010_names:?}"
+    );
+
+    // Incrementally removing `later_from_entry <- 1L` from entry.R brings RY010 back in helpers.R.
+    let mut project = Project::new();
+    project.set_script_entrypoint(Some(ScriptEntrypointOptions::new(tmp.path().to_path_buf())));
+    project.add_file(
+        helpers.to_string_lossy().into_owned(),
+        parse(&helpers, helpers_src),
+    );
+    project.add_file(
+        entry.to_string_lossy().into_owned(),
+        parse(&entry, entry_src),
+    );
+    let initial = project.check();
+    assert!(
+        diags_for(&initial, &helpers)
+            .iter()
+            .all(|d| d.code != "RY010"),
+        "expected helpers.R clean while entry.R defines later_from_entry: {initial:?}"
+    );
+    let updated_entry_src = "source(\"helpers.R\")\nh()\n";
+    project.update_file(
+        entry.to_string_lossy().into_owned(),
+        Arc::new(parse(&entry, updated_entry_src)),
+    );
+    let after = project.check_incremental();
+    assert!(
+        diags_for(&after, &helpers)
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("later_from_entry")),
+        "removing later_from_entry from entry.R must restore RY010 in helpers.R: {after:?}"
+    );
+}
+
+#[test]
+fn scoped_refinement_updates_callers_on_forward_def_and_rebind() {
+    let tmp = tempfile::tempdir().unwrap();
+    let helpers = tmp.path().join("helpers.R");
+    let entry = tmp.path().join("entry.R");
+    let helpers_src = "b <- function() 1L\n";
+    let entry_src = "\
+a <- function() b()
+source(\"helpers.R\")
+a() + \"oops\"
+b <- function() \"str\"
+a() + 1L
+";
+    std::fs::write(&helpers, helpers_src).unwrap();
+    std::fs::write(&entry, entry_src).unwrap();
+
+    let (all, _) =
+        check_entrypoint_files(tmp.path(), &[(&entry, entry_src)], SourceBudgets::default());
+    let ry040_lines: Vec<usize> = diags_for(&all, &entry)
+        .iter()
+        .filter(|d| d.code == "RY040")
+        .map(|d| d.span.line)
+        .collect();
+    assert_eq!(
+        ry040_lines,
+        vec![2, 4],
+        "expected RY040 on both forward-def and rebound caller sites: {:?}",
+        diags_for(&all, &entry)
+    );
 }

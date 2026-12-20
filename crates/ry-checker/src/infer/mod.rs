@@ -1193,7 +1193,12 @@ impl Checker {
                 // generate hundreds of false-positive RY010
                 // warnings for references to symbols defined in
                 // sibling files.
-                if self.known_vars.contains(name) {
+                if self.known_vars.contains(name)
+                    || self
+                        .script_entrypoint
+                        .as_ref()
+                        .is_some_and(|state| state.is_deferred_global(name))
+                {
                     return RType::unknown();
                 }
                 if base_visible

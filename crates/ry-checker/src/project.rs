@@ -621,6 +621,14 @@ impl Project {
         options: crate::ScriptEntrypointOptions,
     ) -> Vec<(String, Vec<Diagnostic>)> {
         let sources = self.build_script_sources();
+        let mut formals_probe = Checker::new("__script_source_graph__");
+        formals_probe.set_user_stubs(Arc::clone(&self.user_stubs));
+        let source_formals = formals_probe.source_formals();
+        let graph = Arc::new(crate::script_entrypoint::ScriptSourceGraph::build(
+            &options,
+            &sources,
+            &source_formals,
+        ));
         let emit_indices: Vec<usize> = self
             .files
             .iter()
@@ -667,8 +675,12 @@ impl Project {
                 if capture_opacity {
                     checker.enable_opacity_capture();
                 }
-                let (_, report) =
-                    checker.emit_script_entrypoint(file, &options, Arc::clone(&sources));
+                let (_, report) = checker.emit_script_entrypoint(
+                    file,
+                    &options,
+                    Arc::clone(&sources),
+                    Some(Arc::clone(&graph)),
+                );
                 let scopes = checker.take_scope_records();
                 let references = checker.take_reference_facts();
                 let opacity = checker.take_opacity(&file.stmts);
@@ -975,9 +987,15 @@ impl Project {
             };
             let sources = self.build_script_sources();
             let mut checker = self.build_script_checker(target_path);
+            let source_formals = checker.source_formals();
+            let graph = Arc::new(crate::script_entrypoint::ScriptSourceGraph::build(
+                &options,
+                &sources,
+                &source_formals,
+            ));
             checker.enable_assignment_capture();
             checker.enable_use_capture();
-            let (_, report) = checker.emit_script_entrypoint(file, &options, sources);
+            let (_, report) = checker.emit_script_entrypoint(file, &options, sources, Some(graph));
             self.script_entrypoint_reports
                 .insert(target_path.to_string(), report);
             return EditorFacts {

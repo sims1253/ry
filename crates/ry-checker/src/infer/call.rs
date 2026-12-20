@@ -1570,6 +1570,15 @@ impl Checker {
         if name.contains("::") {
             return None;
         }
+        // In script-entrypoint mode, live top-level definitions are grounded
+        // in `(source_path, definition_span)` and refined incrementally across
+        // forward references and rebindings; do not let an older `fn_sig` (or
+        // `None`) cached in `scope` at definition time mask the refined slot.
+        if let Some(function) = head.user_function()
+            && self.script_entrypoint_binds(name, function)
+        {
+            return None;
+        }
         let t = head.lexical_binding.as_ref()?;
         if matches!(t.mode, Mode::Function) {
             if let Some(sig) = &t.fn_sig {

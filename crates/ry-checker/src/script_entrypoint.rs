@@ -12,12 +12,14 @@
 
 use crate::definitions::FunctionId;
 use crate::infer::call::callee_name;
-use crate::infer::{match_arguments, semantic_argument_name};
+use crate::infer::{assigned_names_in_body, match_arguments, semantic_argument_name};
 use crate::{Checker, FnTable, ReturnSlots, Scope, binding_name, box_imports};
 use ry_core::ast::{Arg, Expr, Stmt};
 use ry_core::types::{Length, Mode, RType};
+use ry_core::walk::{AstNode, Descend, Walk, walk_stmts};
 use ry_core::{SourceFile, Span};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -119,6 +121,242 @@ pub struct ScriptEntrypointReport {
 /// be stale and must not be read.
 pub(crate) type ScriptSources = HashMap<PathBuf, Option<Arc<SourceFile>>>;
 
+/// Per-file static summary used to compute deferred-global visibility across
+/// literal `source()` chains without leaking unrelated neighbor scripts.
+#[derive(Debug, Clone, Default)]
+struct FileSourceSummary {
+    top_level_bindings: HashSet<String>,
+    /// Literal top-level `(raw_path, chdir)` calls in source order.
+    source_calls: Vec<(String, bool)>,
+}
+
+/// Precomputed static literal `source()` graph shared across entrypoint checks
+/// in one `Project` pass.
+#[derive(Debug, Default)]
+pub(crate) struct ScriptSourceGraph {
+    summaries: HashMap<PathBuf, FileSourceSummary>,
+    /// Forward reachability from each file in `sources` (resolved with the
+    /// configured starting working directory and `chdir` semantics).
+    forward: HashMap<PathBuf, HashSet<PathBuf>>,
+    /// Reverse callers: for each target path, files in `sources` that reach it
+    /// via literal `source()` edges.
+    reverse: HashMap<PathBuf, HashSet<PathBuf>>,
+}
+
+impl ScriptSourceGraph {
+    pub(crate) fn build(
+        options: &ScriptEntrypointOptions,
+        sources: &ScriptSources,
+        source_formals: &[&str],
+    ) -> Self {
+        let working_dir = ry_config::scoped_path_identity(&options.working_dir)
+            .unwrap_or_else(|| options.working_dir.clone());
+        let mut summaries = HashMap::with_capacity(sources.len());
+        for (id, file) in sources {
+            if let Some(file) = file {
+                summaries.insert(id.clone(), summarize_file(file, source_formals));
+            }
+        }
+
+        let mut graph = Self {
+            summaries,
+            forward: HashMap::new(),
+            reverse: HashMap::new(),
+        };
+
+        let roots: Vec<PathBuf> = graph.summaries.keys().cloned().collect();
+        for root in roots {
+            let reachable = graph.compute_forward(
+                &root,
+                &working_dir,
+                sources,
+                source_formals,
+                options.budgets,
+            );
+            for target in &reachable {
+                if target != &root {
+                    graph
+                        .reverse
+                        .entry(target.clone())
+                        .or_default()
+                        .insert(root.clone());
+                }
+            }
+            graph.forward.insert(root, reachable);
+        }
+        graph
+    }
+
+    fn compute_forward(
+        &mut self,
+        root: &Path,
+        start_wd: &Path,
+        sources: &ScriptSources,
+        source_formals: &[&str],
+        budgets: SourceBudgets,
+    ) -> HashSet<PathBuf> {
+        let mut reachable = HashSet::new();
+        reachable.insert(root.to_path_buf());
+        let mut stack: Vec<(PathBuf, PathBuf, usize)> =
+            vec![(root.to_path_buf(), start_wd.to_path_buf(), 0)];
+        let mut visited_states: HashSet<(PathBuf, PathBuf)> = HashSet::new();
+        visited_states.insert((root.to_path_buf(), start_wd.to_path_buf()));
+        let mut expanded = 0usize;
+
+        while let Some((current, wd, depth)) = stack.pop() {
+            if depth >= budgets.max_depth || expanded >= budgets.max_files {
+                continue;
+            }
+            if !self.summaries.contains_key(&current) {
+                match load_source_file(&current, sources) {
+                    Ok(file) => {
+                        self.summaries
+                            .insert(current.clone(), summarize_file(&file, source_formals));
+                    }
+                    Err(_) => continue,
+                }
+            }
+            let calls = self
+                .summaries
+                .get(&current)
+                .map(|summary| summary.source_calls.clone())
+                .unwrap_or_default();
+            for (raw_path, chdir) in calls {
+                if expanded >= budgets.max_files {
+                    break;
+                }
+                let target = resolve_source_path(&wd, &raw_path);
+                let next_wd = if chdir {
+                    target
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| wd.clone())
+                } else {
+                    wd.clone()
+                };
+                if !self.summaries.contains_key(&target) {
+                    match load_source_file(&target, sources) {
+                        Ok(file) => {
+                            self.summaries
+                                .insert(target.clone(), summarize_file(&file, source_formals));
+                        }
+                        Err(_) => continue,
+                    }
+                }
+                expanded += 1;
+                reachable.insert(target.clone());
+                if visited_states.insert((target.clone(), next_wd.clone())) {
+                    stack.push((target, next_wd, depth + 1));
+                }
+            }
+        }
+        reachable
+    }
+
+    /// Top-level bindings visible to deferred function bodies inside `entry_id`:
+    /// bindings defined anywhere in `entry_id`, its forward `source()` closure,
+    /// and the forward `source()` closure of any script in the group that
+    /// reaches `entry_id` via literal `source()` edges. Unrelated neighbor
+    /// scripts are never included.
+    pub(crate) fn deferred_globals_for(&self, entry_id: &Path) -> HashSet<String> {
+        let mut files: HashSet<&Path> = HashSet::new();
+        files.insert(entry_id);
+        if let Some(fwd) = self.forward.get(entry_id) {
+            files.extend(fwd.iter().map(PathBuf::as_path));
+        }
+        if let Some(callers) = self.reverse.get(entry_id) {
+            for caller in callers {
+                files.insert(caller.as_path());
+                if let Some(caller_fwd) = self.forward.get(caller) {
+                    files.extend(caller_fwd.iter().map(PathBuf::as_path));
+                }
+            }
+        }
+        let mut globals = HashSet::new();
+        for path in files {
+            if let Some(summary) = self.summaries.get(path) {
+                globals.extend(summary.top_level_bindings.iter().cloned());
+            }
+        }
+        globals
+    }
+}
+
+fn summarize_file(file: &SourceFile, source_formals: &[&str]) -> FileSourceSummary {
+    let mut top_level_bindings = assigned_names_in_body(&file.stmts);
+    let mut source_calls = Vec::new();
+    let mut source_shadowed = false;
+    for stmt in &file.stmts {
+        let call = match stmt {
+            Stmt::Expr(Expr::Call { func, args, .. }) => Some((func, args)),
+            Stmt::Assign {
+                target,
+                value: Expr::Call { func, args, .. },
+                ..
+            } => {
+                if let Some(name) = binding_name(target)
+                    && semantic_argument_name(name) == "source"
+                {
+                    source_shadowed = true;
+                }
+                Some((func, args))
+            }
+            Stmt::Assign { target, .. } => {
+                if let Some(name) = binding_name(target) {
+                    top_level_bindings.insert(name.to_string());
+                    if semantic_argument_name(name) == "source" {
+                        source_shadowed = true;
+                    }
+                }
+                None
+            }
+            _ => None,
+        };
+        if let Some((func, args)) = call
+            && let Some(raw_name) = callee_name(func)
+            && (matches!(raw_name.as_str(), "base::source" | "base:::source")
+                || (raw_name == "source" && !source_shadowed))
+            && let SourceCallSpec::Literal { file, chdir, .. } =
+                parse_source_call(args, source_formals)
+        {
+            source_calls.push((file.to_string(), chdir));
+        }
+    }
+    FileSourceSummary {
+        top_level_bindings,
+        source_calls,
+    }
+}
+
+/// Collect identifier names referenced inside a function body (excluding
+/// assignment targets and formal parameter names) so incremental scoped
+/// refinement can find callers of forward-referenced or rebound functions.
+fn collect_body_callees(params: &[ry_core::ast::Param], body: &[Stmt]) -> HashSet<String> {
+    let formals: HashSet<&str> = params
+        .iter()
+        .map(|p| semantic_argument_name(&p.name))
+        .collect();
+    let mut refs = HashSet::new();
+    let _ = walk_stmts(
+        body,
+        Walk {
+            assign_targets: false,
+            ..Walk::ALL
+        },
+        |node, _| {
+            if let AstNode::Expr(Expr::Ident { name, .. }) = node {
+                let semantic = semantic_argument_name(name);
+                if !formals.contains(semantic) && !name.contains("::") {
+                    refs.insert(name.clone());
+                }
+            }
+            ControlFlow::<(), _>::Continue(Descend::Into)
+        },
+    );
+    refs
+}
+
 /// Runtime state carried on [`Checker`] while executing a script entrypoint.
 pub(crate) struct ScriptEntrypointState {
     working_dir: PathBuf,
@@ -131,10 +369,19 @@ pub(crate) struct ScriptEntrypointState {
     /// Live top-level function definitions keyed by raw binding spelling, with
     /// each entry grounded in `(source_path, definition_span)` via [`FunctionId`].
     live_defs: HashMap<String, FunctionId>,
+    /// Top-level bindings reachable from this entrypoint (self, forward
+    /// `source()` closure, and callers in the group that reach this file).
+    /// Consulted ONLY inside deferred function bodies (`in_fn_body > 0`).
+    deferred_globals: HashSet<String>,
+    /// Observed refinement dependencies (`caller -> callees`) for scoped
+    /// fixpoint updates.
+    refinement_deps: HashMap<String, HashSet<String>>,
+    /// Syntactic reverse call/reference edges (`callee -> callers`) so defining
+    /// a forward-referenced function still refines earlier callers.
+    syntactic_callers: HashMap<String, HashSet<String>>,
     events: Vec<SourceEvent>,
-    /// Depth inside deferred function bodies (`enter_function_body` and
-    /// return-type refinement). A `source()` inside a deferred body stays
-    /// local to that body's analysis instead of poisoning top level.
+    /// Depth inside deferred function bodies (`enter_function_body`,
+    /// `function_value_from_literal`, and return-type refinement).
     in_fn_body: usize,
     /// Set when a non-top-level `source()` call runs outside a deferred
     /// function body (for example inside `if (cond) source(...)` or a loop).
@@ -149,6 +396,7 @@ impl ScriptEntrypointState {
         entry_id: PathBuf,
         options: &ScriptEntrypointOptions,
         sources: Arc<ScriptSources>,
+        deferred_globals: HashSet<String>,
     ) -> Self {
         let working_dir = ry_config::scoped_path_identity(&options.working_dir)
             .unwrap_or_else(|| options.working_dir.clone());
@@ -161,6 +409,9 @@ impl ScriptEntrypointState {
             steps_used: 0,
             budget_exhausted: false,
             live_defs: HashMap::new(),
+            deferred_globals,
+            refinement_deps: HashMap::new(),
+            syntactic_callers: HashMap::new(),
             events: Vec::new(),
             in_fn_body: 0,
             opaque_source_seen: false,
@@ -172,12 +423,33 @@ impl ScriptEntrypointState {
         self.live_defs.get(name)
     }
 
+    /// Whether `name` is a top-level global reachable via this script's
+    /// literal `source()` neighborhood, consulted only inside deferred
+    /// function bodies (`in_fn_body > 0`).
+    pub(crate) fn is_deferred_global(&self, name: &str) -> bool {
+        self.in_fn_body > 0 && self.deferred_globals.contains(name)
+    }
+
     pub(crate) fn enter_fn_body(&mut self) {
         self.in_fn_body += 1;
     }
 
     pub(crate) fn leave_fn_body(&mut self) {
         self.in_fn_body = self.in_fn_body.saturating_sub(1);
+    }
+
+    pub(crate) fn record_syntactic_refs(
+        &mut self,
+        caller: &str,
+        params: &[ry_core::ast::Param],
+        body: &[Stmt],
+    ) {
+        for callee in collect_body_callees(params, body) {
+            self.syntactic_callers
+                .entry(callee)
+                .or_default()
+                .insert(caller.to_string());
+        }
     }
 
     pub(crate) fn note_non_top_level_source(&mut self, caller_path: &str, span: Span) {
@@ -384,6 +656,7 @@ impl Checker {
         file: &SourceFile,
         options: &ScriptEntrypointOptions,
         sources: Arc<ScriptSources>,
+        graph: Option<Arc<ScriptSourceGraph>>,
     ) -> (Scope, ScriptEntrypointReport) {
         self.path = file.path.clone();
         self.native_path.clone_from(&file.native_path);
@@ -460,11 +733,21 @@ impl Checker {
             )));
             self.start_reference_scope(&mut scope, crate::whole_file_span(&file.source));
         }
+        let entry_id = entry_identity(file);
+        let deferred_globals = match graph {
+            Some(graph) => graph.deferred_globals_for(&entry_id),
+            None => {
+                let formals = self.source_formals();
+                ScriptSourceGraph::build(options, &sources, &formals)
+                    .deferred_globals_for(&entry_id)
+            }
+        };
         self.superassigned_captures.push(Default::default());
         self.script_entrypoint = Some(ScriptEntrypointState::new(
-            entry_identity(file),
+            entry_id,
             options,
             sources,
+            deferred_globals,
         ));
 
         for stmt in &file.stmts {
@@ -583,9 +866,10 @@ impl Checker {
             let _ = self.record_fn(raw_name.clone(), params, body.clone(), *span);
             self.fn_rebind_cache.clear();
             if let Some(state) = self.script_entrypoint.as_mut() {
-                state.live_defs.insert(raw_name, id);
+                state.live_defs.insert(raw_name.clone(), id);
+                state.record_syntactic_refs(&raw_name, params, body);
             }
-            self.script_refine_live_fns();
+            self.script_refine_live_fns(&raw_name);
             self.walk_stmt(stmt, scope, None);
             if let Some(state) = self.script_entrypoint.as_mut()
                 && state.opaque_source_seen
@@ -633,10 +917,14 @@ impl Checker {
             // spelling was bound earlier.
             self.fn_rebind_cache.clear();
             let semantic = semantic_argument_name(name);
-            if semantic != name {
-                if let Some(state) = self.script_entrypoint.as_mut() {
+            if let Some(state) = self.script_entrypoint.as_mut() {
+                state.refinement_deps.remove(name);
+                if semantic != name {
                     state.live_defs.remove(semantic);
+                    state.refinement_deps.remove(semantic);
                 }
+            }
+            if semantic != name {
                 let _ = Arc::make_mut(&mut self.fn_table)
                     .functions
                     .remove_live(semantic);
@@ -644,21 +932,97 @@ impl Checker {
         }
     }
 
-    /// Re-run fixpoint refinement over the currently live script functions
-    /// while preserving diagnostic-walk state and per-file span caches.
-    fn script_refine_live_fns(&mut self) {
+    /// Incrementally refine `changed_name` and its live reverse callers using
+    /// `run_fixpoint_scoped`, avoiding O(N^2) full-table sweeps when a script
+    /// defines many top-level functions.
+    fn script_refine_live_fns(&mut self, changed_name: &str) {
         if self.fn_table.functions.len() == 0 {
             return;
         }
+        let affected = self.script_refinement_scope(changed_name);
+        if affected.is_empty() {
+            return;
+        }
         let saved = self.save_file_state(true);
+        let prev_deps = self.refinement_dependencies.replace(HashMap::new());
         if let Some(state) = self.script_entrypoint.as_mut() {
             state.enter_fn_body();
         }
-        self.run_fixpoint();
+        self.run_fixpoint_scoped(Some(&affected));
         if let Some(state) = self.script_entrypoint.as_mut() {
             state.leave_fn_body();
         }
+        let recorded = self.refinement_dependencies.take().unwrap_or_default();
+        self.refinement_dependencies = prev_deps;
+        if let Some(state) = self.script_entrypoint.as_mut() {
+            state.refinement_deps.extend(recorded);
+            state
+                .refinement_deps
+                .retain(|name, _| self.fn_table.functions.binds(name));
+        }
         self.restore_file_state(saved);
+    }
+
+    fn script_refinement_scope(&self, changed_name: &str) -> HashSet<String> {
+        let mut affected = HashSet::new();
+        if !self.fn_table.functions.binds(changed_name) {
+            return affected;
+        }
+        let Some(state) = self.script_entrypoint.as_ref() else {
+            return affected;
+        };
+        let methods = crate::fixpoint::s3_evaluation_methods(&self.fn_table);
+        let mut callers: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for (caller, deps) in &state.refinement_deps {
+            for dep in deps {
+                callers
+                    .entry(dep.as_str())
+                    .or_default()
+                    .insert(caller.as_str());
+            }
+        }
+        for (generic, method_names) in &methods {
+            for method in method_names {
+                callers
+                    .entry(method.as_str())
+                    .or_default()
+                    .insert(generic.as_str());
+            }
+        }
+        let mut queue = vec![changed_name.to_string()];
+        affected.insert(changed_name.to_string());
+        while let Some(callee) = queue.pop() {
+            let semantic = semantic_argument_name(&callee);
+            let reverse_obs = callers.get(callee.as_str()).into_iter().flatten().copied();
+            let reverse_syn = state
+                .syntactic_callers
+                .get(&callee)
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .chain(
+                    (semantic != callee)
+                        .then(|| state.syntactic_callers.get(semantic))
+                        .flatten()
+                        .into_iter()
+                        .flatten()
+                        .map(String::as_str),
+                );
+            for caller in reverse_obs.chain(reverse_syn) {
+                if self.fn_table.functions.binds(caller) && affected.insert(caller.to_string()) {
+                    queue.push(caller.to_string());
+                }
+            }
+        }
+        affected
+    }
+
+    pub(crate) fn source_formals(&self) -> Vec<&str> {
+        self.typeshed
+            .functions
+            .get("source")
+            .map(|sig| sig.params.iter().map(|p| p.name.as_str()).collect())
+            .unwrap_or_default()
     }
 
     fn degrade_script_source_effect(&mut self, scope: &mut Scope) {
@@ -676,18 +1040,15 @@ impl Checker {
         table.unproven_top_level = true;
         self.fn_rebind_cache.clear();
         if let Some(state) = self.script_entrypoint.as_mut() {
+            state.refinement_deps.clear();
+            state.syntactic_callers.clear();
             state.degraded = true;
         }
     }
 
     fn expand_script_source_call(&mut self, args: &[Arg], span: Span, scope: &mut Scope) -> RType {
         let caller_path = self.path.clone();
-        let formals: Vec<&str> = self
-            .typeshed
-            .functions
-            .get("source")
-            .map(|sig| sig.params.iter().map(|p| p.name.as_str()).collect())
-            .unwrap_or_default();
+        let formals = self.source_formals();
         let (file_raw, chdir, other_arg_indices) = match parse_source_call(args, &formals) {
             SourceCallSpec::Literal {
                 file,
@@ -893,5 +1254,49 @@ impl Checker {
         self.guarded_null_names = saved.guarded_null_names;
         self.tail_unseen_exit_nulls = saved.tail_unseen_exit_nulls;
         self.shadowed_diverging_call_heads = saved.shadowed_diverging_call_heads;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scoped_refinement_is_linear_for_independent_functions_and_tracks_forward_refs() {
+        let mut src = String::new();
+        for i in 0..40 {
+            src.push_str(&format!("fn_{i} <- function(x) {i}L\n"));
+        }
+        src.push_str("fwd <- function() late_helper()\n");
+        src.push_str("late_helper <- function() 1L\n");
+        src.push_str("fwd() + \"oops\"\n");
+
+        let file = ry_core::RParser::new()
+            .unwrap()
+            .parse("many.R", &src)
+            .unwrap();
+        let mut checker = Checker::new("many.R");
+        let options = ScriptEntrypointOptions::new(PathBuf::from("."));
+        let _ = checker.emit_script_entrypoint(&file, &options, Arc::default(), None);
+
+        // Each independent fn_i should be refined only once (not O(N^2)).
+        for i in 0..40 {
+            let name = format!("fn_{i}");
+            assert_eq!(
+                checker.refinement_counts.get(&name).copied(),
+                Some(1),
+                "{name} should be refined once, got {:?}",
+                checker.refinement_counts.get(&name)
+            );
+        }
+        // Forward-referenced caller `fwd` must still refine when `late_helper` is defined.
+        assert!(
+            checker
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "RY040" && d.span.line == 42),
+            "expected RY040 on fwd() + \"oops\": {:?}",
+            checker.diagnostics
+        );
     }
 }

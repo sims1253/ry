@@ -1,10 +1,16 @@
-use crate::backend::{FolderAnalysisContext, ProjectCache, uri_to_path};
+// `lsp_types::Uri` (`fluent_uri::Uri`) caches parsed authority offsets in a
+// `Cell`, which does not participate in `Hash` or `Eq`; `WorkspaceEdit`
+// requires `HashMap<Uri, Vec<TextEdit>>`.
+#![allow(clippy::mutable_key_type)]
+
+use crate::backend::{FolderAnalysisContext, ProjectCache};
 use crate::diagnostics::{
     diag_code_from_lsp, diagnostic_to_lsp_with_source, make_ignore_action, make_ignore_file_action,
 };
 use crate::hints::collect_inlay_hints;
 use crate::positions::*;
 use crate::settings::LintSettings;
+use crate::uri::uri_to_path;
 use lsp_types::Diagnostic as LspDiagnostic;
 use lsp_types::*;
 use ry_checker::{Diagnostic, Severity};
@@ -90,14 +96,14 @@ fn multi_char_range_spans_identifier() {
 
 #[test]
 fn uri_to_path_handles_file_scheme() {
-    let uri = Url::parse("file:///tmp/foo.R").unwrap();
+    let uri = crate::uri::parse_uri("file:///tmp/foo.R").unwrap();
     let path = uri_to_path(&uri);
     assert!(path.ends_with("foo.R"), "path was {}", path);
 }
 
 #[test]
 fn uri_to_path_falls_back_for_non_file_scheme() {
-    let uri = Url::parse("untitled:Untitled-1").unwrap();
+    let uri = crate::uri::parse_uri("untitled:Untitled-1").unwrap();
     let path = uri_to_path(&uri);
     assert_eq!(path, "untitled:Untitled-1");
 }
@@ -377,7 +383,7 @@ fn code_action_ignore_line_appends_suppression_comment() {
     // The edit replaces line 0 with itself plus `  # ry: ignore[RY040]`.
     let text = "x <- 1L + \"s\"\n";
     let diag = lsp_diag(0, 0, 1, "RY040");
-    let uri = Url::parse("file:///tmp/test.R").unwrap();
+    let uri = crate::uri::parse_uri("file:///tmp/test.R").unwrap();
     let mut parser = ry_core::RParser::new().unwrap();
     let action = make_ignore_action(&uri, &diag, &parse_src("test.R", text), &mut parser)
         .expect("should produce an action");
@@ -416,7 +422,7 @@ fn code_action_ignore_line_appends_suppression_comment() {
 /// fixed with a bare ignore.
 #[test]
 fn code_action_ignore_line_availability_follows_checker_suppressions() {
-    let uri = Url::parse("file:///tmp/test.R").unwrap();
+    let uri = crate::uri::parse_uri("file:///tmp/test.R").unwrap();
     let cases: &[(&str, u32, Option<&str>, bool)] = &[
         (
             "x <- 1L + \"s\"  # ry: ignore[RY040]\n",
@@ -543,7 +549,7 @@ fn code_action_ignore_line_handles_missing_code() {
     let text = "x <- bad_thing()\n";
     let mut diag = lsp_diag(0, 0, 1, "RY099");
     diag.code = None;
-    let uri = Url::parse("file:///tmp/test.R").unwrap();
+    let uri = crate::uri::parse_uri("file:///tmp/test.R").unwrap();
     let mut parser = ry_core::RParser::new().unwrap();
     let action = make_ignore_action(&uri, &diag, &parse_src("test.R", text), &mut parser)
         .expect("should produce an action");
@@ -563,7 +569,7 @@ fn code_action_ignore_line_handles_missing_code() {
 #[test]
 fn code_action_ignore_file_inserts_at_line_zero() {
     let text = "x <- 1L\ny <- 2L\n";
-    let uri = Url::parse("file:///tmp/test.R").unwrap();
+    let uri = crate::uri::parse_uri("file:///tmp/test.R").unwrap();
     let action = make_ignore_file_action(&uri, &parse_src("test.R", text))
         .expect("should produce a file-level action");
 
@@ -581,7 +587,7 @@ fn code_action_ignore_file_inserts_at_line_zero() {
 
 #[test]
 fn file_suppression_preserves_the_shebang() {
-    let uri = Url::parse("file:///tmp/script.R").unwrap();
+    let uri = crate::uri::parse_uri("file:///tmp/script.R").unwrap();
     for source in [
         "#!/usr/bin/env Rscript\nx <- missing\n",
         "#!/usr/bin/env Rscript",
@@ -601,7 +607,7 @@ fn file_suppression_preserves_the_shebang() {
 #[test]
 fn code_action_ignore_file_skips_already_suppressed() {
     let text = "# ry: ignore-file\nx <- 1L\n";
-    let uri = Url::parse("file:///tmp/test.R").unwrap();
+    let uri = crate::uri::parse_uri("file:///tmp/test.R").unwrap();
     assert!(
         make_ignore_file_action(&uri, &parse_src("test.R", text)).is_none(),
         "should not offer a file-level action when one already exists"
@@ -610,7 +616,7 @@ fn code_action_ignore_file_skips_already_suppressed() {
 
 #[test]
 fn line_suppression_never_inserts_inside_multiline_tokens() {
-    let uri = Url::parse("file:///tmp/test.R").unwrap();
+    let uri = crate::uri::parse_uri("file:///tmp/test.R").unwrap();
     let mut parser = ry_core::RParser::new().unwrap();
     for source in [
         "x <- \"first\nlast\"\n",
@@ -626,7 +632,7 @@ fn line_suppression_never_inserts_inside_multiline_tokens() {
 
 #[test]
 fn code_action_preserves_multiline_string_context() {
-    let uri = Url::parse("file:///tmp/test.R").unwrap();
+    let uri = crate::uri::parse_uri("file:///tmp/test.R").unwrap();
     let mut parser = ry_core::RParser::new().unwrap();
     let file = parse_src(
         "test.R",
@@ -638,7 +644,7 @@ fn code_action_preserves_multiline_string_context() {
 
 #[test]
 fn code_action_skips_unsuppressible_directive_diagnostics() {
-    let uri = Url::parse("file:///tmp/test.R").unwrap();
+    let uri = crate::uri::parse_uri("file:///tmp/test.R").unwrap();
     let mut parser = ry_core::RParser::new().unwrap();
     let file = parse_src("test.R", "x <- 1L # ry: ignore[BOGUS]\n");
     for code in [

@@ -14,6 +14,7 @@ mod harness;
 mod hover;
 mod incremental_index_budget;
 mod input_boundaries;
+mod live_overlays_and_rbuildignore;
 mod native_registration;
 mod nested_package_isolation;
 mod open_document_eligibility;

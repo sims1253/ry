@@ -19,6 +19,10 @@ use crate::settings::{FolderSettings, ServerSettings};
 use crate::test_seam::Seam;
 
 use crate::server::Client;
+use crate::uri::{
+    dir_path_to_uri, file_path_to_uri, normalize_path, path_to_uri, uri_file_name,
+    uri_to_file_path, uri_to_path,
+};
 use lsp_types::Diagnostic as LspDiagnostic;
 use lsp_types::*;
 use ry_checker::Project;
@@ -95,6 +99,9 @@ pub(super) struct FolderAnalysisContext {
     /// Resolution contexts keyed by package group: each package is its
     /// own library scope.
     pub workspace_contexts: HashMap<Option<PathBuf>, ry_workspace::WorkspaceContext>,
+    /// Input keys describing the files and metadata overlays that produced
+    /// each entry in `workspace_contexts`. Cleared when config/stubs reload.
+    pub workspace_inputs: HashMap<Option<PathBuf>, WorkspaceInputKey>,
     /// Severity filter, per-path rule policy, and confidence threshold
     /// compiled from the session's config and `folder_settings`.
     pub filter: ry_checker::SeverityFilter,
@@ -126,6 +133,7 @@ impl FolderAnalysisContext {
             workspace_contexts: previous
                 .map(|old| old.workspace_contexts.clone())
                 .unwrap_or_default(),
+            workspace_inputs: HashMap::new(),
             package_caches: previous
                 .map(|old| old.package_caches.clone())
                 .unwrap_or_default(),
@@ -163,7 +171,7 @@ impl FolderAnalysisContext {
         policy_path: Option<&Path>,
         file: &SourceFile,
         origin: Option<serde_json::Value>,
-        related_uri: Option<&Url>,
+        related_uri: Option<&Uri>,
     ) -> Vec<LspDiagnostic> {
         let diagnostics = self.post_process(diagnostics, path, policy_path, Some(file));
         to_lsp(&diagnostics, &file.source, related_uri, origin)
@@ -213,7 +221,7 @@ impl FolderAnalysisContext {
 fn to_lsp(
     diagnostics: &[ry_checker::Diagnostic],
     source: &str,
-    related_uri: Option<&Url>,
+    related_uri: Option<&Uri>,
     origin: Option<serde_json::Value>,
 ) -> Vec<LspDiagnostic> {
     let fixable = origin.is_some() && !crate::diagnostics::has_lone_carriage_return(source);
@@ -367,12 +375,13 @@ impl State {
 
     /// Whether the owning context disabled analysis of `doc_path`: its
     /// folder is set to `enable: false`, it is a non-R metadata file such as
-    /// `ry.toml` or `NAMESPACE`, or it is a report and reports are not opted in.
+    /// `ry.toml`, `DESCRIPTION`, `NAMESPACE`, or `.Rbuildignore`, or it is a
+    /// report and reports are not opted in.
     pub(super) fn analysis_disabled(&self, doc_path: &str) -> bool {
         let path = Path::new(doc_path);
         if matches!(
             path.file_name().and_then(|name| name.to_str()),
-            Some("ry.toml" | "NAMESPACE")
+            Some("ry.toml" | "DESCRIPTION" | "NAMESPACE" | ".Rbuildignore")
         ) {
             return true;
         }
@@ -434,13 +443,53 @@ impl State {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct WatchedPaths {
+    pub config_paths: Vec<PathBuf>,
+    pub baseline_paths: Vec<PathBuf>,
+    pub typeshed_dirs: Vec<PathBuf>,
+}
+
+fn watch_file_pattern(path: &Path, relative: bool) -> serde_json::Value {
+    if relative {
+        path.parent()
+            .zip(path.file_name())
+            .and_then(|(parent, name)| {
+                dir_path_to_uri(parent).map(|base| {
+                    serde_json::json!({
+                        "baseUri": base,
+                        "pattern": escape_watch_path(&name.to_string_lossy())
+                    })
+                })
+            })
+    } else {
+        None
+    }
+    .unwrap_or_else(|| {
+        // String patterns are best effort: clients may only watch
+        // workspace files. External watches need RelativePattern.
+        let path = path.to_string_lossy();
+        let path = if cfg!(windows) {
+            path.replace('\\', "/")
+        } else {
+            path.into_owned()
+        };
+        serde_json::json!(escape_watch_path(&path))
+    })
+}
+
 /// Build the `client/registerCapability` parameters watching standard R
-/// workspace metadata/source files plus any configured custom `paths`.
-pub(super) fn build_watcher_registration(paths: &[PathBuf], relative: bool) -> RegistrationParams {
+/// workspace metadata/source files plus any configured baseline files,
+/// typeshed directories, and custom `configuration` files (kept last).
+pub(super) fn build_watcher_registration(
+    watched: &WatchedPaths,
+    relative: bool,
+) -> RegistrationParams {
     let mut watchers = vec![
         serde_json::json!({"globPattern": "**/ry.toml"}),
         serde_json::json!({"globPattern": "**/DESCRIPTION"}),
         serde_json::json!({"globPattern": "**/NAMESPACE"}),
+        serde_json::json!({"globPattern": "**/.Rbuildignore"}),
         serde_json::json!({"globPattern": "**/uvr.toml"}),
         serde_json::json!({"globPattern": "**/uvr.lock"}),
         serde_json::json!({"globPattern": "**/rproject.toml"}),
@@ -449,7 +498,7 @@ pub(super) fn build_watcher_registration(paths: &[PathBuf], relative: bool) -> R
             "**/src/*.{{{}}}",
             ry_workspace::NATIVE_SOURCE_EXTENSIONS.join(",")
         )}),
-        serde_json::json!({"globPattern": "**/*.{rda,RData,rdata,json}"}),
+        serde_json::json!({"globPattern": "**/*.{rda,RData,rdata}"}),
         // Sources, so edits to unopened files refresh the disk index;
         // per-file walk rules apply when the event is processed.
         serde_json::json!({"globPattern": format!(
@@ -457,31 +506,36 @@ pub(super) fn build_watcher_registration(paths: &[PathBuf], relative: bool) -> R
             ry_workspace::source_extension_globs().collect::<Vec<_>>().join(",")
         )}),
     ];
-    for path in paths {
-        let pattern =
-            if relative {
-                path.parent()
-                    .zip(path.file_name())
-                    .and_then(|(parent, name)| {
-                        Url::from_directory_path(parent).ok().map(|base| serde_json::json!({
-                    "baseUri": base, "pattern": escape_watch_path(&name.to_string_lossy())
-                }))
-                    })
+    for path in &watched.baseline_paths {
+        watchers.push(serde_json::json!({"globPattern": watch_file_pattern(path, relative)}));
+    }
+    for dir in &watched.typeshed_dirs {
+        let pattern = if relative {
+            dir_path_to_uri(dir).map(|base| {
+                serde_json::json!({
+                    "baseUri": base,
+                    "pattern": "**/*.json"
+                })
+            })
+        } else {
+            None
+        }
+        .unwrap_or_else(|| {
+            let path = dir.to_string_lossy();
+            let path = if cfg!(windows) {
+                path.replace('\\', "/")
             } else {
-                None
-            }
-            .unwrap_or_else(|| {
-                // String patterns are best effort: clients may only watch
-                // workspace files. External watches need RelativePattern.
-                let path = path.to_string_lossy();
-                let path = if cfg!(windows) {
-                    path.replace('\\', "/")
-                } else {
-                    path.into_owned()
-                };
-                serde_json::json!(escape_watch_path(&path))
-            });
+                path.into_owned()
+            };
+            serde_json::json!(format!(
+                "{}/**/*.json",
+                escape_watch_path(path.trim_end_matches('/'))
+            ))
+        });
         watchers.push(serde_json::json!({"globPattern": pattern}));
+    }
+    for path in &watched.config_paths {
+        watchers.push(serde_json::json!({"globPattern": watch_file_pattern(path, relative)}));
     }
     let registration = Registration {
         id: "ry-workspace-watcher".into(),
@@ -711,7 +765,17 @@ impl Backend {
                         parsed_siblings.push((sibling_path, version, sibling_file));
                     }
                 }
-                let (cache, workspace, config, group_files, open_paths, colliding) = {
+                let (
+                    cache,
+                    cached_workspace,
+                    cached_input,
+                    config,
+                    fallback_root,
+                    group_files,
+                    open_paths,
+                    colliding,
+                    metadata_buffers,
+                ) = {
                     let mut state = lock(&self.state);
                     let target_version = state.docs.active(path).map_or(0, |doc| doc.version);
                     let open_paths: HashSet<String> = state.docs.paths().into_iter().collect();
@@ -720,6 +784,7 @@ impl Backend {
                         .filter(|p| state.docs.at(p).len() > 1)
                         .cloned()
                         .collect();
+                    let metadata_buffers = snapshot_metadata_buffers(&state);
                     let mut group_files = group_disk_files;
                     group_files.extend(parsed_siblings);
                     group_files.push((path.to_string(), target_version, Arc::clone(&file)));
@@ -736,14 +801,83 @@ impl Backend {
                     };
                     let cache =
                         Arc::clone(ctx.package_caches.entry(target_key.clone()).or_default());
-                    let workspace = ctx
-                        .workspace_contexts
-                        .get(&target_key)
-                        .cloned()
-                        .unwrap_or_default();
+                    let cached_workspace = ctx.workspace_contexts.get(&target_key).cloned();
+                    let cached_input = ctx.workspace_inputs.get(&target_key).cloned();
                     let config = ctx.session.config().clone();
-                    (cache, workspace, config, group_files, open_paths, colliding)
+                    let fallback_root = ctx.root.clone();
+                    (
+                        cache,
+                        cached_workspace,
+                        cached_input,
+                        config,
+                        fallback_root,
+                        group_files,
+                        open_paths,
+                        colliding,
+                        metadata_buffers,
+                    )
                 };
+
+                // Canonicalize overlays and resolve outside the state lock so
+                // open buffers and metadata overlays match diagnostics and CLI
+                // checks, while skipping re-resolution when inputs match cache.
+                let (workspace, fresh_entry) = {
+                    let overlays = build_metadata_overlays(metadata_buffers);
+                    let effective_fallback = effective_fallback_root(&fallback_root, &group_files);
+                    let resolution_root =
+                        group_resolution_root(target_key.as_deref(), effective_fallback);
+                    let cache_hit = cached_workspace
+                        .as_ref()
+                        .zip(cached_input.as_ref())
+                        .is_some_and(|(_, input)| {
+                            input.matches(&resolution_root, &group_files, &overlays)
+                        });
+                    if cache_hit {
+                        (cached_workspace.expect("checked above"), None)
+                    } else {
+                        let refs: Vec<&SourceFile> =
+                            group_files.iter().map(|(_, _, f)| f.as_ref()).collect();
+                        match resolve_group_live(
+                            target_key.as_deref(),
+                            effective_fallback,
+                            &refs,
+                            &config,
+                            &user_stubs,
+                            &overlays,
+                        ) {
+                            Ok(context) => {
+                                let input_key = WorkspaceInputKey::from_inputs(
+                                    resolution_root,
+                                    &group_files,
+                                    &overlays,
+                                );
+                                (context.clone(), Some((context, input_key)))
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "editor workspace resolution degraded");
+                                (cached_workspace.unwrap_or_default(), None)
+                            }
+                        }
+                    }
+                };
+                if let Some((context, input_key)) = fresh_entry {
+                    let mut state = lock(&self.state);
+                    if state.diag_generation == generation {
+                        let state = &mut *state;
+                        let ctx = match &owner_root {
+                            Some(root) => state
+                                .folder_contexts
+                                .iter_mut()
+                                .find(|ctx| &ctx.root == root)
+                                .unwrap_or(&mut state.fallback),
+                            None => &mut state.fallback,
+                        };
+                        if Arc::ptr_eq(ctx.session.stubs(), &user_stubs) {
+                            ctx.workspace_contexts.insert(target_key.clone(), context);
+                            ctx.workspace_inputs.insert(target_key.clone(), input_key);
+                        }
+                    }
+                }
 
                 let mut guard = lock(&cache);
                 // A request superseded while it waited for the package lock
@@ -806,8 +940,8 @@ fn catch_unwind<T>(f: impl FnOnce() -> T) -> Option<T> {
     crate::server::contain("editor analysis", f)
 }
 
-fn custom_config_paths(state: &State) -> Vec<PathBuf> {
-    let mut paths: Vec<_> = state
+fn watched_paths(state: &State) -> WatchedPaths {
+    let mut config_paths: Vec<_> = state
         .folder_contexts
         .iter()
         .filter_map(|ctx| {
@@ -815,9 +949,191 @@ fn custom_config_paths(state: &State) -> Vec<PathBuf> {
             Some(normalize_path(&ctx.root.join(path)))
         })
         .collect();
-    paths.sort();
-    paths.dedup();
-    paths
+    config_paths.sort();
+    config_paths.dedup();
+
+    let all_contexts = state
+        .folder_contexts
+        .iter()
+        .chain(std::iter::once(&state.fallback));
+    let mut baseline_paths: Vec<PathBuf> = Vec::new();
+    let mut typeshed_dirs: Vec<PathBuf> = Vec::new();
+    for ctx in all_contexts {
+        let config = ctx.session.config();
+        if let Some(baseline) = &config.baseline {
+            baseline_paths.push(normalize_path(baseline));
+        }
+        for dir in &config.typeshed {
+            typeshed_dirs.push(normalize_path(dir));
+        }
+    }
+    baseline_paths.sort();
+    baseline_paths.dedup();
+    typeshed_dirs.sort();
+    typeshed_dirs.dedup();
+
+    WatchedPaths {
+        config_paths,
+        baseline_paths,
+        typeshed_dirs,
+    }
+}
+
+/// Lightweight key describing the files and metadata overlays that produced
+/// a cached [`ry_workspace::WorkspaceContext`]. Files are tracked with `Weak`
+/// pointers so the cache never retains stale ASTs.
+#[derive(Clone)]
+pub(super) struct WorkspaceInputKey {
+    resolution_root: PathBuf,
+    files: Vec<(String, i32, std::sync::Weak<SourceFile>)>,
+    description_overlay: Option<String>,
+    namespace_overlay: Option<String>,
+}
+
+impl WorkspaceInputKey {
+    pub(super) fn from_inputs(
+        resolution_root: PathBuf,
+        files: &[PackageFile],
+        overlays: &ry_workspace::MetadataOverlays,
+    ) -> Self {
+        let description_overlay = overlays.get(&resolution_root.join("DESCRIPTION")).cloned();
+        let namespace_overlay = overlays.get(&resolution_root.join("NAMESPACE")).cloned();
+        let files = files
+            .iter()
+            .map(|(path, version, file)| (path.clone(), *version, Arc::downgrade(file)))
+            .collect();
+        Self {
+            resolution_root,
+            files,
+            description_overlay,
+            namespace_overlay,
+        }
+    }
+
+    pub(super) fn matches(
+        &self,
+        resolution_root: &Path,
+        files: &[PackageFile],
+        overlays: &ry_workspace::MetadataOverlays,
+    ) -> bool {
+        if self.resolution_root != resolution_root || self.files.len() != files.len() {
+            return false;
+        }
+        if self.description_overlay.as_deref()
+            != overlays
+                .get(&resolution_root.join("DESCRIPTION"))
+                .map(String::as_str)
+            || self.namespace_overlay.as_deref()
+                != overlays
+                    .get(&resolution_root.join("NAMESPACE"))
+                    .map(String::as_str)
+        {
+            return false;
+        }
+        self.files.iter().zip(files.iter()).all(
+            |((old_path, old_version, old_weak), (new_path, new_version, new_arc))| {
+                old_path == new_path
+                    && old_version == new_version
+                    && old_weak
+                        .upgrade()
+                        .is_some_and(|old_arc| Arc::ptr_eq(&old_arc, new_arc))
+            },
+        )
+    }
+}
+
+/// Snapshot raw unsaved `DESCRIPTION` and `NAMESPACE` buffers without touching
+/// the filesystem, so callers can canonicalize keys outside the state lock.
+fn snapshot_metadata_buffers(state: &State) -> Vec<(PathBuf, String)> {
+    let mut buffers = Vec::new();
+    for path_str in state.docs.paths() {
+        let Some(doc) = state.docs.active(&path_str) else {
+            continue;
+        };
+        let path = doc
+            .native
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(&path_str));
+        if !matches!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("DESCRIPTION" | "NAMESPACE")
+        ) {
+            continue;
+        }
+        buffers.push((path, doc.text.clone()));
+    }
+    buffers
+}
+
+/// Build [`ry_workspace::MetadataOverlays`] from raw buffer snapshots,
+/// canonicalizing each parent directory so symlink aliases match package roots.
+fn build_metadata_overlays(buffers: Vec<(PathBuf, String)>) -> ry_workspace::MetadataOverlays {
+    let mut overlays = ry_workspace::MetadataOverlays::new();
+    for (path, text) in buffers {
+        let Some(name) = path.file_name() else {
+            continue;
+        };
+        let key = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .and_then(|parent| ry_config::canonical_path(parent).ok())
+            .map_or_else(|| path.clone(), |parent| parent.join(name));
+        overlays.insert(key, text);
+    }
+    overlays
+}
+
+/// Resolve the effective fallback directory for a group. When `fallback_root`
+/// is empty (no workspace folder), derive it from the first file's parent so
+/// loose files still receive a populated context.
+fn effective_fallback_root<'a>(fallback_root: &'a Path, files: &'a [PackageFile]) -> &'a Path {
+    if fallback_root.is_empty()
+        && let Some(parent) = files
+            .first()
+            .and_then(|(path, _, _)| Path::new(path).parent())
+            .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        return parent;
+    }
+    fallback_root
+}
+
+/// Canonical resolution root for `package_root` (or `fallback_root`), matching
+/// the canonical keys stored in [`ry_workspace::MetadataOverlays`].
+fn group_resolution_root(package_root: Option<&Path>, fallback_root: &Path) -> PathBuf {
+    let raw = match package_root {
+        Some(path) if ry_workspace::reports::is_report_path(path) => {
+            ry_workspace::enclosing_package_root(path)
+                .unwrap_or_else(|| fallback_root.to_path_buf())
+        }
+        Some(path) => path.to_path_buf(),
+        None => fallback_root.to_path_buf(),
+    };
+    if raw.as_os_str().is_empty() {
+        raw
+    } else {
+        ry_config::canonical_path(&raw).unwrap_or(raw)
+    }
+}
+
+/// Resolve one group's workspace context with live `files` and metadata
+/// overlays.
+fn resolve_group_live(
+    package_root: Option<&Path>,
+    effective_fallback: &Path,
+    files: &[&SourceFile],
+    config: &ry_config::Config,
+    stubs: &ry_workspace::UserStubs,
+    overlays: &ry_workspace::MetadataOverlays,
+) -> Result<ry_workspace::WorkspaceContext, ry_workspace::ResolveError> {
+    ry_workspace::resolve_group_with_overlays(
+        package_root,
+        files.to_vec(),
+        config,
+        stubs,
+        effective_fallback,
+        overlays,
+    )
 }
 
 // LSP does not define literal escaping. Use VS Code/minimatch's bracket
@@ -829,17 +1145,6 @@ fn escape_watch_path(path: &str) -> String {
             _ => ch.to_string(),
         })
         .collect()
-}
-
-/// Remove dot segments (`config/../config` becomes `config`) without
-/// touching the filesystem, as client event URIs do. Config anchors and
-/// watched config paths must match those clean absolute paths.
-fn normalize_path(path: &Path) -> PathBuf {
-    Url::from_file_path(path)
-        .ok()
-        .and_then(|uri| Url::parse(uri.as_str()).ok())
-        .and_then(|uri| uri.to_file_path().ok())
-        .unwrap_or_else(|| path.to_path_buf())
 }
 
 /// The session a folder's settings ask for: the editor's `configuration`
@@ -918,22 +1223,6 @@ pub(super) fn load_folder_contexts(
     contexts
 }
 
-/// The URI for a display path. Non-file keys such as `untitled:` URIs
-/// parse back as themselves.
-pub(crate) fn path_to_uri(path: &str) -> Url {
-    Url::from_file_path(path).unwrap_or_else(|_| {
-        Url::parse(path).unwrap_or_else(|_| Url::parse("file:///unknown").unwrap())
-    })
-}
-
-/// The display path the checker and the disk index key a URI by. A
-/// non-UTF-8 filename becomes lossy. A non-file URI keys by its own text.
-pub(crate) fn uri_to_path(uri: &Url) -> String {
-    uri.to_file_path()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|_| uri.as_str().to_string())
-}
-
 #[cfg(test)]
 mod degraded_notice_tests {
     use super::*;
@@ -970,5 +1259,40 @@ mod degraded_notice_tests {
             },
         );
         assert_eq!(state.newly_degraded_scopes().len(), 1);
+    }
+
+    #[test]
+    fn workspace_input_key_detects_file_and_overlay_changes() {
+        let root = PathBuf::from("/project");
+        let mut parser = RParser::new().unwrap();
+        let path = "/project/R/a.R".to_string();
+        let file1 = Arc::new(parser.parse(&path, "x <- 1L\n").unwrap());
+        let file2 = Arc::new(parser.parse(&path, "x <- 2L\n").unwrap());
+        let files1 = vec![(path.clone(), 1, Arc::clone(&file1))];
+        let files1_v2 = vec![(path.clone(), 2, Arc::clone(&file1))];
+        let files2 = vec![(path, 1, file2)];
+
+        let overlays_empty = ry_workspace::MetadataOverlays::new();
+        let mut overlays_desc = ry_workspace::MetadataOverlays::new();
+        overlays_desc.insert(root.join("DESCRIPTION"), "Package: demo\n".to_string());
+
+        let key = WorkspaceInputKey::from_inputs(root.clone(), &files1, &overlays_empty);
+        assert!(key.matches(&root, &files1, &overlays_empty));
+        assert!(!key.matches(&root, &files1_v2, &overlays_empty));
+        assert!(!key.matches(&root, &files2, &overlays_empty));
+        assert!(!key.matches(&root, &files1, &overlays_desc));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn group_resolution_root_canonicalizes_symlinked_fallback_root() {
+        let fixture = ry_testkit::FixtureProject::empty().unwrap();
+        let real = fixture.path("real");
+        let link = fixture.path("link");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let expected = ry_config::canonical_path(&real).unwrap();
+        assert_eq!(group_resolution_root(None, &link), expected);
     }
 }

@@ -153,6 +153,7 @@ mod index;
 mod positions;
 mod server;
 mod settings;
+mod uri;
 
 use std::io::{Read, Write};
 use std::process::ExitCode;

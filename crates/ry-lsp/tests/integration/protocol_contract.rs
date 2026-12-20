@@ -649,10 +649,7 @@ fn cli_lsp_discovery_set_equality() {
     // The server sees the resolved root (`/private/var/...` for macOS's
     // `/var` temp dir, a long name for an 8.3 Windows one), so published
     // URIs are relativized against that root rather than `root`.
-    let lsp_root = lsp_types::Url::parse(&root_uri)
-        .unwrap()
-        .to_file_path()
-        .unwrap();
+    let lsp_root = url::Url::parse(&root_uri).unwrap().to_file_path().unwrap();
     let (server_reader, client_writer) = std::io::pipe().unwrap();
     let (client_reader, server_writer) = std::io::pipe().unwrap();
     let server = ry_lsp::spawn_with(server_reader, server_writer);
@@ -688,7 +685,7 @@ fn cli_lsp_discovery_set_equality() {
             return;
         }
         if let Some(uri) = message.pointer("/params/uri").and_then(Value::as_str) {
-            let path = lsp_types::Url::parse(uri).unwrap().to_file_path().unwrap();
+            let path = url::Url::parse(uri).unwrap().to_file_path().unwrap();
             lsp_uris.insert(normalize_path(path, &lsp_root));
         }
     };

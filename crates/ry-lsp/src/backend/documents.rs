@@ -6,9 +6,9 @@
 //! most recently opened or edited document at a display path is the one
 //! that path analyzes.
 
-use super::{path_to_uri, uri_to_path};
 use crate::positions::{byte_offset_to_point, position_to_byte_offset_clamped};
-use lsp_types::{InlayHint, Range, TextDocumentContentChangeEvent, Url};
+use crate::uri::{path_to_uri, uri_to_file_path, uri_to_path};
+use lsp_types::{InlayHint, Range, TextDocumentContentChangeEvent, Uri};
 use ry_core::SourceFile;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -32,7 +32,7 @@ pub(super) struct CachedAnalysis {
 /// One open buffer. `tree`, `parsed`, and `analysis` describe the current
 /// text and are dropped by every edit.
 pub(super) struct Document {
-    pub uri: Url,
+    pub uri: Uri,
     pub native: Option<PathBuf>,
     pub text: String,
     pub version: i32,
@@ -52,12 +52,12 @@ pub(super) struct Documents {
 }
 
 impl Documents {
-    pub(super) fn open(&mut self, uri: Url, text: String, version: i32) {
+    pub(super) fn open(&mut self, uri: Uri, text: String, version: i32) {
         self.edits += 1;
         let docs = self.by_path.entry(uri_to_path(&uri)).or_default();
         docs.retain(|doc| doc.uri != uri);
         docs.push(Document {
-            native: uri.to_file_path().ok(),
+            native: uri_to_file_path(&uri),
             uri,
             text,
             version,
@@ -71,7 +71,7 @@ impl Documents {
     /// Apply one `didChange` batch. Returns whether any change applied.
     pub(super) fn change(
         &mut self,
-        uri: &Url,
+        uri: &Uri,
         changes: Vec<TextDocumentContentChangeEvent>,
         version: i32,
     ) -> bool {
@@ -80,7 +80,7 @@ impl Documents {
             let index = docs.iter().position(|doc| &doc.uri == uri)?;
             Some((docs, index))
         }) else {
-            tracing::warn!(%uri, "ignoring change for a closed URI");
+            tracing::warn!(uri = %uri.as_str(), "ignoring change for a closed URI");
             return false;
         };
         let doc = &mut docs[index];
@@ -124,7 +124,7 @@ impl Documents {
         true
     }
 
-    pub(super) fn close(&mut self, uri: &Url) {
+    pub(super) fn close(&mut self, uri: &Uri) {
         let path = uri_to_path(uri);
         if let Some(docs) = self.by_path.get_mut(&path) {
             docs.retain(|doc| &doc.uri != uri);
@@ -159,12 +159,12 @@ impl Documents {
 
     /// Where diagnostics for `path` go: its open URIs in a stable order, or
     /// the display URI when none is open.
-    pub(super) fn uris(&self, path: &str) -> Vec<Url> {
-        let mut uris: Vec<Url> = self.at(path).iter().map(|doc| doc.uri.clone()).collect();
+    pub(super) fn uris(&self, path: &str) -> Vec<Uri> {
+        let mut uris: Vec<Uri> = self.at(path).iter().map(|doc| doc.uri.clone()).collect();
         if uris.is_empty() {
             return vec![path_to_uri(path)];
         }
-        uris.sort();
+        uris.sort_by(|a, b| a.as_str().cmp(b.as_str()));
         uris
     }
 }
@@ -218,9 +218,9 @@ mod tests {
 
     /// A file URI under a workspace root and the display path ry keys it
     /// by. A drive keeps the URI a valid file path on Windows.
-    fn ws_uri(name: &str) -> (Url, String) {
+    fn ws_uri(name: &str) -> (Uri, String) {
         let root = if cfg!(windows) { "C:\\ws" } else { "/ws" };
-        let uri = Url::from_file_path(std::path::Path::new(root).join(name)).unwrap();
+        let uri = crate::uri::file_path_to_uri(&std::path::Path::new(root).join(name)).unwrap();
         let path = uri_to_path(&uri);
         (uri, path)
     }
@@ -238,7 +238,7 @@ mod tests {
 
     #[test]
     fn ranged_edits_keep_the_incremental_tree_and_stop_at_invalid_utf16() {
-        let uri = Url::parse("file:///tmp/ordinary.R").unwrap();
+        let uri = crate::uri::parse_uri("file:///tmp/ordinary.R").unwrap();
         let path = uri_to_path(&uri);
         let original = "x <- 1L\ny <- 2L\n";
         let mut docs = Documents::default();
@@ -289,7 +289,7 @@ mod tests {
 
     #[test]
     fn ranged_edits_clamp_character_past_eol_without_splitting_crlf() {
-        let uri = Url::parse("file:///tmp/clamped.R").unwrap();
+        let uri = crate::uri::parse_uri("file:///tmp/clamped.R").unwrap();
         let path = uri_to_path(&uri);
         let mut docs = Documents::default();
         docs.open(uri.clone(), "x <- 1L\r\ny <- 2L".to_string(), 1);
@@ -310,8 +310,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn colliding_uris_keep_their_own_text_and_the_last_edit_is_active() {
-        let first = Url::parse("file:///tmp/bad%FF.R").unwrap();
-        let second = Url::parse("file:///tmp/bad%FE.R").unwrap();
+        let first = crate::uri::parse_uri("file:///tmp/bad%FF.R").unwrap();
+        let second = crate::uri::parse_uri("file:///tmp/bad%FE.R").unwrap();
         let path = uri_to_path(&first);
         assert_eq!(path, uri_to_path(&second));
         let mut docs = Documents::default();

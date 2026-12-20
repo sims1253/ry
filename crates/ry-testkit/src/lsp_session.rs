@@ -456,7 +456,14 @@ impl LspSession {
 
 pub fn file_uri(path: &Path) -> io::Result<String> {
     let path = path.canonicalize()?;
-    url::Url::from_file_path(&path)
-        .map(String::from)
-        .map_err(|()| io::Error::new(io::ErrorKind::InvalidInput, "path cannot form a file URI"))
+    let url = url::Url::from_file_path(&path)
+        .map_err(|()| io::Error::new(io::ErrorKind::InvalidInput, "path cannot form a file URI"))?;
+    // WHATWG `url` leaves `[` and `]` unencoded in paths, which RFC 3986
+    // (`fluent_uri` in `lsp-types` 0.96+) rejects.
+    let s = url.as_str();
+    Ok(if s.contains(['[', ']']) {
+        s.replace('[', "%5B").replace(']', "%5D")
+    } else {
+        s.to_string()
+    })
 }

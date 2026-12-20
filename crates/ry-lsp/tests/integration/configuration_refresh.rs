@@ -354,7 +354,7 @@ fn custom_configuration_is_watched_and_reloaded_after_path_changes() {
             );
             assert_eq!(pattern["pattern"], "custom[[]1[]].toml");
         } else {
-            let resolved = lsp_types::Url::parse(&file_uri(&initial))
+            let resolved = url::Url::parse(&file_uri(&initial))
                 .unwrap()
                 .to_file_path()
                 .unwrap();
@@ -407,7 +407,7 @@ fn custom_configuration_is_watched_and_reloaded_after_path_changes() {
         if relative {
             assert_eq!(
                 pattern["baseUri"],
-                lsp_types::Url::from_directory_path(outside.root())
+                url::Url::from_directory_path(outside.root())
                     .unwrap()
                     .to_string()
             );

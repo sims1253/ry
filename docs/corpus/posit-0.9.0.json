@@ -110,7 +110,7 @@
       "repo": "sparklyr/sparklyr",
       "stars": 972,
       "commit": "7f006a6d5c01a4e7a36d203d1ace56c53261900e",
-      "diagnostics": 6
+      "diagnostics": 7
     },
     {
       "name": "testthat",
@@ -243,7 +243,7 @@
       "repo": "r-dbi/bigrquery",
       "stars": 528,
       "commit": "fdb0f1eaebc6b7bab66d3727b2817f966d55e473",
-      "diagnostics": 0
+      "diagnostics": 1
     },
     {
       "name": "dbplyr",
@@ -443,6 +443,15 @@
     }
   ],
   "findings": [
+    {
+      "audit_group": "upstream-package",
+      "code": "RY091",
+      "column": 16,
+      "label": "false_positive",
+      "line": 182,
+      "package": "bigrquery",
+      "path": "tests/testthat/test-dplyr.R"
+    },
     {
       "audit_group": "upstream-package",
       "code": "RY010",
@@ -1740,6 +1749,15 @@
       "path": "R/ml_utils.R"
     },
     {
+      "audit_group": "upstream-package",
+      "code": "RY091",
+      "column": 13,
+      "label": "false_positive",
+      "line": 100,
+      "package": "sparklyr",
+      "path": "R/spark_sql.R"
+    },
+    {
       "audit_group": "manual-audit",
       "code": "RY111",
       "column": 15,
@@ -1895,7 +1913,7 @@
   ],
   "classification": {
     "true_positive": 108,
-    "false_positive": 53
+    "false_positive": 55
   },
   "audit_group_counts": {
     "delayed-assign": 1,
@@ -1910,7 +1928,7 @@
     "ry132-undeclared-package-deps": 4,
     "test-fixture": 46,
     "type-narrowing": 9,
-    "upstream-package": 27
+    "upstream-package": 29
   },
   "notes": [
     "testthat block scoping (#368) makes sibling blocks reachable after a mid-test `return()`, surfacing two reviewed rlang RY040 false positives previously hidden by the flattened-scope unreachability: tests/testthat/test-cnd-message.R:481:8 quotes its operand through `enexpr()` and never forces the promise, and tests/testthat/test-trace.R:587:28 is a deliberate caught-error fixture (`identity(1 + \"\")` on the error path under `catch_cnd`). Both are test-fixture false positives; all 37 true positives are retained.",
@@ -1971,6 +1989,7 @@
     "Reading unbound names and `!\"col\"` inside arguments of unseen callees as possibly data-masked (#969, OCR r4775198724) removes 48 reviewed false_positive RY010 identities: renv 39 (tests/testthat/resources import.R, modules.R, pacman.R, targets.R), styler 5 (public-api xyz test fixtures), lintr 1 (dummy_packages/RConfig/tests/testthat.R:5:18), pkgdown 1 (R/config.R:171:7), torch 1 (tools/torchgen/R/functional.R:47:15) and usethis 1 (R/vscode.R:7:44); groups test-fixture 44, type-narrowing 2, manual-audit 2. No true positive changes.",
     "Checking purrr formula and pluck callbacks for RY080 across NAMESPACE imports (#365) adds 8 reviewed true_positive identities in purrr@481e829 (group test-fixture): tests/testthat/test-map2.R:28-29 (`map2_int(1, 1, ~\"x\")` and `map2_int(1, 1, ~ 1:2)`), tests/testthat/test-pmap.R:32-33 (`pmap_int(list(1), ~\"x\")` and `pmap_int(list(1), ~ 1:2)`), and their four `in_parallel(...)` counterparts in tests/testthat/test-parallel.R:235-236 and 324-325. All eight sit inside purrr's own `expect_snapshot(error = TRUE, ...)` result-type and length-verification tests, where purrr unconditionally rejects the callback return. No false positive appears and no prior identity changes.",
     "Vendoring the tagged r-typeshed v0.8.0 (S7 1.0.1 inventory, lifecycle 1.0.5 RY090 parameter metadata, and base::substring / purrr::list_modify length fixes) adds 1 reviewed true_positive RY090 identity in tidyr@26f83e8: R/dep-lazyeval.R:184:59 (`lifecycle::deprecate_stop(\"1.0.0\", \"nest_()\", \"nest()\", always = TRUE)`). `lifecycle::deprecate_stop()` has no `always` formal (unlike `deprecate_warn()`), so calling `tidyr::nest_()` throws `unused argument (always = TRUE)`. No false positive appears and no prior identity changes.",
-    "Non-base importFrom resolution and in-scope S3 method arity support (#346): removes 4 reviewed false_positive RY090 identities on generics::intersect (dbplyr tests/testthat/test-query-set-op.R:7:37, test-verb-set-ops.R:106:30, test-verb-set-ops.R:114:30; dplyr tests/testthat/test-sets.R:60:25). Zero true positives removed and zero new findings added."
+    "Non-base importFrom resolution and in-scope S3 method arity support (#346): removes 4 reviewed false_positive RY090 identities on generics::intersect (dbplyr tests/testthat/test-query-set-op.R:7:37, test-verb-set-ops.R:106:30, test-verb-set-ops.R:114:30; dplyr tests/testthat/test-sets.R:60:25). Zero true positives removed and zero new findings added.",
+    "Vendoring the tagged r-typeshed v0.9.1 (dbplyr 2.6.1 complete export inventory) adds 2 reviewed false_positive RY091 identities (audit_group: upstream-package): sparklyr R/spark_sql.R:100:13 (`dbplyr::as.sql(name)` inside `if (packageVersion(\"dbplyr\") <= \"2.3.4\")`, before dbplyr 2.6.1 added a required `con` formal) and bigrquery tests/testthat/test-dplyr.R:182:16 (`dbplyr::sql_join_suffix(simulate_bigrquery())`, which dispatches to `sql_join_suffix.BigQueryConnection(con, ...)` registered in `.onLoad` without using `suffix`)."
   ]
 }

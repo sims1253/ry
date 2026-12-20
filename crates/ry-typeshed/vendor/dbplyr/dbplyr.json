@@ -1,9 +1,2768 @@
 {
   "schema_version": "2",
   "package": "dbplyr",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "partial": true,
   "functions": {
+    "as.sql": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "con",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_table_path": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "con",
+          "required": true
+        },
+        "error_arg",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "bind_queries": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "build_sql": {
+      "params": [
+        "...",
+        ".env",
+        "con"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "check_table_path": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "error_arg",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "check_unsupported_arg": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "allowed",
+        "allow_null",
+        "...",
+        "backend",
+        "arg",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "check_unsupported_dots": {
+      "params": [
+        "...",
+        "backend",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "copy_inline": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "df",
+          "required": true
+        },
+        "types"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "copy_lahman": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "copy_nycflights13": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_col_types": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        {
+          "name": "call",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_collect": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "sql",
+          "required": true
+        },
+        "n",
+        "warn_incomplete",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_compute": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        {
+          "name": "sql",
+          "required": true
+        },
+        "...",
+        "overwrite",
+        "temporary",
+        "unique_indexes",
+        "indexes",
+        "analyze",
+        "in_transaction"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_connection_describe": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_copy_to": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true
+        },
+        "...",
+        "overwrite",
+        "types",
+        "temporary",
+        "unique_indexes",
+        "indexes",
+        "analyze",
+        "in_transaction"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_sql_render": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "sql",
+          "required": true
+        },
+        "...",
+        "cte",
+        "sql_options"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "db_table_drop_if_exists": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dbplyr_edition": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dbplyr_pivot_wider_spec": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "spec",
+          "required": true
+        },
+        "...",
+        "names_repair",
+        "id_cols",
+        "id_expand",
+        "values_fill",
+        "values_fn",
+        "unused_fn",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dbplyr_uncount": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "weights",
+          "required": true
+        },
+        ".remove",
+        ".id"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_access": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_ansi": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_db2": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_hana": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_hive": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_impala": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_mariadb": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_mssql": {
+      "params": [
+        "version"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_mysql": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_odbc": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_oracle": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_postgres": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_redshift": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_snowflake": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_spark_sql": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_sqlite": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "dialect_teradata": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "escape": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "parens",
+        "collapse",
+        "con"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "escape_ansi": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "parens",
+        "collapse"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "get_returned_rows": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "has_lahman": {
+      "params": [
+        {
+          "name": "type",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "has_nycflights13": {
+      "params": [
+        "type",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "has_returned_rows": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ident": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "ident_q": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "in_catalog": {
+      "params": [
+        {
+          "name": "catalog",
+          "required": true
+        },
+        {
+          "name": "schema",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "in_schema": {
+      "params": [
+        {
+          "name": "schema",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.ident": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is.sql": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "is_table_path": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lahman_mysql": {
+      "params": [
+        "dbname",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lahman_postgres": {
+      "params": [
+        "dbname",
+        "host",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lahman_sqlite": {
+      "params": [
+        "path"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lahman_srcs": {
+      "params": [
+        "...",
+        "quiet"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "last_sql": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lazy_base_query": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        },
+        "class",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lazy_frame": {
+      "params": [
+        "...",
+        "con",
+        ".name"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lazy_multi_join_query": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "joins",
+          "required": true
+        },
+        {
+          "name": "table_names",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        },
+        "distinct",
+        "where",
+        "group_vars",
+        "order_vars",
+        "frame",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lazy_query": {
+      "params": [
+        {
+          "name": "query_type",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        },
+        "...",
+        "group_vars",
+        "order_vars",
+        "frame"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lazy_rf_join_query": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "type",
+          "required": true
+        },
+        {
+          "name": "by",
+          "required": true
+        },
+        {
+          "name": "table_names",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        },
+        "group_vars",
+        "order_vars",
+        "frame",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lazy_select_query": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "select",
+        "where",
+        "group_by",
+        "having",
+        "order_by",
+        "limit",
+        "distinct",
+        "group_vars",
+        "order_vars",
+        "frame",
+        "select_operation"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lazy_semi_join_query": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        },
+        {
+          "name": "anti",
+          "required": true
+        },
+        {
+          "name": "by",
+          "required": true
+        },
+        {
+          "name": "where",
+          "required": true
+        },
+        "group_vars",
+        "order_vars",
+        "frame",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lazy_set_op_query": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "type",
+          "required": true
+        },
+        {
+          "name": "all",
+          "required": true
+        },
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "lazy_union_query": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "unions",
+          "required": true
+        },
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "local_memdb_frame": {
+      "params": [
+        ".name",
+        "...",
+        "frame"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "memdb": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "memdb_frame": {
+      "params": [
+        ".name",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "named_commas": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "new_sql_dialect": {
+      "params": [
+        {
+          "name": "dialect",
+          "required": true
+        },
+        {
+          "name": "quote_identifier",
+          "required": true
+        },
+        "has_window_clause",
+        "has_table_alias_with_as",
+        "has_star_table_prefix"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "nycflights13_postgres": {
+      "params": [
+        "dbname",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "nycflights13_sqlite": {
+      "params": [
+        "path"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "op_frame": {
+      "params": [
+        {
+          "name": "op",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "op_grps": {
+      "params": [
+        {
+          "name": "op",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "op_sort": {
+      "params": [
+        {
+          "name": "op",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "op_vars": {
+      "params": [
+        {
+          "name": "op",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "partial_eval": {
+      "params": [
+        {
+          "name": "call",
+          "required": true
+        },
+        {
+          "name": "data",
+          "required": true
+        },
+        "env",
+        "error_call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "remote_con": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "remote_name": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "null_if_local"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "remote_query": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "sql_options",
+        "cte"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "remote_query_plan": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "remote_src": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "remote_table": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "null_if_local"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rf_join_query": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "select",
+          "required": true
+        },
+        "...",
+        "type",
+        "by",
+        "suffix",
+        "na_matches"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "select_query": {
+      "params": [
+        {
+          "name": "from",
+          "required": true
+        },
+        "select",
+        "where",
+        "group_by",
+        "having",
+        "window",
+        "order_by",
+        "limit",
+        "distinct",
+        "from_alias"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "semi_join_query": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        },
+        "anti",
+        "by",
+        "where",
+        "na_matches"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "set_op_query": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "type",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_access": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_dbi": {
+      "params": [
+        "class",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_hana": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_hive": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_impala": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_mariadb": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_mssql": {
+      "params": [
+        "version"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_mysql": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_odbc": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_oracle": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_postgres": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_redshift": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_snowflake": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_spark_sql": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_sqlite": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "simulate_teradata": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql": {
+      "params": [
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_aggregate": {
+      "params": [
+        {
+          "name": "f",
+          "required": true
+        },
+        "f_r"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_aggregate_2": {
+      "params": [
+        {
+          "name": "f",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_aggregate_n": {
+      "params": [
+        {
+          "name": "f",
+          "required": true
+        },
+        "f_r"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_build": {
+      "params": [
+        {
+          "name": "op",
+          "required": true
+        },
+        "con",
+        "...",
+        "sql_options"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_call2": {
+      "params": [
+        {
+          "name": ".fn",
+          "required": true
+        },
+        "...",
+        "con"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_cast": {
+      "params": [
+        {
+          "name": "type",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_cast_clause": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "type",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_check_na_rm": {
+      "params": [
+        {
+          "name": "na.rm",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_cot": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_dialect": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_escape_date": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_escape_datetime": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_escape_ident": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_escape_infinity": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_escape_logical": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_escape_raw": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_escape_string": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_expr": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "con"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_expr_matches": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_glue": {
+      "params": [
+        {
+          "name": "sql",
+          "required": true
+        },
+        "envir"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_glue2": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "sql",
+          "required": true
+        },
+        "envir"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_indent_subquery": {
+      "params": [
+        {
+          "name": "from",
+          "required": true
+        },
+        {
+          "name": "con",
+          "required": true
+        },
+        "lvl"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_infix": {
+      "params": [
+        {
+          "name": "f",
+          "required": true
+        },
+        "pad"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_join_suffix": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "suffix",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_log": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_not_supported": {
+      "params": [
+        {
+          "name": "f",
+          "required": true
+        },
+        "context",
+        "backend"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_optimise": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "con",
+        "...",
+        "subquery"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_options": {
+      "params": [
+        "cte",
+        "use_star",
+        "qualify_all_columns"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_paste": {
+      "params": [
+        {
+          "name": "default_sep",
+          "required": true
+        },
+        "f"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_paste_infix": {
+      "params": [
+        {
+          "name": "default_sep",
+          "required": true
+        },
+        {
+          "name": "op",
+          "required": true
+        },
+        "cast"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_prefix": {
+      "params": [
+        {
+          "name": "f",
+          "required": true
+        },
+        "n"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_append": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        {
+          "name": "from",
+          "required": true
+        },
+        {
+          "name": "insert_cols",
+          "required": true
+        },
+        "...",
+        "returning_cols"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_delete": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        {
+          "name": "from",
+          "required": true
+        },
+        {
+          "name": "by",
+          "required": true
+        },
+        "...",
+        "returning_cols"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_explain": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "sql",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_fields": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "sql",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_insert": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        {
+          "name": "from",
+          "required": true
+        },
+        {
+          "name": "insert_cols",
+          "required": true
+        },
+        {
+          "name": "by",
+          "required": true
+        },
+        "...",
+        "conflict",
+        "returning_cols",
+        "method"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_join": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "select",
+          "required": true
+        },
+        "type",
+        "by",
+        "na_matches",
+        "...",
+        "lvl"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_multi_join": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "joins",
+          "required": true
+        },
+        {
+          "name": "table_names",
+          "required": true
+        },
+        {
+          "name": "by_list",
+          "required": true
+        },
+        {
+          "name": "select",
+          "required": true
+        },
+        "where",
+        "...",
+        "distinct",
+        "lvl"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_rows": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "sql",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_save": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "sql",
+          "required": true
+        },
+        {
+          "name": "name",
+          "required": true
+        },
+        "temporary",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_select": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "select",
+          "required": true
+        },
+        {
+          "name": "from",
+          "required": true
+        },
+        "where",
+        "group_by",
+        "having",
+        "window",
+        "order_by",
+        "limit",
+        "distinct",
+        "...",
+        "subquery",
+        "lvl"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_semi_join": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "anti",
+          "required": true
+        },
+        {
+          "name": "by",
+          "required": true
+        },
+        {
+          "name": "where",
+          "required": true
+        },
+        {
+          "name": "vars",
+          "required": true
+        },
+        "...",
+        "lvl"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_set_op": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "y",
+          "required": true
+        },
+        {
+          "name": "method",
+          "required": true
+        },
+        "...",
+        "lvl"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_union": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "unions",
+          "required": true
+        },
+        "...",
+        "lvl"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_update_from": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        {
+          "name": "from",
+          "required": true
+        },
+        {
+          "name": "by",
+          "required": true
+        },
+        {
+          "name": "update_values",
+          "required": true
+        },
+        "...",
+        "returning_cols"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_upsert": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        {
+          "name": "from",
+          "required": true
+        },
+        {
+          "name": "by",
+          "required": true
+        },
+        {
+          "name": "update_cols",
+          "required": true
+        },
+        "...",
+        "returning_cols",
+        "method"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_query_wrap": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "from",
+          "required": true
+        },
+        "name",
+        "...",
+        "lvl"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_quote": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "quote",
+          "required": true
+        },
+        "backslash"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_random": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_render": {
+      "params": [
+        {
+          "name": "query",
+          "required": true
+        },
+        "con",
+        "...",
+        "sql_options",
+        "subquery",
+        "lvl"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_returning_cols": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "cols",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_runif": {
+      "params": [
+        {
+          "name": "rand_expr",
+          "required": true
+        },
+        "n",
+        "min",
+        "max"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_set_op_method": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "op",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_str_sub": {
+      "params": [
+        "subset_f",
+        "length_f",
+        "optional_length"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_substr": {
+      "params": [
+        "f"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_table_analyze": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_table_create": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        "fields",
+        "as",
+        "temporary",
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_table_index": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        {
+          "name": "columns",
+          "required": true
+        },
+        "name",
+        "unique",
+        "...",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_table_temporary": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "table",
+          "required": true
+        },
+        {
+          "name": "temporary",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_translation": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_translator": {
+      "params": [
+        "...",
+        ".funs",
+        ".parent"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_try_cast": {
+      "params": [
+        {
+          "name": "type",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_variant": {
+      "params": [
+        "scalar",
+        "aggregate",
+        "window"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "sql_vector": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "parens",
+        "collapse",
+        "con"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "src_dbi": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        "auto_disconnect"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "src_memdb": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "src_sql": {
+      "params": [
+        {
+          "name": "subclass",
+          "required": true
+        },
+        {
+          "name": "con",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "stop_unsupported_verb": {
+      "params": [
+        {
+          "name": "f",
+          "required": true
+        },
+        "...",
+        "with",
+        "backend",
+        "call"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "table_path_components": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "con",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "table_path_name": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "con",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tbl_lazy": {
+      "params": [
+        {
+          "name": "df",
+          "required": true
+        },
+        "con",
+        "...",
+        "name"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tbl_memdb": {
+      "params": [
+        {
+          "name": "df",
+          "required": true
+        },
+        "name"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "tbl_sql": {
+      "params": [
+        {
+          "name": "subclass",
+          "required": true
+        },
+        {
+          "name": "src",
+          "required": true
+        },
+        {
+          "name": "from",
+          "required": true
+        },
+        "...",
+        "vars",
+        "check_from"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "translate_sql": {
       "params": [
         "...",
@@ -19,6 +2778,211 @@
       "return": {
         "mode": "opaque",
         "length": "unknown"
+      }
+    },
+    "translate_sql_": {
+      "params": [
+        {
+          "name": "dots",
+          "required": true
+        },
+        {
+          "name": "con",
+          "required": true
+        },
+        "vars_group",
+        "vars_order",
+        "vars_frame",
+        "window",
+        "context"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "union_query": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        {
+          "name": "unions",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "win_absent": {
+      "params": [
+        {
+          "name": "f",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "win_aggregate": {
+      "params": [
+        {
+          "name": "f",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "win_aggregate_2": {
+      "params": [
+        {
+          "name": "f",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "win_cumulative": {
+      "params": [
+        {
+          "name": "f",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "win_current_frame": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "win_current_group": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "win_current_order": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "win_over": {
+      "params": [
+        {
+          "name": "expr",
+          "required": true
+        },
+        "partition",
+        "order",
+        "frame",
+        "con"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "win_rank": {
+      "params": [
+        {
+          "name": "f",
+          "required": true
+        },
+        "empty_order"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "win_recycled": {
+      "params": [
+        {
+          "name": "f",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "window_frame": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "from",
+        "to"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "window_order": {
+      "params": [
+        {
+          "name": ".data",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "with_dialect": {
+      "params": [
+        {
+          "name": "con",
+          "required": true
+        },
+        {
+          "name": "dialect",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     }
   }

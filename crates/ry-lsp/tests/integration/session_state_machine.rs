@@ -484,13 +484,40 @@ fn fresh_server_snapshot(
         }),
     );
 
+    // Capture any publications from the initialize/index cycle before opening
+    // buffers so unchanged disk files that `publishDiagnostics` deduplicates
+    // after `didOpen` remain present in the snapshot.
+    let mut snapshot: BTreeMap<String, Vec<Value>> = session
+        .drain_diagnostics_idle(0, Duration::from_millis(50))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(uri, diags)| (uri, sorted_diagnostics(&diags)))
+        .collect();
+
     let mark = session.publication_mark();
     for (&slot, text) in &model.open_docs {
         session
             .open(&file_uri_str(fixture, slot), model.version, text)
             .unwrap();
     }
-    let snapshot = collect_snapshot(&mut session, &target_uri, mark).unwrap();
+    // Wait on an actually open document (whose version transitions from `None`
+    // to `Some(model.version)`, guaranteeing a publication even when
+    // `publishDiagnostics` deduplicates unchanged unopened disk files or
+    // `index.max-files` excluded `target_slot`).
+    let wait_slot = if model.is_open(target_slot) {
+        target_slot
+    } else {
+        *model
+            .open_docs
+            .keys()
+            .next()
+            .expect("fresh_server_snapshot requires at least one open doc")
+    };
+    let wait_uri = file_uri_str(fixture, wait_slot);
+    let post_open = collect_snapshot(&mut session, &wait_uri, mark).unwrap();
+    for (uri, diags) in post_open {
+        snapshot.insert(uri, diags);
+    }
     join_session(session, server);
     snapshot
 }
@@ -814,6 +841,17 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
         // the comparison. Any latent state change is caught by the next
         // Open, which triggers a full multi-URI broadcast.
         if model.open_docs.is_empty() {
+            // Drain any immediate empty publication (e.g., from closing the
+            // last open document) and advance `step_mark` so a subsequent
+            // `Open` does not match this step's clear as its own publication.
+            let sync_uri = file_uri(&fixture.path("ry.toml"));
+            sync_barrier(&mut live, &sync_uri);
+            if let Ok(updates) = live.drain_diagnostics_idle(step_mark, DRAIN_IDLE) {
+                for (uri, diags) in updates {
+                    live_store.insert(uri, sorted_diagnostics(&diags));
+                }
+            }
+            step_mark = live.publication_mark();
             continue;
         }
         let target_slot = target_for(&operation, &model);

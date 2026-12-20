@@ -1,4 +1,4 @@
 repository: https://github.com/sims1253/r-typeshed
-commit: 478bc92d28473d217dd6b2ea194b0ea9bc5458f5
+commit: ee81b7851b5054eb19ad8d835e7222098fc232b0
 tree-state: clean
-stubs-sha256: ef589bdd21c89f81ee87004358b4754b68ccafe0a72139b4e0cc76db5f03c75b
+stubs-sha256: e3c6557601f87e891d2debdcbd7f9d90588250d9491e015647f02e1fd7cb750f

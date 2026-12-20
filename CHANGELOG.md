@@ -4,6 +4,70 @@ All notable changes to ry are documented in this file.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-20
+
+This release adds cross-file Go-to-Definition and Find-References backed by
+resolved symbol identity, structured value-origin related locations for
+`RY040`, `RY060`, `RY061`, and `RY092` (including cross-file and Unicode
+rendering across CLI, JSON, and LSP), opt-in `script-mode = "entrypoint"` for
+ordered literal `source()` analysis, curated rule profiles (`errors-only`,
+`recommended`, `strict`) with inline rule slugs and expanded auto-fixes,
+`DESCRIPTION` `Collate:` package file ordering and sibling script-project
+library isolation, unsaved buffer metadata overlays with `.Rbuildignore`
+watching and `lsp-types` 0.97, and signature-based incremental invalidation
+with `publishDiagnostics` deduplication.
+
+The vendored typeshed moves to the tagged `r-typeshed` 0.9.1 release, updating
+`cmdstanr` (1.0.0), `dbplyr` (2.6.1), `purrr` (1.3.0), `shiny` (1.16.0 and
+1.16.1), and `Matrix` (1.7-8) export and parameter inventories.
+
+### Added
+
+- Add read-only cross-file `textDocument/definition` and
+  `textDocument/references` in `ry-lsp` backed by resolved `SymbolId`
+  provenance in `ry-checker` across packages, pooled scripts, and
+  `script-entrypoint` mode (including unopened files and unsaved overlays),
+  excluding NSE data-mask columns, S3 naming-convention matches on generic
+  queries, and dynamic bindings, while keeping `textDocument/rename` disabled
+  (#88, #1098).
+- Add proven value-origin `Diagnostic::related` locations for `RY040`,
+  `RY060` (data frames and S4 slots), `RY061`, and `RY092`, with cross-file
+  and Unicode rendering in full CLI output, additive JSON, and LSP
+  `relatedInformation` without spelling-based guessing or fabricated external
+  locations (#581, #1099).
+- Add opt-in `script-mode = "entrypoint"` and `script-working-dir`
+  configuration for ordered literal `source()` visibility in non-package
+  scripts (supporting `chdir`, bounded regular-file reads, `setwd()`
+  invalidation, body-only deferred globals, conservative fallback on dynamic
+  or non-top-level `source()`, `dump-facts` `script_sources` context hashing,
+  and LSP non-`.R` watched dependency invalidation) (#586, #1097).
+- Accept case-insensitive rule slugs alongside `RYxxx` codes in inline
+  suppression directives (`# ry: ignore[...]`, `# noqa`), add curated
+  `profile` presets (`errors-only`, `recommended`, `strict`) across `ry.toml`,
+  CLI (`--profile`), LSP, and the VS Code extension (`ry.lint.profile`), add a
+  safe `RY000` UTF-8 BOM fix, and add opt-in `--unsafe-fixes` support for
+  `RY034` and `RY102` (#1019, #1091).
+- Honor `DESCRIPTION` `Collate:` / `Collate.<os>:` ordering (with C-locale
+  fallback) consistently across CLI and LSP, and isolate sibling
+  script-project `uvr`, `rv`, and `renv` libraries per project root (#1068,
+  #1092).
+- Overlay unsaved R, `DESCRIPTION`, and `NAMESPACE` buffers in LSP workspace
+  resolution (`MetadataOverlays` with `WorkspaceInputKey` caching), watch
+  `.Rbuildignore`, and port `ry-lsp` to `lsp-types` 0.97 (#1069, #1093).
+
+### Changed
+
+- Eliminate S3/S4 whole-project invalidation in `ry-checker`, expand
+  `CallerVisibleSignature` (including force propagation with defaulted
+  formals, divergence, and outward writes/rebinds), prune Pass-2 fixpoint
+  re-evaluation transitively with dynamic cycle detection, and deduplicate
+  unchanged `publishDiagnostics` notifications with per-URI
+  `published_generation` tracking in `ry-lsp` (#1025, #1096).
+- Generate vendored typeshed package includes relative to `packages.rs`
+  (#1090).
+- Update vendored typeshed to `r-typeshed` 0.9.1 (`cmdstanr` 1.0.0, `dbplyr`
+  2.6.1, `purrr` 1.3.0, `shiny` 1.16.0/1.16.1, `Matrix` 1.7-8).
+
 ## [0.16.0] - 2026-12-14
 
 This release adds `RY131` (`missing-box-module`) and `RY132`
@@ -3555,7 +3619,8 @@ in under a second in release mode.
 
 - Initial release.
 
-[Unreleased]: https://github.com/sims1253/ry/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/sims1253/ry/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/sims1253/ry/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/sims1253/ry/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/sims1253/ry/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/sims1253/ry/compare/v0.14.0...v0.15.0

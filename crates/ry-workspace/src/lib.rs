@@ -45,6 +45,15 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+fn canonicalize_dir(ancestor: &Path) -> PathBuf {
+    let ancestor = if ancestor.is_empty() {
+        Path::new(".")
+    } else {
+        ancestor
+    };
+    ry_config::canonical_path(ancestor).unwrap_or_else(|_| ancestor.to_path_buf())
+}
+
 /// Nearest ancestor directory (starting at the path itself for
 /// directories, at the parent for files) holding a `DESCRIPTION` file:
 /// the enclosing R package's root, `None` outside any package. Shared by
@@ -56,34 +65,52 @@ pub fn enclosing_package_root(path: &Path) -> Option<PathBuf> {
     start
         .ancestors()
         .find(|ancestor| ancestor.join("DESCRIPTION").is_file())
-        .map(|ancestor| {
-            let ancestor = if ancestor.is_empty() {
-                Path::new(".")
-            } else {
-                ancestor
-            };
-            ry_config::canonical_path(ancestor).unwrap_or_else(|_| ancestor.to_path_buf())
-        })
+        .map(canonicalize_dir)
+}
+
+fn has_uvr_project_marker(dir: &Path) -> bool {
+    dir.join("uvr.toml").is_file() || dir.join("uvr.lock").is_file()
+}
+
+fn has_project_library_dir(dir: &Path) -> bool {
+    (has_uvr_project_marker(dir) && dir.join(".uvr/library").is_dir())
+        || (has_rv_project_marker(dir) && dir.join("rv/library").is_dir())
+        || dir.join("renv/library").is_dir()
+}
+
+/// Nearest ancestor directory (starting at the path itself for
+/// directories, at the parent for files) holding a project-local R library
+/// (`.uvr/library` beside `uvr.toml`/`uvr.lock`, `rv/library` beside
+/// `rproject.toml`/`rv.lock`, or `renv/library`).
+pub fn enclosing_script_project_root(path: &Path) -> Option<PathBuf> {
+    let start = if path.is_dir() { path } else { path.parent()? };
+    start
+        .ancestors()
+        .find(|ancestor| has_project_library_dir(ancestor))
+        .map(canonicalize_dir)
 }
 
 /// Reports have their own ordered R environment even when they share a
-/// package directory. Ordinary source files retain package grouping.
+/// package directory. Ordinary package sources group by their nearest
+/// `DESCRIPTION` ancestor; non-package scripts inside an `uvr`/`rv`/`renv`
+/// project group by that project root so sibling script projects never
+/// cross-contaminate installed libraries or stub-drift decisions.
 pub fn analysis_group_key(path: &Path) -> Option<PathBuf> {
     if reports::is_report_path(path) {
         Some(path.to_path_buf())
     } else {
-        enclosing_package_root(path)
+        enclosing_package_root(path).or_else(|| enclosing_script_project_root(path))
     }
 }
 
 /// The directory a group resolves against. A report's group key is its
-/// file path; it resolves against its enclosing package so package
-/// imports still apply while its bindings stay separate.
+/// file path; it resolves against its enclosing package (or script project)
+/// so imports still apply while its bindings stay separate.
 fn resolution_root_for_group(group: Option<&Path>, fallback: &Path) -> PathBuf {
     match group {
-        Some(path) if reports::is_report_path(path) => {
-            enclosing_package_root(path).unwrap_or_else(|| fallback.to_path_buf())
-        }
+        Some(path) if reports::is_report_path(path) => enclosing_package_root(path)
+            .or_else(|| enclosing_script_project_root(path))
+            .unwrap_or_else(|| fallback.to_path_buf()),
         Some(path) => path.to_path_buf(),
         None => fallback.to_path_buf(),
     }
@@ -93,14 +120,16 @@ fn resolution_root_for_group(group: Option<&Path>, fallback: &Path) -> PathBuf {
 /// indices in ascending order. Each R package is a separate library scope:
 /// pooling package roots lets top-level bindings leak between namespaces,
 /// which hides real RY010 findings and activates the wrong NSE model.
-/// Non-package scripts share the `None` group so they keep their
-/// `source()`-style visibility.
+/// Scripts inside a project-local `uvr`/`rv`/`renv` library root likewise
+/// group by that project so sibling script projects stay isolated.
+/// Loose scripts with no enclosing package or library root share the `None`
+/// group so they keep their `source()`-style visibility.
 pub fn group_by_package_root<'a, I>(paths: I) -> BTreeMap<Option<PathBuf>, Vec<usize>>
 where
     I: IntoIterator<Item = &'a str>,
 {
     let mut groups: BTreeMap<Option<PathBuf>, Vec<usize>> = BTreeMap::new();
-    // This is `analysis_group_key` with the DESCRIPTION walk cached per
+    // This is `analysis_group_key` with the ancestor walk cached per
     // directory, because every non-report file in one directory shares it.
     let mut root_cache: HashMap<Option<&'a Path>, Option<PathBuf>> = HashMap::new();
     for (index, path) in paths.into_iter().enumerate() {
@@ -115,7 +144,9 @@ where
         } else {
             root_cache
                 .entry(key)
-                .or_insert_with(|| enclosing_package_root(path))
+                .or_insert_with(|| {
+                    enclosing_package_root(path).or_else(|| enclosing_script_project_root(path))
+                })
                 .clone()
         };
         groups.entry(root).or_default().push(index);
@@ -127,7 +158,10 @@ where
 pub struct ResolvedGroup {
     /// The group key from [`group_by_package_root`].
     pub key: Option<PathBuf>,
-    /// Indices into the input files, ascending.
+    /// Indices into the input files. Package groups are ordered by
+    /// `DESCRIPTION` `Collate:` when present (and C-locale alphabetical
+    /// order for unlisted `R/` files or when `Collate:` is absent);
+    /// non-package groups stay ascending.
     pub indices: Vec<usize>,
     pub resolution_root: PathBuf,
     pub context: WorkspaceContext,
@@ -149,8 +183,9 @@ fn read_metadata_text<'a>(
         .map(std::borrow::Cow::Owned)
 }
 
-/// Group `files` by package and resolve each group against its own root.
-/// Files outside every package resolve against `fallback_root`.
+/// Group `files` by package (or script project) and resolve each group
+/// against its own root. Files outside every package and script project
+/// resolve against `fallback_root`.
 pub fn resolve_grouped(
     files: &[&SourceFile],
     config: &ry_config::Config,
@@ -177,7 +212,7 @@ pub fn resolve_grouped_with_overlays(
 ) -> Vec<Result<ResolvedGroup, ResolveError>> {
     group_by_package_root(files.iter().map(|file| file.path.as_str()))
         .into_iter()
-        .map(|(key, indices)| {
+        .map(|(key, mut indices)| {
             let group_files = indices.iter().map(|&index| files[index]).collect();
             let resolution_root = resolution_root_for_group(key.as_deref(), fallback_root);
             let context = resolve_workspace_context_with_libraries(
@@ -188,6 +223,16 @@ pub fn resolve_grouped_with_overlays(
                 true,
                 overlays,
             )?;
+            if let Some(root) = key.as_deref()
+                && !reports::is_report_path(root)
+                && (overlays.contains_key(&root.join("DESCRIPTION"))
+                    || root.join("DESCRIPTION").is_file())
+            {
+                let rank = package_collate_rank(context.package_collate.as_ref());
+                indices.sort_by_cached_key(|&i| {
+                    package_order_key(Path::new(files[i].path.as_str()), root, &rank)
+                });
+            }
             Ok(ResolvedGroup {
                 key,
                 indices,
@@ -254,6 +299,68 @@ pub struct ResolvedEnvironment {
     pub packages: Vec<ResolvedPackage>,
 }
 
+/// Package `R/` file collation order parsed from `DESCRIPTION`'s
+/// `Collate:` (or OS-specific `Collate.unix:` / `Collate.windows:`) field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackageCollate {
+    /// Canonical package root containing `DESCRIPTION` and `R/`.
+    pub root: PathBuf,
+    /// `R/`-relative file paths (normalized with `/`) in collation order.
+    pub files: Vec<String>,
+}
+
+impl PackageCollate {
+    /// Reorder `paths` so package `R/` files follow `Collate:` order.
+    /// `R/` files omitted from `Collate:` follow in C-locale alphabetical
+    /// order, and non-`R/` files follow in C-locale alphabetical order.
+    pub fn order_paths(&self, paths: &mut [String]) {
+        let rank = package_collate_rank(Some(self));
+        paths.sort_by_cached_key(|path| package_order_key(Path::new(path), &self.root, &rank));
+    }
+}
+
+fn package_collate_rank(collate: Option<&PackageCollate>) -> HashMap<String, usize> {
+    collate
+        .into_iter()
+        .flat_map(|c| c.files.iter().enumerate())
+        .fold(HashMap::new(), |mut map, (index, entry)| {
+            map.entry(normalize_relative_posix(Path::new(entry)))
+                .or_insert(index);
+            map
+        })
+}
+
+fn package_order_key(
+    path: &Path,
+    root: &Path,
+    rank: &HashMap<String, usize>,
+) -> (u8, usize, String) {
+    if let Some(relative) = package_relative_path(path, root)
+        && is_package_r_file(&relative)
+    {
+        let r_rel = relative
+            .strip_prefix("R")
+            .ok()
+            .map(normalize_relative_posix)
+            .unwrap_or_default();
+        if let Some(&index) = rank.get(&r_rel) {
+            return (0, index, String::new());
+        }
+        return (1, 0, r_rel);
+    }
+    (2, 0, path.to_string_lossy().into_owned())
+}
+
+fn normalize_relative_posix(path: &Path) -> String {
+    path.components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(part) => Some(part.to_string_lossy()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// Filesystem-derived state applied to a checker `Project`.
 #[derive(Clone, Debug, Default)]
 pub struct WorkspaceContext {
@@ -278,6 +385,9 @@ pub struct WorkspaceContext {
     /// Minimum provenance tier required to trust embedded stub type claims
     /// (#994).
     pub typeshed_trust: ry_config::TypeshedTrust,
+    /// `DESCRIPTION` `Collate:` order when the group is a single package
+    /// declaring `Collate.<os>:` or `Collate:`.
+    pub package_collate: Option<PackageCollate>,
 }
 
 /// An embedded stub package installed at a release other than the one its
@@ -510,6 +620,7 @@ pub fn parse_source_file(path: &Path, overlay: Option<&[u8]>) -> Result<SourceFi
     Ok(file)
 }
 
+#[derive(Clone)]
 struct LibraryRoot {
     path: PathBuf,
     max_depth: usize,
@@ -579,6 +690,11 @@ pub fn resolve_workspace_context_hermetic(
     )
 }
 
+struct LibraryScope {
+    roots: Vec<LibraryRoot>,
+    preferred_version: Option<String>,
+}
+
 fn resolve_workspace_context_with_libraries(
     root: &Path,
     config: &ry_config::Config,
@@ -590,19 +706,25 @@ fn resolve_workspace_context_with_libraries(
     if !root.is_dir() {
         return Err(ResolveError::InvalidRoot(root.to_path_buf()));
     }
-    let all_paths: Vec<PathBuf> = files.iter().map(|file| PathBuf::from(&file.path)).collect();
     let configured_packages = &config.packages;
     let configured_globals = &config.globals;
     let max_serialized_bytes = config.max_serialized_bytes;
-    let library_roots = if allow_installed_libraries {
-        r_library_roots(&all_paths)
+    let probe_libraries = allow_installed_libraries && !installed_libraries_disabled();
+    let ambient_roots = if probe_libraries {
+        ambient_library_roots()
     } else {
         Vec::new()
     };
-    let preferred_version = current_r_minor_version(&library_roots);
+    let mut dir_library_key_cache: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+    let mut library_scopes: HashMap<Vec<PathBuf>, LibraryScope> = HashMap::new();
+    let mut library_scope_order: Vec<Vec<PathBuf>> = Vec::new();
     let mut namespace_cache: HashMap<PathBuf, NamespaceMetadata> = HashMap::new();
-    let mut export_cache: HashMap<String, (HashSet<String>, Option<ResolvedPackage>)> =
-        HashMap::new();
+    // Key export resolution by (project_library_key, package) so sibling
+    // script projects with separate renv/rv/uvr libraries never share cached
+    // exports or resolved package metadata even when resolved in one call.
+    type ExportCacheKey = (Vec<PathBuf>, String);
+    type ExportCacheEntry = (HashSet<String>, Option<ResolvedPackage>);
+    let mut export_cache: HashMap<ExportCacheKey, ExportCacheEntry> = HashMap::new();
     let mut dataset_cache: HashMap<PathBuf, DataInventory> = HashMap::new();
     let mut source_binding_cache: HashMap<PathBuf, SourceBindings> = HashMap::new();
     let mut native_inventory_cache = HashMap::new();
@@ -617,6 +739,8 @@ fn resolve_workspace_context_with_libraries(
     // every file in one directory; cache its result per directory so a
     // many-file directory does not repeat the same stat calls per file.
     let mut package_root_cache: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
+    let mut seen_package_root: Option<PathBuf> = None;
+    let mut single_package_root = true;
     let mut attached = HashSet::new();
     let mut attached_selections: HashMap<String, AttachmentSelection> = HashMap::new();
     let mut bare_attached = HashMap::new();
@@ -673,6 +797,14 @@ fn resolve_workspace_context_with_libraries(
             .or_insert_with(|| enclosing_package_root(Path::new(&file.path)))
             .clone()
         {
+            match &seen_package_root {
+                None => seen_package_root = Some(root.clone()),
+                Some(existing) if existing != &root => single_package_root = false,
+                Some(_) => {}
+            }
+            description_cache
+                .entry(root.clone())
+                .or_insert_with(|| read_description_packages(&root, overlays));
             let source_bindings = source_binding_cache
                 .entry(root.clone())
                 .or_insert_with(|| source_package_namespace_bindings(&root, &files))
@@ -918,6 +1050,38 @@ fn resolve_workspace_context_with_libraries(
         let namespace_only = packages::with_attached(file_namespace_only, user_stubs);
         let mut file_attached: HashSet<String> = independently_attached.keys().cloned().collect();
         file_attached.extend(namespace_only.iter().cloned());
+        let file_lib_key = if probe_libraries {
+            let file_path = Path::new(&file.path);
+            let start = if file_path.is_dir() {
+                file_path
+            } else {
+                file_path.parent().unwrap_or_else(|| Path::new(""))
+            };
+            if let Some(cached) = dir_library_key_cache.get(start) {
+                cached.clone()
+            } else {
+                let project_roots = project_library_roots(start);
+                let key: Vec<PathBuf> = project_roots.iter().map(|r| r.path.clone()).collect();
+                if !library_scopes.contains_key(&key) {
+                    let mut roots = project_roots;
+                    roots.extend(ambient_roots.iter().cloned());
+                    dedup_library_roots(&mut roots);
+                    let preferred_version = current_r_minor_version(&roots);
+                    library_scope_order.push(key.clone());
+                    library_scopes.insert(
+                        key.clone(),
+                        LibraryScope {
+                            roots,
+                            preferred_version,
+                        },
+                    );
+                }
+                dir_library_key_cache.insert(start.to_path_buf(), key.clone());
+                key
+            }
+        } else {
+            Vec::new()
+        };
         for package in &file_attached {
             // The package currently being checked gets any shipped typeshed,
             // but its bindings come from this source tree. Reading exports
@@ -949,9 +1113,19 @@ fn resolve_workspace_context_with_libraries(
             {
                 file_bindings.extend(included_names.iter().cloned());
             }
-            let (exports, resolved) = export_cache.entry(package.clone()).or_insert_with(|| {
-                installed_package_info(package, &library_roots, preferred_version.as_deref())
-            });
+            let (exports, resolved) = export_cache
+                .entry((file_lib_key.clone(), package.clone()))
+                .or_insert_with(|| {
+                    if let Some(scope) = library_scopes.get(&file_lib_key) {
+                        installed_package_info(
+                            package,
+                            &scope.roots,
+                            scope.preferred_version.as_deref(),
+                        )
+                    } else {
+                        (HashSet::new(), None)
+                    }
+                });
             if let Some(info) = resolved {
                 resolved_packages
                     .entry(package.clone())
@@ -1020,6 +1194,36 @@ fn resolve_workspace_context_with_libraries(
         }
     }
     attached_selections.retain(|_, selection| *selection != AttachmentSelection::All);
+    let package_collate = if single_package_root {
+        seen_package_root.and_then(|pkg_root| {
+            description_cache
+                .get(&pkg_root)
+                .and_then(|desc| desc.collate.clone())
+                .map(|files| PackageCollate {
+                    root: pkg_root,
+                    files,
+                })
+        })
+    } else {
+        None
+    };
+    let resolved_stub_drift = if config.typeshed_drift == ry_config::TypeshedDrift::Off {
+        BTreeMap::new()
+    } else {
+        let mut drift = BTreeMap::new();
+        for key in &library_scope_order {
+            if let Some(scope) = library_scopes.get(key) {
+                for (package, info) in
+                    stub_drift(&scope.roots, scope.preferred_version.as_deref(), user_stubs)
+                {
+                    if info.degrades(config.typeshed_drift) {
+                        drift.entry(package).or_insert(info);
+                    }
+                }
+            }
+        }
+        drift
+    };
     Ok(WorkspaceContext {
         attached_packages: attached,
         attached_selections,
@@ -1032,15 +1236,9 @@ fn resolve_workspace_context_with_libraries(
         load_bindings,
         degraded_scopes: degraded.into_iter().collect(),
         resolved_packages,
-        stub_drift: if config.typeshed_drift == ry_config::TypeshedDrift::Off {
-            BTreeMap::new()
-        } else {
-            stub_drift(&library_roots, preferred_version.as_deref(), user_stubs)
-                .into_iter()
-                .filter(|(_, drift)| drift.degrades(config.typeshed_drift))
-                .collect()
-        },
+        stub_drift: resolved_stub_drift,
         typeshed_trust: config.typeshed_trust,
+        package_collate,
     })
 }
 
@@ -1274,6 +1472,8 @@ struct DescriptionPackages {
     imports: HashSet<String>,
     suggests: HashSet<String>,
     enhances: HashSet<String>,
+    /// Parsed `Collate.<os>:` or `Collate:` entries relative to `R/`.
+    collate: Option<Vec<String>>,
 }
 
 impl DescriptionPackages {
@@ -1324,10 +1524,9 @@ impl DescriptionPackages {
     }
 }
 
-fn read_description_packages(root: &Path, overlays: &MetadataOverlays) -> DescriptionPackages {
-    let Some(text) = read_metadata_text(&root.join("DESCRIPTION"), overlays) else {
-        return DescriptionPackages::default();
-    };
+/// Parse DCF fields (including whitespace-indented continuation lines) from
+/// a `DESCRIPTION` file.
+fn parse_dcf_fields(text: &str) -> HashMap<String, String> {
     let mut fields: HashMap<String, String> = HashMap::new();
     let mut current = None::<String>;
     for line in text.lines() {
@@ -1349,6 +1548,85 @@ fn read_description_packages(root: &Path, overlays: &MetadataOverlays) -> Descri
             current = None;
         }
     }
+    fields
+}
+
+fn target_os_type() -> &'static str {
+    if cfg!(windows) { "windows" } else { "unix" }
+}
+
+/// R selects `c(paste0("Collate.", .OStype()), "Collate")`, taking the first
+/// field present in `DESCRIPTION` even if empty.
+fn active_collate_field<'a>(fields: &'a HashMap<String, String>, os_type: &str) -> Option<&'a str> {
+    let os_key = format!("Collate.{os_type}");
+    fields
+        .get(&os_key)
+        .or_else(|| fields.get("Collate"))
+        .map(String::as_str)
+}
+
+/// Parse a `Collate:` value matching R's `tools:::.read_collate_field` /
+/// `scan(what = character(), strip.white = TRUE, quiet = TRUE)`: whitespace
+/// separates tokens, single and double quotes group filenames containing
+/// spaces (with `\` escaping the next char inside quotes), `#` is literal,
+/// and duplicate entries keep their first position.
+fn parse_collate_field(value: &str) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut seen = HashSet::new();
+    let mut chars = value.chars().peekable();
+    while let Some(&ch) = chars.peek() {
+        if ch.is_ascii_whitespace() {
+            chars.next();
+            continue;
+        }
+        let mut token = String::new();
+        if ch == '\'' || ch == '"' {
+            let quote = ch;
+            chars.next();
+            while let Some(c) = chars.next() {
+                if c == '\\' {
+                    if let Some(escaped) = chars.next() {
+                        token.push(escaped);
+                    }
+                } else if c == quote {
+                    break;
+                } else {
+                    token.push(c);
+                }
+            }
+        } else {
+            while let Some(&c) = chars.peek() {
+                if c.is_ascii_whitespace() {
+                    break;
+                }
+                token.push(c);
+                chars.next();
+            }
+        }
+        let normalized = normalize_relative_posix(Path::new(&token));
+        if !normalized.is_empty() && seen.insert(normalized.clone()) {
+            files.push(normalized);
+        }
+    }
+    files
+}
+
+/// Read the `DESCRIPTION` `Collate.<os>:` / `Collate:` order for `root`.
+pub fn read_package_collate(root: &Path) -> Option<PackageCollate> {
+    let text = std::fs::read_to_string(root.join("DESCRIPTION")).ok()?;
+    let fields = parse_dcf_fields(&text);
+    let raw = active_collate_field(&fields, target_os_type())?;
+    Some(PackageCollate {
+        root: canonicalize_dir(root),
+        files: parse_collate_field(raw),
+    })
+}
+
+fn read_description_packages(root: &Path, overlays: &MetadataOverlays) -> DescriptionPackages {
+    let Some(text) = read_metadata_text(&root.join("DESCRIPTION"), overlays) else {
+        return DescriptionPackages::default();
+    };
+    let fields = parse_dcf_fields(&text);
     let packages = |field: &str| {
         fields
             .get(field)
@@ -1364,11 +1642,13 @@ fn read_description_packages(root: &Path, overlays: &MetadataOverlays) -> Descri
             .map(str::to_string)
             .collect()
     };
+    let collate = active_collate_field(&fields, target_os_type()).map(parse_collate_field);
     DescriptionPackages {
         depends: packages("Depends"),
         imports: packages("Imports"),
         suggests: packages("Suggests"),
         enhances: packages("Enhances"),
+        collate,
     }
 }
 
@@ -1651,60 +1931,42 @@ fn parse_namespace(path: &Path, overlay: Option<&str>) -> NamespaceMetadata {
     packages::namespace_metadata(&file)
 }
 
-/// Candidate R library roots that can be inspected without starting R.
-/// The depth is only for layouts whose version/platform directories sit
-/// between the root and the package directory.
-fn r_library_roots(all_paths: &[PathBuf]) -> Vec<LibraryRoot> {
-    // Hermetic mode: resolve nothing from the machine's R installation.
-    // The ecosystem regression harness sets this so committed snapshots
-    // do not depend on which packages happen to be installed locally.
-    if std::env::var_os("RY_NO_INSTALLED_LIBRARIES").is_some_and(|v| !v.is_empty() && v != "0") {
-        return Vec::new();
-    }
+/// Hermetic mode: resolve nothing from the machine's R installation.
+/// The ecosystem regression harness sets this so committed snapshots
+/// do not depend on which packages happen to be installed locally.
+fn installed_libraries_disabled() -> bool {
+    std::env::var_os("RY_NO_INSTALLED_LIBRARIES").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// Auto-discover `.uvr/library` when `uvr.toml` or `uvr.lock` sits at
+/// the project root (#812), `rv/library` when `rproject.toml` or
+/// `rv.lock` sits at the project root (#1032), and nearby `renv/library` roots.
+fn project_library_roots(start: &Path) -> Vec<LibraryRoot> {
     let mut roots = Vec::new();
-    let mut seen_project_libs = HashSet::new();
-    // Project library probes walk each file's ancestor directories; files in
-    // one directory share the walk, so probe each distinct directory once.
-    let mut seen_parents: HashSet<&Path> = HashSet::new();
-    for path in all_paths {
-        let start = if path.is_dir() {
-            path.as_path()
-        } else if let Some(parent) = path.parent() {
-            parent
-        } else {
-            continue;
-        };
-        if !seen_parents.insert(start) {
-            continue;
-        }
-        // Auto-discover `.uvr/library` when `uvr.toml` or `uvr.lock` sits at
-        // the project root (#812), `rv/library` when `rproject.toml` or
-        // `rv.lock` sits at the project root (#1032), and nearby `renv/library` roots.
-        if let Some(uvr) = start.ancestors().find_map(|ancestor| {
-            let has_uvr_marker =
-                ancestor.join("uvr.toml").is_file() || ancestor.join("uvr.lock").is_file();
-            let lib = ancestor.join(".uvr/library");
-            (has_uvr_marker && lib.is_dir()).then_some(lib)
-        }) && seen_project_libs.insert(uvr.clone())
-        {
-            roots.push(LibraryRoot::exact(uvr));
-        }
-        if let Some(rv) = start.ancestors().find_map(|ancestor| {
-            let lib = ancestor.join("rv/library");
-            (has_rv_project_marker(ancestor) && lib.is_dir()).then_some(lib)
-        }) && seen_project_libs.insert(rv.clone())
-        {
-            roots.push(LibraryRoot::nested(rv, 3));
-        }
-        if let Some(renv) = start
-            .ancestors()
-            .map(|ancestor| ancestor.join("renv/library"))
-            .find(|candidate| candidate.is_dir())
-            && seen_project_libs.insert(renv.clone())
-        {
-            roots.push(LibraryRoot::nested(renv, 3));
-        }
+    if let Some(uvr) = start.ancestors().find_map(|ancestor| {
+        let lib = ancestor.join(".uvr/library");
+        (has_uvr_project_marker(ancestor) && lib.is_dir()).then_some(lib)
+    }) {
+        roots.push(LibraryRoot::exact(uvr));
     }
+    if let Some(rv) = start.ancestors().find_map(|ancestor| {
+        let lib = ancestor.join("rv/library");
+        (has_rv_project_marker(ancestor) && lib.is_dir()).then_some(lib)
+    }) {
+        roots.push(LibraryRoot::nested(rv, 3));
+    }
+    if let Some(renv) = start
+        .ancestors()
+        .map(|ancestor| ancestor.join("renv/library"))
+        .find(|candidate| candidate.is_dir())
+    {
+        roots.push(LibraryRoot::nested(renv, 3));
+    }
+    roots
+}
+
+fn ambient_library_roots() -> Vec<LibraryRoot> {
+    let mut roots = Vec::new();
     for key in ["R_LIBS", "R_LIBS_USER", "R_LIBS_SITE"] {
         if let Some(value) = std::env::var_os(key) {
             roots.extend(std::env::split_paths(&value).filter_map(library_root_from_env_path));
@@ -1761,8 +2023,41 @@ fn r_library_roots(all_paths: &[PathBuf]) -> Vec<LibraryRoot> {
             ));
         }
     }
+    dedup_library_roots(&mut roots);
+    roots
+}
+
+fn dedup_library_roots(roots: &mut Vec<LibraryRoot>) {
     let mut seen = HashSet::new();
     roots.retain(|root| seen.insert((root.path.clone(), root.max_depth, root.strict_version)));
+}
+
+/// Candidate R library roots that can be inspected without starting R.
+/// The depth is only for layouts whose version/platform directories sit
+/// between the root and the package directory.
+fn r_library_roots(all_paths: &[PathBuf]) -> Vec<LibraryRoot> {
+    if installed_libraries_disabled() {
+        return Vec::new();
+    }
+    let mut roots = Vec::new();
+    // Project library probes walk each file's ancestor directories; files in
+    // one directory share the walk, so probe each distinct directory once.
+    let mut seen_parents: HashSet<&Path> = HashSet::new();
+    for path in all_paths {
+        let start = if path.is_dir() {
+            path.as_path()
+        } else if let Some(parent) = path.parent() {
+            parent
+        } else {
+            continue;
+        };
+        if !seen_parents.insert(start) {
+            continue;
+        }
+        roots.extend(project_library_roots(start));
+    }
+    roots.extend(ambient_library_roots());
+    dedup_library_roots(&mut roots);
     roots
 }
 
@@ -2719,6 +3014,145 @@ mod package_grouping_tests {
         assert!(!exports_46.is_empty());
         assert!(resolved_46.is_some());
     }
+
+    fn install_pkg(library: &Path, name: &str, version: &str, exports: &[&str]) {
+        let dir = library.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ns: String = exports.iter().map(|e| format!("export({e})\n")).collect();
+        std::fs::write(dir.join("NAMESPACE"), ns).unwrap();
+        std::fs::write(
+            dir.join("DESCRIPTION"),
+            format!("Package: {name}\nVersion: {version}\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn sibling_script_projects_group_separately_from_each_other_and_loose_scripts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+
+        let proj_renv = root.join("proj_renv");
+        std::fs::create_dir_all(proj_renv.join("renv/library")).unwrap();
+        let proj_rv = root.join("proj_rv");
+        std::fs::create_dir_all(proj_rv.join("rv/library")).unwrap();
+        std::fs::write(proj_rv.join("rproject.toml"), "[project]\nname = \"b\"\n").unwrap();
+        let proj_uvr = root.join("proj_uvr");
+        std::fs::create_dir_all(proj_uvr.join(".uvr/library")).unwrap();
+        std::fs::write(proj_uvr.join("uvr.lock"), "version = 1\n").unwrap();
+
+        let a1 = proj_renv.join("a1.R");
+        let a2 = proj_renv.join("sub/a2.R");
+        let b1 = proj_rv.join("b1.R");
+        let c1 = proj_uvr.join("c1.R");
+        let loose_1 = root.join("loose1.R");
+        let loose_2 = root.join("misc/loose2.R");
+        for path in [&a1, &a2, &b1, &c1, &loose_1, &loose_2] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x <- 1L\n").unwrap();
+        }
+        let paths: Vec<String> = [&a1, &a2, &b1, &c1, &loose_1, &loose_2]
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let groups = group_by_package_root(paths.iter().map(String::as_str));
+        assert_eq!(groups.len(), 4);
+        assert_eq!(groups[&Some(canonicalize_dir(&proj_renv))], vec![0, 1]);
+        assert_eq!(groups[&Some(canonicalize_dir(&proj_rv))], vec![2]);
+        assert_eq!(groups[&Some(canonicalize_dir(&proj_uvr))], vec![3]);
+        assert_eq!(groups[&None], vec![4, 5]);
+    }
+
+    #[test]
+    fn sibling_script_projects_isolate_exports_and_drift_in_grouped_and_direct_resolution() {
+        if installed_libraries_disabled() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let audited_vctrs = ry_typeshed::audited_version("vctrs").unwrap();
+        let major: u64 = audited_vctrs.split('.').next().unwrap().parse().unwrap();
+        let drifted_vctrs = format!("{}.0.0", major + 1);
+
+        let proj_a = root.join("proj_a");
+        let lib_a = proj_a.join("renv/library/R-4.5/x86_64-pc-linux-gnu");
+        install_pkg(&lib_a, "sharedpkg", "1.0.0", &["only_a"]);
+        install_pkg(&lib_a, "onlyinapkg", "0.1.0", &["exclusive_a"]);
+        install_pkg(&lib_a, "vctrs", audited_vctrs, &["vec_size"]);
+
+        let proj_b = root.join("proj_b");
+        let lib_b = proj_b.join("rv/library/4.5/x86_64-pc-linux-gnu");
+        std::fs::create_dir_all(&lib_b).unwrap();
+        std::fs::write(proj_b.join("rproject.toml"), "[project]\nname = \"b\"\n").unwrap();
+        install_pkg(&lib_b, "sharedpkg", "2.0.0", &["only_b"]);
+        install_pkg(&lib_b, "vctrs", &drifted_vctrs, &["vec_size"]);
+
+        let file_a_path = proj_a.join("a.R");
+        let file_b_path = proj_b.join("b.R");
+        let src_a = "library(sharedpkg)\nlibrary(onlyinapkg)\nlibrary(vctrs)\n";
+        let src_b = "library(sharedpkg)\nlibrary(onlyinapkg)\nlibrary(vctrs)\n";
+        std::fs::write(&file_a_path, src_a).unwrap();
+        std::fs::write(&file_b_path, src_b).unwrap();
+
+        let mut parser = ry_core::RParser::new().unwrap();
+        let file_a = parser.parse(file_a_path.to_str().unwrap(), src_a).unwrap();
+        let file_b = parser.parse(file_b_path.to_str().unwrap(), src_b).unwrap();
+        let config = ry_config::Config::default();
+        let stubs = BTreeMap::new();
+
+        // Grouped resolution isolates exports, resolved_packages, and stub_drift.
+        let grouped = resolve_grouped(&[&file_a, &file_b], &config, &stubs, root);
+        assert_eq!(grouped.len(), 2);
+        let group_a = grouped
+            .iter()
+            .filter_map(|r| r.as_ref().ok())
+            .find(|g| g.key == Some(canonicalize_dir(&proj_a)))
+            .expect("proj_a group");
+        let group_b = grouped
+            .iter()
+            .filter_map(|r| r.as_ref().ok())
+            .find(|g| g.key == Some(canonicalize_dir(&proj_b)))
+            .expect("proj_b group");
+
+        let a_bindings = &group_a.context.external_bindings[&file_a.path];
+        assert!(a_bindings.contains("only_a"), "{a_bindings:?}");
+        assert!(!a_bindings.contains("only_b"), "{a_bindings:?}");
+        assert!(a_bindings.contains("exclusive_a"), "{a_bindings:?}");
+        assert_eq!(
+            group_a.context.resolved_packages["sharedpkg"]
+                .version
+                .as_deref(),
+            Some("1.0.0")
+        );
+        assert!(
+            !group_a.context.stub_drift.contains_key("vctrs"),
+            "proj_a uses audited vctrs: {:?}",
+            group_a.context.stub_drift
+        );
+
+        let b_bindings = &group_b.context.external_bindings[&file_b.path];
+        assert!(b_bindings.contains("only_b"), "{b_bindings:?}");
+        assert!(!b_bindings.contains("only_a"), "{b_bindings:?}");
+        assert!(
+            !b_bindings.contains("exclusive_a"),
+            "proj_a's onlyinapkg leaked into proj_b: {b_bindings:?}"
+        );
+        assert_eq!(
+            group_b.context.resolved_packages["sharedpkg"]
+                .version
+                .as_deref(),
+            Some("2.0.0")
+        );
+        assert_eq!(group_b.context.stub_drift["vctrs"].installed, drifted_vctrs);
+
+        // Even direct resolve_workspace_context over both files keeps exports isolated.
+        let direct =
+            resolve_workspace_context(root, &config, vec![&file_a, &file_b], &stubs).unwrap();
+        let da = &direct.external_bindings[&file_a.path];
+        let db = &direct.external_bindings[&file_b.path];
+        assert!(da.contains("only_a") && !da.contains("only_b") && da.contains("exclusive_a"));
+        assert!(db.contains("only_b") && !db.contains("only_a") && !db.contains("exclusive_a"));
+    }
 }
 
 #[cfg(test)]
@@ -2841,5 +3275,186 @@ mod description_tests {
         assert!(vignette_allowed.contains("methods"));
         assert!(vignette_allowed.contains("stats4"));
         assert!(!vignette_allowed.contains("httr"));
+    }
+
+    #[test]
+    fn collate_field_parsing_handles_continuations_quotes_escapes_and_duplicates() {
+        let fields = parse_dcf_fields(concat!(
+            "Package: demo\n",
+            "Collate:\n",
+            "    z_defs.R\n",
+            "    'my file.R'\n",
+            "    \"other file.R\" 'a\\'b.R' \"c\\\"d.R\"\n",
+            "    unix/helper.R\n",
+            "    #hash.R\n",
+            "    z_defs.R\n",
+            "    a_uses.R\n",
+        ));
+        let raw = active_collate_field(&fields, "unix").unwrap();
+        assert_eq!(
+            parse_collate_field(raw),
+            vec![
+                "z_defs.R",
+                "my file.R",
+                "other file.R",
+                "a'b.R",
+                "c\"d.R",
+                "unix/helper.R",
+                "#hash.R",
+                "a_uses.R",
+            ]
+        );
+        assert!(parse_collate_field("   \n\t  ").is_empty());
+    }
+
+    #[test]
+    fn collate_field_prefers_os_specific_variant_with_fallback() {
+        let both = parse_dcf_fields(concat!(
+            "Package: demo\n",
+            "Collate: fallback.R a.R\n",
+            "Collate.unix: unix_first.R a.R\n",
+            "Collate.windows: win_first.R a.R\n",
+        ));
+        assert_eq!(
+            parse_collate_field(active_collate_field(&both, "unix").unwrap()),
+            vec!["unix_first.R", "a.R"]
+        );
+        assert_eq!(
+            parse_collate_field(active_collate_field(&both, "windows").unwrap()),
+            vec!["win_first.R", "a.R"]
+        );
+
+        let fallback_only = parse_dcf_fields("Package: demo\nCollate: z.R a.R\n");
+        assert_eq!(
+            parse_collate_field(active_collate_field(&fallback_only, "unix").unwrap()),
+            vec!["z.R", "a.R"]
+        );
+        assert_eq!(
+            parse_collate_field(active_collate_field(&fallback_only, "windows").unwrap()),
+            vec!["z.R", "a.R"]
+        );
+
+        // An empty OS-specific field overrides `Collate:` in R.
+        let empty_unix = parse_dcf_fields("Package: demo\nCollate: z.R a.R\nCollate.unix:\n");
+        assert!(parse_collate_field(active_collate_field(&empty_unix, "unix").unwrap()).is_empty());
+        assert_eq!(
+            parse_collate_field(active_collate_field(&empty_unix, "windows").unwrap()),
+            vec!["z.R", "a.R"]
+        );
+    }
+
+    #[test]
+    fn resolve_grouped_orders_package_files_by_collate_and_appends_unlisted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("pkg");
+        std::fs::create_dir_all(root.join("R/unix")).unwrap();
+        std::fs::create_dir_all(root.join("tests/testthat")).unwrap();
+        let os_field = format!("Collate.{}", target_os_type());
+        std::fs::write(
+            root.join("DESCRIPTION"),
+            format!(
+                "Package: demo\nVersion: 0.0.1\nCollate: a_fallback.R z_fallback.R\n{os_field}:\n    z_defs.R\n    missing.R\n    'my file.R'\n    unix/helper.R\n    a_uses.R\n"
+            ),
+        )
+        .unwrap();
+        let names = [
+            "R/a_uses.R",
+            "R/extra_b.R",
+            "R/extra_a.R",
+            "R/my file.R",
+            "R/unix/helper.R",
+            "R/z_defs.R",
+            "tests/testthat/test-a.R",
+        ];
+        let mut parser = ry_core::RParser::new().unwrap();
+        let owned: Vec<SourceFile> = names
+            .iter()
+            .map(|rel| {
+                let path = root.join(rel);
+                std::fs::write(&path, "x <- 1L\n").unwrap();
+                parser.parse(path.to_str().unwrap(), "x <- 1L\n").unwrap()
+            })
+            .collect();
+        let refs: Vec<&SourceFile> = owned.iter().collect();
+        let groups = resolve_grouped(
+            &refs,
+            &ry_config::Config::default(),
+            &BTreeMap::new(),
+            &root,
+        );
+        assert_eq!(groups.len(), 1);
+        let group = groups.into_iter().next().unwrap().unwrap();
+        let ordered: Vec<String> = group
+            .indices
+            .iter()
+            .map(|&i| {
+                Path::new(&owned[i].path)
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        assert_eq!(
+            ordered,
+            vec![
+                "R/z_defs.R",
+                "R/my file.R",
+                "R/unix/helper.R",
+                "R/a_uses.R",
+                "R/extra_a.R",
+                "R/extra_b.R",
+                "tests/testthat/test-a.R",
+            ]
+        );
+        assert_eq!(
+            group.context.package_collate.unwrap().files,
+            vec![
+                "z_defs.R",
+                "missing.R",
+                "my file.R",
+                "unix/helper.R",
+                "a_uses.R",
+            ]
+        );
+    }
+
+    #[test]
+    fn resolve_grouped_orders_package_files_alphabetically_without_collate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("pkg");
+        std::fs::create_dir_all(root.join("R")).unwrap();
+        std::fs::write(root.join("DESCRIPTION"), "Package: demo\nVersion: 0.0.1\n").unwrap();
+        let names = ["R/z.R", "R/b.R", "R/a.R"];
+        let mut parser = ry_core::RParser::new().unwrap();
+        let owned: Vec<SourceFile> = names
+            .iter()
+            .map(|rel| {
+                let path = root.join(rel);
+                std::fs::write(&path, "x <- 1L\n").unwrap();
+                parser.parse(path.to_str().unwrap(), "x <- 1L\n").unwrap()
+            })
+            .collect();
+        let refs: Vec<&SourceFile> = owned.iter().collect();
+        let groups = resolve_grouped(
+            &refs,
+            &ry_config::Config::default(),
+            &BTreeMap::new(),
+            &root,
+        );
+        let group = groups.into_iter().next().unwrap().unwrap();
+        let ordered: Vec<String> = group
+            .indices
+            .iter()
+            .map(|&i| {
+                Path::new(&owned[i].path)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(ordered, vec!["a.R", "b.R", "z.R"]);
+        assert!(group.context.package_collate.is_none());
     }
 }

@@ -288,8 +288,11 @@ impl ProjectCache {
         self.project.set_user_stubs(user_stubs);
         self.project.set_declaration_records(records);
         self.project.set_open_buffer_paths(open_paths.clone());
+        let mut order: Vec<String> = files.iter().map(|(path, _, _)| path.clone()).collect();
+        if let Some(collate) = &workspace.package_collate {
+            collate.order_paths(&mut order);
+        }
         ry_checker::frontend::set_workspace_context(&mut self.project, workspace);
-        let order: Vec<String> = files.iter().map(|(path, _, _)| path.clone()).collect();
         for (path, version, file) in files {
             let changed = self
                 .files

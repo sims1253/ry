@@ -30,3 +30,4 @@ mod suppression_journey;
 mod typehint_adoption;
 mod watched_closed_publish;
 mod watched_reconciliation;
+mod workspace_fidelity;

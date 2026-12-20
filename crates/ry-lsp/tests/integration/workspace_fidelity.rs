@@ -1,7 +1,9 @@
 //! LSP integration tests for DESCRIPTION `Collate:` ordering and sibling
 //! script project installed-library isolation (#1068).
 
-use crate::harness::{file_uri, has_ry040, join_session, spawn_session, sync_barrier};
+use crate::harness::{
+    cli_diagnostics, file_uri, has_ry040, join_session, spawn_session, sync_barrier,
+};
 use ry_testkit::FixtureProject;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -144,6 +146,49 @@ fn lsp_isolates_sibling_script_project_libraries_and_drift() {
     assert!(
         codes(&diags_b).contains(&"RY090"),
         "proj_b must still report RY090: {diags_b:?}"
+    );
+
+    join_session(session, server);
+}
+
+#[test]
+fn lsp_matches_cli_package_order_without_collate() {
+    let fixture = FixtureProject::empty().unwrap();
+    let non_r_def = "helper <- function(x) x + 1L\n";
+    let r_def = "helper <- function(x) paste0(x, \"!\")\n";
+    let caller = "run <- function() helper(1L) + 1L\n";
+    fixture
+        .write_file("DESCRIPTION", "Package: demo\nVersion: 0.1.0\n")
+        .unwrap();
+    fixture.write_file("NAMESPACE", "export(run)\n").unwrap();
+    // Non-`R/` path sorts before `R/` by full path string, so naive ordering
+    // lets `R/z_defs.R` override `A/defs.R` and emit RY040. Package ordering
+    // places `R/` files before non-`R/` files even without `Collate:`, so
+    // `A/defs.R` wins and RY040 stays silent in both CLI and LSP.
+    fixture.write_file("A/defs.R", non_r_def).unwrap();
+    fixture.write_file("R/z_defs.R", r_def).unwrap();
+    fixture.write_file("R/use.R", caller).unwrap();
+
+    let cli = cli_diagnostics(fixture.root(), ".", &[]);
+    let cli_has_ry040 = cli
+        .iter()
+        .any(|diag| diag.code == "RY040" && diag.path.replace('\\', "/").ends_with("R/use.R"));
+    assert!(
+        !cli_has_ry040,
+        "expected CLI to place R/ before non-R/ without Collate:, got: {cli:?}"
+    );
+
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    let use_uri = file_uri(&fixture.path("R/use.R"));
+    sync_barrier(&mut session, &use_uri);
+
+    let mark = session.publication_mark();
+    session.open(&use_uri, 1, caller).unwrap();
+    let published = session.published_diagnostics_after(&use_uri, mark).unwrap();
+    assert_eq!(
+        has_ry040(&published),
+        cli_has_ry040,
+        "expected LSP to match CLI package ordering without Collate:, got: {published:?}"
     );
 
     join_session(session, server);

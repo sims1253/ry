@@ -106,19 +106,31 @@ fn has_project_library_dir(dir: &Path) -> bool {
         .any(|kind| kind.library_root(dir).is_some())
 }
 
+/// Start directory for project-local R library lookup (`uvr`, `rv`, `renv`).
+/// Bare filenames have `parent() == Some("")`, which refers to `.`, while an
+/// empty path returns `None`.
+fn script_project_start_dir(path: &Path) -> Option<&Path> {
+    if path.as_os_str().is_empty() {
+        return None;
+    }
+    if path.is_dir() {
+        return Some(path);
+    }
+    let parent = path.parent()?;
+    if parent.as_os_str().is_empty() {
+        Some(Path::new("."))
+    } else {
+        Some(parent)
+    }
+}
+
 /// Nearest ancestor directory (starting at the path itself for
 /// directories, at the parent for files) holding a project-local R library
 /// (`.uvr/library` beside `uvr.toml`/`uvr.lock`, `rv/library` beside
-/// `rproject.toml`/`rv.lock`, or `renv/library`). Bare filenames with an
-/// empty or missing `parent()` return `None` instead of probing CWD.
+/// `rproject.toml`/`rv.lock`, or `renv/library`). Bare filenames normalize
+/// their empty `parent()` to `.` so `analysis.R` and `./analysis.R` agree.
 pub fn enclosing_script_project_root(path: &Path) -> Option<PathBuf> {
-    let start = if path.is_dir() {
-        path
-    } else {
-        path.parent()
-            .filter(|parent| !parent.as_os_str().is_empty())?
-    };
-    start
+    script_project_start_dir(path)?
         .ancestors()
         .find(|ancestor| has_project_library_dir(ancestor))
         .map(canonicalize_dir)
@@ -347,11 +359,19 @@ pub struct PackageCollate {
 impl PackageCollate {
     /// Reorder `paths` so package `R/` files follow `Collate:` order.
     /// `R/` files omitted from `Collate:` follow in C-locale alphabetical
-    /// order, and non-`R/` files follow in C-locale alphabetical order.
+    /// order, and non-`R/` files follow sorted by path string.
     pub fn order_paths(&self, paths: &mut [String]) {
-        let rank = package_collate_rank(Some(self));
-        paths.sort_by_cached_key(|path| package_order_key(Path::new(path), &self.root, &rank));
+        order_package_paths(&self.root, Some(self), paths);
     }
+}
+
+/// Reorder `paths` for a package rooted at `root`: `R/` files listed in
+/// `collate` come first in `Collate:` order, unlisted `R/` files (or all `R/`
+/// files when `collate` is `None`) follow in C-locale alphabetical order, and
+/// non-`R/` files follow sorted by path string.
+pub fn order_package_paths(root: &Path, collate: Option<&PackageCollate>, paths: &mut [String]) {
+    let rank = package_collate_rank(collate);
+    paths.sort_by_cached_key(|path| package_order_key(Path::new(path), root, &rank));
 }
 
 fn package_collate_rank(collate: Option<&PackageCollate>) -> HashMap<String, usize> {
@@ -420,6 +440,10 @@ pub struct WorkspaceContext {
     /// Minimum provenance tier required to trust embedded stub type claims
     /// (#994).
     pub typeshed_trust: ry_config::TypeshedTrust,
+    /// Canonical package root when the group belongs to a single package
+    /// (`DESCRIPTION` ancestor), used to apply package file ordering even
+    /// when `Collate:` is absent.
+    pub package_root: Option<PathBuf>,
     /// `DESCRIPTION` `Collate:` order when the group is a single package
     /// declaring `Collate.<os>:` or `Collate:`.
     pub package_collate: Option<PackageCollate>,
@@ -1087,17 +1111,10 @@ fn resolve_workspace_context_with_libraries(
         let mut file_attached: HashSet<String> = independently_attached.keys().cloned().collect();
         file_attached.extend(namespace_only.iter().cloned());
         let file_scope_id = if probe_libraries {
-            let file_path = Path::new(&file.path);
-            // Bare filenames whose `parent()` is `None` or `Some("")` skip
-            // CWD-relative project-library probing, matching
-            // `enclosing_script_project_root`.
-            let start = if file_path.is_dir() {
-                Some(file_path)
-            } else {
-                file_path
-                    .parent()
-                    .filter(|parent| !parent.as_os_str().is_empty())
-            };
+            // Reuse `script_project_start_dir` so bare filenames like
+            // `analysis.R` normalize to `.` and resolve identically to
+            // `./analysis.R`, matching `enclosing_script_project_root`.
+            let start = script_project_start_dir(Path::new(&file.path));
             let cached = start.and_then(|dir| dir_library_scope_cache.get(dir).copied());
             let id = if let Some(id) = cached {
                 id
@@ -1245,19 +1262,20 @@ fn resolve_workspace_context_with_libraries(
         }
     }
     attached_selections.retain(|_, selection| *selection != AttachmentSelection::All);
-    let package_collate = if single_package_root {
-        seen_package_root.and_then(|pkg_root| {
-            description_cache
-                .get(&pkg_root)
-                .and_then(|desc| desc.collate.clone())
-                .map(|files| PackageCollate {
-                    root: pkg_root,
-                    files,
-                })
-        })
+    let package_root = if single_package_root {
+        seen_package_root
     } else {
         None
     };
+    let package_collate = package_root.as_ref().and_then(|pkg_root| {
+        description_cache
+            .get(pkg_root)
+            .and_then(|desc| desc.collate.clone())
+            .map(|files| PackageCollate {
+                root: pkg_root.clone(),
+                files,
+            })
+    });
     // When a direct `resolve_workspace_context*` call spans multiple project
     // library scopes (sibling `uvr`/`rv`/`renv` roots), `stub_drift` retains
     // the first drifting scope's metadata per package name; grouped
@@ -1291,6 +1309,7 @@ fn resolve_workspace_context_with_libraries(
         resolved_packages,
         stub_drift: resolved_stub_drift,
         typeshed_trust: config.typeshed_trust,
+        package_root,
         package_collate,
     })
 }
@@ -3092,7 +3111,19 @@ mod package_grouping_tests {
         assert_eq!(groups[&Some(canonicalize_dir(&proj_rv))], vec![2]);
         assert_eq!(groups[&Some(canonicalize_dir(&proj_uvr))], vec![3]);
         assert_eq!(groups[&None], vec![4, 5]);
-        assert_eq!(enclosing_script_project_root(Path::new("foo.R")), None);
+        assert_eq!(
+            script_project_start_dir(Path::new("analysis.R")),
+            Some(Path::new("."))
+        );
+        assert_eq!(
+            script_project_start_dir(Path::new("./analysis.R")),
+            Some(Path::new("."))
+        );
+        assert_eq!(script_project_start_dir(Path::new("")), None);
+        assert_eq!(
+            enclosing_script_project_root(Path::new("analysis.R")),
+            enclosing_script_project_root(Path::new("./analysis.R"))
+        );
         assert_eq!(enclosing_script_project_root(Path::new("")), None);
     }
 

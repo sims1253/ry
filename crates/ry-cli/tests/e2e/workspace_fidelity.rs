@@ -264,3 +264,33 @@ fn sibling_script_projects_isolate_exports_and_stub_drift_when_checked_together(
         "expected onlyinapkg 0.1.0 in stderr: {stderr}"
     );
 }
+
+#[test]
+fn bare_cli_filename_finds_local_renv_library() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("proj");
+    let lib = proj.join("renv/library/R-4.5/x86_64-pc-linux-gnu");
+    install_versioned(&lib, "localpkg", "1.2.3", &["local_fn"]);
+    write(&proj, &[("analysis.R", "library(localpkg)\nlocal_fn()\n")]);
+
+    let run = |arg: &str| {
+        let out = check()
+            .cwd(&proj)
+            .env_remove("RY_NO_INSTALLED_LIBRARIES")
+            .args([arg, "--explain-files", "--output-format", "json"])
+            .run();
+        assert!(out.success(), "{arg}: {out:?}");
+        out.stderr()
+    };
+
+    let bare_stderr = run("analysis.R");
+    let dot_stderr = run("./analysis.R");
+    assert!(
+        bare_stderr.contains("ry: package localpkg 1.2.3"),
+        "expected bare analysis.R to find local renv library: {bare_stderr}"
+    );
+    assert!(
+        dot_stderr.contains("ry: package localpkg 1.2.3"),
+        "expected ./analysis.R to find local renv library: {dot_stderr}"
+    );
+}

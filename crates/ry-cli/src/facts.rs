@@ -108,6 +108,7 @@ fn workspace_value(workspace: &ry_workspace::WorkspaceContext) -> Value {
         "degraded_stubs": workspace.stub_drift.iter().map(|(package, drift)| {
             (package, json!({"installed": drift.installed, "audited": drift.audited}))
         }).collect::<BTreeMap<_, _>>(),
+        "package_collate": workspace.package_collate.as_ref().map(|collate| &collate.files),
     })
 }
 

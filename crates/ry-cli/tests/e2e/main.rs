@@ -30,3 +30,4 @@ mod undeclared_deps;
 mod user_call_arguments;
 mod uvr_interop;
 mod watch_e2e;
+mod workspace_fidelity;

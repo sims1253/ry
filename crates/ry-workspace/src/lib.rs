@@ -715,16 +715,17 @@ fn resolve_workspace_context_with_libraries(
     } else {
         Vec::new()
     };
-    let mut dir_library_key_cache: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
-    let mut library_scopes: HashMap<Vec<PathBuf>, LibraryScope> = HashMap::new();
-    let mut library_scope_order: Vec<Vec<PathBuf>> = Vec::new();
+    let mut dir_library_scope_cache: HashMap<PathBuf, usize> = HashMap::new();
+    let mut library_scope_ids: HashMap<Vec<PathBuf>, usize> = HashMap::new();
+    let mut library_scopes: Vec<LibraryScope> = Vec::new();
     let mut namespace_cache: HashMap<PathBuf, NamespaceMetadata> = HashMap::new();
-    // Key export resolution by (project_library_key, package) so sibling
-    // script projects with separate renv/rv/uvr libraries never share cached
-    // exports or resolved package metadata even when resolved in one call.
-    type ExportCacheKey = (Vec<PathBuf>, String);
+    // Key export resolution by (scope_id, package) so sibling script projects
+    // with separate renv/rv/uvr libraries never share cached exports or
+    // resolved package metadata even when resolved in one call.
+    type ExportCacheKey = (usize, String);
     type ExportCacheEntry = (HashSet<String>, Option<ResolvedPackage>);
     let mut export_cache: HashMap<ExportCacheKey, ExportCacheEntry> = HashMap::new();
+    let empty_export_entry: ExportCacheEntry = (HashSet::new(), None);
     let mut dataset_cache: HashMap<PathBuf, DataInventory> = HashMap::new();
     let mut source_binding_cache: HashMap<PathBuf, SourceBindings> = HashMap::new();
     let mut native_inventory_cache = HashMap::new();
@@ -1050,37 +1051,48 @@ fn resolve_workspace_context_with_libraries(
         let namespace_only = packages::with_attached(file_namespace_only, user_stubs);
         let mut file_attached: HashSet<String> = independently_attached.keys().cloned().collect();
         file_attached.extend(namespace_only.iter().cloned());
-        let file_lib_key = if probe_libraries {
+        let file_scope_id = if probe_libraries {
             let file_path = Path::new(&file.path);
+            // Match `r_library_roots`: when a path has no parent directory
+            // (e.g. a bare filename with `parent()` equal to `None` or `""`),
+            // skip project-library probing rather than inspecting CWD-relative
+            // `.uvr/library`, `rv/library`, or `renv/library` paths.
             let start = if file_path.is_dir() {
+                Some(file_path)
+            } else {
                 file_path
-            } else {
-                file_path.parent().unwrap_or_else(|| Path::new(""))
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
             };
-            if let Some(cached) = dir_library_key_cache.get(start) {
-                cached.clone()
+            let cached = start.and_then(|dir| dir_library_scope_cache.get(dir).copied());
+            let id = if let Some(id) = cached {
+                id
             } else {
-                let project_roots = project_library_roots(start);
+                let project_roots = start.map(project_library_roots).unwrap_or_default();
                 let key: Vec<PathBuf> = project_roots.iter().map(|r| r.path.clone()).collect();
-                if !library_scopes.contains_key(&key) {
+                let id = if let Some(&existing) = library_scope_ids.get(&key) {
+                    existing
+                } else {
                     let mut roots = project_roots;
                     roots.extend(ambient_roots.iter().cloned());
                     dedup_library_roots(&mut roots);
                     let preferred_version = current_r_minor_version(&roots);
-                    library_scope_order.push(key.clone());
-                    library_scopes.insert(
-                        key.clone(),
-                        LibraryScope {
-                            roots,
-                            preferred_version,
-                        },
-                    );
+                    let id = library_scopes.len();
+                    library_scopes.push(LibraryScope {
+                        roots,
+                        preferred_version,
+                    });
+                    library_scope_ids.insert(key, id);
+                    id
+                };
+                if let Some(dir) = start {
+                    dir_library_scope_cache.insert(dir.to_path_buf(), id);
                 }
-                dir_library_key_cache.insert(start.to_path_buf(), key.clone());
-                key
-            }
+                id
+            };
+            Some(id)
         } else {
-            Vec::new()
+            None
         };
         for package in &file_attached {
             // The package currently being checked gets any shipped typeshed,
@@ -1113,19 +1125,24 @@ fn resolve_workspace_context_with_libraries(
             {
                 file_bindings.extend(included_names.iter().cloned());
             }
-            let (exports, resolved) = export_cache
-                .entry((file_lib_key.clone(), package.clone()))
-                .or_insert_with(|| {
-                    if let Some(scope) = library_scopes.get(&file_lib_key) {
+            let (exports, resolved) = match file_scope_id {
+                Some(scope_id) => export_cache
+                    .entry((scope_id, package.clone()))
+                    .or_insert_with(|| {
+                        let scope = &library_scopes[scope_id];
                         installed_package_info(
                             package,
                             &scope.roots,
                             scope.preferred_version.as_deref(),
                         )
-                    } else {
-                        (HashSet::new(), None)
-                    }
-                });
+                    }),
+                None => &empty_export_entry,
+            };
+            // When a direct `resolve_workspace_context*` call spans multiple
+            // project library scopes (sibling `uvr`/`rv`/`renv` roots),
+            // `resolved_packages` retains the first scope's metadata per
+            // package name; grouped production callers (`resolve_grouped`)
+            // get one isolated scope per group.
             if let Some(info) = resolved {
                 resolved_packages
                     .entry(package.clone())
@@ -1207,18 +1224,20 @@ fn resolve_workspace_context_with_libraries(
     } else {
         None
     };
+    // When a direct `resolve_workspace_context*` call spans multiple project
+    // library scopes (sibling `uvr`/`rv`/`renv` roots), `stub_drift` retains
+    // the first drifting scope's metadata per package name; grouped
+    // production callers (`resolve_grouped`) get one isolated scope per group.
     let resolved_stub_drift = if config.typeshed_drift == ry_config::TypeshedDrift::Off {
         BTreeMap::new()
     } else {
         let mut drift = BTreeMap::new();
-        for key in &library_scope_order {
-            if let Some(scope) = library_scopes.get(key) {
-                for (package, info) in
-                    stub_drift(&scope.roots, scope.preferred_version.as_deref(), user_stubs)
-                {
-                    if info.degrades(config.typeshed_drift) {
-                        drift.entry(package).or_insert(info);
-                    }
+        for scope in &library_scopes {
+            for (package, info) in
+                stub_drift(&scope.roots, scope.preferred_version.as_deref(), user_stubs)
+            {
+                if info.degrades(config.typeshed_drift) {
+                    drift.entry(package).or_insert(info);
                 }
             }
         }
@@ -1609,17 +1628,6 @@ fn parse_collate_field(value: &str) -> Vec<String> {
         }
     }
     files
-}
-
-/// Read the `DESCRIPTION` `Collate.<os>:` / `Collate:` order for `root`.
-pub fn read_package_collate(root: &Path) -> Option<PackageCollate> {
-    let text = std::fs::read_to_string(root.join("DESCRIPTION")).ok()?;
-    let fields = parse_dcf_fields(&text);
-    let raw = active_collate_field(&fields, target_os_type())?;
-    Some(PackageCollate {
-        root: canonicalize_dir(root),
-        files: parse_collate_field(raw),
-    })
 }
 
 fn read_description_packages(root: &Path, overlays: &MetadataOverlays) -> DescriptionPackages {

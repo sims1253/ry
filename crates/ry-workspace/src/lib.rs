@@ -137,11 +137,16 @@ pub struct ResolvedGroup {
 /// `NAMESPACE`) keyed by path, overlaying the filesystem during resolution.
 pub type MetadataOverlays = BTreeMap<PathBuf, String>;
 
-fn read_metadata_text(path: &Path, overlays: &MetadataOverlays) -> Option<String> {
+fn read_metadata_text<'a>(
+    path: &Path,
+    overlays: &'a MetadataOverlays,
+) -> Option<std::borrow::Cow<'a, str>> {
     if let Some(text) = overlays.get(path) {
-        return Some(text.clone());
+        return Some(std::borrow::Cow::Borrowed(text.as_str()));
     }
-    std::fs::read_to_string(path).ok()
+    std::fs::read_to_string(path)
+        .ok()
+        .map(std::borrow::Cow::Owned)
 }
 
 /// Group `files` by package and resolve each group against its own root.

@@ -681,25 +681,80 @@ impl IndexWriter {
             closed_path.file_name().and_then(|name| name.to_str()),
             Some("DESCRIPTION" | "NAMESPACE")
         );
+        if is_package_metadata {
+            self.clear([uri]);
+            let Some(metadata_dir) = closed_path
+                .parent()
+                .filter(|dir| !dir.as_os_str().is_empty())
+            else {
+                return;
+            };
+            let canonical_dir = ry_config::canonical_path(metadata_dir)
+                .unwrap_or_else(|_| metadata_dir.to_path_buf());
+            let has_disk_description = metadata_dir.join("DESCRIPTION").is_file();
+            let matching_folder_roots: Vec<PathBuf> = {
+                let state = lock(&self.state);
+                state
+                    .folder_contexts
+                    .iter()
+                    .filter(|ctx| {
+                        ctx.workspace_contexts
+                            .contains_key(&Some(canonical_dir.clone()))
+                            || ctx.root == metadata_dir
+                            || ctx.root == canonical_dir
+                    })
+                    .map(|ctx| ctx.root.clone())
+                    .collect()
+            };
+            if !has_disk_description && matching_folder_roots.is_empty() {
+                return;
+            }
+            if has_disk_description {
+                self.refresh_package_contexts(std::slice::from_ref(&path));
+            } else {
+                let mut failed = false;
+                for folder_root in matching_folder_roots {
+                    if !self.refresh_package_context(folder_root, Some(canonical_dir.clone())) {
+                        failed = true;
+                        break;
+                    }
+                }
+                if failed {
+                    self.rescan();
+                }
+            }
+            let under_metadata_dir = |candidate: &str| {
+                let p = Path::new(candidate);
+                p.starts_with(metadata_dir) || p.starts_with(&canonical_dir)
+            };
+            let mut to_publish: Vec<String> = lock(&self.state)
+                .docs
+                .paths()
+                .into_iter()
+                .filter(|candidate| under_metadata_dir(candidate))
+                .collect();
+            to_publish.extend(
+                self.published_uris
+                    .keys()
+                    .filter(|candidate| under_metadata_dir(candidate))
+                    .cloned(),
+            );
+            if !to_publish.is_empty() {
+                self.request(to_publish);
+            }
+            return;
+        }
         // The last-saved bytes become the indexed snapshot, converging
         // with a fresh server.
-        let refreshed = if is_package_metadata {
-            true
-        } else {
-            self.refresh_disk_entry(closed_path)
-        };
-        if refreshed {
+        if self.refresh_disk_entry(closed_path) {
             self.refresh_package_contexts(std::slice::from_ref(&path));
         }
         self.clear([uri]);
-        // Names the closed buffer defined (or package metadata it overrode)
-        // can change diagnostics in remaining open or indexed files.
-        let mut to_publish = lock(&self.state).docs.paths();
-        if is_package_metadata {
-            to_publish.extend(self.published_uris.keys().cloned());
-        }
-        if !to_publish.is_empty() {
-            self.request(to_publish);
+        // Names the closed buffer defined can change diagnostics in the
+        // documents still open.
+        let open = lock(&self.state).docs.paths();
+        if !open.is_empty() {
+            self.request(open);
         }
     }
 
@@ -957,7 +1012,7 @@ impl IndexWriter {
     /// open metadata files). The fallback root is never indexed.
     fn rescan(&mut self) {
         self.indexed = true;
-        let (roots, open_doc_paths, open_all_paths, overlays) = {
+        let (roots, open_docs, open_all_paths, metadata_buffers) = {
             let state = lock(&self.state);
             let roots: Vec<_> = state
                 .folder_contexts
@@ -972,21 +1027,22 @@ impl IndexWriter {
                 })
                 .collect();
             let all_paths: HashSet<String> = state.docs.paths().into_iter().collect();
-            let eligible_paths: Vec<String> = all_paths
+            let open_docs: Vec<(String, i32)> = all_paths
                 .iter()
                 .filter(|path| state.eligibility_for_path(path))
-                .cloned()
+                .filter_map(|path| Some((path.clone(), state.docs.active(path)?.version)))
                 .collect();
-            let overlays = metadata_overlays(&state);
-            (roots, eligible_paths, all_paths, overlays)
+            let metadata_buffers = snapshot_metadata_buffers(&state);
+            (roots, open_docs, all_paths, metadata_buffers)
         };
         if roots.is_empty() {
             return;
         }
-        let mut parsed_open: HashMap<String, Arc<SourceFile>> = HashMap::new();
-        for doc_path in open_doc_paths {
+        let overlays = build_metadata_overlays(metadata_buffers);
+        let mut parsed_open: HashMap<String, (i32, Arc<SourceFile>)> = HashMap::new();
+        for (doc_path, version) in open_docs {
             if let Ok((file, _)) = parsed_file(&self.state, &doc_path) {
-                parsed_open.insert(doc_path, file);
+                parsed_open.insert(doc_path, (version, file));
             }
         }
         let (disk_files, contexts, truncated) = {
@@ -1001,32 +1057,46 @@ impl IndexWriter {
                 // Merge disk files with eligible open buffers (open buffers
                 // shadow their disk twins). Each package group resolves
                 // against its own root; loose scripts resolve against root.
-                let mut merged: HashMap<&str, &SourceFile> = outcome
+                let mut merged: Vec<PackageFile> = outcome
                     .files
                     .iter()
                     .filter(|(path, _)| !open_all_paths.contains(path.as_str()))
-                    .map(|(path, file)| (path.as_str(), file.as_ref()))
+                    .map(|(path, file)| (path.clone(), 0, Arc::clone(file)))
                     .collect();
-                for (path, file) in &parsed_open {
+                for (path, (version, file)) in &parsed_open {
                     if Path::new(path).starts_with(root) {
-                        merged.insert(path.as_str(), file.as_ref());
+                        merged.push((path.clone(), *version, Arc::clone(file)));
                     }
                 }
-                let mut paths: Vec<&str> = merged.keys().copied().collect();
-                paths.sort();
-                let files: Vec<&SourceFile> = paths.iter().map(|path| merged[path]).collect();
+                merged.sort_by(|a, b| a.0.cmp(&b.0));
+                let files: Vec<&SourceFile> =
+                    merged.iter().map(|(_, _, file)| file.as_ref()).collect();
                 let mut folder_contexts = HashMap::new();
+                let mut folder_inputs = HashMap::new();
                 for group in ry_workspace::resolve_grouped_with_overlays(
                     &files, config, stubs, root, &overlays,
                 ) {
                     match group {
                         Ok(group) => {
+                            let group_files: Vec<PackageFile> = group
+                                .indices
+                                .iter()
+                                .map(|&idx| merged[idx].clone())
+                                .collect();
+                            let resolution_root = ry_config::canonical_path(&group.resolution_root)
+                                .unwrap_or(group.resolution_root);
+                            let input_key = WorkspaceInputKey::from_inputs(
+                                resolution_root,
+                                &group_files,
+                                &overlays,
+                            );
+                            folder_inputs.insert(group.key.clone(), input_key);
                             folder_contexts.insert(group.key, group.context);
                         }
                         Err(error) => tracing::warn!(%error, "workspace resolution degraded"),
                     }
                 }
-                contexts.push((root.clone(), folder_contexts));
+                contexts.push((root.clone(), folder_contexts, folder_inputs));
                 all_disk_files.extend(outcome.files);
             }
             (all_disk_files, contexts, all_truncated)
@@ -1069,8 +1139,11 @@ impl IndexWriter {
             let mut state = lock(&self.state);
             state.disk_files = disk_files;
             for ctx in &mut state.folder_contexts {
-                if let Some((_, wc)) = contexts.iter().find(|(root, _)| root == &ctx.root) {
+                if let Some((_, wc, inputs)) =
+                    contexts.iter().find(|(root, _, _)| root == &ctx.root)
+                {
                     ctx.workspace_contexts = wc.clone();
+                    ctx.workspace_inputs = inputs.clone();
                 }
             }
         }
@@ -1173,7 +1246,7 @@ impl IndexWriter {
     /// current disk files overlaid with eligible open buffers and open
     /// metadata files. Returns false when resolution failed.
     fn refresh_package_context(&self, folder_root: PathBuf, package_root: Option<PathBuf>) -> bool {
-        let (mut candidates, open_to_parse, config, stubs, overlays) = {
+        let (mut candidates, open_to_parse, config, stubs, metadata_buffers) = {
             let state = lock(&self.state);
             let Some(ctx) = state
                 .folder_contexts
@@ -1182,55 +1255,72 @@ impl IndexWriter {
             else {
                 return true;
             };
-            let candidates: Vec<(String, Arc<SourceFile>)> = state
+            let candidates: Vec<PackageFile> = state
                 .disk_files
                 .iter()
                 .filter(|(path, _)| !state.docs.contains(path))
                 .filter(|(path, _)| Path::new(path).starts_with(&folder_root))
-                .map(|(path, file)| (path.clone(), Arc::clone(file)))
+                .map(|(path, file)| (path.clone(), 0, Arc::clone(file)))
                 .collect();
-            let open_to_parse: Vec<String> = state
+            let open_to_parse: Vec<(String, i32)> = state
                 .docs
                 .paths()
                 .into_iter()
                 .filter(|path| {
                     Path::new(path).starts_with(&folder_root) && state.eligibility_for_path(path)
                 })
+                .filter_map(|path| Some((path.clone(), state.docs.active(&path)?.version)))
                 .collect();
             (
                 candidates,
                 open_to_parse,
                 ctx.session.config().clone(),
                 Arc::clone(ctx.session.stubs()),
-                metadata_overlays(&state),
+                snapshot_metadata_buffers(&state),
             )
         };
-        for doc_path in open_to_parse {
+        let overlays = build_metadata_overlays(metadata_buffers);
+        for (doc_path, version) in open_to_parse {
             if let Ok((file, _)) = parsed_file(&self.state, &doc_path) {
-                candidates.push((doc_path, file));
+                candidates.push((doc_path, version, file));
             }
         }
         candidates.sort_by(|a, b| a.0.cmp(&b.0));
         let (key, root) = (package_root.clone(), folder_root.clone());
         // Grouping probes the filesystem, so it runs outside the state lock.
-        let resolved = {
+        let (context, input_key) = {
             // The full scan's grouping, so a report stays its own group.
             let groups = ry_workspace::group_by_package_root(
-                candidates.iter().map(|(path, _)| path.as_str()),
+                candidates.iter().map(|(path, _, _)| path.as_str()),
             );
-            let files: Vec<&SourceFile> = groups
+            let group_files: Vec<PackageFile> = groups
                 .get(&key)
                 .into_iter()
                 .flatten()
-                .map(|&index| candidates[index].1.as_ref())
+                .map(|&index| candidates[index].clone())
                 .collect();
-            resolve_group_live(key.as_deref(), &root, &files, &config, &stubs, &overlays)
-        };
-        let context = match resolved {
-            Ok(context) => context,
-            Err(error) => {
-                tracing::warn!(%error, "incremental workspace resolution degraded");
-                return false;
+            let refs: Vec<&SourceFile> = group_files
+                .iter()
+                .map(|(_, _, file)| file.as_ref())
+                .collect();
+            let effective_fallback = effective_fallback_root(&root, &group_files);
+            let resolution_root = group_resolution_root(key.as_deref(), effective_fallback);
+            match resolve_group_live(
+                key.as_deref(),
+                effective_fallback,
+                &refs,
+                &config,
+                &stubs,
+                &overlays,
+            ) {
+                Ok(context) => (
+                    context,
+                    WorkspaceInputKey::from_inputs(resolution_root, &group_files, &overlays),
+                ),
+                Err(error) => {
+                    tracing::warn!(%error, "incremental workspace resolution degraded");
+                    return false;
+                }
             }
         };
         if let Some(ctx) = lock(&self.state)
@@ -1238,7 +1328,8 @@ impl IndexWriter {
             .iter_mut()
             .find(|ctx| ctx.root == folder_root)
         {
-            ctx.workspace_contexts.insert(package_root, context);
+            ctx.workspace_contexts.insert(package_root.clone(), context);
+            ctx.workspace_inputs.insert(package_root, input_key);
         }
         self.notify_degraded_scopes();
         true
@@ -1449,18 +1540,20 @@ impl IndexWriter {
 
         // Every open buffer, eligible or not, hides its disk copy from box.
         let open_paths: HashSet<String> = open_uris.keys().cloned().collect();
-        let overlays = metadata_overlays(&lock(&self.state));
 
         struct PackageCheckJob {
+            owner: Option<PathBuf>,
             ctx: Arc<FolderAnalysisContext>,
             package_root: Option<PathBuf>,
             cached_workspace: Option<ry_workspace::WorkspaceContext>,
+            cached_input: Option<WorkspaceInputKey>,
             cache: Arc<Mutex<ProjectCache>>,
             files: Vec<PackageFile>,
         }
         let mut jobs: Vec<PackageCheckJob> = Vec::with_capacity(partitions.len());
-        {
+        let metadata_buffers = {
             let mut state = lock(&self.state);
+            let metadata_buffers = snapshot_metadata_buffers(&state);
             let mut snapshots: HashMap<Option<PathBuf>, Arc<FolderAnalysisContext>> =
                 HashMap::new();
             for (owner, package_root, files) in partitions {
@@ -1476,20 +1569,25 @@ impl IndexWriter {
                 };
                 let cache = Arc::clone(ctx.package_caches.entry(package_root.clone()).or_default());
                 let cached_workspace = ctx.workspace_contexts.get(&package_root).cloned();
+                let cached_input = ctx.workspace_inputs.get(&package_root).cloned();
                 let ctx = Arc::clone(
                     snapshots
-                        .entry(owner)
+                        .entry(owner.clone())
                         .or_insert_with(|| Arc::new(ctx.clone())),
                 );
                 jobs.push(PackageCheckJob {
+                    owner,
                     ctx,
                     package_root,
                     cached_workspace,
+                    cached_input,
                     cache,
                     files,
                 });
             }
-        }
+            metadata_buffers
+        };
+        let overlays = build_metadata_overlays(metadata_buffers);
 
         let colliding_paths: HashSet<String> = open_uris
             .iter()
@@ -1497,34 +1595,50 @@ impl IndexWriter {
             .map(|(path, _)| path.clone())
             .collect();
         let mut all_results: Vec<(Arc<FolderAnalysisContext>, ProjectCheckResult)> = Vec::new();
+        let mut updated_contexts: Vec<(
+            Option<PathBuf>,
+            Option<PathBuf>,
+            ry_workspace::WorkspaceContext,
+            WorkspaceInputKey,
+        )> = Vec::new();
         for job in jobs {
-            let needs_live_resolution = job.cached_workspace.is_none()
-                || job
-                    .files
-                    .iter()
-                    .any(|(path, _, _)| open_paths.contains(path))
-                || has_metadata_overlay_for_group(
-                    job.package_root.as_deref(),
-                    &job.ctx.root,
-                    &overlays,
-                );
-            let workspace = if needs_live_resolution {
+            let effective_fallback = effective_fallback_root(&job.ctx.root, &job.files);
+            let resolution_root =
+                group_resolution_root(job.package_root.as_deref(), effective_fallback);
+            let cache_hit = job
+                .cached_workspace
+                .as_ref()
+                .zip(job.cached_input.as_ref())
+                .is_some_and(|(_, input)| input.matches(&resolution_root, &job.files, &overlays));
+            let workspace = if cache_hit {
+                job.cached_workspace.expect("checked above")
+            } else {
                 let refs: Vec<&SourceFile> =
                     job.files.iter().map(|(_, _, file)| file.as_ref()).collect();
-                resolve_group_live(
+                match resolve_group_live(
                     job.package_root.as_deref(),
-                    &job.ctx.root,
+                    effective_fallback,
                     &refs,
                     job.ctx.session.config(),
                     job.ctx.session.stubs(),
                     &overlays,
-                )
-                .unwrap_or_else(|error| {
-                    tracing::warn!(%error, "live workspace resolution degraded");
-                    job.cached_workspace.unwrap_or_default()
-                })
-            } else {
-                job.cached_workspace.unwrap_or_default()
+                ) {
+                    Ok(context) => {
+                        let input_key =
+                            WorkspaceInputKey::from_inputs(resolution_root, &job.files, &overlays);
+                        updated_contexts.push((
+                            job.owner,
+                            job.package_root,
+                            context.clone(),
+                            input_key,
+                        ));
+                        context
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "live workspace resolution degraded");
+                        job.cached_workspace.unwrap_or_default()
+                    }
+                }
             };
             let mut project = lock(&job.cache);
             let (ctx, result) = {
@@ -1560,8 +1674,29 @@ impl IndexWriter {
         }
 
         // An edit during the check invalidates the whole result.
-        if lock(&self.state).diag_generation != generation {
-            return None;
+        let installed_contexts = {
+            let mut state = lock(&self.state);
+            if state.diag_generation != generation {
+                return None;
+            }
+            let had_updates = !updated_contexts.is_empty();
+            for (owner, package_root, context, input_key) in updated_contexts {
+                let ctx = match &owner {
+                    Some(root) => state
+                        .folder_contexts
+                        .iter_mut()
+                        .find(|ctx| &ctx.root == root),
+                    None => Some(&mut state.fallback),
+                };
+                if let Some(ctx) = ctx {
+                    ctx.workspace_contexts.insert(package_root.clone(), context);
+                    ctx.workspace_inputs.insert(package_root, input_key);
+                }
+            }
+            had_updates
+        };
+        if installed_contexts {
+            self.notify_degraded_scopes();
         }
 
         let diagnostic_versions: HashMap<_, _> = doc_versions.into_iter().collect();

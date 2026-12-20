@@ -162,7 +162,7 @@ impl Checker {
         } else {
             self.infer_placeholder_chain(base, lhs_t, form, span_of(base), scope)?
         };
-        Some(self.infer_index(base_t, *kind, args, span, false, scope))
+        Some(self.infer_index(base_t, *kind, args, span, false, None, scope))
     }
 
     pub(crate) fn infer_pipe(

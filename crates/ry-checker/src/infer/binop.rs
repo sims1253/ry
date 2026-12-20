@@ -13,6 +13,8 @@ pub(crate) struct OperandEvidence {
     pub known_null: bool,
     pub dispatchable_null: bool,
     pub plain_vectors: bool,
+    pub lhs_origin: Option<crate::value_origin::ValueOrigin>,
+    pub rhs_origin: Option<crate::value_origin::ValueOrigin>,
 }
 
 impl Checker {
@@ -98,6 +100,8 @@ impl Checker {
             known_null: known_null_is_actionable,
             dispatchable_null,
             plain_vectors,
+            lhs_origin,
+            rhs_origin,
         } = operand_proof;
         if matches!(op, BinOpKind::Colon) {
             // `Expr::BinOp` inference handles `:` with its endpoint syntax;
@@ -126,7 +130,18 @@ impl Checker {
         // (#1010).
         if op.is_arithmetic() && self.non_numeric_value_kind_arithmetic(op, &lt, &rt, scope) {
             scope.invalidate_ops_environment();
-            self.emit(
+            let mut related = Vec::new();
+            if matches!(lt.mode, Mode::Environment | Mode::Language)
+                && let Some(origin) = &lhs_origin
+            {
+                origin.push_related(&mut related);
+            }
+            if matches!(rt.mode, Mode::Environment | Mode::Language)
+                && let Some(origin) = &rhs_origin
+            {
+                origin.push_related(&mut related);
+            }
+            self.emit_related(
                 Severity::Error,
                 span,
                 "RY040",
@@ -134,6 +149,7 @@ impl Checker {
                     "cannot apply arithmetic op to `{}` and `{}`",
                     lt.mode, rt.mode
                 ),
+                related,
             );
             return RType::unknown();
         }
@@ -168,6 +184,8 @@ impl Checker {
                         known_null_is_actionable,
                         dispatchable_null,
                         scope.unseen_callee_argument,
+                        lhs_origin.as_ref(),
+                        rhs_origin.as_ref(),
                     );
                     if op.is_arithmetic() && !result.mode.is_unknown() {
                         result.class = result_class;
@@ -209,6 +227,8 @@ impl Checker {
             known_null_is_actionable,
             dispatchable_null,
             scope.unseen_callee_argument,
+            lhs_origin.as_ref(),
+            rhs_origin.as_ref(),
         );
         if let Some(class) = fallback_class
             && !result.mode.is_unknown()
@@ -256,6 +276,8 @@ impl Checker {
         known_null_is_actionable: bool,
         dispatchable_null: bool,
         unseen_callee_argument: bool,
+        lhs_origin: Option<&crate::value_origin::ValueOrigin>,
+        rhs_origin: Option<&crate::value_origin::ValueOrigin>,
     ) -> RType {
         let is_compare = is_comparison(op);
         let is_logic = matches!(
@@ -358,11 +380,23 @@ impl Checker {
         if known_null_is_actionable
             && (matches!(lt_mode, Mode::Null) || matches!(rt_mode, Mode::Null))
         {
-            self.emit(
+            let mut related = Vec::new();
+            if matches!(lt_mode, Mode::Null)
+                && let Some(origin) = lhs_origin
+            {
+                origin.push_related(&mut related);
+            }
+            if matches!(rt_mode, Mode::Null)
+                && let Some(origin) = rhs_origin
+            {
+                origin.push_related(&mut related);
+            }
+            self.emit_related(
                 Severity::Error,
                 span,
                 "RY040",
                 "arithmetic with `NULL` produces `numeric(0)`; the operand is known to be NULL",
+                related,
             );
             return RType::unknown();
         }
@@ -383,7 +417,31 @@ impl Checker {
         if dispatchable_null {
             return RType::unknown();
         }
-        self.emit(
+        let mut related = Vec::new();
+        let offending = |mode: Mode| {
+            !mode.is_unknown()
+                && !matches!(
+                    mode,
+                    Mode::Integer | Mode::Double | Mode::Logical | Mode::Complex
+                )
+        };
+        let lhs_bad = offending(lt_mode);
+        let rhs_bad = offending(rt_mode);
+        if lhs_bad && let Some(origin) = lhs_origin {
+            origin.push_related(&mut related);
+        }
+        if rhs_bad && let Some(origin) = rhs_origin {
+            origin.push_related(&mut related);
+        }
+        if !lhs_bad && !rhs_bad {
+            if let Some(origin) = lhs_origin {
+                origin.push_related(&mut related);
+            }
+            if let Some(origin) = rhs_origin {
+                origin.push_related(&mut related);
+            }
+        }
+        self.emit_related(
             Severity::Error,
             span,
             "RY040",
@@ -391,6 +449,7 @@ impl Checker {
                 "cannot apply arithmetic op to `{}` and `{}`",
                 lt_mode, rt_mode
             ),
+            related,
         );
         RType::unknown()
     }
@@ -662,10 +721,12 @@ impl Checker {
         // once no matter how the operators nest.
         self.check_class_equality_operand(lhs, scope);
         let lhs_loop_vector = self.loop_vector_operand(lhs, scope);
+        let lhs_origin = self.value_origin_for_expr(lhs, scope);
         let lt = self.infer_boolean_operand(lhs, scope);
         let narrowing = self.extract_branch_narrowing(lhs, scope);
         let rhs_parameter_vector = self.short_circuit_parameter_vector(op, lhs, rhs, scope);
         let mut rhs_loop_vector = false;
+        let rhs_origin;
         let rt = match op {
             BinOpKind::AndAnd | BinOpKind::OrOr => {
                 let branch = if matches!(op, BinOpKind::AndAnd) {
@@ -683,6 +744,7 @@ impl Checker {
                         | (BinOpKind::OrOr, Expr::Logical(true, _))
                 );
                 rhs_loop_vector = !rhs_unreachable && self.loop_vector_operand(rhs, &rhs_scope);
+                rhs_origin = self.value_origin_for_expr(rhs, &rhs_scope);
                 let rt = self.infer_boolean_operand(rhs, &mut rhs_scope);
                 merge_condition_assignments(scope, &rhs_scope, rhs);
                 if !rhs_unreachable {
@@ -694,6 +756,7 @@ impl Checker {
             }
             _ => {
                 self.check_class_equality_operand(rhs, scope);
+                rhs_origin = self.value_origin_for_expr(rhs, scope);
                 self.infer_boolean_operand(rhs, scope)
             }
         };
@@ -713,6 +776,8 @@ impl Checker {
                 known_null,
                 dispatchable_null,
                 plain_vectors: false,
+                lhs_origin,
+                rhs_origin,
             },
             scope,
         );

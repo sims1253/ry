@@ -59,6 +59,7 @@ impl Checker {
         signature: &FunctionSig,
         args: &[Arg],
         arg_types: &[RType],
+        arg_origins: &[Option<crate::value_origin::ValueOrigin>],
         call_span: Span,
     ) {
         let mut bindings = match_params(&signature.params, args);
@@ -133,7 +134,11 @@ impl Checker {
                 continue;
             }
             if types_provably_incompatible(actual, &expected) {
-                self.emit(
+                let mut related = Vec::new();
+                if let Some(Some(origin)) = arg_origins.get(argument_index) {
+                    origin.push_related(&mut related);
+                }
+                self.emit_related(
                     Severity::Error,
                     args[argument_index].span,
                     "RY092",
@@ -143,11 +148,16 @@ impl Checker {
                         actual.mode,
                         expected_type_label(&expected)
                     ),
+                    related,
                 );
             } else if let Some((actual_label, allowed_label)) =
                 enum_argument_provably_invalid(actual, &expected)
             {
-                self.emit(
+                let mut related = Vec::new();
+                if let Some(Some(origin)) = arg_origins.get(argument_index) {
+                    origin.push_related(&mut related);
+                }
+                self.emit_related(
                     Severity::Error,
                     args[argument_index].span,
                     "RY092",
@@ -155,6 +165,7 @@ impl Checker {
                         "argument `{}` to `{function_name}` is {actual_label}, which is not one of the allowed values ({allowed_label})",
                         parameter.name,
                     ),
+                    related,
                 );
             }
             // RY110: a stub-declared parameter type is also the

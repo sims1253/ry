@@ -67,12 +67,19 @@ ry never guesses a location. A diagnostic carries at most three items.
 RY090 and RY091 relate a call to a project function to the formal it names.
 They do so only when the call provably reaches that definition: the exact
 literal bound in the same file, with no unproven call, default argument, or
-alias that could have rebound it. Cross-file calls carry no related locations.
-`full` output prints each item as an indented `note:` line. `concise`,
+alias that could have rebound it. RY040, RY060, RY061, and RY092 attach proven
+value-origin and definition locations (local bindings, parameters, project
+function returns, project function parameters, `setClass()` definitions, and
+cross-file origins from project files or `source()` in script-entrypoint mode),
+without fabricating declarations for external or typeshed functions. When branch
+merges disagree or an effect invalidates bindings, origins are omitted rather
+than guessed. `full` output prints each item as an indented `note:` line with
+its source snippet when the target file's source is available; `concise`,
 `github`, `gitlab`, and `junit` show only the primary location. Related items
-never change messages, baselines, suppressions, or the exit status. The
-language server reports them as `relatedInformation` to clients that support
-it.
+are deduplicated, capped at three, and never change messages, baselines,
+suppressions, or the exit status. The language server reports both same-file
+and cross-file items as `relatedInformation` (converting ranges with each
+target file's own source text in UTF-16 code units) to clients that support it.
 
 ### Fixes
 

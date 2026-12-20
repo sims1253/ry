@@ -301,6 +301,14 @@ impl Checker {
                 };
                 let prev_deferred =
                     deferred_fn.map(|span| self.symbol_set_deferred_fn_span(Some(span)));
+                let rhs_value_origin = if self.tracking_value_origins()
+                    && binding_name(target).is_some()
+                    && !crate::symbols::is_super_assign_stmt(*stmt_span, value)
+                {
+                    self.binding_via_origin(value, scope)
+                } else {
+                    None
+                };
                 let vt = self.infer(value, scope);
                 if let Some(prev) = prev_deferred {
                     self.symbol_set_deferred_fn_span(prev);
@@ -358,6 +366,17 @@ impl Checker {
                     if !crate::symbols::is_super_assign_stmt(*stmt_span, value) {
                         let fn_literal_span = crate::symbols::unwrap_fn_literal_span(value);
                         self.record_symbol_binding(name, span_of(target), fn_literal_span);
+                        if self.tracking_value_origins() && matches!(target, Expr::Ident { .. }) {
+                            scope.set_value_origin(
+                                name.to_string(),
+                                crate::value_origin::ValueOrigin::binding(
+                                    &self.path,
+                                    *stmt_span,
+                                    name,
+                                    rhs_value_origin,
+                                ),
+                            );
+                        }
                     }
                     // Preserve ordinary raw-key scope inference. Only the
                     // opt-in declaration identity uses the decoded spelling
@@ -549,6 +568,14 @@ impl Checker {
                 // same-spelled function table entry at a call site.
                 let may_be_function = element.mode.may_be_function();
                 inner.insert(name.clone(), element);
+                if self.tracking_value_origins() {
+                    inner.set_value_origin(
+                        name.clone(),
+                        crate::value_origin::ValueOrigin::binding(
+                            &self.path, *name_span, name, None,
+                        ),
+                    );
+                }
                 if may_be_function {
                     inner.mark_lexical_callable(name.clone());
                 }
@@ -999,6 +1026,14 @@ impl Checker {
                 span: stmt_span,
             } => {
                 let class_write = self.prepare_class_attribute(target, value, scope);
+                let rhs_value_origin = if self.tracking_value_origins()
+                    && binding_name(target).is_some()
+                    && !crate::symbols::is_super_assign_stmt(*stmt_span, value)
+                {
+                    self.binding_via_origin(value, scope)
+                } else {
+                    None
+                };
                 let vt = self.infer(value, scope);
                 let rhs_unseen = std::mem::take(&mut self.tail_unseen_exit_nulls);
                 if self.try_assign_value(target, vt.clone(), class_write, scope)
@@ -1007,6 +1042,17 @@ impl Checker {
                 {
                     let fn_literal_span = crate::symbols::unwrap_fn_literal_span(value);
                     self.record_symbol_binding(name, span_of(target), fn_literal_span);
+                    if self.tracking_value_origins() && matches!(target, Expr::Ident { .. }) {
+                        scope.set_value_origin(
+                            name.to_string(),
+                            crate::value_origin::ValueOrigin::binding(
+                                &self.path,
+                                *stmt_span,
+                                name,
+                                rhs_value_origin,
+                            ),
+                        );
+                    }
                 }
                 self.tail_unseen_exit_nulls = rhs_unseen;
                 vt
@@ -1465,6 +1511,14 @@ impl Checker {
                     if let Expr::Ident { name, .. } = lhs.as_ref() {
                         if name != "." {
                             scope.insert(name.clone(), result.clone());
+                            if self.tracking_value_origins() {
+                                scope.set_value_origin(
+                                    name.clone(),
+                                    crate::value_origin::ValueOrigin::binding(
+                                        &self.path, *span, name, None,
+                                    ),
+                                );
+                            }
                         }
                     }
                     return result;
@@ -1484,6 +1538,14 @@ impl Checker {
                         scope.invalidate_ops_environment();
                     }
                     let class_write = self.prepare_class_attribute(lhs, rhs, scope);
+                    let rhs_value_origin = if self.tracking_value_origins()
+                        && *op == BinOpKind::Assign
+                        && binding_name(lhs).is_some()
+                    {
+                        self.binding_via_origin(rhs, scope)
+                    } else {
+                        None
+                    };
                     let rt = self.infer(rhs, scope);
                     let rhs_unseen = std::mem::take(&mut self.tail_unseen_exit_nulls);
                     let known_string = condition_string_literal(rhs, scope)
@@ -1502,6 +1564,19 @@ impl Checker {
                         } else {
                             let fn_literal_span = crate::symbols::unwrap_fn_literal_span(rhs);
                             self.record_symbol_binding(name, span_of(lhs), fn_literal_span);
+                            if self.tracking_value_origins()
+                                && matches!(lhs.as_ref(), Expr::Ident { .. })
+                            {
+                                scope.set_value_origin(
+                                    name.to_string(),
+                                    crate::value_origin::ValueOrigin::binding(
+                                        &self.path,
+                                        *span,
+                                        name,
+                                        rhs_value_origin,
+                                    ),
+                                );
+                            }
                         }
                         if let Some(value) = known_string {
                             scope.set_known_string(name, value);
@@ -1593,8 +1668,10 @@ impl Checker {
                 self.check_constant_length_comparison(*op, lhs, rhs, *span, scope);
                 self.check_any_all_scalar_comparison(*op, lhs, rhs, *span, scope);
                 let left_plain = ops_chooser::plain_vector(self, lhs, scope);
+                let lhs_origin = self.value_origin_for_expr(lhs, scope);
                 let lt = self.infer(lhs, scope);
                 let right_plain = ops_chooser::plain_vector(self, rhs, scope);
+                let rhs_origin = self.value_origin_for_expr(rhs, scope);
                 let rt = self.infer(rhs, scope);
                 let known_null = known_null_arithmetic_operand(lhs, &rt, scope)
                     || known_null_arithmetic_operand(rhs, &lt, scope);
@@ -1611,6 +1688,8 @@ impl Checker {
                         plain_vectors: left_plain
                             && right_plain
                             && !scope.uncertainty.ops_environment,
+                        lhs_origin,
+                        rhs_origin,
                     },
                     scope,
                 )
@@ -1838,12 +1917,28 @@ impl Checker {
                             && matches!(scope.get(name).map(|ty| ty.mode), Some(Mode::Null))
                 );
                 scope.invalidate_ops_environment();
+                let receiver_origin = self.value_origin_for_expr(base, scope);
                 let bt = self.infer(base, scope);
                 if *kind == IndexKind::Slot {
-                    self.check_s4_slot_read(base, &bt, args, scope, *span);
+                    self.check_s4_slot_read(
+                        base,
+                        &bt,
+                        receiver_origin.as_ref(),
+                        args,
+                        scope,
+                        *span,
+                    );
                 }
                 scope.invalidate_literal_values_for_dispatch(&bt);
-                let result = self.infer_index(bt, *kind, args, *span, default_null_receiver, scope);
+                let result = self.infer_index(
+                    bt,
+                    *kind,
+                    args,
+                    *span,
+                    default_null_receiver,
+                    receiver_origin.as_ref(),
+                    scope,
+                );
                 self.invalidate_declaration_identities(scope);
                 result
             }

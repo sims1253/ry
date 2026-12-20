@@ -808,7 +808,13 @@ impl Checker {
                             && schema.get(field).is_none()
                             && schema.names().iter().any(|name| name.starts_with(field))
                         {
-                            self.emit_undefined_column(field, schema, span, None);
+                            self.emit_undefined_column(
+                                field,
+                                schema,
+                                span,
+                                None,
+                                scope.value_origin(root_name),
+                            );
                         }
                     }
                 }

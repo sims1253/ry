@@ -203,15 +203,31 @@ pub fn render_with_color(
                     );
                 }
                 for related in &d.related {
-                    match related_position(related, srcs) {
-                        Some((line, column)) => writeln!(
-                            out,
-                            "  note: {}:{line}:{column}: {}",
-                            related.path, related.message
-                        ),
-                        None => writeln!(out, "  note: {}", related.message),
+                    match related_location(related, srcs) {
+                        Some((src, range, line, column)) => {
+                            let _ = writeln!(
+                                out,
+                                "  note: {}:{line}:{column}: {}",
+                                related.path, related.message
+                            );
+                            if let Some(src_line) = line_containing(src, range.start) {
+                                let _ = writeln!(out, "    {}", src_line);
+                                let underline_width =
+                                    range_char_width(src, range.start..range.end, src_line);
+                                let tilde = "~".repeat(underline_width.saturating_sub(1));
+                                let underline = format!("^{}", tilde);
+                                let _ = writeln!(
+                                    out,
+                                    "    {}{}",
+                                    " ".repeat(column.saturating_sub(1)),
+                                    styled_underline(&underline, Severity::Info, color)
+                                );
+                            }
+                        }
+                        None => {
+                            let _ = writeln!(out, "  note: {}", related.message);
+                        }
                     }
-                    .ok();
                 }
             }
             out
@@ -417,15 +433,48 @@ fn line_col(d: &Diagnostic, srcs: &std::collections::HashMap<String, String>) ->
     (line, col)
 }
 
+/// The source text, validated byte range, and 1-based line / Unicode-scalar
+/// column of a related span, when it fits its own file's source text.
+fn related_location<'a>(
+    related: &Related,
+    srcs: &'a std::collections::HashMap<String, String>,
+) -> Option<(&'a str, std::ops::Range<usize>, usize, usize)> {
+    let src = srcs.get(&related.path)?.as_str();
+    let range = related.range_in(src)?;
+    let JsonPosition { line, column } = position(src, range.start);
+    Some((src, range, line, column))
+}
+
 /// The 1-based line and Unicode-scalar column of a related span, when it
 /// fits its file's source text.
 fn related_position(
     related: &Related,
     srcs: &std::collections::HashMap<String, String>,
 ) -> Option<(usize, usize)> {
-    let src = srcs.get(&related.path)?;
-    let JsonPosition { line, column } = position(src, related.range_in(src)?.start);
+    let (_, _, line, column) = related_location(related, srcs)?;
     Some((line, column))
+}
+
+/// The char width of `range` on its starting `src_line` (at least 1). Multi-line
+/// spans underline to the end of `src_line`.
+fn range_char_width(src: &str, range: std::ops::Range<usize>, src_line: &str) -> usize {
+    let bounded = range.start.min(src.len());
+    let line_start = src[..bounded].rfind('\n').map_or(0, |i| i + 1);
+    let start_byte = bounded.saturating_sub(line_start).min(src_line.len());
+    let raw_width = range.end.saturating_sub(range.start);
+    let end_byte = (start_byte + raw_width).min(src_line.len());
+    let width = if end_byte > start_byte && src_line.is_char_boundary(end_byte) {
+        src_line[start_byte..end_byte].chars().count()
+    } else if end_byte > start_byte {
+        let mut clamped = end_byte;
+        while clamped > start_byte && !src_line.is_char_boundary(clamped) {
+            clamped -= 1;
+        }
+        src_line[start_byte..clamped].chars().count()
+    } else {
+        0
+    };
+    width.max(1)
 }
 
 /// The char width of a diagnostic's span on its source line (at least
@@ -563,7 +612,9 @@ mod tests {
         assert_eq!(json(&d, &srcs), located);
         let full = render(&d, OutputFormat::Full, &srcs);
         assert!(
-            full.ends_with("\n  note: x.R:1:18: declared here\n"),
+            full.ends_with(
+                "\n  note: x.R:1:18: declared here\n    f <- function(é, 𝑥) 1\n                     ^\n"
+            ),
             "{full}"
         );
         let mut without = d.clone();

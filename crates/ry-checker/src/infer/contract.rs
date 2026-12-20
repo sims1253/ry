@@ -560,6 +560,7 @@ impl Checker {
         head: &CallHead,
         args: &[Arg],
         arg_types: &[RType],
+        arg_origins: &[Option<crate::value_origin::ValueOrigin>],
     ) {
         let Some((
             function,
@@ -594,7 +595,16 @@ impl Checker {
             }
             _ => return,
         };
-        self.emit(
+        let mut related = vec![crate::value_origin::user_param_related(
+            function,
+            formal,
+            parameter,
+            function_name,
+        )];
+        if let Some(Some(origin)) = arg_origins.get(index) {
+            origin.push_related(&mut related);
+        }
+        self.emit_related(
             Severity::Error,
             args[index].span,
             "RY092",
@@ -602,6 +612,7 @@ impl Checker {
                 "argument `{parameter}` to `{function_name}` is `{}`, but its body uses it as {use_}",
                 dollar_receiver_mode_description(actual)
             ),
+            related,
         );
     }
 

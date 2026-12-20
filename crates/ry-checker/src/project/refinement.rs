@@ -443,6 +443,14 @@ impl Project {
             self.files.iter().map(|(p, _)| p.as_str()).collect()
         } else {
             let mut dirty: HashSet<&str> = self.dirty_paths.iter().map(|s| s.as_str()).collect();
+            for (path, diags) in &self.diagnostics {
+                if diags
+                    .iter()
+                    .any(|d| d.related.iter().any(|r| self.dirty_paths.contains(&r.path)))
+                {
+                    dirty.insert(path.as_str());
+                }
+            }
             for (path, _) in &self.files {
                 if self.file_depends_on(path, &changed_fns) {
                     dirty.insert(path.as_str());

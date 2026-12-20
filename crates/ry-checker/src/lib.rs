@@ -59,6 +59,7 @@ pub use use_facts::{
     CallFact, CalleeOrigin, ReadFact, S3Dispatch, S3Method, TypeOrigin, UseFact, UseFacts,
 };
 pub mod typehint;
+mod value_origin;
 
 pub use declaration_check::append_diagnostics as append_declaration_diagnostics;
 pub use declaration_check::{DeclarationFinding, DeclarationFindingKind};

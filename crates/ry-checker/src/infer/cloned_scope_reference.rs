@@ -332,6 +332,7 @@ impl Checker {
                     continue;
                 }
                 let continuation_origin = continuation.binding_origin(name);
+                let continuation_value_origin = continuation.value_origin(name).cloned();
                 if scope.get(name) != Some(ty) {
                     // The continuation is the only route forward, so its
                     // provenance is a fact in the parent (same capture-
@@ -344,8 +345,19 @@ impl Checker {
                     if continuation_origin != crate::use_facts::TypeOrigin::Inferred {
                         scope.set_binding_origin(name.clone(), continuation_origin);
                     }
-                } else if scope.binding_origin(name) != continuation_origin {
-                    scope.set_binding_origin(name.clone(), continuation_origin);
+                    if let Some(vo) = continuation_value_origin {
+                        scope.set_value_origin(name.clone(), vo);
+                    }
+                } else {
+                    if scope.binding_origin(name) != continuation_origin {
+                        scope.set_binding_origin(name.clone(), continuation_origin);
+                    }
+                    if scope.value_origin(name) != continuation_value_origin.as_ref() {
+                        match continuation_value_origin {
+                            Some(vo) => scope.set_value_origin(name.clone(), vo),
+                            None => scope.clear_value_origin(name),
+                        }
+                    }
                 }
             }
             return;
@@ -412,6 +424,24 @@ impl Checker {
             } else {
                 else_scope.binding_origin(name)
             };
+            let original_value_origin = scope.value_origin(name).cloned();
+            let then_value_origin =
+                if narrowed.contains(name) && then_scope.narrowed_bindings.contains(name) {
+                    original_value_origin.as_ref()
+                } else {
+                    then_scope.value_origin(name)
+                };
+            let else_value_origin = if !has_else
+                || (narrowed.contains(name) && else_scope.narrowed_bindings.contains(name))
+            {
+                original_value_origin.as_ref()
+            } else {
+                else_scope.value_origin(name)
+            };
+            let merged_value_origin = match (then_value_origin, else_value_origin) {
+                (Some(a), Some(b)) if a == b => Some(a.clone()),
+                _ => None,
+            };
             let (merged, merged_origin) = match (then_t, else_t) {
                 (Some(a), Some(b)) => {
                     let joined = a.clone().join(b.clone());
@@ -464,6 +494,9 @@ impl Checker {
             if merged_origin != crate::use_facts::TypeOrigin::Inferred {
                 scope.set_binding_origin(name, merged_origin);
             }
+            if let Some(vo) = merged_value_origin {
+                scope.set_value_origin(name, vo);
+            }
         }
         // Also merge origin-only changes (where a branch reassigned a declared
         // binding to an inferred value of the exact same `RType`). Skip names
@@ -472,10 +505,15 @@ impl Checker {
         let origin_names: Vec<String> = scope
             .binding_origins
             .keys()
+            .chain(scope.value_origins.keys())
             .filter(|name| !branch_types.contains_key(name.as_str()))
             .cloned()
             .collect();
+        let mut seen_origin_names = HashSet::new();
         for name in origin_names {
+            if !seen_origin_names.insert(name.clone()) {
+                continue;
+            }
             let original_origin = scope.binding_origin(&name);
             let then_origin =
                 if narrowed.contains(&name) && then_scope.narrowed_bindings.contains(&name) {
@@ -492,7 +530,31 @@ impl Checker {
             };
             let joined_origin = then_origin.join(else_origin);
             if joined_origin != original_origin {
-                scope.set_binding_origin(name, joined_origin);
+                scope.set_binding_origin(name.clone(), joined_origin);
+            }
+            let original_value_origin = scope.value_origin(&name).cloned();
+            let then_value_origin =
+                if narrowed.contains(&name) && then_scope.narrowed_bindings.contains(&name) {
+                    original_value_origin.as_ref()
+                } else {
+                    then_scope.value_origin(&name)
+                };
+            let else_value_origin = if !has_else
+                || (narrowed.contains(&name) && else_scope.narrowed_bindings.contains(&name))
+            {
+                original_value_origin.as_ref()
+            } else {
+                else_scope.value_origin(&name)
+            };
+            let merged_value_origin = match (then_value_origin, else_value_origin) {
+                (Some(a), Some(b)) if a == b => Some(a.clone()),
+                _ => None,
+            };
+            if merged_value_origin != original_value_origin {
+                match merged_value_origin {
+                    Some(vo) => scope.set_value_origin(name, vo),
+                    None => scope.clear_value_origin(&name),
+                }
             }
         }
     }
@@ -510,6 +572,7 @@ impl Checker {
         for name in narrowed {
             if let Some(ty) = continuation.get(name) {
                 let binding_origin = continuation.binding_origin(name);
+                let value_origin = continuation.value_origin(name).cloned();
                 if continuation.is_default_parameter(name) {
                     scope.insert_parameter_default(name.clone(), ty.clone());
                     // Mirrors the journal walk's non-NULL guard mark (#970, #1002).
@@ -527,6 +590,9 @@ impl Checker {
                 }
                 if binding_origin != crate::use_facts::TypeOrigin::Inferred {
                     scope.set_binding_origin(name.clone(), binding_origin);
+                }
+                if let Some(vo) = value_origin {
+                    scope.set_value_origin(name.clone(), vo);
                 }
             }
         }

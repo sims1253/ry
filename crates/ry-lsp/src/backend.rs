@@ -12,7 +12,7 @@ use documents::{Analysis, CachedAnalysis, Documents};
 use writer::{IndexWriter, SettingsUpdate, Work};
 
 use crate::diagnostics::{
-    diagnostic_origin, diagnostic_to_lsp_with_source, make_ignore_action, make_ignore_file_action,
+    diagnostic_origin, diagnostic_to_lsp_with_related, make_ignore_action, make_ignore_file_action,
 };
 use crate::hints::collect_inlay_hints;
 use crate::settings::{FolderSettings, ServerSettings};
@@ -169,7 +169,8 @@ impl FolderAnalysisContext {
     /// Post-process through the pipeline `ry check` uses, so the editor
     /// sees what the CLI reports. Scoped rule severities match
     /// `policy_path`; without one, the base filter applies.
-    fn publish(
+    #[allow(clippy::too_many_arguments)]
+    fn publish<'a>(
         &self,
         diagnostics: Vec<ry_checker::Diagnostic>,
         path: &str,
@@ -177,9 +178,16 @@ impl FolderAnalysisContext {
         file: &SourceFile,
         origin: Option<serde_json::Value>,
         related_uri: Option<&Uri>,
+        resolve_related: &(dyn Fn(&str) -> Option<(Uri, &'a str)> + 'a),
     ) -> Vec<LspDiagnostic> {
         let diagnostics = self.post_process(diagnostics, path, policy_path, Some(file));
-        to_lsp(&diagnostics, &file.source, related_uri, origin)
+        to_lsp(
+            &diagnostics,
+            &file.source,
+            related_uri,
+            resolve_related,
+            origin,
+        )
     }
 
     /// The RY000 for an open buffer ry cannot parse, which `ry check` lets
@@ -197,7 +205,7 @@ impl FolderAnalysisContext {
         };
         let diagnostic = ry_checker::frontend::parse_failure(path, &error);
         let diagnostics = self.post_process(vec![diagnostic], path, Some(Path::new(path)), None);
-        to_lsp(&diagnostics, text, None, origin)
+        to_lsp(&diagnostics, text, None, &|_| None, origin)
     }
 
     fn post_process(
@@ -223,17 +231,19 @@ impl FolderAnalysisContext {
 /// Convert post-processed diagnostics against `source`, each stamped with
 /// the publication's `origin`. A fix rides along in the same `data` only
 /// with an origin, so a code action can tell it is current.
-fn to_lsp(
+fn to_lsp<'a>(
     diagnostics: &[ry_checker::Diagnostic],
     source: &str,
     related_uri: Option<&Uri>,
+    resolve_related: &(dyn Fn(&str) -> Option<(Uri, &'a str)> + 'a),
     origin: Option<serde_json::Value>,
 ) -> Vec<LspDiagnostic> {
     let fixable = origin.is_some() && !crate::diagnostics::has_lone_carriage_return(source);
     diagnostics
         .iter()
         .map(|ry_diagnostic| {
-            let mut diagnostic = diagnostic_to_lsp_with_source(ry_diagnostic, source, related_uri);
+            let mut diagnostic =
+                diagnostic_to_lsp_with_related(ry_diagnostic, source, related_uri, resolve_related);
             diagnostic.data = origin.clone().map(|mut data| {
                 if fixable && let Some(fix) = crate::diagnostics::fix_data(ry_diagnostic, source) {
                     data["fix"] = fix;
@@ -261,6 +271,10 @@ pub(super) struct ProjectCheckResult {
     /// The snapshots this check saw. Publication reads source and comments
     /// from these, never from a newer document.
     files: HashMap<String, Arc<SourceFile>>,
+    /// Source texts for cross-file `related` locations not present in `files`
+    /// (for example, disk-sourced dependencies in script-entrypoint mode),
+    /// captured from the same `Project` snapshot.
+    related_sources: HashMap<String, String>,
 }
 
 /// One file fed into a package check: its path, the open document's
@@ -342,9 +356,23 @@ impl ProjectCache {
             &mut diagnostics,
             self.project.declaration_findings(),
         );
+        let mut related_sources = HashMap::new();
+        for (_, file_diags) in &diagnostics {
+            for diag in file_diags {
+                for related in &diag.related {
+                    if !checked_files.contains_key(&related.path)
+                        && !related_sources.contains_key(&related.path)
+                        && let Some(text) = self.project.source_text_for(&related.path)
+                    {
+                        related_sources.insert(related.path.clone(), text.to_string());
+                    }
+                }
+            }
+        }
         ProjectCheckResult {
             diagnostics,
             files: checked_files,
+            related_sources,
         }
     }
 

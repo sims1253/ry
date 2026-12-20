@@ -156,6 +156,7 @@ impl Checker {
     /// * `df[i]` or `df[i, j]` (`Single`): two-index selection on a
     ///   schema'd frame resolves the column's type (`drop = FALSE`
     ///   yields a one-column frame); otherwise returns `bt`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn infer_index(
         &mut self,
         bt: RType,
@@ -163,6 +164,7 @@ impl Checker {
         args: &[Arg],
         span: Span,
         default_null_receiver: bool,
+        receiver_origin: Option<&crate::value_origin::ValueOrigin>,
         scope: &mut Scope,
     ) -> RType {
         // A parameter's NULL default describes only the omitted-argument
@@ -209,7 +211,11 @@ impl Checker {
                 // dynamically -- and atomic types *with* a schema are
                 // already covered by the schema lookup / RY060 below.
                 if dollar_receiver_is_definitely_atomic(&bt) {
-                    self.emit(
+                    let mut related = Vec::new();
+                    if let Some(origin) = receiver_origin {
+                        origin.push_related(&mut related);
+                    }
+                    self.emit_related(
                         Severity::Error,
                         span,
                         "RY061",
@@ -217,6 +223,7 @@ impl Checker {
                             "$ operator is invalid for atomic vectors of mode `{}`",
                             dollar_receiver_mode_description(&bt)
                         ),
+                        related,
                     );
                     return RType::unknown();
                 }
@@ -249,7 +256,7 @@ impl Checker {
                             // The name token, in its source spelling (which
                             // may be quoted), is recorded on `args[0].span`.
                             let token = Some(args[0].span.start..args[0].span.end);
-                            self.emit_undefined_column(name, schema, span, token);
+                            self.emit_undefined_column(name, schema, span, token, receiver_origin);
                             // Fall through to the conservative default so
                             // downstream code still has *a* type to work
                             // with after the diagnostic.
@@ -291,7 +298,7 @@ impl Checker {
                         // [[N]] schemas; string access is dynamic.
                         if bt.class.contains("data.frame") && schema.complete {
                             let token = Some(literal.start..literal.end);
-                            self.emit_undefined_column(name, schema, span, token);
+                            self.emit_undefined_column(name, schema, span, token, receiver_origin);
                         }
                     }
                     return conservative_element_type(&bt);
@@ -511,6 +518,7 @@ impl Checker {
         schema: &ColumnSchema,
         span: Span,
         token: Option<std::ops::Range<usize>>,
+        receiver_origin: Option<&crate::value_origin::ValueOrigin>,
     ) {
         let names = schema.names();
         let preview: Vec<&str> = names.iter().take(5).cloned().collect();
@@ -521,6 +529,10 @@ impl Checker {
         } else {
             preview.join(", ")
         };
+        let mut related = Vec::new();
+        if let Some(origin) = receiver_origin {
+            origin.push_related(&mut related);
+        }
         self.emit_fixable(
             Severity::Error,
             span,
@@ -529,7 +541,7 @@ impl Checker {
                 "column `{}` not found in data frame schema; available columns: {}",
                 col, available
             ),
-            Vec::new(),
+            related,
             |source, path| {
                 let token = token?;
                 let new = crate::fixes::sole_candidate(col, names.iter().copied())?;

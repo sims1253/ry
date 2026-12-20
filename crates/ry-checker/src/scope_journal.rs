@@ -51,6 +51,7 @@ pub(crate) struct BindingState {
     pub list_origin: bool,
     pub default_parameter: bool,
     pub binding_origin: crate::use_facts::TypeOrigin,
+    pub value_origin: Option<crate::value_origin::ValueOrigin>,
     lexical: bool,
     lexical_definition: Option<Span>,
     alias: Option<String>,
@@ -66,6 +67,7 @@ impl BindingState {
             list_origin: self.list_origin,
             default_parameter: self.default_parameter,
             binding_origin: self.binding_origin,
+            value_origin: self.value_origin.as_ref(),
         }
     }
 
@@ -85,6 +87,7 @@ impl BindingState {
             list_origin: scope.list_origin_bindings.contains(name),
             default_parameter: scope.default_parameter_bindings.contains(name),
             binding_origin: scope.binding_origin(name),
+            value_origin: scope.value_origin(name).cloned(),
             lexical: scope.lexical_functions.contains(name),
             lexical_definition: scope.lexical_definition(name),
             alias: scope.function_aliases.get(name).cloned(),
@@ -123,6 +126,7 @@ impl BindingState {
             (self.binding_origin != crate::use_facts::TypeOrigin::Inferred)
                 .then_some(self.binding_origin),
         );
+        put_persistent(&mut scope.value_origins, name.clone(), self.value_origin);
         marker(&mut scope.lexical_functions, &name, self.lexical);
         put_persistent(
             &mut scope.lexical_definitions,
@@ -145,6 +149,7 @@ pub(crate) struct AssignmentUndo {
     ty: Option<RType>,
     removed_markers: u8,
     binding_origin: Option<crate::use_facts::TypeOrigin>,
+    value_origin: Option<crate::value_origin::ValueOrigin>,
     lexical_definition: Option<Span>,
     alias: Option<String>,
     box_object: Option<box_imports::BoxObject>,
@@ -167,6 +172,7 @@ impl AssignmentUndo {
         if let Some(origin) = self.binding_origin {
             scope.binding_origins.insert(name.clone(), origin);
         }
+        put_persistent(&mut scope.value_origins, name.clone(), self.value_origin);
         debug_assert!(!scope.function_aliases.contains_key(&name));
         if let Some(alias) = self.alias {
             scope.function_aliases.insert(name.clone(), alias);
@@ -203,6 +209,7 @@ pub(crate) enum Undo {
     Binding(String, BindingState),
     Marker(MarkerKind, String, bool),
     LexicalDefinition(String, Option<Span>),
+    ValueOrigin(String, Option<crate::value_origin::ValueOrigin>),
     Alias(String, Option<String>),
     Reference(String, Option<BindingProvenance>),
     Provenance(HashMap<String, BindingProvenance>),
@@ -261,6 +268,7 @@ pub(crate) struct BindingView<'a> {
     pub list_origin: bool,
     pub default_parameter: bool,
     pub binding_origin: crate::use_facts::TypeOrigin,
+    pub value_origin: Option<&'a crate::value_origin::ValueOrigin>,
 }
 
 impl BranchDelta {
@@ -304,6 +312,7 @@ impl BranchDelta {
                 list_origin: base.has_list_origin(name),
                 default_parameter: base.is_default_parameter(name),
                 binding_origin: base.binding_origin(name),
+                value_origin: base.value_origin(name),
             }
         }
     }
@@ -399,6 +408,11 @@ impl Scope {
             self.binding_origins.remove(&name)
         };
         let lexical_definition = self.lexical_definitions.remove(&name);
+        let value_origin = if self.value_origins.is_empty() {
+            None
+        } else {
+            self.value_origins.remove(&name)
+        };
         let box_object = if self.box_objects.is_empty() {
             None
         } else {
@@ -415,6 +429,7 @@ impl Scope {
             if current == &ty
                 && removed_markers == 0
                 && binding_origin.is_none()
+                && value_origin.is_none()
                 && lexical_definition.is_none()
                 && alias.is_none()
                 && box_object.is_none()
@@ -433,6 +448,7 @@ impl Scope {
                 ty: previous,
                 removed_markers,
                 binding_origin,
+                value_origin,
                 lexical_definition,
                 alias,
                 box_object,
@@ -490,6 +506,15 @@ impl Scope {
             self.journal.undo.push(Undo::LexicalDefinition(
                 name.to_string(),
                 self.lexical_definition(name),
+            ));
+        }
+    }
+
+    pub(crate) fn journal_value_origin(&mut self, name: &str) {
+        if self.journal.depth > 0 {
+            self.journal.undo.push(Undo::ValueOrigin(
+                name.to_string(),
+                self.value_origin(name).cloned(),
             ));
         }
     }
@@ -581,6 +606,7 @@ impl Scope {
                 Undo::Binding(name, _)
                 | Undo::Marker(_, name, _)
                 | Undo::LexicalDefinition(name, _)
+                | Undo::ValueOrigin(name, _)
                 | Undo::Alias(name, _)
                 | Undo::Reference(name, _) => {
                     changed
@@ -630,6 +656,9 @@ impl Scope {
                 }
                 Undo::LexicalDefinition(name, previous) => {
                     put_persistent(&mut self.lexical_definitions, name, previous);
+                }
+                Undo::ValueOrigin(name, previous) => {
+                    put_persistent(&mut self.value_origins, name, previous);
                 }
                 Undo::Alias(name, previous) => {
                     put(&mut self.function_aliases, name, previous);
@@ -884,6 +913,7 @@ mod tests {
             right.default_parameter_bindings
         );
         assert_eq!(left.binding_origins, right.binding_origins);
+        assert_eq!(left.value_origins, right.value_origins);
         assert_eq!(left.list_origin_bindings, right.list_origin_bindings);
         assert_eq!(left.lexical_functions, right.lexical_functions);
         assert_eq!(left.lexical_definitions, right.lexical_definitions);

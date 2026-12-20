@@ -658,15 +658,25 @@ fn related_spans_must_fit_the_source() {
 }
 
 #[test]
-fn related_items_are_budgeted() {
-    let item = Related {
+fn related_items_are_budgeted_and_deduplicated() {
+    let item = |start, end, msg: &str| Related {
         path: "x.R".into(),
-        span: Span::default(),
-        message: String::new(),
+        span: Span::new(start, end, 0, start),
+        message: msg.into(),
     };
-    let d = Diagnostic::new(Severity::Warning, Span::default(), "x.R", "RY091", "m")
-        .with_related(vec![item; MAX_RELATED + 2]);
+    let dup = item(0, 1, "same");
+    let d = Diagnostic::new(Severity::Warning, Span::default(), "x.R", "RY091", "m").with_related(
+        vec![
+            dup.clone(),
+            dup,
+            item(2, 3, "second"),
+            item(4, 5, "third"),
+            item(6, 7, "fourth"),
+        ],
+    );
     assert_eq!(d.related.len(), MAX_RELATED);
+    let msgs: Vec<&str> = d.related.iter().map(|r| r.message.as_str()).collect();
+    assert_eq!(msgs, ["same", "second", "third"]);
 }
 
 #[test]

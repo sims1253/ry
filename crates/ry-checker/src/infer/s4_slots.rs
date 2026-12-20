@@ -140,11 +140,12 @@ impl Checker {
         &mut self,
         base: &Expr,
         receiver: &RType,
+        receiver_origin: Option<&crate::value_origin::ValueOrigin>,
         args: &[Arg],
         scope: &Scope,
         span: Span,
     ) {
-        self.check_s4_slot_access(base, receiver, args, scope, span, false);
+        self.check_s4_slot_access(base, receiver, receiver_origin, args, scope, span, false);
     }
 
     /// Infer the declared type of an S4 slot read `x@slot` when `x` is a proven
@@ -229,13 +230,24 @@ impl Checker {
         scope: &Scope,
         span: Span,
     ) -> Option<String> {
-        self.check_s4_slot_access(base, receiver, args, scope, span, true)
+        let receiver_origin = self.value_origin_for_expr(base, scope);
+        self.check_s4_slot_access(
+            base,
+            receiver,
+            receiver_origin.as_ref(),
+            args,
+            scope,
+            span,
+            true,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_s4_slot_access(
         &mut self,
         base: &Expr,
         receiver: &RType,
+        receiver_origin: Option<&crate::value_origin::ValueOrigin>,
         args: &[Arg],
         scope: &Scope,
         span: Span,
@@ -281,11 +293,28 @@ impl Checker {
         {
             return None;
         }
-        self.emit(
+        let mut related = Vec::new();
+        if let Some(def) = chain.defining_class()
+            && !def.source_path.is_empty()
+        {
+            related.push(
+                crate::value_origin::ValueOrigin::s4_class(
+                    &def.source_path,
+                    def.definition_span,
+                    class,
+                )
+                .to_related(),
+            );
+        }
+        if let Some(origin) = receiver_origin {
+            origin.push_related(&mut related);
+        }
+        self.emit_related(
             Severity::Error,
             span,
             "RY060",
             format!("no slot of name `{slot}` for this object of class `{class}`"),
+            related,
         );
         None
     }

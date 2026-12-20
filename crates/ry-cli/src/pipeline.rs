@@ -74,6 +74,7 @@ pub(crate) fn check_project(
     input: CheckInput,
     records: Vec<DeclarationRecord>,
     opacity: Option<&mut Vec<(String, ry_checker::FileOpacity)>>,
+    related_sources: &mut std::collections::HashMap<String, String>,
 ) -> Vec<(String, Vec<ry_checker::Diagnostic>)> {
     let mut project = input.into_project(records);
     if opacity.is_some() {
@@ -81,6 +82,17 @@ pub(crate) fn check_project(
     }
     let mut diagnostics = project.check();
     ry_checker::append_declaration_diagnostics(&mut diagnostics, project.declaration_findings());
+    for (_, file_diags) in &diagnostics {
+        for diagnostic in file_diags {
+            for related in &diagnostic.related {
+                if !related_sources.contains_key(&related.path)
+                    && let Some(text) = project.source_text_for(&related.path)
+                {
+                    related_sources.insert(related.path.clone(), text.to_string());
+                }
+            }
+        }
+    }
     if let Some(opacity) = opacity {
         opacity.extend(project.take_opacity());
     }
@@ -303,11 +315,16 @@ mod tests {
                 workspace,
                 script_entrypoint: None,
             };
-            check_project(input, Vec::new(), None)
-                .iter()
-                .flat_map(|(_, diagnostics)| diagnostics)
-                .filter(|diagnostic| diagnostic.code == "RY070")
-                .count()
+            check_project(
+                input,
+                Vec::new(),
+                None,
+                &mut std::collections::HashMap::new(),
+            )
+            .iter()
+            .flat_map(|(_, diagnostics)| diagnostics)
+            .filter(|diagnostic| diagnostic.code == "RY070")
+            .count()
         };
         assert!(run(Default::default()) > 0);
         let mut attached = ry_workspace::WorkspaceContext::default();

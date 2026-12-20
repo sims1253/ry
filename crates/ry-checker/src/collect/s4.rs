@@ -75,10 +75,12 @@ impl Checker {
                 }
                 value = rhs;
             }
-            if let Expr::Call { func, args, .. } = value
+            if let Expr::Call { func, args, span } = value
                 && let Some(bare_set_class) = package_call_head(func, "methods", "setClass")
-                && let Some((name, class)) = literal_set_class(args, bare_set_class)
+                && let Some((name, mut class)) = literal_set_class(args, bare_set_class)
             {
+                class.source_path = self.path.clone();
+                class.definition_span = *span;
                 inventory.declare_class(&name, class);
                 for binding in generators {
                     inventory.declare_generator(semantic_argument_name(binding), &name, &self.path);

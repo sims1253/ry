@@ -346,6 +346,7 @@ impl Checker {
                 Vec::new()
             };
         let mut arg_types = Vec::with_capacity(args.len());
+        let mut arg_origins = Vec::with_capacity(args.len());
         for (index, argument) in args.iter().enumerate() {
             let parameter = matches.param_for_arg[index].and_then(|index| params.get(index));
             let quoted_expression = matches!(
@@ -361,6 +362,7 @@ impl Checker {
                 })
                 .collect();
             if specs.is_empty() {
+                arg_origins.push(self.value_origin_for_expr(&argument.value, scope));
                 arg_types.push(self.infer(&argument.value, scope));
                 continue;
             }
@@ -408,6 +410,7 @@ impl Checker {
                 self.infer(&argument.value, &mut child)
             };
             self.symbol_pop_frame();
+            arg_origins.push(None);
             arg_types.push(injected_result);
         }
         if !speculative {
@@ -417,6 +420,7 @@ impl Checker {
                 &signature,
                 args,
                 &arg_types,
+                &arg_origins,
                 span,
             );
         }

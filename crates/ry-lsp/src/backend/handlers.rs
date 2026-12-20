@@ -8,7 +8,9 @@ use lsp_types::notification::{
     DidChangeConfiguration, DidChangeTextDocument, DidChangeWatchedFiles,
     DidChangeWorkspaceFolders, DidCloseTextDocument, DidOpenTextDocument, Initialized,
 };
-use lsp_types::request::{CodeActionRequest, HoverRequest, InlayHintRequest, Shutdown};
+use lsp_types::request::{
+    CodeActionRequest, GotoDefinition, HoverRequest, InlayHintRequest, References, Shutdown,
+};
 
 /// Route a request after `initialize`. Each handler runs on its own thread.
 pub(crate) fn handle_request(dispatcher: RequestDispatcher<'_>) {
@@ -16,6 +18,8 @@ pub(crate) fn handle_request(dispatcher: RequestDispatcher<'_>) {
         .on::<Shutdown>(|backend, ()| backend.shutdown())
         .on::<InlayHintRequest>(Backend::inlay_hint)
         .on::<HoverRequest>(Backend::hover)
+        .on::<GotoDefinition>(Backend::goto_definition)
+        .on::<References>(Backend::references)
         .on::<CodeActionRequest>(Backend::code_action)
         .finish();
 }
@@ -131,6 +135,10 @@ impl Backend {
                 inlay_hint_provider: Some(OneOf::Left(true)),
                 // The inferred type at a use, or a call head's callee.
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
+                // Cross-file Go-to-Definition and Find-References via resolved
+                // symbol identity. Rename is intentionally deferred to Post-1.0.
+                definition_provider: Some(OneOf::Left(true)),
+                references_provider: Some(OneOf::Left(true)),
                 // `# ry: ignore[CODE]` and `# ry: ignore-file` quick fixes.
                 code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
                 workspace: Some(WorkspaceServerCapabilities {

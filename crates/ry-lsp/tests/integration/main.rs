@@ -16,6 +16,7 @@ mod incremental_index_budget;
 mod input_boundaries;
 mod live_overlays_and_rbuildignore;
 mod native_registration;
+mod navigation;
 mod nested_package_isolation;
 mod open_document_eligibility;
 mod path_rule_overrides;

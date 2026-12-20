@@ -342,6 +342,11 @@ impl Checker {
                 if self.try_assign_value(target, vt, class_write, scope)
                     && let Some(name) = binding_name(target)
                 {
+                    let fn_literal_span = match value {
+                        Expr::Function { span, .. } => Some(*span),
+                        _ => None,
+                    };
+                    self.record_symbol_binding(name, span_of(target), fn_literal_span);
                     // Preserve ordinary raw-key scope inference. Only the
                     // opt-in declaration identity uses the decoded spelling
                     // of an unescaped backtick identifier.
@@ -515,9 +520,14 @@ impl Checker {
                 );
             }
             Stmt::For {
-                name, iter, body, ..
+                name,
+                name_span,
+                iter,
+                body,
+                ..
             } => {
                 let iter_t = self.infer(iter, scope);
+                self.record_symbol_binding(name, *name_span, None);
                 let mut inner = scope.clone();
                 // `element()` drops NULL: the body never runs over it.
                 let element = iter_t.element();
@@ -1376,6 +1386,7 @@ impl Checker {
             Expr::Ident { name, span } => {
                 let (result, origin) = self.infer_identifier(name, span, scope);
                 self.record_read(name, *span, &result, origin);
+                self.record_symbol_read(name, *span, scope);
                 let semantic_name = semantic_argument_name(name);
                 if self.declarations.has_contracts()
                     && !proven_parameter_read(scope, name)
@@ -1463,9 +1474,15 @@ impl Checker {
                         .map(Arc::<str>::from);
                     if self.try_assign_value(lhs, rt.clone(), class_write, scope)
                         && let Some(name) = binding_name(lhs)
-                        && let Some(value) = known_string
                     {
-                        scope.set_known_string(name, value);
+                        let fn_literal_span = match rhs.as_ref() {
+                            Expr::Function { span, .. } => Some(*span),
+                            _ => None,
+                        };
+                        self.record_symbol_binding(name, span_of(lhs), fn_literal_span);
+                        if let Some(value) = known_string {
+                            scope.set_known_string(name, value);
+                        }
                     }
                     if matches!(lhs.as_ref(), Expr::Ident { name, .. } if name.contains('\\')) {
                         self.invalidate_declaration_identities(scope);

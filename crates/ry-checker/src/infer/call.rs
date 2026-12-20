@@ -561,12 +561,21 @@ impl Checker {
             crate::semantic_lists::bare_name(&semantic_name).to_string()
         };
         self.record_call_head(&name, &semantic_name, &lookup_name, span_of(func), scope);
+        self.record_symbol_call_head(&name, &semantic_name, &lookup_name, span_of(func), scope);
 
         // R selects the call head before any builtin semantics apply (#933):
         // a head a local or project binding masks is an ordinary call, so the
         // name-keyed stages below that would otherwise claim it skip it.
         let head_binding = self.call_head_binding(&semantic_name, &lookup_name, scope);
         let head_masked = head_binding.is_local();
+        if !head_masked
+            && matches!(
+                lookup_name.as_str(),
+                "assign" | "delayedAssign" | "makeActiveBinding" | "rm" | "remove" | "list2env"
+            )
+        {
+            self.symbol_handle_dynamic_binding(&lookup_name, args);
+        }
 
         // Any `source()` call reaching `infer_call_inner` in script-entrypoint
         // mode is outside an unconditional top-level statement (branches,

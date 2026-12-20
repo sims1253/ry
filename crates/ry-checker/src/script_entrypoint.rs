@@ -545,6 +545,10 @@ impl ScriptEntrypointState {
         self.in_fn_body > 0 && self.deferred_globals.contains(name)
     }
 
+    pub(crate) fn in_refinement_walk(&self) -> bool {
+        self.in_refinement_walk
+    }
+
     pub(crate) fn enter_fn_body(&mut self) {
         self.in_fn_body += 1;
     }
@@ -1106,6 +1110,9 @@ impl Checker {
                 self.remove_script_live_def(name);
             }
             self.assign_target(target, result, scope);
+            if let Some(name) = binding_name(target) {
+                self.record_symbol_binding(name, crate::infer::span_of(target), None);
+            }
             return;
         }
 
@@ -1136,6 +1143,9 @@ impl Checker {
                 state.record_syntactic_refs(&raw_name, params, body);
             }
             self.script_refine_live_fns(&raw_name);
+            if self.discarding {
+                self.record_symbol_binding(&raw_name, crate::infer::span_of(target), Some(*span));
+            }
             self.walk_stmt(stmt, scope, None);
             if let Some(state) = self.script_entrypoint.as_mut()
                 && state.opaque_source_seen
@@ -1148,17 +1158,20 @@ impl Checker {
 
         // Ordinary statement: walk first (so `f <- f()` still sees old `f`),
         // then remove any overwritten non-function binding from live_defs.
-        let overwritten_name = if let Stmt::Assign { target, .. } = stmt {
-            binding_name(target).map(str::to_string)
+        let overwritten = if let Stmt::Assign { target, .. } = stmt {
+            binding_name(target).map(|name| (name.to_string(), crate::infer::span_of(target)))
         } else {
             None
         };
         self.walk_stmt(stmt, scope, None);
-        if let Some(name) = overwritten_name
+        if let Some((name, target_span)) = overwritten
             && self.enclosing_formals.is_empty()
             && scope.is_file_frame()
         {
             self.remove_script_live_def(&name);
+            if self.discarding {
+                self.record_symbol_binding(&name, target_span, None);
+            }
         }
         if let Some(state) = self.script_entrypoint.as_mut()
             && state.opaque_source_seen

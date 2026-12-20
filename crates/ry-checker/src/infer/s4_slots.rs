@@ -222,24 +222,17 @@ impl Checker {
     /// class". Returns `Some(class)` when the write targets a declared slot of
     /// a proven class via built-in `@<-`, so the caller can retain the exact
     /// S4 instance class on `x`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn check_s4_slot_write(
         &mut self,
         base: &Expr,
         receiver: &RType,
+        receiver_origin: Option<&crate::value_origin::ValueOrigin>,
         args: &[Arg],
         scope: &Scope,
         span: Span,
     ) -> Option<String> {
-        let receiver_origin = self.value_origin_for_expr(base, scope);
-        self.check_s4_slot_access(
-            base,
-            receiver,
-            receiver_origin.as_ref(),
-            args,
-            scope,
-            span,
-            true,
-        )
+        self.check_s4_slot_access(base, receiver, receiver_origin, args, scope, span, true)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -294,16 +287,9 @@ impl Checker {
             return None;
         }
         let mut related = Vec::new();
-        if let Some(def) = chain.defining_class()
-            && !def.source_path.is_empty()
-        {
+        if let Some(def) = chain.defining_class().and_then(|c| c.definition.as_ref()) {
             related.push(
-                crate::value_origin::ValueOrigin::s4_class(
-                    &def.source_path,
-                    def.definition_span,
-                    class,
-                )
-                .to_related(),
+                crate::value_origin::ValueOrigin::s4_class(&def.path, def.span, class).to_related(),
             );
         }
         if let Some(origin) = receiver_origin {

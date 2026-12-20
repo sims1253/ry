@@ -502,18 +502,14 @@ impl Checker {
         // binding to an inferred value of the exact same `RType`). Skip names
         // already finalized by `branch_types` above so we do not re-read their
         // post-merge origin as `original_origin`.
-        let origin_names: Vec<String> = scope
+        let origin_names: HashSet<String> = scope
             .binding_origins
             .keys()
             .chain(scope.value_origins.keys())
             .filter(|name| !branch_types.contains_key(name.as_str()))
             .cloned()
             .collect();
-        let mut seen_origin_names = HashSet::new();
         for name in origin_names {
-            if !seen_origin_names.insert(name.clone()) {
-                continue;
-            }
             let original_origin = scope.binding_origin(&name);
             let then_origin =
                 if narrowed.contains(&name) && then_scope.narrowed_bindings.contains(&name) {

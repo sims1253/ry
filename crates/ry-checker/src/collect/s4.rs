@@ -3,7 +3,7 @@
 
 use super::*;
 
-use crate::definitions::S4Class;
+use crate::definitions::{ClassDefinitionRef, S4Class};
 use crate::semantic_lists::{
     MODELED_SET_CLASS_FORMALS, SET_CLASS_FORMALS, s4_class_definer_formal,
 };
@@ -79,8 +79,10 @@ impl Checker {
                 && let Some(bare_set_class) = package_call_head(func, "methods", "setClass")
                 && let Some((name, mut class)) = literal_set_class(args, bare_set_class)
             {
-                class.source_path = self.path.clone();
-                class.definition_span = *span;
+                class.definition = Some(ClassDefinitionRef {
+                    path: self.path.clone(),
+                    span: *span,
+                });
                 inventory.declare_class(&name, class);
                 for binding in generators {
                     inventory.declare_generator(semantic_argument_name(binding), &name, &self.path);

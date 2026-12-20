@@ -21,11 +21,29 @@ impl Checker {
     /// replacement-function mutation (`names(x) <- ...`). Returns
     /// whether the plain binding ran; the statement walker layers its
     /// list-origin and function-alias provenance marks on that outcome.
+    /// Capture the S4 receiver's value origin before RHS inference runs so an
+    /// effectful RHS cannot erase the `RY060` receiver provenance on writes.
+    pub(super) fn slot_write_receiver_origin(
+        &self,
+        target: &Expr,
+        scope: &Scope,
+    ) -> Option<crate::value_origin::ValueOrigin> {
+        match target {
+            Expr::Index {
+                base,
+                kind: IndexKind::Slot,
+                ..
+            } => self.value_origin_for_expr(base, scope),
+            _ => None,
+        }
+    }
+
     pub(super) fn try_assign_value(
         &mut self,
         target: &Expr,
         vt: RType,
         class_write: Option<ClassLiteral>,
+        slot_receiver_origin: Option<&crate::value_origin::ValueOrigin>,
         scope: &mut Scope,
     ) -> bool {
         if !matches!(target, Expr::Ident { .. }) {
@@ -101,11 +119,21 @@ impl Checker {
                 .and_modify(|previous| *previous = previous.clone().join(vt.clone()))
                 .or_insert_with(|| vt.clone());
         }
-        self.assign_target(target, vt, scope);
+        self.assign_target_with_origin(target, vt, slot_receiver_origin, scope);
         true
     }
 
     pub(crate) fn assign_target(&mut self, target: &Expr, vt: RType, scope: &mut Scope) {
+        self.assign_target_with_origin(target, vt, None, scope);
+    }
+
+    fn assign_target_with_origin(
+        &mut self,
+        target: &Expr,
+        vt: RType,
+        slot_receiver_origin: Option<&crate::value_origin::ValueOrigin>,
+        scope: &mut Scope,
+    ) {
         fn has_slot_receiver(expr: &Expr) -> bool {
             matches!(
                 expr,
@@ -131,8 +159,14 @@ impl Checker {
                 // getters in a mixed chain still evaluate through the base.
                 let receiver = self.infer(base, scope);
                 if *kind == IndexKind::Slot {
-                    retained_s4_class =
-                        self.check_s4_slot_write(base, &receiver, args, scope, *span);
+                    retained_s4_class = self.check_s4_slot_write(
+                        base,
+                        &receiver,
+                        slot_receiver_origin,
+                        args,
+                        scope,
+                        *span,
+                    );
                 }
                 if matches!(kind, IndexKind::Single | IndexKind::Double) {
                     for argument in args {

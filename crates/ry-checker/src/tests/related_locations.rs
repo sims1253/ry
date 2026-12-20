@@ -386,6 +386,21 @@ fn ry060_tracks_dataframe_schema_and_s4_class_origins() {
     assert_eq!(d.related[0].path, "R/main.R");
     assert_eq!(d.related[1].path, "R/helpers.R");
     assert_eq!(d.related[1].message, "`make_df` is defined here");
+
+    // S4 slot write whose RHS may trigger unknown effects still preserves the
+    // receiver's origin captured before RHS inference.
+    let write_src =
+        "use <- function() {\n  w <- methods::new(\"Widget\")\n  w@oops <- unknown_call()\n}\n";
+    let results = project_diags(&[("R/classes.R", cls), ("R/use.R", write_src)]);
+    let d = find_diag(project_file_diags(&results, "R/use.R"), "RY060");
+    assert_eq!(d.related.len(), 2, "{d:?}");
+    assert_eq!(d.related[0].path, "R/classes.R");
+    assert_eq!(d.related[0].message, "class `Widget` is defined here");
+    assert_eq!(d.related[1].path, "R/use.R");
+    assert_eq!(
+        d.related[1].span.start..d.related[1].span.end,
+        nth(write_src, "w <- methods::new(\"Widget\")", 0)
+    );
 }
 
 #[test]
@@ -465,9 +480,17 @@ fn ry092_tracks_project_param_cross_file_and_never_fabricates_external_decl() {
 
 #[test]
 fn script_entrypoint_tracks_sourced_variable_and_function_origins() {
+    struct TempDirGuard(std::path::PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     let dir = std::env::temp_dir().join(format!("ry-581-script-entrypoint-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    let _guard = TempDirGuard(dir.clone());
     let defs_src = "shared_txt <- \"hello\"\nmake_str <- function() \"world\"\n";
     let main_src = "source(\"defs.R\")\nshared_txt + 1L\nmake_str()$bad\n";
     let defs_path = dir.join("defs.R");
@@ -498,7 +521,6 @@ fn script_entrypoint_tracks_sourced_variable_and_function_origins() {
 
     // Verify source text for the sourced file is cached in Project.
     assert_eq!(project.source_text_for(&defs_str), Some(defs_src));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -544,11 +566,9 @@ fn negative_controls_rebinding_shadowing_and_uncertainty() {
     );
 
     // Unknown effect / assign invalidation drops origin.
-    let src = "x <- \"a\"\nassign(\"x\", 1L)\nx + 1L\n";
-    assert!(
-        check(src).iter().all(|d| d.related.is_empty()),
-        "assign must clear origin"
-    );
+    let src = "x <- \"a\"\nassign(\"x\", \"b\")\nx + 1L\n";
+    let d = find_diag(&check(src), "RY040");
+    assert!(d.related.is_empty(), "assign must clear origin: {d:?}");
 
     // Unrelated files with duplicate top-level names stay isolated.
     let a = "shared <- \"from_a\"\n";

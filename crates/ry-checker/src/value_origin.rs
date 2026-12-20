@@ -202,11 +202,10 @@ impl Checker {
         }
         let function = self.call_head_project_function(semantic_name, lookup_name, scope)?;
         if !qualified {
-            if let Some(script_state) = self.script_entrypoint.as_ref() {
+            if self.script_entrypoint.is_some() {
                 if !self.script_entrypoint_binds(lookup_name, function, scope) {
                     return None;
                 }
-                let _ = script_state;
             } else {
                 let single_global = self.fn_table.functions.has_single_definition(lookup_name)
                     && scope.get(lookup_name).is_none()
@@ -218,9 +217,9 @@ impl Checker {
                 }
             }
         } else if !self.fn_table.functions.has_single_definition(lookup_name) {
-            // Qualified call into a package with multiple same-named
-            // definitions: only attach when the resolved function is unique.
-            function.source_package.as_ref()?;
+            // Do not guess provenance when a qualified callee has multiple
+            // definitions or an unstable contract.
+            return None;
         }
         Some(ValueOrigin::function_return(
             function,

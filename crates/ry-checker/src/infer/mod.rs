@@ -299,6 +299,7 @@ impl Checker {
                     Expr::Function { span, .. } if !self.discarding => Some(*span),
                     _ => None,
                 };
+                let slot_receiver_origin = self.slot_write_receiver_origin(target, scope);
                 let prev_deferred =
                     deferred_fn.map(|span| self.symbol_set_deferred_fn_span(Some(span)));
                 let rhs_value_origin = if self.tracking_value_origins()
@@ -360,8 +361,13 @@ impl Checker {
                 // A fresh `result <- map(data, helper)` verdict binding
                 // records its provenance for the `all(result)` hooks.
                 self.note_vacuous_map_result(target, value, scope);
-                if self.try_assign_value(target, vt, class_write, scope)
-                    && let Some(name) = binding_name(target)
+                if self.try_assign_value(
+                    target,
+                    vt,
+                    class_write,
+                    slot_receiver_origin.as_ref(),
+                    scope,
+                ) && let Some(name) = binding_name(target)
                 {
                     if !crate::symbols::is_super_assign_stmt(*stmt_span, value) {
                         let fn_literal_span = crate::symbols::unwrap_fn_literal_span(value);
@@ -1026,6 +1032,7 @@ impl Checker {
                 span: stmt_span,
             } => {
                 let class_write = self.prepare_class_attribute(target, value, scope);
+                let slot_receiver_origin = self.slot_write_receiver_origin(target, scope);
                 let rhs_value_origin = if self.tracking_value_origins()
                     && binding_name(target).is_some()
                     && !crate::symbols::is_super_assign_stmt(*stmt_span, value)
@@ -1036,8 +1043,13 @@ impl Checker {
                 };
                 let vt = self.infer(value, scope);
                 let rhs_unseen = std::mem::take(&mut self.tail_unseen_exit_nulls);
-                if self.try_assign_value(target, vt.clone(), class_write, scope)
-                    && let Some(name) = binding_name(target)
+                if self.try_assign_value(
+                    target,
+                    vt.clone(),
+                    class_write,
+                    slot_receiver_origin.as_ref(),
+                    scope,
+                ) && let Some(name) = binding_name(target)
                     && !crate::symbols::is_super_assign_stmt(*stmt_span, value)
                 {
                     let fn_literal_span = crate::symbols::unwrap_fn_literal_span(value);
@@ -1538,6 +1550,7 @@ impl Checker {
                         scope.invalidate_ops_environment();
                     }
                     let class_write = self.prepare_class_attribute(lhs, rhs, scope);
+                    let slot_receiver_origin = self.slot_write_receiver_origin(lhs, scope);
                     let rhs_value_origin = if self.tracking_value_origins()
                         && *op == BinOpKind::Assign
                         && binding_name(lhs).is_some()
@@ -1556,8 +1569,13 @@ impl Checker {
                                 && !ops_chooser::operator_rebound(self, "=", scope)
                         })
                         .map(Arc::<str>::from);
-                    if self.try_assign_value(lhs, rt.clone(), class_write, scope)
-                        && let Some(name) = binding_name(lhs)
+                    if self.try_assign_value(
+                        lhs,
+                        rt.clone(),
+                        class_write,
+                        slot_receiver_origin.as_ref(),
+                        scope,
+                    ) && let Some(name) = binding_name(lhs)
                     {
                         if *op == BinOpKind::SuperAssign {
                             self.record_symbol_superassign(name, span_of(lhs));

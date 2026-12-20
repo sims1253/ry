@@ -271,10 +271,10 @@ pub(super) struct ProjectCheckResult {
     /// The snapshots this check saw. Publication reads source and comments
     /// from these, never from a newer document.
     files: HashMap<String, Arc<SourceFile>>,
-    /// Source texts for cross-file `related` locations not present in `files`
+    /// Source files for cross-file `related` locations not present in `files`
     /// (for example, disk-sourced dependencies in script-entrypoint mode),
-    /// captured from the same `Project` snapshot.
-    related_sources: HashMap<String, String>,
+    /// captured from the same `Project` snapshot without copying source text.
+    related_sources: HashMap<String, Arc<SourceFile>>,
 }
 
 /// One file fed into a package check: its path, the open document's
@@ -362,9 +362,9 @@ impl ProjectCache {
                 for related in &diag.related {
                     if !checked_files.contains_key(&related.path)
                         && !related_sources.contains_key(&related.path)
-                        && let Some(text) = self.project.source_text_for(&related.path)
+                        && let Some(file) = self.project.source_file_for(&related.path)
                     {
-                        related_sources.insert(related.path.clone(), text.to_string());
+                        related_sources.insert(related.path.clone(), file);
                     }
                 }
             }

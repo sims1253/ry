@@ -320,6 +320,19 @@ impl ScriptSourceGraph {
         self.parsed_disk.values()
     }
 
+    /// Return the exact source file snapshot cached in `parsed_disk` for `path`, if any.
+    pub(crate) fn source_file_for(&self, path: &str) -> Option<Arc<SourceFile>> {
+        if let Some(identity) = ry_config::scoped_path_identity(Path::new(path))
+            && let Some(file) = self.parsed_disk.get(&identity)
+        {
+            return Some(Arc::clone(file));
+        }
+        self.parsed_disk
+            .values()
+            .find(|file| file.path == path)
+            .cloned()
+    }
+
     /// Return the exact source text cached in `parsed_disk` for `path`, if any.
     pub(crate) fn source_text_for(&self, path: &str) -> Option<&str> {
         if let Some(identity) = ry_config::scoped_path_identity(Path::new(path))

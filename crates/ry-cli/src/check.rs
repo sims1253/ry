@@ -1072,9 +1072,7 @@ fn run_check_once(
             &mut related_sources,
         );
         for (path, text) in related_sources {
-            if !srcs.contains_key(&path) && native_paths.get(&path) != Some(&None) {
-                srcs.insert(path, text);
-            }
+            srcs.entry(path).or_insert(text);
         }
         debug_assert_eq!(files.len(), checked.len());
         for (file, (path, diagnostics)) in files.iter().zip(checked) {

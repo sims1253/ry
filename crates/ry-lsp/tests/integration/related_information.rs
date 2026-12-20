@@ -70,7 +70,7 @@ fn cross_file_unicode_related_information_and_unsaved_overlay() {
 
     let capabilities =
         json!({"textDocument": {"publishDiagnostics": {"relatedInformation": true}}});
-    let (mut session, server) = spawn_session(&[fixture.root()], capabilities, None);
+    let (mut session, server) = spawn_session(&[fixture.root()], capabilities.clone(), None);
     let _ = harness::open_published(&mut session, &callee_uri, 1, callee_src);
     let published = harness::open_published(&mut session, &caller_uri, 1, caller_src);
 
@@ -113,5 +113,18 @@ fn cross_file_unicode_related_information_and_unsaved_overlay() {
         .published_diagnostics_after(&caller_uri, mark)
         .unwrap();
     assert_eq!(related(&republished), [expected(2)], "{republished}");
+    join_session(session, server);
+
+    // Unopened workspace target: opening only R/a.R still resolves R/b.R via
+    // path_to_uri and related_sources.
+    let (mut session, server) = spawn_session(&[fixture.root()], capabilities, None);
+    let published = harness::open_published(&mut session, &caller_uri, 1, caller_src);
+    assert_eq!(related(&published), [expected(1)], "{published}");
+    join_session(session, server);
+
+    // Capability off: cross-file relatedInformation is omitted.
+    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
+    let published = harness::open_published(&mut session, &caller_uri, 1, caller_src);
+    assert_eq!(related(&published), [Value::Null], "{published}");
     join_session(session, server);
 }

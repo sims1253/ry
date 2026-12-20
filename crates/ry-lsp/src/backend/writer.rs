@@ -1862,15 +1862,15 @@ impl IndexWriter {
                 if !supports_related_information {
                     return None;
                 }
+                let text = checked_files
+                    .get(target_path)
+                    .or_else(|| related_sources.get(target_path))
+                    .map(|file| file.source.as_str())?;
                 let uri = match open_uris.get(target_path) {
                     Some((uris, _)) if uris.len() == 1 => uris[0].clone(),
                     Some(_) => return None,
                     None => path_to_uri(target_path),
                 };
-                let text = checked_files
-                    .get(target_path)
-                    .map(|file| file.source.as_str())
-                    .or_else(|| related_sources.get(target_path).map(String::as_str))?;
                 Some((uri, text))
             };
             for (diagnostic_path, diagnostics) in per_file {

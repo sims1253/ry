@@ -46,6 +46,13 @@ pub(crate) struct S4Inventory {
     computed_class: bool,
 }
 
+/// Source location of a top-level `setClass()` call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClassDefinitionRef {
+    pub(crate) path: String,
+    pub(crate) span: ry_core::Span,
+}
+
 /// What a top-level `setClass()` call with literal arguments declares.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct S4Class {
@@ -61,10 +68,8 @@ pub(crate) struct S4Class {
     /// Whether the class definition uses a bare `setClass`, `representation`,
     /// `prototype`, `list`, or `c` head that an open search path could mask.
     pub(crate) bare_head: bool,
-    /// Display path of the file containing the defining `setClass()` call.
-    pub(crate) source_path: String,
-    /// Source span of the defining `setClass()` call.
-    pub(crate) definition_span: ry_core::Span,
+    /// Source location of the defining `setClass()` call, when recorded.
+    pub(crate) definition: Option<ClassDefinitionRef>,
 }
 
 /// What a proven class chain declares for its instances.

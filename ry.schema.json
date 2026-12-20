@@ -198,6 +198,18 @@
       "type": "boolean",
       "default": false
     },
+    "profile": {
+      "description": "Curated rule selection preset (`errors-only`, `recommended`, or\n`strict`). Omitting the key retains ry's default-enabled set.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/RuleProfile"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "quiet": {
       "description": "Quiet count (cumulative with -q). Default: 0.",
       "type": "integer",
@@ -566,6 +578,26 @@
       "additionalProperties": false,
       "required": [
         "paths"
+      ]
+    },
+    "RuleProfile": {
+      "description": "Curated rule selection preset for `profile` in `ry.toml` and `--profile`.\n\nLeaving `profile` unset keeps ry's built-in default (stable rules, plus\npreview rules when `preview = true`).",
+      "oneOf": [
+        {
+          "description": "Only stable error-severity rules (definite runtime and syntax errors).",
+          "type": "string",
+          "const": "errors-only"
+        },
+        {
+          "description": "All stable rules (ry's curated default balance).",
+          "type": "string",
+          "const": "recommended"
+        },
+        {
+          "description": "All rules, including opt-in and preview lints.",
+          "type": "string",
+          "const": "strict"
+        }
       ]
     },
     "TypehintConfig": {

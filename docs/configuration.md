@@ -19,6 +19,10 @@ error  = ["RY040"]
 warn   = ["RY070"]
 ignore = ["RY033"]
 
+# Optional curated preset separating definite errors from heuristic lints:
+# "errors-only" | "recommended" | "strict". Omitting it keeps the default.
+# profile = "recommended"
+
 # Add rules to the default rule set, or replace that set with `select`.
 extend-select = ["RY003"]
 # select      = ["RY010", "RY040"]
@@ -143,6 +147,19 @@ predicate on that parameter, whose length is not known to be 1, such as
 `x && y`, stay silent. Until 0.14.0 these warnings were part of RY032, which
 now reports only operands ry knows are vectors. To keep the old behavior,
 enable RY130.
+
+To adopt ry gradually, pick a curated preset with `profile` (or `--profile`):
+
+- `errors-only`: only stable `error`-severity rules (definite runtime and
+  syntax errors).
+- `recommended`: all stable rules (ry's curated default balance).
+- `strict`: all rules, including opt-in rules (`RY003`, `RY113`, `RY130`) and
+  preview rules.
+
+Omitting `profile` preserves the default-enabled set. An explicit `select`
+replaces `profile`; `extend-select`, `error`, `warn`, `ignore`, and
+`[[rule-overrides]]` apply on top with their usual precedence.
+
 The `--error`, `--warn`, `--ignore`, and `--typeshed` lists append to the
 configuration lists. Rule filters apply errors first, then warnings, then
 ignores. For example, `ignore = ["RY010"]` still suppresses RY010 when you
@@ -299,21 +316,25 @@ when writing custom stubs.
 ## Inline suppression
 
 ``` r
-x <- bad  # ry: ignore                 # suppress all rules on this line
-x <- bad  # ry: ignore[RY010, RY040]   # suppress specific rules
-x <- bad  # ry: ignore[]               # legacy alias for all rules
-x <- bad  # noqa: RY010                # flake8/ruff-compatible alias
+x <- bad  # ry: ignore                          # suppress all rules on this line
+x <- bad  # ry: ignore[RY010, RY040]            # suppress specific rules by code
+x <- bad  # ry: ignore[dollar-on-atomic, RY010] # mix rule slugs and codes
+x <- bad  # ry: ignore[]                        # legacy alias for all rules
+x <- bad  # noqa: RY010                         # flake8/ruff-compatible alias
+x <- bad  # noqa: dollar-on-atomic              # rule slugs also work in noqa
 
-# ry: ignore                           # standalone: suppresses the next line
-# ry: ignore-file                      # file-level, anywhere in the file
+# ry: ignore                                    # standalone: suppresses the next line
+# ry: ignore-file                               # file-level, anywhere in the file
 ```
 
-Selective `ry: ignore[...]` lists must contain registered `RY` codes; an
-unknown code or malformed bracket produces RY112 at the comment and
+Selective `ry: ignore[...]` (and `ry: ignore:` / bare code-or-slug) lists
+accept registered `RY` codes and rule slugs (such as `dollar-on-atomic`),
+case-insensitively, and may mix codes and slugs in one comma-separated list. An
+unknown code/slug or malformed bracket produces RY112 at the comment and
 suppresses nothing. Text after the codes is treated as explanation. A `noqa`
-list may name other tools' codes; ry uses only its registered `RY` entries,
-so a list without any suppresses nothing in ry. Bare `ry: ignore` and bare
-`noqa` suppress all rules on their target line.
+list may name other tools' codes; ry uses only its registered `RY` codes and
+slugs, so a list without any suppresses nothing in ry. Bare `ry: ignore` and
+bare `noqa` suppress all rules on their target line.
 
 Enable the unused-ignore audit with `--warn RY113` or `warn = ["RY113"]`. It
 reports a code in a valid `ry: ignore[...]` comment when the checker found no

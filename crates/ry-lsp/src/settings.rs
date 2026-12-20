@@ -36,6 +36,8 @@ pub struct FolderSettings {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LintSettings {
+    /// Curated rule selection preset (`errors-only`, `recommended`, or `strict`).
+    pub profile: Option<ry_config::RuleProfile>,
     /// Replaces the default rule set. An empty list selects nothing.
     pub select: Option<Vec<String>>,
     /// Additional rules to enable on top of the defaults.
@@ -58,6 +60,9 @@ impl LintSettings {
         replace(&mut config.warn, &self.warn);
         replace(&mut config.ignore, &self.ignore);
         replace(&mut config.extend_select, &self.extend_select);
+        if self.profile.is_some() {
+            config.profile = self.profile;
+        }
         if self.select.is_some() {
             config.select.clone_from(&self.select);
         }

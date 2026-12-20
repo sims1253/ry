@@ -668,3 +668,95 @@ fn related_items_are_budgeted() {
         .with_related(vec![item; MAX_RELATED + 2]);
     assert_eq!(d.related.len(), MAX_RELATED);
 }
+
+#[test]
+fn inline_ignores_accept_rule_slugs_and_mixed_lists() {
+    // Bracketed slug, case-insensitive slug, mixed code+slug, colon form,
+    // deduplicated code+slug, bare slug, bare slug with prose, and noqa slug.
+    let cases = [
+        ("ry: ignore[dollar-on-atomic]", vec!["RY061"]),
+        ("ry: ignore[DOLLAR-ON-ATOMIC]", vec!["RY061"]),
+        (
+            "ry: ignore[RY010, dollar-on-atomic]",
+            vec!["RY010", "RY061"],
+        ),
+        (
+            "ry: ignore[dollar-on-atomic, ry010]",
+            vec!["RY061", "RY010"],
+        ),
+        ("ry: ignore[RY061, dollar-on-atomic]", vec!["RY061"]),
+        (
+            "ry: ignore: dollar-on-atomic, RY010",
+            vec!["RY061", "RY010"],
+        ),
+        ("ry: ignore dollar-on-atomic", vec!["RY061"]),
+        ("ry: ignore dollar-on-atomic legacy vector", vec!["RY061"]),
+        ("noqa: dollar-on-atomic", vec!["RY061"]),
+        ("noqa: E501, dollar-on-atomic", vec!["RY061"]),
+        ("noqa[DOLLAR-ON-ATOMIC]", vec!["RY061"]),
+    ];
+    for (directive, expected) in cases {
+        let src = format!("x <- 1L$a  # {directive}\n");
+        let supps = parse_suppressions_from_comments(&scan_comments(&src), &src);
+        assert_eq!(supps.len(), 1, "{directive}");
+        assert_eq!(
+            supps[0].valid_rules().unwrap(),
+            expected.as_slice(),
+            "{directive}"
+        );
+    }
+
+    // End-to-end suppression using a slug leaves unrelated rules visible.
+    let src = "\"a\" + 1L; missing_name  # ry: ignore[invalid-arithmetic]\n";
+    let filtered = filter_suppressed_with_comments(check(src), &scan_comments(src), src);
+    assert!(filtered.iter().all(|d| d.code != "RY040"), "{filtered:?}");
+    assert!(filtered.iter().any(|d| d.code == "RY010"), "{filtered:?}");
+
+    // Unknown slug in bracketed/colon/bare-after-comma emits RY112 and
+    // suppresses nothing.
+    for directive in [
+        "ry: ignore[not-a-real-rule]",
+        "ry: ignore[RY040, not-a-real-rule]",
+        "ry: ignore: not-a-real-rule",
+        "ry: ignore invalid-arithmetic, not-a-real-rule",
+    ] {
+        let src = format!("\"a\" + 1L  # {directive}\n");
+        let filtered = filter_suppressed_with_comments(check(&src), &scan_comments(&src), &src);
+        assert!(
+            filtered.iter().any(|d| d.code == "RY040"),
+            "{directive}: {filtered:?}"
+        );
+        assert!(
+            filtered.iter().any(|d| d.code == "RY112"),
+            "{directive}: {filtered:?}"
+        );
+    }
+
+    // Ordinary prose after bare `ry: ignore` still suppresses all rules.
+    let src = "\"a\" + 1L  # ry: ignore one-off workaround\n";
+    let supps = parse_suppressions_from_comments(&scan_comments(src), src);
+    assert_eq!(supps.len(), 1);
+    assert_eq!(supps[0].kind, SuppressionKind::All);
+}
+
+#[test]
+fn leading_bom_ry000_carries_safe_fix_only_when_valid_utf8() {
+    let mut checker = Checker::new("test.R");
+    let file = parse_bom_flagged("\u{feff}x <- 1\n");
+    checker.check(&file);
+    let diags = checker.take_diagnostics();
+    let fix = diags[0].fix.as_ref().expect("BOM RY000 should carry a fix");
+    assert_eq!(fix.applicability, Applicability::Safe);
+    let applied = crate::fixes::apply(&file.source, "test.R", [fix]);
+    assert_eq!(applied.source, "x <- 1\n");
+    assert_eq!(applied.applied, 1);
+
+    let mut invalid = parse_file("test.R", "\u{feff}s <- \"café\"\n");
+    invalid.leading_bom = true;
+    invalid.invalid_utf8 = vec![Span::new(12, 14, 0, 12)];
+    let mut checker = Checker::new("test.R");
+    checker.check(&invalid);
+    let diags = checker.take_diagnostics();
+    assert_eq!(diags.len(), 1);
+    assert!(diags[0].fix.is_none(), "{diags:?}");
+}

@@ -1545,11 +1545,16 @@ impl Checker {
     pub(crate) fn emit_encoding_diagnostics(&mut self, file: &SourceFile) -> bool {
         if file.leading_bom {
             // The BOM occupies decoded bytes 0..3 on row 0, column 0.
-            self.emit(
+            // Withhold the fix when the file also has invalid UTF-8 bytes
+            // because CLI `--fix` refuses to rewrite transcoded files.
+            let allow_fix = file.invalid_utf8.is_empty();
+            self.emit_fixable(
                 Severity::Error,
                 Span::new(0, 3, 0, 0),
                 "RY000",
-                "unexpected input at 1:1: file starts with a UTF-8 byte order mark (R's parser rejects it)",
+                "unexpected input at 1:1: file starts with a UTF-8 byte order mark (R's parser rejects it)".to_string(),
+                Vec::new(),
+                |source, path| allow_fix.then(|| crate::fixes::remove_bom(source, path)).flatten(),
             );
             return true;
         }

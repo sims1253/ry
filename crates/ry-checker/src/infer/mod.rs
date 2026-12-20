@@ -1513,9 +1513,35 @@ impl Checker {
                 if matches!(op, BinOpKind::Eq | BinOpKind::Ne)
                     && (is_na_literal(lhs) || is_na_literal(rhs))
                 {
+                    let lhs_na = is_na_literal(lhs);
+                    let rhs_na = is_na_literal(rhs);
+                    let other = (lhs_na != rhs_na)
+                        .then_some(if lhs_na { rhs.as_ref() } else { lhs.as_ref() })
+                        .filter(|expr| {
+                            !matches!(
+                                expr,
+                                Expr::BinOp {
+                                    op: BinOpKind::Assign
+                                        | BinOpKind::SuperAssign
+                                        | BinOpKind::PipeAssign,
+                                    ..
+                                }
+                            )
+                        });
+                    let other_span = other.map(span_of);
                     let message =
-                        "comparison with `NA` always produces `NA`; use `is.na()` instead";
-                    self.emit(Severity::Warning, *span, "RY034", message);
+                        "comparison with `NA` always produces `NA`; use `is.na()` instead"
+                            .to_string();
+                    self.emit_fixable(
+                        Severity::Warning,
+                        *span,
+                        "RY034",
+                        message,
+                        Vec::new(),
+                        |source, path| {
+                            crate::fixes::compare_na(source, path, *span, *op, other_span?)
+                        },
+                    );
                 }
                 // Syntax-shape rules. These read the operand syntax, so
                 // they run before `infer` collapses the operands to types.

@@ -660,6 +660,63 @@ fn code_action_skips_unsuppressible_directive_diagnostics() {
 }
 
 #[test]
+fn code_action_recognizes_inline_rule_slugs() {
+    let uri = Url::parse("file:///tmp/test.R").unwrap();
+    let mut parser = ry_core::RParser::new().unwrap();
+    let file = parse_src(
+        "test.R",
+        "x <- 1L + \"s\"; z <- missing  # ry: ignore[invalid-arithmetic] why\n",
+    );
+    // Already suppressed via its slug, so no redundant action is offered.
+    let diag_ry040 = lsp_diag(0, 5, 13, "RY040");
+    assert!(make_ignore_action(&uri, &diag_ry040, &file, &mut parser).is_none());
+
+    // Merging another diagnostic canonicalizes the slug to its RY code and
+    // preserves trailing prose.
+    let diag_ry010 = lsp_diag(0, 20, 27, "RY010");
+    let action = make_ignore_action(&uri, &diag_ry010, &file, &mut parser)
+        .expect("should offer ignore action for RY010");
+    let edit = &action.edit.unwrap().changes.unwrap()[&uri][0];
+    assert_eq!(
+        edit.new_text,
+        "x <- 1L + \"s\"; z <- missing  # ry: ignore[RY010, RY040] why"
+    );
+}
+
+#[test]
+fn quick_fix_marks_bom_safe_and_ry034_unsafe() {
+    use crate::diagnostics::{fix_data, make_fix_action};
+    let uri = Url::parse("file:///tmp/test.R").unwrap();
+    let bom_src = "\u{feff}x <- 1L\n";
+    let mut bom_file = ry_core::RParser::new()
+        .unwrap()
+        .parse("test.R", bom_src)
+        .unwrap();
+    bom_file.leading_bom = true;
+    let mut checker = ry_checker::Checker::new("test.R");
+    checker.check(&bom_file);
+    let bom_diag = checker.take_diagnostics().into_iter().next().unwrap();
+    let mut lsp_bom = diagnostic_to_lsp_with_source(&bom_diag, bom_src, None);
+    lsp_bom.data = Some(serde_json::json!({"fix": fix_data(&bom_diag, bom_src).unwrap()}));
+    let bom_action = make_fix_action(&uri, &lsp_bom).expect("BOM quick fix");
+    assert_eq!(bom_action.is_preferred, Some(true));
+
+    let na_src = "x <- 1L; y <- x == NA\n";
+    let na_file = parse_src("test.R", na_src);
+    let mut checker = ry_checker::Checker::new("test.R");
+    checker.check(&na_file);
+    let na_diag = checker
+        .take_diagnostics()
+        .into_iter()
+        .find(|d| d.code == "RY034")
+        .unwrap();
+    let mut lsp_na = diagnostic_to_lsp_with_source(&na_diag, na_src, None);
+    lsp_na.data = Some(serde_json::json!({"fix": fix_data(&na_diag, na_src).unwrap()}));
+    let na_action = make_fix_action(&uri, &lsp_na).expect("RY034 quick fix");
+    assert_eq!(na_action.is_preferred, Some(false));
+}
+
+#[test]
 fn diag_code_from_lsp_extracts_string_code() {
     let diag = lsp_diag(0, 0, 1, "RY040");
     assert_eq!(diag_code_from_lsp(&diag), "RY040");

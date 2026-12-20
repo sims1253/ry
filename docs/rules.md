@@ -72,6 +72,21 @@ explanation for one rule, with an example that triggers it and the fixed code.
 | RY131 | missing-box-module | warning | None of the four files for a relative `box::use()` path exists. For `./mod/hello`, ry checks `mod/hello.r`, `mod/hello.R`, `mod/hello/__init__.r`, and `mod/hello/__init__.R` relative to the importing file. |
 | RY132 | undeclared-package-dependency | warning | A literal package reference (`pkg::name`, `pkg:::name`, `library()`, `require()`, `requireNamespace()`, or `box::use()`) in package `R/` or `vignettes/` names a package absent from `DESCRIPTION`'s `Depends`, `Imports`, `Suggests`, and `Enhances` fields. Matches `R CMD check` (`R/` implicitly permits the package itself and standard base packages other than `methods`/`stats4`; `vignettes/` permits all 14 standard base packages). Dynamic package names, scripts outside packages, `inst/`/`tests/`, nested subpackages, shadowed operators/callees, and caught `tryCatch()` probes stay silent. |
 
+### Rule profiles
+
+Projects can opt into a curated preset via `profile` in `ry.toml` or
+`ry check --profile`:
+
+- **`errors-only`**: only stable `error`-severity rules (definite runtime and
+  syntax errors).
+- **`recommended`**: all stable rules (the default curated balance).
+- **`strict`**: all rules, including opt-in (`RY003`, `RY113`, `RY130`) and
+  preview rules.
+
+Omitting `profile` leaves the default rule set unchanged. `select` replaces
+`profile`; `extend-select`, `error`, `warn`, `ignore`, and `[[rule-overrides]]`
+layer on top with their normal precedence.
+
 ### Rule status
 
 Each rule has one of three statuses, shown by `ry explain rule`:

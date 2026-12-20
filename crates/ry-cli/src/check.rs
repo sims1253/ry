@@ -34,11 +34,13 @@ pub(crate) fn run_check(
         typeshed,
         error_on_warning,
         exit_zero,
+        profile,
         preview,
         output_format,
         color,
         watch,
         fix,
+        unsafe_fixes,
         statistics,
         explain_files,
         write_baseline,
@@ -98,6 +100,7 @@ pub(crate) fn run_check(
         baseline,
         error_on_warning: flag_set(m, "error_on_warning").then_some(error_on_warning),
         exit_zero: flag_set(m, "exit_zero").then_some(exit_zero),
+        profile: profile.map(Into::into),
         preview: flag_set(m, "preview").then_some(preview),
         output_format: flag_set(m, "output_format").then_some(output_format.to_string()),
         verbose: cli_verbose,
@@ -276,10 +279,11 @@ pub(crate) fn run_check(
         // Fix, then re-check what the edits produced, until a pass
         // applies nothing. The final pass is the one reported.
         for _ in 0..crate::fix::MAX_PASSES {
-            let wrote = crate::fix::apply_safe_fixes(
+            let wrote = crate::fix::apply_fixes(
                 &result.diagnostics,
                 &result.srcs,
                 &result.native_paths,
+                unsafe_fixes,
                 &mut fixes,
             );
             if !wrote {
@@ -291,7 +295,7 @@ pub(crate) fn run_check(
                 &state.check_context(min_confidence, statistics),
             )?;
         }
-        fixes.report();
+        fixes.report(unsafe_fixes);
     }
     result.print_diagnostics(&state.check_context(min_confidence, statistics))?;
     if explain_files {

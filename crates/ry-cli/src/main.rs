@@ -34,6 +34,23 @@ enum ConfidenceChoice {
     High,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum ProfileChoice {
+    ErrorsOnly,
+    Recommended,
+    Strict,
+}
+
+impl From<ProfileChoice> for config::RuleProfile {
+    fn from(value: ProfileChoice) -> Self {
+        match value {
+            ProfileChoice::ErrorsOnly => Self::ErrorsOnly,
+            ProfileChoice::Recommended => Self::Recommended,
+            ProfileChoice::Strict => Self::Strict,
+        }
+    }
+}
+
 impl From<ConfidenceChoice> for ry_checker::Confidence {
     fn from(value: ConfidenceChoice) -> Self {
         match value {
@@ -118,6 +135,9 @@ struct CheckArgs {
     /// Always use exit code 0, even if there are error-level diagnostics.
     #[arg(long)]
     exit_zero: bool,
+    /// Curated rule selection preset. Same as `profile` in `ry.toml`.
+    #[arg(long, value_enum)]
+    profile: Option<ProfileChoice>,
     /// Enable preview rules: newer rules that may still change. Their
     /// diagnostics are marked as preview. Same as `preview = true`.
     #[arg(long)]
@@ -135,9 +155,12 @@ struct CheckArgs {
     #[arg(short = 'W', long)]
     watch: bool,
     /// Apply safe fixes in place, then re-check and report what remains.
-    /// Unsafe fixes appear only in JSON output.
+    /// Unsafe fixes appear in JSON output unless `--unsafe-fixes` is passed.
     #[arg(long, conflicts_with = "watch")]
     fix: bool,
+    /// Also apply unsafe fixes when used with `--fix`.
+    #[arg(long, requires = "fix")]
+    unsafe_fixes: bool,
     /// Print per-rule diagnostic counts after the run (ruff's
     /// `--statistics`), then how many call results analysis left opaque
     /// and why. Useful for corpus research, triage, and stub backlogs.

@@ -661,7 +661,7 @@ fn code_action_skips_unsuppressible_directive_diagnostics() {
 
 #[test]
 fn code_action_recognizes_inline_rule_slugs() {
-    let uri = Url::parse("file:///tmp/test.R").unwrap();
+    let uri = crate::uri::parse_uri("file:///tmp/test.R").unwrap();
     let mut parser = ry_core::RParser::new().unwrap();
     let file = parse_src(
         "test.R",
@@ -686,7 +686,7 @@ fn code_action_recognizes_inline_rule_slugs() {
 #[test]
 fn quick_fix_marks_bom_safe_and_ry034_unsafe() {
     use crate::diagnostics::{fix_data, make_fix_action};
-    let uri = Url::parse("file:///tmp/test.R").unwrap();
+    let uri = crate::uri::parse_uri("file:///tmp/test.R").unwrap();
     let bom_src = "\u{feff}x <- 1L\n";
     let mut bom_file = ry_core::RParser::new()
         .unwrap()

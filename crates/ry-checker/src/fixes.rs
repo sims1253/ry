@@ -262,6 +262,13 @@ pub(crate) fn compare_na(
     if other_text.is_empty() || source.get(span.start..span.end).is_none() {
         return None;
     }
+    // Preserve comments between operands (e.g. `x == # note\n NA`) while
+    // still allowing `#` inside the kept operand (e.g. `"a#b" == NA`).
+    let before = source.get(span.start..other_span.start)?;
+    let after = source.get(other_span.end..span.end)?;
+    if before.contains('#') || after.contains('#') {
+        return None;
+    }
     let replacement = match op {
         BinOpKind::Eq => format!("is.na({other_text})"),
         BinOpKind::Ne => format!("!is.na({other_text})"),
@@ -657,6 +664,7 @@ mod tests {
             ("x != NA\n", "!is.na(x)\n"),
             ("NA != x\n", "!is.na(x)\n"),
             ("df$col == NA\n", "is.na(df$col)\n"),
+            ("\"a#b\" == NA\n", "is.na(\"a#b\")\n"),
         ] {
             let file = ry_core::RParser::new().unwrap().parse("a.R", src).unwrap();
             let mut checker = crate::Checker::new("a.R");
@@ -670,19 +678,19 @@ mod tests {
             assert_eq!(fix.applicability, Applicability::Unsafe, "{src}");
             assert_eq!(apply(src, "a.R", [&fix]).source, expected, "{src}");
         }
-        // `NA == NA` has no unambiguous operand to pass to `is.na()`.
-        let file = ry_core::RParser::new()
-            .unwrap()
-            .parse("a.R", "NA == NA\n")
-            .unwrap();
-        let mut checker = crate::Checker::new("a.R");
-        checker.check(&file);
-        let diag = checker
-            .take_diagnostics()
-            .into_iter()
-            .find(|d| d.code == "RY034")
-            .unwrap();
-        assert!(diag.fix.is_none());
+        // `NA == NA` has no unambiguous operand to pass to `is.na()`, and
+        // comments between operands must not be deleted.
+        for src in ["NA == NA\n", "x == # note\n NA\n"] {
+            let file = ry_core::RParser::new().unwrap().parse("a.R", src).unwrap();
+            let mut checker = crate::Checker::new("a.R");
+            checker.check(&file);
+            let diag = checker
+                .take_diagnostics()
+                .into_iter()
+                .find(|d| d.code == "RY034")
+                .unwrap_or_else(|| panic!("expected RY034 for {src}"));
+            assert!(diag.fix.is_none(), "expected no fix for {src}: {diag:?}");
+        }
     }
 
     #[test]

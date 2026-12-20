@@ -57,7 +57,13 @@ where
     let Some(value) = Option::<serde_json::Value>::deserialize(deserializer)? else {
         return Ok(None);
     };
-    Ok(serde_json::from_value::<ry_config::RuleProfile>(value).ok())
+    match serde_json::from_value::<ry_config::RuleProfile>(value.clone()) {
+        Ok(profile) => Ok(Some(profile)),
+        Err(error) => {
+            tracing::warn!(%error, profile = %value, "ignoring invalid lint.profile value");
+            Ok(None)
+        }
+    }
 }
 
 impl LintSettings {

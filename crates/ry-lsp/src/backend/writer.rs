@@ -7,6 +7,10 @@
 //! from an event runs here, one item at a time, in arrival order, so no
 //! write needs a generation guard.
 
+// `lsp_types::Uri` (`fluent_uri::Uri`) caches parsed authority offsets in a
+// `Cell`, which does not participate in `Hash` or `Eq`.
+#![allow(clippy::mutable_key_type)]
+
 use super::*;
 use crate::server::{ClientError, REPLY_LIMIT};
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -33,7 +37,7 @@ pub(super) enum Work {
     /// `uri` closed at display path `path`. `shared` when another URI is
     /// still open there.
     Closed {
-        uri: Url,
+        uri: Uri,
         path: String,
         shared: bool,
     },
@@ -58,7 +62,7 @@ pub(super) enum SettingsUpdate {
 
 /// What a pass sent for one display path: every destination URI, and those
 /// that received diagnostics.
-type Published = (String, HashSet<Url>, HashSet<Url>);
+type Published = (String, HashSet<Uri>, HashSet<Uri>);
 
 /// Replies to asynchronous server-initiated requests routed back from the
 /// main loop so the writer never blocks waiting on the client (#976).
@@ -87,7 +91,7 @@ struct PendingPull {
 
 enum WatcherState {
     Idle {
-        registered: Option<Vec<PathBuf>>,
+        registered: Option<WatchedPaths>,
         /// Set after a register/unregister timeout when the client may still
         /// have applied the timed-out request. The next refresh runs an
         /// error-tolerant unregister before registering so a slow client never
@@ -98,8 +102,8 @@ enum WatcherState {
     Unregistering {
         generation: u64,
         request_id: RequestId,
-        previous: Option<Vec<PathBuf>>,
-        desired: Vec<PathBuf>,
+        previous: Option<WatchedPaths>,
+        desired: WatchedPaths,
         relative: bool,
         tolerate_error: bool,
         deadline: Instant,
@@ -107,8 +111,8 @@ enum WatcherState {
     Registering {
         generation: u64,
         request_id: RequestId,
-        pending: Vec<PathBuf>,
-        desired: Vec<PathBuf>,
+        pending: WatchedPaths,
+        desired: WatchedPaths,
         deadline: Instant,
     },
 }
@@ -161,7 +165,7 @@ pub(super) struct IndexWriter {
     indexed: bool,
     /// URIs whose last publication carried diagnostics, keyed by display
     /// path. A URI that stops receiving publications gets an empty one.
-    published_uris: HashMap<String, HashSet<Url>>,
+    published_uris: HashMap<String, HashSet<Uri>>,
 }
 
 impl IndexWriter {
@@ -555,10 +559,7 @@ impl IndexWriter {
             if !state.supports_did_change_watched_files {
                 return;
             }
-            (
-                custom_config_paths(&state),
-                state.supports_relative_patterns,
-            )
+            (watched_paths(&state), state.supports_relative_patterns)
         };
         match &mut self.watcher_state {
             WatcherState::Unregistering {
@@ -595,8 +596,8 @@ impl IndexWriter {
 
     fn start_unregister_watchers(
         &mut self,
-        previous: Option<Vec<PathBuf>>,
-        desired: Vec<PathBuf>,
+        previous: Option<WatchedPaths>,
+        desired: WatchedPaths,
         relative: bool,
         tolerate_error: bool,
     ) {
@@ -631,7 +632,7 @@ impl IndexWriter {
         }
     }
 
-    fn start_register_watchers(&mut self, desired: Vec<PathBuf>, relative: bool) {
+    fn start_register_watchers(&mut self, desired: WatchedPaths, relative: bool) {
         let generation = self.next_gen();
         let reply_tx = self.reply_tx.clone();
         let params = build_watcher_registration(&desired, relative);
@@ -656,7 +657,7 @@ impl IndexWriter {
         }
     }
 
-    fn close(&mut self, uri: Url, path: String, shared: bool) {
+    fn close(&mut self, uri: Uri, path: String, shared: bool) {
         if shared {
             if let Some(uris) = self.published_uris.get_mut(&path) {
                 uris.remove(&uri);
@@ -675,17 +676,30 @@ impl IndexWriter {
         if self.pending.is_empty() {
             self.deadline = None;
         }
+        let closed_path = Path::new(&path);
+        let is_package_metadata = matches!(
+            closed_path.file_name().and_then(|name| name.to_str()),
+            Some("DESCRIPTION" | "NAMESPACE")
+        );
         // The last-saved bytes become the indexed snapshot, converging
         // with a fresh server.
-        if self.refresh_disk_entry(Path::new(&path)) {
+        let refreshed = if is_package_metadata {
+            true
+        } else {
+            self.refresh_disk_entry(closed_path)
+        };
+        if refreshed {
             self.refresh_package_contexts(std::slice::from_ref(&path));
         }
         self.clear([uri]);
-        // Names the closed buffer defined can change diagnostics in the
-        // documents still open.
-        let open = lock(&self.state).docs.paths();
-        if !open.is_empty() {
-            self.request(open);
+        // Names the closed buffer defined (or package metadata it overrode)
+        // can change diagnostics in remaining open or indexed files.
+        let mut to_publish = lock(&self.state).docs.paths();
+        if is_package_metadata {
+            to_publish.extend(self.published_uris.keys().cloned());
+        }
+        if !to_publish.is_empty() {
+            self.request(to_publish);
         }
     }
 
@@ -742,7 +756,7 @@ impl IndexWriter {
         let items = scopes
             .iter()
             .map(|(_, root)| ConfigurationItem {
-                scope_uri: Url::from_file_path(root).ok(),
+                scope_uri: file_path_to_uri(root),
                 section: Some("ry".to_string()),
             })
             .collect();
@@ -800,7 +814,7 @@ impl IndexWriter {
                 .paths()
                 .into_iter()
                 .partition(|path| under_removed_root(path));
-            let mut to_clear: HashSet<Url> = clear
+            let mut to_clear: HashSet<Uri> = clear
                 .iter()
                 .flat_map(|path| state.docs.uris(path))
                 .collect();
@@ -853,42 +867,61 @@ impl IndexWriter {
         // file through a symlink or a Windows 8.3 alias.
         let identity = |path: PathBuf| ry_config::scoped_path_identity(&path).unwrap_or(path);
         // Release the state lock before resolving, which touches the disk.
-        let config_paths = custom_config_paths(&lock(&self.state));
-        let config_paths: Vec<PathBuf> = config_paths.into_iter().map(identity).collect();
+        let watched = watched_paths(&lock(&self.state));
+        let config_paths: Vec<PathBuf> = watched.config_paths.into_iter().map(identity).collect();
+        let baseline_paths: Vec<PathBuf> =
+            watched.baseline_paths.into_iter().map(identity).collect();
+        let typeshed_dirs: Vec<PathBuf> = watched.typeshed_dirs.into_iter().map(identity).collect();
         let config_or_baseline_changed = changes.iter().any(|change| {
-            let path = change.uri.path();
-            path.ends_with("ry.toml")
-                || path.ends_with(".json")
-                || (!config_paths.is_empty()
-                    && change
-                        .uri
-                        .to_file_path()
-                        .is_ok_and(|path| config_paths.contains(&identity(path))))
+            let name = uri_file_name(&change.uri);
+            if name == Some("ry.toml") {
+                return true;
+            }
+            let Some(file_path) = uri_to_file_path(&change.uri) else {
+                return false;
+            };
+            let is_json = name.is_some_and(|n| n.ends_with(".json"));
+            if config_paths.is_empty()
+                && baseline_paths.is_empty()
+                && (!is_json || typeshed_dirs.is_empty())
+            {
+                return false;
+            }
+            let resolved = identity(file_path);
+            config_paths.contains(&resolved)
+                || baseline_paths.contains(&resolved)
+                || (is_json && typeshed_dirs.iter().any(|dir| resolved.starts_with(dir)))
         });
-        let resolution_changed =
-            config_or_baseline_changed
-                || changes.iter().any(|change| {
-                    let path = change.uri.path();
-                    path.ends_with("DESCRIPTION")
-                        || path.ends_with("NAMESPACE")
-                        || path.ends_with("uvr.toml")
-                        || path.ends_with("uvr.lock")
-                        || path.ends_with("rproject.toml")
-                        || path.ends_with("rv.lock")
-                        || change.uri.to_file_path().is_ok_and(|path| {
-                            path.parent().and_then(Path::file_name)
-                                == Some(std::ffi::OsStr::new("src"))
-                                && path.extension().and_then(|ext| ext.to_str()).is_some_and(
-                                    |ext| ry_workspace::NATIVE_SOURCE_EXTENSIONS.contains(&ext),
-                                )
-                        })
-                        || path.ends_with(".rda")
-                        || path.ends_with(".RData")
-                        || path.ends_with(".rdata")
-                });
+        let resolution_changed = config_or_baseline_changed
+            || changes.iter().any(|change| {
+                let name = uri_file_name(&change.uri);
+                let path = change.uri.path().as_str();
+                matches!(
+                    name,
+                    Some(
+                        "DESCRIPTION"
+                            | "NAMESPACE"
+                            | ".Rbuildignore"
+                            | "uvr.toml"
+                            | "uvr.lock"
+                            | "rproject.toml"
+                            | "rv.lock"
+                    )
+                ) || uri_to_file_path(&change.uri).is_some_and(|path| {
+                    path.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new("src"))
+                        && path
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .is_some_and(|ext| {
+                                ry_workspace::NATIVE_SOURCE_EXTENSIONS.contains(&ext)
+                            })
+                }) || path.ends_with(".rda")
+                    || path.ends_with(".RData")
+                    || path.ends_with(".rdata")
+            });
         let sources: Vec<PathBuf> = changes
             .iter()
-            .filter_map(|change| change.uri.to_file_path().ok())
+            .filter_map(|change| uri_to_file_path(&change.uri))
             .filter(|path| ry_workspace::is_source_path(path))
             .collect();
         if !resolution_changed && sources.is_empty() {
@@ -896,6 +929,7 @@ impl IndexWriter {
         }
         if config_or_baseline_changed {
             self.reload_folder_contexts();
+            self.refresh_watchers();
         }
 
         // Closed files to republish alongside every open document.
@@ -919,23 +953,41 @@ impl IndexWriter {
     }
 
     /// Index every source under the workspace folders into `disk_files`
-    /// and resolve each package group. The fallback root is never indexed.
+    /// and resolve each package group (overlaying eligible open buffers and
+    /// open metadata files). The fallback root is never indexed.
     fn rescan(&mut self) {
         self.indexed = true;
-        let roots: Vec<_> = lock(&self.state)
-            .folder_contexts
-            .iter()
-            .map(|ctx| {
-                (
-                    ctx.root.clone(),
-                    ctx.session.config_root().map(Path::to_path_buf),
-                    ctx.session.config().clone(),
-                    Arc::clone(ctx.session.stubs()),
-                )
-            })
-            .collect();
+        let (roots, open_doc_paths, open_all_paths, overlays) = {
+            let state = lock(&self.state);
+            let roots: Vec<_> = state
+                .folder_contexts
+                .iter()
+                .map(|ctx| {
+                    (
+                        ctx.root.clone(),
+                        ctx.session.config_root().map(Path::to_path_buf),
+                        ctx.session.config().clone(),
+                        Arc::clone(ctx.session.stubs()),
+                    )
+                })
+                .collect();
+            let all_paths: HashSet<String> = state.docs.paths().into_iter().collect();
+            let eligible_paths: Vec<String> = all_paths
+                .iter()
+                .filter(|path| state.eligibility_for_path(path))
+                .cloned()
+                .collect();
+            let overlays = metadata_overlays(&state);
+            (roots, eligible_paths, all_paths, overlays)
+        };
         if roots.is_empty() {
             return;
+        }
+        let mut parsed_open: HashMap<String, Arc<SourceFile>> = HashMap::new();
+        for doc_path in open_doc_paths {
+            if let Ok((file, _)) = parsed_file(&self.state, &doc_path) {
+                parsed_open.insert(doc_path, file);
+            }
         }
         let (disk_files, contexts, truncated) = {
             let mut all_disk_files: HashMap<String, Arc<SourceFile>> = HashMap::new();
@@ -946,16 +998,27 @@ impl IndexWriter {
                 if let Some(report) = outcome.truncated {
                     all_truncated.push((root.clone(), report));
                 }
-                // Each package group resolves against its own root; loose
-                // scripts resolve against the folder root.
-                let mut paths: Vec<&String> = outcome.files.keys().collect();
-                paths.sort();
-                let files: Vec<&SourceFile> = paths
+                // Merge disk files with eligible open buffers (open buffers
+                // shadow their disk twins). Each package group resolves
+                // against its own root; loose scripts resolve against root.
+                let mut merged: HashMap<&str, &SourceFile> = outcome
+                    .files
                     .iter()
-                    .map(|path| outcome.files[*path].as_ref())
+                    .filter(|(path, _)| !open_all_paths.contains(path.as_str()))
+                    .map(|(path, file)| (path.as_str(), file.as_ref()))
                     .collect();
+                for (path, file) in &parsed_open {
+                    if Path::new(path).starts_with(root) {
+                        merged.insert(path.as_str(), file.as_ref());
+                    }
+                }
+                let mut paths: Vec<&str> = merged.keys().copied().collect();
+                paths.sort();
+                let files: Vec<&SourceFile> = paths.iter().map(|path| merged[path]).collect();
                 let mut folder_contexts = HashMap::new();
-                for group in ry_workspace::resolve_grouped(&files, config, stubs, root) {
+                for group in ry_workspace::resolve_grouped_with_overlays(
+                    &files, config, stubs, root, &overlays,
+                ) {
                     match group {
                         Ok(group) => {
                             folder_contexts.insert(group.key, group.context);
@@ -1107,10 +1170,10 @@ impl IndexWriter {
     }
 
     /// Resolve and install one package group's context from the folder's
-    /// current disk files (open buffers stay out, as in the scan). Returns
-    /// false when resolution failed.
+    /// current disk files overlaid with eligible open buffers and open
+    /// metadata files. Returns false when resolution failed.
     fn refresh_package_context(&self, folder_root: PathBuf, package_root: Option<PathBuf>) -> bool {
-        let (mut candidates, config, stubs) = {
+        let (mut candidates, open_to_parse, config, stubs, overlays) = {
             let state = lock(&self.state);
             let Some(ctx) = state
                 .folder_contexts
@@ -1122,15 +1185,31 @@ impl IndexWriter {
             let candidates: Vec<(String, Arc<SourceFile>)> = state
                 .disk_files
                 .iter()
+                .filter(|(path, _)| !state.docs.contains(path))
                 .filter(|(path, _)| Path::new(path).starts_with(&folder_root))
                 .map(|(path, file)| (path.clone(), Arc::clone(file)))
                 .collect();
+            let open_to_parse: Vec<String> = state
+                .docs
+                .paths()
+                .into_iter()
+                .filter(|path| {
+                    Path::new(path).starts_with(&folder_root) && state.eligibility_for_path(path)
+                })
+                .collect();
             (
                 candidates,
+                open_to_parse,
                 ctx.session.config().clone(),
                 Arc::clone(ctx.session.stubs()),
+                metadata_overlays(&state),
             )
         };
+        for doc_path in open_to_parse {
+            if let Ok((file, _)) = parsed_file(&self.state, &doc_path) {
+                candidates.push((doc_path, file));
+            }
+        }
         candidates.sort_by(|a, b| a.0.cmp(&b.0));
         let (key, root) = (package_root.clone(), folder_root.clone());
         // Grouping probes the filesystem, so it runs outside the state lock.
@@ -1145,7 +1224,7 @@ impl IndexWriter {
                 .flatten()
                 .map(|&index| candidates[index].1.as_ref())
                 .collect();
-            ry_workspace::resolve_group(key.as_deref(), files, &config, &stubs, &root)
+            resolve_group_live(key.as_deref(), &root, &files, &config, &stubs, &overlays)
         };
         let context = match resolved {
             Ok(context) => context,
@@ -1254,7 +1333,7 @@ impl IndexWriter {
                     .iter()
                     .filter(|path| state.docs.at(path).len() > 1)
                     .map(|path| {
-                        let eligible: HashMap<Url, (String, i32)> = state
+                        let eligible: HashMap<Uri, (String, i32)> = state
                             .docs
                             .at(path)
                             .iter()
@@ -1309,7 +1388,7 @@ impl IndexWriter {
         // At a colliding display path, each eligible document gets its own
         // RY117 when it has contracts in scope, with its own suppressions
         // and version.
-        let mut collision_diagnostics: HashMap<String, HashMap<Url, Vec<LspDiagnostic>>> =
+        let mut collision_diagnostics: HashMap<String, HashMap<Uri, Vec<LspDiagnostic>>> =
             HashMap::new();
         for (path, ctx, sources) in collision_sources {
             let mut by_uri = HashMap::new();
@@ -1328,7 +1407,7 @@ impl IndexWriter {
                     if ry_checker::typehint::read_records(&file, &scope).is_empty() {
                         continue;
                     }
-                    let native = uri.to_file_path().ok();
+                    let native = uri_to_file_path(&uri);
                     let warnings = ctx.publish(
                         vec![ry_checker::frontend::ambiguous_typehint_identity(&path)],
                         &path,
@@ -1368,9 +1447,14 @@ impl IndexWriter {
             })
             .collect();
 
+        // Every open buffer, eligible or not, hides its disk copy from box.
+        let open_paths: HashSet<String> = open_uris.keys().cloned().collect();
+        let overlays = metadata_overlays(&lock(&self.state));
+
         struct PackageCheckJob {
             ctx: Arc<FolderAnalysisContext>,
-            workspace: ry_workspace::WorkspaceContext,
+            package_root: Option<PathBuf>,
+            cached_workspace: Option<ry_workspace::WorkspaceContext>,
             cache: Arc<Mutex<ProjectCache>>,
             files: Vec<PackageFile>,
         }
@@ -1391,13 +1475,7 @@ impl IndexWriter {
                     continue;
                 };
                 let cache = Arc::clone(ctx.package_caches.entry(package_root.clone()).or_default());
-                // A group created after the last index checks against an empty
-                // context until the next index resolves it.
-                let workspace = ctx
-                    .workspace_contexts
-                    .get(&package_root)
-                    .cloned()
-                    .unwrap_or_default();
+                let cached_workspace = ctx.workspace_contexts.get(&package_root).cloned();
                 let ctx = Arc::clone(
                     snapshots
                         .entry(owner)
@@ -1405,15 +1483,14 @@ impl IndexWriter {
                 );
                 jobs.push(PackageCheckJob {
                     ctx,
-                    workspace,
+                    package_root,
+                    cached_workspace,
                     cache,
                     files,
                 });
             }
         }
 
-        // Every open buffer, eligible or not, hides its disk copy from box.
-        let open_paths: HashSet<String> = open_uris.keys().cloned().collect();
         let colliding_paths: HashSet<String> = open_uris
             .iter()
             .filter(|(_, (uris, _))| uris.len() > 1)
@@ -1421,6 +1498,34 @@ impl IndexWriter {
             .collect();
         let mut all_results: Vec<(Arc<FolderAnalysisContext>, ProjectCheckResult)> = Vec::new();
         for job in jobs {
+            let needs_live_resolution = job.cached_workspace.is_none()
+                || job
+                    .files
+                    .iter()
+                    .any(|(path, _, _)| open_paths.contains(path))
+                || has_metadata_overlay_for_group(
+                    job.package_root.as_deref(),
+                    &job.ctx.root,
+                    &overlays,
+                );
+            let workspace = if needs_live_resolution {
+                let refs: Vec<&SourceFile> =
+                    job.files.iter().map(|(_, _, file)| file.as_ref()).collect();
+                resolve_group_live(
+                    job.package_root.as_deref(),
+                    &job.ctx.root,
+                    &refs,
+                    job.ctx.session.config(),
+                    job.ctx.session.stubs(),
+                    &overlays,
+                )
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "live workspace resolution degraded");
+                    job.cached_workspace.unwrap_or_default()
+                })
+            } else {
+                job.cached_workspace.unwrap_or_default()
+            };
             let mut project = lock(&job.cache);
             let (ctx, result) = {
                 // Colliding paths get their RY117 from the per-URI pass above.
@@ -1435,7 +1540,7 @@ impl IndexWriter {
                 let mut result = project.check_with_workspace(
                     job.files,
                     Arc::clone(job.ctx.session.stubs()),
-                    job.workspace,
+                    workspace,
                     adopted.records,
                     &open_paths,
                 );
@@ -1567,7 +1672,7 @@ impl IndexWriter {
     /// (acknowledging a document opened into a disabled folder or past a
     /// cap), and tracked paths that are no longer eligible, open, or indexed.
     fn reconcile(&mut self, requested: &HashSet<String>, published: Vec<Published>) {
-        let mut stale: HashSet<Url> = HashSet::new();
+        let mut stale: HashSet<Uri> = HashSet::new();
         for (path, destinations, non_empty) in published {
             let previous = self.published_uris.remove(&path).unwrap_or_default();
             stale.extend(previous.difference(&destinations).cloned());
@@ -1599,7 +1704,7 @@ impl IndexWriter {
         self.clear(stale);
     }
 
-    fn clear(&self, uris: impl IntoIterator<Item = Url>) {
+    fn clear(&self, uris: impl IntoIterator<Item = Uri>) {
         for uri in uris {
             self.client.publish_diagnostics(uri, Vec::new(), None);
         }
@@ -1671,7 +1776,7 @@ mod tests {
     fn a_panicking_initial_configure_does_not_suppress_future_publications() {
         let (outgoing, sent) = crossbeam_channel::unbounded();
         let backend = Backend::new(Client::new(outgoing)).unwrap();
-        let uri = Url::parse("file:///tmp/after_panic.R").unwrap();
+        let uri = crate::uri::parse_uri("file:///tmp/after_panic.R").unwrap();
         let path = uri_to_path(&uri);
         lock(&backend.state)
             .docs

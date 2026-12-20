@@ -1,11 +1,16 @@
 //! Conversion of ry diagnostics to LSP diagnostics, and the suppression
 //! code actions.
 
+// `lsp_types::Uri` (`fluent_uri::Uri`) caches parsed authority offsets in a
+// `Cell`, which does not participate in `Hash` or `Eq`; `WorkspaceEdit`
+// requires `HashMap<Uri, Vec<TextEdit>>`.
+#![allow(clippy::mutable_key_type)]
+
 use std::collections::HashMap;
 
 use lsp_types::{
     CodeAction, CodeActionKind, Diagnostic as LspDiagnostic, DiagnosticRelatedInformation,
-    DiagnosticSeverity, Location, NumberOrString, Position, Range, TextEdit, Url, WorkspaceEdit,
+    DiagnosticSeverity, Location, NumberOrString, Position, Range, TextEdit, Uri, WorkspaceEdit,
 };
 use ry_checker::{Diagnostic as RyDiagnostic, Severity};
 use ry_core::SourceFile;
@@ -64,7 +69,7 @@ pub(super) fn fix_data(d: &RyDiagnostic, text: &str) -> Option<serde_json::Value
 
 /// The quick fix a diagnostic's `data` carries (see [`fix_data`]). A safe
 /// fix is the preferred action.
-pub(super) fn make_fix_action(uri: &Url, diag: &LspDiagnostic) -> Option<CodeAction> {
+pub(super) fn make_fix_action(uri: &Uri, diag: &LspDiagnostic) -> Option<CodeAction> {
     let fix: FixData = serde_json::from_value(diag.data.as_ref()?.get("fix")?.clone()).ok()?;
     if fix.edits.is_empty() {
         return None;
@@ -92,7 +97,7 @@ pub(super) fn make_fix_action(uri: &Url, diag: &LspDiagnostic) -> Option<CodeAct
 pub(super) fn diagnostic_to_lsp_with_source(
     d: &RyDiagnostic,
     text: &str,
-    related_uri: Option<&Url>,
+    related_uri: Option<&Uri>,
 ) -> LspDiagnostic {
     let start = byte_offset_to_position(text, d.span.start);
     let end = byte_offset_to_position(text, d.span.end);
@@ -156,7 +161,7 @@ pub(super) fn diag_code_from_lsp(d: &LspDiagnostic) -> String {
 /// either a trailing directive on its line or a standalone directive on
 /// the comment-only lines directly above it.
 pub(super) fn make_ignore_action(
-    uri: &Url,
+    uri: &Uri,
     diag: &LspDiagnostic,
     file: &SourceFile,
     parser: &mut ry_core::RParser,
@@ -296,7 +301,7 @@ pub(super) fn make_ignore_action(
 
 /// Build a file suppression at the top of the document, after any shebang. Returns
 /// `None` when the file already carries a file-level suppression.
-pub(super) fn make_ignore_file_action(uri: &Url, file: &SourceFile) -> Option<CodeAction> {
+pub(super) fn make_ignore_file_action(uri: &Uri, file: &SourceFile) -> Option<CodeAction> {
     if ry_checker::has_file_suppression_from_comments(&file.comments) {
         return None;
     }

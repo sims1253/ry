@@ -38,7 +38,9 @@ impl Backend {
     /// Answer `initialize`. It runs on the main loop, before any other
     /// message is handled.
     pub(crate) fn initialize(&self, params: InitializeParams) -> InitializeResult {
-        let root = params.root_uri.and_then(|uri| uri.to_file_path().ok());
+        // Older LSP clients still send `root_uri` without `workspace_folders`.
+        #[allow(deprecated)]
+        let root = params.root_uri.and_then(|uri| uri_to_file_path(&uri));
 
         // initializationOptions is the only settings channel Zed can
         // drive, so it must be sufficient on its own. The shape mirrors
@@ -91,7 +93,7 @@ impl Backend {
                 folders
                     .iter()
                     .enumerate()
-                    .filter_map(|(idx, f)| f.uri.to_file_path().ok().map(|path| (idx, path)))
+                    .filter_map(|(idx, f)| uri_to_file_path(&f.uri).map(|path| (idx, path)))
                     .collect()
             })
             .unwrap_or_default();
@@ -210,7 +212,7 @@ impl Backend {
         let paths = |folders: &[WorkspaceFolder]| -> Vec<PathBuf> {
             folders
                 .iter()
-                .filter_map(|folder| folder.uri.to_file_path().ok())
+                .filter_map(|folder| uri_to_file_path(&folder.uri))
                 .collect()
         };
         self.send(Work::Folders {

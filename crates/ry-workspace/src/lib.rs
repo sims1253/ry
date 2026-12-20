@@ -133,6 +133,17 @@ pub struct ResolvedGroup {
     pub context: WorkspaceContext,
 }
 
+/// Unsaved in-memory contents of package metadata files (`DESCRIPTION`,
+/// `NAMESPACE`) keyed by path, overlaying the filesystem during resolution.
+pub type MetadataOverlays = BTreeMap<PathBuf, String>;
+
+fn read_metadata_text(path: &Path, overlays: &MetadataOverlays) -> Option<String> {
+    if let Some(text) = overlays.get(path) {
+        return Some(text.clone());
+    }
+    std::fs::read_to_string(path).ok()
+}
+
 /// Group `files` by package and resolve each group against its own root.
 /// Files outside every package resolve against `fallback_root`.
 pub fn resolve_grouped(
@@ -141,13 +152,37 @@ pub fn resolve_grouped(
     user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
     fallback_root: &Path,
 ) -> Vec<Result<ResolvedGroup, ResolveError>> {
+    resolve_grouped_with_overlays(
+        files,
+        config,
+        user_stubs,
+        fallback_root,
+        &MetadataOverlays::new(),
+    )
+}
+
+/// Like [`resolve_grouped`], overlaying unsaved metadata buffers (`DESCRIPTION`,
+/// `NAMESPACE`) on top of disk reads.
+pub fn resolve_grouped_with_overlays(
+    files: &[&SourceFile],
+    config: &ry_config::Config,
+    user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
+    fallback_root: &Path,
+    overlays: &MetadataOverlays,
+) -> Vec<Result<ResolvedGroup, ResolveError>> {
     group_by_package_root(files.iter().map(|file| file.path.as_str()))
         .into_iter()
         .map(|(key, indices)| {
             let group_files = indices.iter().map(|&index| files[index]).collect();
             let resolution_root = resolution_root_for_group(key.as_deref(), fallback_root);
-            let context =
-                resolve_workspace_context(&resolution_root, config, group_files, user_stubs)?;
+            let context = resolve_workspace_context_with_libraries(
+                &resolution_root,
+                config,
+                group_files,
+                user_stubs,
+                true,
+                overlays,
+            )?;
             Ok(ResolvedGroup {
                 key,
                 indices,
@@ -167,8 +202,35 @@ pub fn resolve_group(
     user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
     fallback_root: &Path,
 ) -> Result<WorkspaceContext, ResolveError> {
+    resolve_group_with_overlays(
+        key,
+        files,
+        config,
+        user_stubs,
+        fallback_root,
+        &MetadataOverlays::new(),
+    )
+}
+
+/// Like [`resolve_group`], overlaying unsaved metadata buffers (`DESCRIPTION`,
+/// `NAMESPACE`) on top of disk reads.
+pub fn resolve_group_with_overlays(
+    key: Option<&Path>,
+    files: Vec<&SourceFile>,
+    config: &ry_config::Config,
+    user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
+    fallback_root: &Path,
+    overlays: &MetadataOverlays,
+) -> Result<WorkspaceContext, ResolveError> {
     let resolution_root = resolution_root_for_group(key, fallback_root);
-    resolve_workspace_context(&resolution_root, config, files, user_stubs)
+    resolve_workspace_context_with_libraries(
+        &resolution_root,
+        config,
+        files,
+        user_stubs,
+        true,
+        overlays,
+    )
 }
 
 /// A package resolved from an installed R library on disk.
@@ -483,7 +545,14 @@ pub fn resolve_workspace_context(
     files: Vec<&SourceFile>,
     user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
 ) -> Result<WorkspaceContext, ResolveError> {
-    resolve_workspace_context_with_libraries(root, config, files, user_stubs, true)
+    resolve_workspace_context_with_libraries(
+        root,
+        config,
+        files,
+        user_stubs,
+        true,
+        &MetadataOverlays::new(),
+    )
 }
 
 /// Resolve workspace context without discovering installed R libraries on the
@@ -495,7 +564,14 @@ pub fn resolve_workspace_context_hermetic(
     files: Vec<&SourceFile>,
     user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
 ) -> Result<WorkspaceContext, ResolveError> {
-    resolve_workspace_context_with_libraries(root, config, files, user_stubs, false)
+    resolve_workspace_context_with_libraries(
+        root,
+        config,
+        files,
+        user_stubs,
+        false,
+        &MetadataOverlays::new(),
+    )
 }
 
 fn resolve_workspace_context_with_libraries(
@@ -504,6 +580,7 @@ fn resolve_workspace_context_with_libraries(
     files: Vec<&SourceFile>,
     user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
     allow_installed_libraries: bool,
+    overlays: &MetadataOverlays,
 ) -> Result<WorkspaceContext, ResolveError> {
     if !root.is_dir() {
         return Err(ResolveError::InvalidRoot(root.to_path_buf()));
@@ -596,7 +673,7 @@ fn resolve_workspace_context_with_libraries(
                 .or_insert_with(|| source_package_namespace_bindings(&root, &files))
                 .clone();
             file_bindings.extend(source_bindings.bindings.iter().cloned());
-            if let Some(package) = source_package_name(&root) {
+            if let Some(package) = source_package_name(&root, overlays) {
                 for pkg in packages::attaching(&package, user_stubs) {
                     file_pre_attached.insert(pkg.to_string(), AttachmentSelection::All);
                     file_external_attached.insert(pkg.to_string(), AttachmentSelection::All);
@@ -605,7 +682,7 @@ fn resolve_workspace_context_with_libraries(
             }
             let metadata = namespace_cache
                 .entry(root.clone())
-                .or_insert_with(|| read_namespace(&root.join("NAMESPACE")));
+                .or_insert_with(|| read_namespace(&root.join("NAMESPACE"), overlays));
             // Literal registered tables also cover symbols passed through
             // wrappers. Keep the existing direct-call witnesses for sources
             // whose build-time registration cannot be enumerated.
@@ -673,7 +750,7 @@ fn resolve_workspace_context_with_libraries(
                         Arc::clone(declared_r_cache.entry(root.clone()).or_insert_with(|| {
                             let desc = description_cache
                                 .entry(root.clone())
-                                .or_insert_with(|| read_description_packages(&root));
+                                .or_insert_with(|| read_description_packages(&root, overlays));
                             desc.allowed_for_r(own_package)
                         }));
                     file_package_facts.declared_packages = Some(allowed);
@@ -688,7 +765,7 @@ fn resolve_workspace_context_with_libraries(
                         .or_insert_with(|| {
                             let desc = description_cache
                                 .entry(root.clone())
-                                .or_insert_with(|| read_description_packages(&root));
+                                .or_insert_with(|| read_description_packages(&root, overlays));
                             desc.allowed_for_vignettes(own_package)
                         }),
                 );
@@ -711,7 +788,7 @@ fn resolve_workspace_context_with_libraries(
                 // attached before package code runs, unlike Imports.
                 let depends = description_cache
                     .entry(root.clone())
-                    .or_insert_with(|| read_description_packages(&root))
+                    .or_insert_with(|| read_description_packages(&root, overlays))
                     .depends
                     .clone();
                 for dep in packages::with_attached(depends, user_stubs) {
@@ -719,7 +796,7 @@ fn resolve_workspace_context_with_libraries(
                     file_external_attached.insert(dep, AttachmentSelection::All);
                 }
             }
-            if source_package_lazy_data(&root) {
+            if source_package_lazy_data(&root, overlays) {
                 let datasets = dataset_cache
                     .entry(root.clone())
                     .or_insert_with(|| source_package_datasets(&root, &files, max_serialized_bytes))
@@ -759,7 +836,7 @@ fn resolve_workspace_context_with_libraries(
                 // NAMESPACE directives.
                 let dependencies = description_cache
                     .entry(root.clone())
-                    .or_insert_with(|| read_description_packages(&root))
+                    .or_insert_with(|| read_description_packages(&root, overlays))
                     .clone();
                 for dep in packages::with_attached(dependencies.depends.clone(), user_stubs) {
                     file_pre_attached.insert(dep, AttachmentSelection::All);
@@ -1242,8 +1319,8 @@ impl DescriptionPackages {
     }
 }
 
-fn read_description_packages(root: &Path) -> DescriptionPackages {
-    let Ok(text) = std::fs::read_to_string(root.join("DESCRIPTION")) else {
+fn read_description_packages(root: &Path, overlays: &MetadataOverlays) -> DescriptionPackages {
+    let Some(text) = read_metadata_text(&root.join("DESCRIPTION"), overlays) else {
         return DescriptionPackages::default();
     };
     let mut fields: HashMap<String, String> = HashMap::new();
@@ -1363,9 +1440,8 @@ fn is_testthat_helper(path: &Path) -> bool {
         )
 }
 
-fn source_package_name(root: &Path) -> Option<String> {
-    std::fs::read_to_string(root.join("DESCRIPTION"))
-        .ok()?
+fn source_package_name(root: &Path, overlays: &MetadataOverlays) -> Option<String> {
+    read_metadata_text(&root.join("DESCRIPTION"), overlays)?
         .lines()
         .find_map(|line| line.strip_prefix("Package:"))
         .map(str::trim)
@@ -1373,9 +1449,8 @@ fn source_package_name(root: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
-fn source_package_lazy_data(root: &Path) -> bool {
-    std::fs::read_to_string(root.join("DESCRIPTION"))
-        .ok()
+fn source_package_lazy_data(root: &Path, overlays: &MetadataOverlays) -> bool {
+    read_metadata_text(&root.join("DESCRIPTION"), overlays)
         .and_then(|description| {
             description
                 .lines()
@@ -1540,20 +1615,27 @@ fn loaded_serialized_bindings(
 
 /// Parse an R NAMESPACE file with the regular R parser. This handles quoted
 /// names, comments, and multiline directives without a second parser.
-fn read_namespace(path: &Path) -> NamespaceMetadata {
-    let has_namespace_file = path.is_file();
-    let mut metadata = parse_namespace(path);
+fn read_namespace(path: &Path, overlays: &MetadataOverlays) -> NamespaceMetadata {
+    let overlaid = overlays.get(path);
+    let has_namespace_file = overlaid.is_some() || path.is_file();
+    let mut metadata = parse_namespace(path, overlaid.map(String::as_str));
     metadata.has_namespace_file = has_namespace_file;
     metadata
 }
 
-fn parse_namespace(path: &Path) -> NamespaceMetadata {
+fn parse_namespace(path: &Path, overlay: Option<&str>) -> NamespaceMetadata {
     let failed = || NamespaceMetadata {
         dynamic_exports: true,
         ..NamespaceMetadata::default()
     };
-    let Ok(src) = read_r_source(path) else {
-        return failed();
+    let src = match overlay {
+        Some(text) => text.to_owned(),
+        None => {
+            let Ok(src) = read_r_source(path) else {
+                return failed();
+            };
+            src
+        }
     };
     let Ok(mut parser) = ry_core::RParser::new() else {
         return failed();
@@ -1873,7 +1955,7 @@ fn installed_package_info(
     }) else {
         return (HashSet::new(), None);
     };
-    let exports = read_namespace(&namespace).exports;
+    let exports = read_namespace(&namespace, &MetadataOverlays::new()).exports;
     let resolved = namespace.parent().and_then(|pkg_dir| {
         let library = pkg_dir.parent()?.to_path_buf();
         let version = read_description_version(pkg_dir);
@@ -2014,7 +2096,7 @@ pub fn installed_exports_for_file(package: &str, file: &Path) -> Option<HashSet<
                 root.strict_version,
             )
         })
-        .map(|namespace| read_namespace(&namespace))
+        .map(|namespace| read_namespace(&namespace, &MetadataOverlays::new()))
         .filter(|metadata| {
             metadata.has_namespace_file && !metadata.export_patterns && !metadata.dynamic_exports
         })
@@ -2730,7 +2812,7 @@ mod description_tests {
             ),
         )
         .unwrap();
-        let parsed = read_description_packages(root);
+        let parsed = read_description_packages(root, &MetadataOverlays::new());
         assert!(parsed.depends.contains("Matrix"));
         assert!(!parsed.depends.contains("R"));
         assert!(parsed.imports.contains("rlang"));

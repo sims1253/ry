@@ -431,6 +431,7 @@ fn write_config(fixture: &FixtureProject, model: &SessionModel) {
             .collect();
         toml.push_str(&format!("ignore = [{}]\n", items.join(", ")));
     }
+    toml.push_str("baseline = \"baseline.json\"\n");
     toml.push_str(&format!("[index]\nmax-files = {}\n", model.max_files));
     std::fs::write(fixture.path("ry.toml"), &toml).unwrap();
 }

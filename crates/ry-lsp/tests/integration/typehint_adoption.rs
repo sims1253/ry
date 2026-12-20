@@ -395,7 +395,7 @@ fn two_native_uris_keep_distinct_publication_and_survivor_ownership() {
         if reverse_open {
             uris.swap(0, 1);
         }
-        let invented = lsp_types::Url::from_file_path(fixture.path("R/bad\u{fffd}.R"))
+        let invented = url::Url::from_file_path(fixture.path("R/bad\u{fffd}.R"))
             .unwrap()
             .to_string();
         let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
@@ -514,7 +514,7 @@ fn ineligible_collision_clears_all_actual_open_uris() {
         std::fs::write(&path, source).unwrap();
         file_uri(&path).unwrap()
     });
-    let invented = lsp_types::Url::from_file_path(fixture.path("R/bad\u{fffd}.R"))
+    let invented = url::Url::from_file_path(fixture.path("R/bad\u{fffd}.R"))
         .unwrap()
         .to_string();
     let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);

@@ -3,7 +3,7 @@
 
 use crossbeam_channel::Sender;
 use lsp_server::{Message, Notification, Request, RequestId, Response, ResponseError};
-use lsp_types::{Diagnostic, MessageType, Url};
+use lsp_types::{Diagnostic, MessageType, Uri};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -168,7 +168,7 @@ impl Client {
 
     pub(crate) fn publish_diagnostics(
         &self,
-        uri: Url,
+        uri: Uri,
         diagnostics: Vec<Diagnostic>,
         version: Option<i32>,
     ) {

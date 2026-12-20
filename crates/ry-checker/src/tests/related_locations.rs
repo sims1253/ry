@@ -480,17 +480,8 @@ fn ry092_tracks_project_param_cross_file_and_never_fabricates_external_decl() {
 
 #[test]
 fn script_entrypoint_tracks_sourced_variable_and_function_origins() {
-    struct TempDirGuard(std::path::PathBuf);
-    impl Drop for TempDirGuard {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    let dir = std::env::temp_dir().join(format!("ry-581-script-entrypoint-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let _guard = TempDirGuard(dir.clone());
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
     let defs_src = "shared_txt <- \"hello\"\nmake_str <- function() \"world\"\n";
     let main_src = "source(\"defs.R\")\nshared_txt + 1L\nmake_str()$bad\n";
     let defs_path = dir.join("defs.R");
@@ -501,7 +492,7 @@ fn script_entrypoint_tracks_sourced_variable_and_function_origins() {
     let defs_str = defs_path.to_string_lossy().to_string();
     let main_str = main_path.to_string_lossy().to_string();
     let mut project = Project::new();
-    project.set_script_entrypoint(Some(crate::ScriptEntrypointOptions::new(dir.clone())));
+    project.set_script_entrypoint(Some(crate::ScriptEntrypointOptions::new(dir.to_path_buf())));
     project.add_file(main_str.clone(), parse_file(&main_str, main_src));
     let results = project.check();
     let diags = project_file_diags(&results, &main_str);
@@ -716,5 +707,49 @@ fn unknown_call_invalidates_prior_value_origins() {
     assert!(
         d.related.is_empty(),
         "unknown_call() must invalidate prior value origins: {d:?}"
+    );
+}
+
+#[test]
+fn function_binding_origin_is_shadowed_by_unseen_callee_and_columns_first_mask() {
+    let checker = Checker::new("test.R");
+    let mut scope = crate::Scope::default();
+    let span = ry_core::Span::new(0, 24, 0, 0);
+    scope.insert(
+        "helper".to_string(),
+        ry_core::types::RType::new(ry_core::types::Mode::Function, ry_core::types::Length::One),
+    );
+    scope.set_value_origin(
+        "helper".to_string(),
+        crate::value_origin::ValueOrigin::binding("test.R", span, "helper", None),
+    );
+    let ident = ry_core::ast::Expr::Ident {
+        name: "helper".to_string(),
+        span,
+    };
+
+    // Plain scope: origin is available.
+    assert!(checker.value_origin_for_expr(&ident, &scope).is_some());
+
+    // Unseen callee argument with no data mask: function binding may be shadowed (#969).
+    scope.unseen_callee_argument = true;
+    assert!(
+        checker.value_origin_for_expr(&ident, &scope).is_none(),
+        "function-mode binding origin must be dropped under unseen_callee_argument"
+    );
+    scope.unseen_callee_argument = false;
+
+    // columns_first data mask without an entry-binding snapshot: function binding
+    // may still be shadowed by a column (#369).
+    scope.data_mask = Some(std::sync::Arc::new(crate::scope::DataMaskFrame {
+        id: crate::scope::DataMaskFrame::next_id(),
+        columns_first: true,
+        columns: Default::default(),
+        env: Default::default(),
+        env_unknown: false,
+    }));
+    assert!(
+        checker.value_origin_for_expr(&ident, &scope).is_none(),
+        "function-mode binding origin must be dropped under columns_first mask"
     );
 }

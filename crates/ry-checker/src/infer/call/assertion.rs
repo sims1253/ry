@@ -22,7 +22,11 @@ impl Checker {
         let bare = semantic_argument_name(semantic_name);
         let target = assertion_call_target(bare)?;
         if let Some(Expr::Ident { name: var, .. }) = args.first().map(|a| &a.value) {
+            let preserved_origin = scope.value_origin(var).cloned();
             scope.insert(var.clone(), target);
+            if let Some(origin) = preserved_origin {
+                scope.set_value_origin(var.clone(), origin);
+            }
         }
         Some(RType::new(Mode::Null, Length::Zero))
     }

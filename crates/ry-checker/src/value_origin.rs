@@ -12,6 +12,14 @@ use crate::infer::semantic_argument_name;
 use crate::{Checker, Related, Scope, UserFn};
 use ry_core::Span;
 use ry_core::ast::{Expr, IndexKind, Param};
+use ry_core::types::Mode;
+
+fn param_identifier_span(param: &Param) -> Span {
+    Span {
+        end: param.span.start + param.name.len(),
+        ..param.span
+    }
+}
 
 /// What syntactic construct produced a proven value or schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,10 +60,7 @@ impl ValueOrigin {
     pub(crate) fn parameter(path: &str, param: &Param) -> Self {
         Self {
             path: path.to_string(),
-            span: Span {
-                end: param.span.start + param.name.len(),
-                ..param.span
-            },
+            span: param_identifier_span(param),
             kind: ValueOriginKind::Parameter {
                 name: param.name.clone(),
             },
@@ -126,10 +131,7 @@ pub(crate) fn user_param_related(
     {
         Related {
             path: function.source_path.clone(),
-            span: Span {
-                end: param.span.start + param.name.len(),
-                ..param.span
-            },
+            span: param_identifier_span(param),
             message: format!("`{param_name}` is declared here"),
         }
     } else {
@@ -228,10 +230,17 @@ impl Checker {
     }
 
     fn ident_shadowed_by_data_mask(&self, name: &str, scope: &Scope) -> bool {
+        let is_function = scope.get(name).is_some_and(|ty| ty.mode == Mode::Function);
+        if is_function && scope.unseen_callee_argument {
+            return true;
+        }
         let Some(mask) = scope.data_mask.as_ref() else {
             return false;
         };
         if mask.columns.contains(name) {
+            return true;
+        }
+        if is_function && mask.columns_first {
             return true;
         }
         let shadows_entry = scope.data_mask_shadows_entry_binding(name);

@@ -14,13 +14,6 @@ fn replacement_operator(kind: IndexKind) -> Option<&'static str> {
 }
 
 impl Checker {
-    /// Run the plain-assignment path: bind `target` (whose value was
-    /// already inferred as `vt`) unless the statement is one of the two
-    /// special assignment forms the checker models separately — a
-    /// class-attribute write (`class(x) <- ...`) or a
-    /// replacement-function mutation (`names(x) <- ...`). Returns
-    /// whether the plain binding ran; the statement walker layers its
-    /// list-origin and function-alias provenance marks on that outcome.
     /// Capture the S4 receiver's value origin before RHS inference runs so an
     /// effectful RHS cannot erase the `RY060` receiver provenance on writes.
     pub(super) fn slot_write_receiver_origin(
@@ -55,6 +48,13 @@ impl Checker {
         }
     }
 
+    /// Run the plain-assignment path: bind `target` (whose value was
+    /// already inferred as `vt`) unless the statement is one of the two
+    /// special assignment forms the checker models separately — a
+    /// class-attribute write (`class(x) <- ...`) or a
+    /// replacement-function mutation (`names(x) <- ...`). Returns
+    /// whether the plain binding ran; the statement walker layers its
+    /// list-origin and function-alias provenance marks on that outcome.
     pub(super) fn try_assign_value(
         &mut self,
         target: &Expr,

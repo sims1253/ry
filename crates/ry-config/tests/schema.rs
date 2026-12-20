@@ -93,6 +93,8 @@ preview = true
 exclude = ["renv", "tests/snaps/**"]
 include-build-ignored = ["vignettes/benchmark.R"]
 check-test-fixtures = true
+script-mode = "entrypoint"
+script-working-dir = "scripts"
 output-format = "json"
 verbose = 2
 quiet = 1
@@ -180,6 +182,9 @@ max-depth = 1
             format!("typeshed-trust = \"{trust}\"\n"),
         ));
     }
+    for mode in ["pooled", "entrypoint"] {
+        fixtures.push(("script-mode variant", format!("script-mode = \"{mode}\"\n")));
+    }
     for profile in ["errors-only", "recommended", "strict"] {
         fixtures.push(("profile variant", format!("profile = \"{profile}\"\n")));
     }
@@ -245,6 +250,7 @@ fn invalid_ry_toml_fixtures_fail_schema_validation() {
         ),
         ("invalid output-format enum", "output-format = \"xml\"\n"),
         ("invalid profile enum", "profile = \"minimal\"\n"),
+        ("invalid script-mode enum", "script-mode = \"module\"\n"),
         ("zero max-serialized-bytes", "max-serialized-bytes = 0\n"),
         (
             "max-serialized-bytes above 256 MiB",
@@ -309,6 +315,8 @@ exit_zero = true
 extend_select = ["RY003"]
 include_build_ignored = ["vignettes/bench.R"]
 check_test_fixtures = true
+script_mode = "entrypoint"
+script_working_dir = "scripts"
 output_format = "json"
 max_serialized_bytes = 4096
 typeshed_drift = "minor"
@@ -338,6 +346,12 @@ error = ["RY040"]
     assert_eq!(cfg.extend_select, vec!["RY003"]);
     assert_eq!(cfg.include_build_ignored, vec!["vignettes/bench.R"]);
     assert!(cfg.check_test_fixtures);
+    assert_eq!(cfg.script_mode, ry_config::ScriptMode::Entrypoint);
+    assert!(
+        cfg.script_working_dir
+            .as_deref()
+            .is_some_and(|p| p.ends_with("scripts"))
+    );
     assert_eq!(cfg.output_format, "json");
     assert_eq!(cfg.max_serialized_bytes, 4096);
     assert_eq!(cfg.typeshed_drift, ry_config::TypeshedDrift::Minor);

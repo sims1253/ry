@@ -568,6 +568,18 @@ impl Checker {
         let head_binding = self.call_head_binding(&semantic_name, &lookup_name, scope);
         let head_masked = head_binding.is_local();
 
+        // Any `source()` call reaching `infer_call_inner` in script-entrypoint
+        // mode is outside an unconditional top-level statement (branches,
+        // loops, nested expressions, or deferred function bodies). Never
+        // expand it; record it and degrade conservatively.
+        if let Some(state) = self.script_entrypoint.as_mut()
+            && ((!head_masked && semantic_name == "source")
+                || matches!(semantic_name.as_str(), "base::source" | "base:::source"))
+        {
+            state.note_non_top_level_source(&self.path, span);
+            scope.mark_search_path_unknown();
+        }
+
         if lookup_name == "local"
             && let Some(result) =
                 self.infer_local_environment_call(&name, func, &semantic_name, args, scope)

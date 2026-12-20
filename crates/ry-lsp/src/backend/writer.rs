@@ -1736,7 +1736,7 @@ impl IndexWriter {
                             WorkspaceInputKey::from_inputs(resolution_root, &job.files, &overlays);
                         updated_contexts.push((
                             job.owner,
-                            job.package_root,
+                            job.package_root.clone(),
                             context.clone(),
                             input_key,
                         ));
@@ -1759,12 +1759,19 @@ impl IndexWriter {
                     .collect();
                 let adopted =
                     ry_checker::frontend::adopted_records(&adoptable, job.ctx.session.config());
+                let script_entrypoint = ry_checker::frontend::script_entrypoint_options(
+                    job.package_root.as_deref(),
+                    &workspace,
+                    job.ctx.session.config(),
+                    effective_fallback,
+                );
                 let mut result = project.check_with_workspace(
                     job.files,
                     Arc::clone(job.ctx.session.stubs()),
                     workspace,
                     adopted.records,
                     &open_paths,
+                    script_entrypoint,
                 );
                 for diagnostic in adopted.diagnostics {
                     if let Some((_, diagnostics)) = result

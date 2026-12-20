@@ -170,13 +170,19 @@ impl Checker {
             };
         // R selects the function before forcing its arguments. A write among
         // the actuals changes later calls, not this call's arity or return.
-        let check_project_arguments = !qualified
-            && self.fn_table.functions.has_single_contract(lookup_name)
-            && (scope.get(lookup_name).is_none()
-                || function.as_ref().is_some_and(|function| {
-                    function.source_path == self.path
-                        && scope.lexical_definition(lookup_name) == Some(function.definition_span)
-                }));
+        let script_bound = !qualified
+            && function
+                .as_ref()
+                .is_some_and(|function| self.script_entrypoint_binds(lookup_name, function));
+        let check_project_arguments = script_bound
+            || (!qualified
+                && self.fn_table.functions.has_single_contract(lookup_name)
+                && (scope.get(lookup_name).is_none()
+                    || function.as_ref().is_some_and(|function| {
+                        function.source_path == self.path
+                            && scope.lexical_definition(lookup_name)
+                                == Some(function.definition_span)
+                    })));
         let contract_definition = self.resolve_contract_definition(
             qualified,
             lookup_name,

@@ -43,6 +43,11 @@ pub use reference_facts::{
 pub mod rules;
 mod scoped_policy;
 pub use scoped_policy::ScopedRulePolicy;
+pub mod script_entrypoint;
+pub use script_entrypoint::{
+    ScriptEntrypointOptions, ScriptEntrypointReport, SourceBudgets, SourceEvent,
+    SourceFallbackReason,
+};
 pub mod semantic_lists;
 mod subassign;
 mod use_facts;
@@ -672,6 +677,8 @@ pub struct Checker {
     // need no depth: `infer_local_delayed_assign_call` never walks
     // the value expression, so no diagnostic can fire inside one.)
     lazy_context_depth: usize,
+    /// Active state while checking a script entrypoint in execution order.
+    script_entrypoint: Option<script_entrypoint::ScriptEntrypointState>,
     /// Per-`Arc<FnTable>` memo for `project_fn_outward_rebind_mask`
     /// (`infer/call.rs`). Cleared on `fn_table` replacement in `run_passes`
     /// and validated by `Arc` pointer identity; entries depend only on
@@ -854,6 +861,7 @@ impl Checker {
             guarded_null_names: Vec::new(),
             tail_unseen_exit_nulls: Vec::new(),
             fn_rebind_cache: FnRebindCache::default(),
+            script_entrypoint: None,
             shadowed_diverging_call_heads: FxSet::default(),
             assertion_probe_spans: Vec::new(),
             fn_table,

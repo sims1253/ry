@@ -66,6 +66,16 @@ include-build-ignored = ["vignettes/benchmark.R"]
 # Include R fixture data nested under package tests/ directories.
 check-test-fixtures = false
 
+# Non-package script analysis mode: "pooled" (default) or "entrypoint".
+# Entrypoint mode isolates each script under a fresh-session assumption and
+# follows proven top-level literal source() calls in execution order.
+script-mode = "pooled"
+
+# Starting modeled working directory for relative literal source() paths in
+# script-mode = "entrypoint". Relative entries anchor at this ry.toml's
+# directory. Defaults to the ry.toml directory (or workspace root).
+# script-working-dir = "scripts"
+
 # Decoded-byte cap per serialized R data file (R/sysdata.rda, data/*.rda,
 # load() targets). Files above the cap fall back to a file-stem binding and
 # are reported as degraded scopes.
@@ -83,6 +93,23 @@ max-depth      = 64      # directory depth (default: 64)
 [reports]
 enabled = false
 ```
+
+`script-mode = "entrypoint"` analyzes each non-package R script (outside any
+`DESCRIPTION`) as an isolated entrypoint under a fresh-session assumption.
+Package groups and the default `script-mode = "pooled"` remain unchanged.
+In entrypoint mode, unrelated neighbor scripts do not leak functions, top-level
+bindings, or `library()` attachments. Only proven ordinary top-level literal
+`source()` calls (`source("path.R")`, `base::source("path.R", chdir = TRUE)`,
+`source("path.R", local = FALSE)`) are expanded in execution order. Relative
+paths resolve against `script-working-dir` (defaulting to the `ry.toml`
+directory or workspace root), not automatically against the containing file;
+`chdir = TRUE` changes the modeled working directory to the sourced file's
+directory only for nested `source()` calls inside that file. Missing files,
+cycles, dynamic paths, non-global/dynamic `local` arguments, non-top-level
+`source()` calls (inside branches, loops, or deferred function bodies),
+unavailable overlays, unparseable files, and budget limits (file count, depth,
+and statement steps) are never executed and degrade conservatively so later
+unknown bindings do not trigger false-positive unresolved-variable diagnostics.
 
 `include-build-ignored` holds globs relative to `ry.toml`. CLI discovery and
 editor indexing check matching files even when `.Rbuildignore` excludes them.

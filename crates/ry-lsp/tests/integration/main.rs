@@ -25,6 +25,7 @@ mod publish_dedup;
 mod quick_fixes;
 mod related_information;
 mod report_inputs;
+mod script_entrypoint;
 mod serialized_notice;
 mod session_state_machine;
 mod suppression_journey;

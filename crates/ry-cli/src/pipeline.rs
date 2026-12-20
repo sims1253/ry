@@ -14,6 +14,7 @@ pub(crate) struct CheckInput {
     pub files: Vec<(String, Arc<ry_core::SourceFile>)>,
     pub user_stubs: Arc<BTreeMap<String, ry_typeshed::Typeshed>>,
     pub workspace: ry_workspace::WorkspaceContext,
+    pub script_entrypoint: Option<ry_checker::ScriptEntrypointOptions>,
 }
 
 impl CheckInput {
@@ -23,6 +24,7 @@ impl CheckInput {
         indices: &[usize],
         user_stubs: &Arc<BTreeMap<String, ry_typeshed::Typeshed>>,
         workspace: ry_workspace::WorkspaceContext,
+        script_entrypoint: Option<ry_checker::ScriptEntrypointOptions>,
     ) -> Self {
         Self {
             files: indices
@@ -31,6 +33,7 @@ impl CheckInput {
                 .collect(),
             user_stubs: Arc::clone(user_stubs),
             workspace,
+            script_entrypoint,
         }
     }
 
@@ -38,6 +41,7 @@ impl CheckInput {
         let mut project = ry_checker::Project::new();
         project.set_declaration_records(records);
         project.set_user_stubs(self.user_stubs);
+        project.set_script_entrypoint(self.script_entrypoint);
         ry_checker::frontend::set_workspace_context(&mut project, self.workspace);
         for (path, file) in self.files {
             project.add_file_arc(path, file);
@@ -276,6 +280,7 @@ mod tests {
                 files: vec![("test.R".to_string(), Arc::new(file))],
                 user_stubs: Arc::new(BTreeMap::new()),
                 workspace,
+                script_entrypoint: None,
             };
             check_project(input, Vec::new(), None)
                 .iter()

@@ -166,6 +166,10 @@ pub struct Project {
     /// Scope records from the last emission, one entry per re-emitted
     /// file. Only a cold `check()` emits every file.
     scope_records: Vec<(String, Vec<crate::ScopeRecord>)>,
+    /// Opt-in script-entrypoint mode for non-package scripts (#586).
+    script_entrypoint: Option<crate::ScriptEntrypointOptions>,
+    /// Per-file script-entrypoint reports from the last check.
+    script_entrypoint_reports: HashMap<String, crate::ScriptEntrypointReport>,
     /// How many files the last `refine_and_emit` emitted rather than
     /// served from cache. Tests assert on it.
     #[doc(hidden)]
@@ -382,6 +386,9 @@ impl Project {
         }
         self.dirty_paths.insert(path.clone());
         self.files.push((path, file));
+        if self.script_entrypoint.is_some() {
+            self.mark_all_dirty();
+        }
     }
 
     /// Replace an existing parsed file while preserving project order, or
@@ -406,9 +413,8 @@ impl Project {
         } else {
             self.files.push((path, file));
         }
-        // A module can supply exports to unchanged importers, which the
-        // function-name dependency graph does not describe.
-        if self.has_box_imports() {
+        // A module or sourced script can supply bindings to unchanged callers.
+        if self.script_entrypoint.is_some() || self.has_box_imports() {
             self.mark_all_dirty();
         }
     }
@@ -535,6 +541,220 @@ impl Project {
             .any(|(_, file)| crate::box_imports::has_box_use(file))
     }
 
+    /// Enable or disable isolated script-entrypoint mode for non-package
+    /// scripts (#586). Passing the same options again is a no-op; changing
+    /// them clears cached state and marks all files dirty.
+    pub fn set_script_entrypoint(&mut self, options: Option<crate::ScriptEntrypointOptions>) {
+        if self.script_entrypoint == options {
+            return;
+        }
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.set_script_entrypoint(options.clone());
+        }
+        self.script_entrypoint = options;
+        self.script_entrypoint_reports.clear();
+        self.collected_files.clear();
+        self.mark_all_dirty();
+    }
+
+    /// The [`crate::ScriptEntrypointReport`] from the last check for `path`,
+    /// when checked in script-entrypoint mode.
+    pub fn script_entrypoint_report(&self, path: &str) -> Option<&crate::ScriptEntrypointReport> {
+        self.script_entrypoint_reports.get(path)
+    }
+
+    fn build_script_sources(&self) -> Arc<crate::script_entrypoint::ScriptSources> {
+        let mut sources = HashMap::new();
+        for path in &self.open_buffer_paths {
+            if let Some(identity) = crate::box_imports::path_identity(Path::new(path)) {
+                sources.insert(identity, None);
+            }
+        }
+        for (path, file) in &self.files {
+            let native = file.native_path.as_deref().unwrap_or(Path::new(path));
+            if let Some(identity) = crate::box_imports::path_identity(native) {
+                sources.insert(identity, Some(Arc::clone(file)));
+            }
+        }
+        Arc::new(sources)
+    }
+
+    fn build_script_checker(&self, path: &str) -> Checker {
+        let mut checker = Checker::new(path);
+        checker.set_shared_declarations(Arc::clone(&self.declarations));
+        let bare = self
+            .bare_loaded
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| self.declared_loaded.clone());
+        checker.set_bare_loaded(bare.clone());
+        checker.set_loaded(bare);
+        checker.set_shared_loaded_selections(Arc::new(self.declared_loaded_selections.clone()));
+        checker.set_bare_selections(Arc::new(self.declared_loaded_selections.clone()));
+        checker.set_user_stubs(Arc::clone(&self.user_stubs));
+        checker.set_external_bindings(
+            self.external_bindings
+                .get(path)
+                .cloned()
+                .unwrap_or_default(),
+        );
+        checker.set_package_facts(self.package_facts.get(path).cloned().unwrap_or_default());
+        checker.set_imported_from(self.imported_from.get(path).cloned().unwrap_or_default());
+        checker.set_external_s3_methods(
+            self.external_s3_methods
+                .get(path)
+                .cloned()
+                .unwrap_or_default(),
+        );
+        checker.set_external_s3_method_functions(
+            self.external_s3_method_functions
+                .get(path)
+                .cloned()
+                .unwrap_or_default(),
+        );
+        checker.set_load_bindings(self.load_bindings.get(path).cloned().unwrap_or_default());
+        checker
+    }
+
+    fn check_script_entrypoints(
+        &mut self,
+        options: crate::ScriptEntrypointOptions,
+    ) -> Vec<(String, Vec<Diagnostic>)> {
+        let sources = self.build_script_sources();
+        let emit_indices: Vec<usize> = self
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, (path, _))| {
+                let wanted = self.capture_references
+                    || self.capture_opacity
+                    || self.dirty_paths.contains(path);
+                wanted
+                    && self
+                        .audit_emit_filter
+                        .as_ref()
+                        .is_none_or(|filter| filter.contains(path.as_str()))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let next_audit_stale_paths: HashSet<String> = match &self.audit_emit_filter {
+            Some(filter) => self
+                .files
+                .iter()
+                .filter(|(path, _)| {
+                    self.dirty_paths.contains(path) && !filter.contains(path.as_str())
+                })
+                .map(|(path, _)| path.clone())
+                .collect(),
+            None => HashSet::new(),
+        };
+        self.emit_count = emit_indices.len();
+        let capture_scopes = self.capture_scopes;
+        let capture_references = self.capture_references;
+        let capture_opacity = self.capture_opacity;
+
+        let mut per_file: Vec<(FileEmission, crate::ScriptEntrypointReport)> = emit_indices
+            .par_iter()
+            .map(|&i| {
+                let (path, file) = &self.files[i];
+                let mut checker = self.build_script_checker(path);
+                if capture_scopes {
+                    checker.enable_scope_capture();
+                }
+                if capture_references {
+                    checker.enable_reference_capture();
+                }
+                if capture_opacity {
+                    checker.enable_opacity_capture();
+                }
+                let (_, report) =
+                    checker.emit_script_entrypoint(file, &options, Arc::clone(&sources));
+                let scopes = checker.take_scope_records();
+                let references = checker.take_reference_facts();
+                let opacity = checker.take_opacity(&file.stmts);
+                (
+                    FileEmission {
+                        index: i,
+                        path: path.clone(),
+                        diagnostics: checker.take_diagnostics(),
+                        declaration_findings: checker.take_declaration_findings(),
+                        scopes,
+                        references,
+                        opacity,
+                        read_fns: HashSet::new(),
+                    },
+                    report,
+                )
+            })
+            .collect();
+
+        if capture_scopes {
+            self.scope_records = per_file
+                .iter_mut()
+                .map(|(emission, _)| (emission.path.clone(), std::mem::take(&mut emission.scopes)))
+                .collect();
+        }
+        if capture_opacity {
+            self.opacity = per_file
+                .iter_mut()
+                .filter_map(|(emission, _)| Some((emission.path.clone(), emission.opacity.take()?)))
+                .collect();
+        }
+        if capture_references {
+            self.reference_facts = per_file
+                .iter_mut()
+                .map(|(emission, _)| {
+                    (
+                        emission.path.clone(),
+                        std::mem::take(&mut emission.references),
+                    )
+                })
+                .collect();
+        }
+
+        let mut cached_diagnostics: HashMap<_, _> =
+            std::mem::take(&mut self.diagnostics).into_iter().collect();
+        let mut cached_findings: HashMap<_, _> = std::mem::take(&mut self.declaration_findings)
+            .into_iter()
+            .collect();
+        let mut cached_reports = std::mem::take(&mut self.script_entrypoint_reports);
+        let mut next_reports = HashMap::with_capacity(self.files.len());
+        let mut emitted = per_file.into_iter().peekable();
+        let (result, declaration_findings): (Vec<_>, Vec<_>) = self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(index, (path, _))| {
+                let (diagnostics, findings, report) =
+                    match emitted.next_if(|(emission, _)| emission.index == index) {
+                        Some((emission, report)) => (
+                            emission.diagnostics,
+                            emission.declaration_findings,
+                            Some(report),
+                        ),
+                        None => (
+                            cached_diagnostics.remove(path).unwrap_or_default(),
+                            cached_findings.remove(path).unwrap_or_default(),
+                            cached_reports.remove(path),
+                        ),
+                    };
+                if let Some(report) = report {
+                    next_reports.insert(path.clone(), report);
+                }
+                ((path.clone(), diagnostics), (path.clone(), findings))
+            })
+            .unzip();
+        self.script_entrypoint_reports = next_reports;
+        self.declaration_findings = declaration_findings;
+        self.has_prev_emit = true;
+        self.dirty_paths.clear();
+        self.audit_stale_paths = next_audit_stale_paths;
+        self.invalidated_fns.clear();
+        self.reordered = false;
+        self.diagnostics = result.clone();
+        result
+    }
+
     /// Record the paths open in an editor (`open_buffer_paths`).
     pub fn set_open_buffer_paths(&mut self, paths: HashSet<String>) {
         if self.open_buffer_paths != paths {
@@ -542,7 +762,7 @@ impl Project {
                 audit.set_open_buffer_paths(paths.clone());
             }
             self.open_buffer_paths = paths;
-            if self.has_box_imports() {
+            if self.script_entrypoint.is_some() || self.has_box_imports() {
                 self.mark_all_dirty();
             }
         }
@@ -749,6 +969,22 @@ impl Project {
     /// current with [`Self::check_incremental`] unless the last check left
     /// nothing to redo, then runs a single capturing pass over `target_path`.
     pub fn editor_facts_for(&mut self, target_path: &str) -> EditorFacts {
+        if let Some(options) = self.script_entrypoint.clone() {
+            let Some((_, file)) = self.files.iter().find(|(p, _)| p == target_path) else {
+                return EditorFacts::default();
+            };
+            let sources = self.build_script_sources();
+            let mut checker = self.build_script_checker(target_path);
+            checker.enable_assignment_capture();
+            checker.enable_use_capture();
+            let (_, report) = checker.emit_script_entrypoint(file, &options, sources);
+            self.script_entrypoint_reports
+                .insert(target_path.to_string(), report);
+            return EditorFacts {
+                assignments: checker.take_assignment_types(),
+                uses: checker.take_use_facts(),
+            };
+        }
         if !self.files.iter().any(|(p, _)| p == target_path) {
             return EditorFacts::default();
         }
@@ -897,6 +1133,9 @@ impl Project {
         self.prev_fn_signatures.clear();
         self.prev_tables = TableSnapshot::default();
         self.invalidated_fns.clear();
+        if let Some(options) = self.script_entrypoint.clone() {
+            return self.check_script_entrypoints(options);
+        }
         // Merge every entry rather than one cached collection per path: a
         // lossy display path can name two distinct files.
         let collected = self.collect_uncached();
@@ -913,6 +1152,12 @@ impl Project {
     }
 
     fn check_incremental_effective(&mut self) -> Vec<(String, Vec<Diagnostic>)> {
+        if let Some(options) = self.script_entrypoint.clone() {
+            if !self.has_prev_emit {
+                self.dirty_paths = self.files.iter().map(|(p, _)| p.clone()).collect();
+            }
+            return self.check_script_entrypoints(options);
+        }
         let collected = self.collect_uncached();
         self.collected_files.extend(collected);
         let merged = self.merge_collected(self.cached_in_order());

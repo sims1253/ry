@@ -271,6 +271,7 @@ impl ProjectCache {
         workspace: ry_workspace::WorkspaceContext,
         records: Vec<ry_core::declarations::DeclarationRecord>,
         open_paths: &HashSet<String>,
+        script_entrypoint: Option<ry_checker::ScriptEntrypointOptions>,
     ) -> HashMap<String, Arc<SourceFile>> {
         let checked_files = files
             .iter()
@@ -292,6 +293,7 @@ impl ProjectCache {
         self.project.set_user_stubs(user_stubs);
         self.project.set_declaration_records(records);
         self.project.set_open_buffer_paths(open_paths.clone());
+        self.project.set_script_entrypoint(script_entrypoint);
         let mut order: Vec<String> = files.iter().map(|(path, _, _)| path.clone()).collect();
         if let Some(root) = workspace.package_root.as_deref() {
             ry_workspace::order_package_paths(root, workspace.package_collate.as_ref(), &mut order);
@@ -323,8 +325,16 @@ impl ProjectCache {
         workspace: ry_workspace::WorkspaceContext,
         records: Vec<ry_core::declarations::DeclarationRecord>,
         open_paths: &HashSet<String>,
+        script_entrypoint: Option<ry_checker::ScriptEntrypointOptions>,
     ) -> ProjectCheckResult {
-        let checked_files = self.sync_workspace(files, user_stubs, workspace, records, open_paths);
+        let checked_files = self.sync_workspace(
+            files,
+            user_stubs,
+            workspace,
+            records,
+            open_paths,
+            script_entrypoint,
+        );
         let mut diagnostics = self.project.check_incremental();
         ry_checker::append_declaration_diagnostics(
             &mut diagnostics,
@@ -336,6 +346,7 @@ impl ProjectCache {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn editor_facts_for_with_workspace(
         &mut self,
         target_path: &str,
@@ -344,8 +355,16 @@ impl ProjectCache {
         workspace: ry_workspace::WorkspaceContext,
         records: Vec<ry_core::declarations::DeclarationRecord>,
         open_paths: &HashSet<String>,
+        script_entrypoint: Option<ry_checker::ScriptEntrypointOptions>,
     ) -> ry_checker::project::EditorFacts {
-        let _ = self.sync_workspace(files, user_stubs, workspace, records, open_paths);
+        let _ = self.sync_workspace(
+            files,
+            user_stubs,
+            workspace,
+            records,
+            open_paths,
+            script_entrypoint,
+        );
         self.project.editor_facts_for(target_path)
     }
 }
@@ -899,6 +918,12 @@ impl Backend {
                         .map(|(_, _, f)| Arc::clone(f))
                         .collect();
                     let adopted = ry_checker::frontend::adopted_records(&adoptable, &config);
+                    let script_entrypoint = ry_checker::frontend::script_entrypoint_options(
+                        target_key.as_deref(),
+                        &workspace,
+                        &config,
+                        effective_fallback_root(&fallback_root, &group_files),
+                    );
                     let facts = guard.editor_facts_for_with_workspace(
                         path,
                         group_files,
@@ -906,6 +931,7 @@ impl Backend {
                         workspace,
                         adopted.records,
                         &open_paths,
+                        script_entrypoint,
                     );
                     Analysis {
                         hints: collect_inlay_hints(&facts.assignments, &text),

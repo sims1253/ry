@@ -9,6 +9,41 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
+/// Whether a resolved workspace group should run in isolated
+/// script-entrypoint mode rather than pooled-project or package-namespace mode.
+pub fn is_script_entrypoint_group(
+    key: Option<&Path>,
+    workspace: &ry_workspace::WorkspaceContext,
+    config: &ry_config::Config,
+) -> bool {
+    config.script_mode == ry_config::ScriptMode::Entrypoint
+        && workspace.package_root.is_none()
+        && !key.is_some_and(ry_workspace::reports::is_report_path)
+}
+
+/// Build [`crate::ScriptEntrypointOptions`] for a non-package group when
+/// `script-mode = "entrypoint"` is enabled, anchoring relative
+/// `script-working-dir` values at `fallback_root`.
+pub fn script_entrypoint_options(
+    key: Option<&Path>,
+    workspace: &ry_workspace::WorkspaceContext,
+    config: &ry_config::Config,
+    fallback_root: &Path,
+) -> Option<crate::ScriptEntrypointOptions> {
+    if !is_script_entrypoint_group(key, workspace, config) {
+        return None;
+    }
+    let working_dir = match &config.script_working_dir {
+        Some(dir) if dir.is_absolute() => dir.clone(),
+        Some(dir) => fallback_root.join(dir),
+        None => config
+            .root
+            .clone()
+            .unwrap_or_else(|| fallback_root.to_path_buf()),
+    };
+    Some(crate::ScriptEntrypointOptions::new(working_dir))
+}
+
 /// Install one package group's resolved workspace context.
 pub fn set_workspace_context(project: &mut Project, workspace: ry_workspace::WorkspaceContext) {
     project.set_loaded(workspace.attached_packages);

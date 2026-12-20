@@ -997,6 +997,7 @@ fn check(
             Default::default(),
             Vec::new(),
             &Default::default(),
+            None,
         )
         .diagnostics
 }

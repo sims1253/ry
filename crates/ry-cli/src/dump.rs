@@ -532,7 +532,19 @@ pub(crate) fn run_dump_types(
         for (path, reason) in &group.context.degraded_scopes {
             crate::eprintln_safe!("{}", reason.notice(path));
         }
-        let input = pipeline::CheckInput::new(&parsed, &group.indices, &user_stubs, group.context);
+        let script_entrypoint = ry_checker::frontend::script_entrypoint_options(
+            group.key.as_deref(),
+            &group.context,
+            &cfg,
+            &group.resolution_root,
+        );
+        let input = pipeline::CheckInput::new(
+            &parsed,
+            &group.indices,
+            &user_stubs,
+            group.context,
+            script_entrypoint,
+        );
         let captured = pipeline::check_project_with_facts_capture(
             input,
             pipeline::CaptureOptions::default(),

@@ -276,6 +276,18 @@ impl Definitions {
         Some(previous.return_slot)
     }
 
+    /// Remove `raw` from the live map, keeping the definition addressable by
+    /// its [`FunctionId`] in `replaced`.
+    pub(crate) fn remove_live(&mut self, raw: &str) -> Option<UserFn> {
+        let removed = self.live.remove(raw)?;
+        let id = removed.id();
+        if self.live_ids.get(&id).is_some_and(|name| name == raw) {
+            self.live_ids.remove(&id);
+            self.replaced.insert(id, removed.clone());
+        }
+        Some(removed)
+    }
+
     /// Merge a later file's definitions. Its bindings replace same-spelled
     /// earlier ones. `slot_offset` shifts its return slots into this table's.
     pub(crate) fn append(&mut self, later: &Definitions, slot_offset: usize) {

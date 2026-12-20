@@ -1055,8 +1055,19 @@ fn run_check_once(
                 .entry((pkg.name.clone(), pkg.library.clone()))
                 .or_insert_with(|| pkg.clone());
         }
-        let input =
-            pipeline::CheckInput::new(&parsed, &group.indices, &ctx.user_stubs, group.context);
+        let script_entrypoint = ry_checker::frontend::script_entrypoint_options(
+            group.key.as_deref(),
+            &group.context,
+            ctx.resolution_config,
+            &group.resolution_root,
+        );
+        let input = pipeline::CheckInput::new(
+            &parsed,
+            &group.indices,
+            &ctx.user_stubs,
+            group.context,
+            script_entrypoint,
+        );
         let checked = check_project(
             input,
             adopted.records,

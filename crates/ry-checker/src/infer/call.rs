@@ -67,8 +67,13 @@ impl Checker {
             && scope.uncertainty.unseen_rebinds)
             && self.call_proves_no_rebind(func, args, scope);
         let kind = self.base_value_kind(func, args, scope);
+        // Classify dynamic binding effects (`assign`, `rm`, `list2env`, etc.)
+        // BEFORE evaluating arguments, then apply strictly AFTER so reads like
+        // `assign("x", x + 1L)` still resolve to the prior binding.
+        let dynamic_symbol_effect = self.classify_dynamic_symbol_effect(func, args, scope);
         let result = self.infer_call_inner(func, args, scope, span, environment_known_before_call);
         self.apply_visible_frame_writes(func, args, scope);
+        self.apply_dynamic_symbol_effect(dynamic_symbol_effect);
         let result = match kind {
             Some(kind_result) => {
                 if self.capturing_uses() {
@@ -568,14 +573,6 @@ impl Checker {
         // name-keyed stages below that would otherwise claim it skip it.
         let head_binding = self.call_head_binding(&semantic_name, &lookup_name, scope);
         let head_masked = head_binding.is_local();
-        if !head_masked
-            && matches!(
-                lookup_name.as_str(),
-                "assign" | "delayedAssign" | "makeActiveBinding" | "rm" | "remove" | "list2env"
-            )
-        {
-            self.symbol_handle_dynamic_binding(&lookup_name, args);
-        }
 
         // Any `source()` call reaching `infer_call_inner` in script-entrypoint
         // mode is outside an unconditional top-level statement (branches,
@@ -1244,10 +1241,15 @@ impl Checker {
                 }
             })
             .collect();
-        if let Some(rt) = self.callback_return_type(func, &arg_types, scope) {
-            return rt;
+        let result = if let Some(rt) = self.callback_return_type(func, &arg_types, scope) {
+            rt
+        } else {
+            RType::unknown()
+        };
+        if let Expr::Function { params, body, span } = func {
+            self.record_expr_function_symbols(params, body, *span, scope);
         }
-        RType::unknown()
+        result
     }
 
     /// A callee that is not a name: a literal value errors at runtime

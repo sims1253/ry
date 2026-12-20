@@ -9,11 +9,14 @@
 //! such as value-origin related spans (#581).
 
 use crate::definitions::{Callee, FunctionId};
+use crate::infer::call::callee_name;
+use crate::infer::match_arguments;
 use crate::infer::semantic_argument_name;
+use crate::semantic_lists::{bare_name, is_base_qualified};
 use crate::{Checker, Scope};
 use ry_core::Span;
-use ry_core::ast::{Expr, SourceFile, Stmt};
-use std::collections::HashMap;
+use ry_core::ast::{Arg, BinOpKind, Expr, Param, SourceFile, Stmt};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -100,7 +103,8 @@ pub struct SymbolDefinition {
 pub struct SymbolReference {
     pub target: SymbolId,
     pub span: Span,
-    /// `true` for a same-frame reassignment (`x <- 2` after `x <- 1`).
+    /// `true` for a same-frame reassignment (`x <- 2` after `x <- 1`) or
+    /// superassignment (`x <<- 2`) targeting an enclosing binding.
     pub is_write: bool,
 }
 
@@ -149,6 +153,26 @@ impl FileSymbolFacts {
     }
 }
 
+/// Canonical lexical key for symbol storage and lookup (strips matching
+/// surrounding quotes/backticks so `` `x` `` and `x` share one slot).
+fn canonical_key(name: &str) -> &str {
+    semantic_argument_name(name)
+}
+
+/// Whether a `Stmt::Assign` lowers a statement-position `<<-` / `->>`
+/// superassignment (whose `value` wraps a `SuperAssign` marker spanning the
+/// entire statement).
+pub(crate) fn is_super_assign_stmt(stmt_span: Span, value: &Expr) -> bool {
+    matches!(
+        value,
+        Expr::BinOp {
+            op: BinOpKind::SuperAssign,
+            span: marker_span,
+            ..
+        } if *marker_span == stmt_span
+    )
+}
+
 /// Project-wide top-level symbol table built once per query in pooled/package
 /// mode from the project's canonical file order (e.g. `DESCRIPTION` `Collate:`).
 #[derive(Clone, Debug, Default)]
@@ -156,14 +180,18 @@ pub(crate) struct ProjectSymbols {
     /// Maps a collected function literal's [`FunctionId`] to its binding
     /// identifier [`SymbolId`].
     pub(crate) fn_ids: HashMap<FunctionId, SymbolId>,
-    /// Maps `(source_package, raw_binding_name)` to the winning top-level
-    /// variable [`SymbolId`]. Later files in project order win.
+    /// Maps `(source_package, canonical_binding_name)` to the winning top-level
+    /// variable [`SymbolId`]. Within a single file the first definition wins
+    /// (matching `record_symbol_binding`); later files in project order
+    /// override earlier files.
     pub(crate) vars: HashMap<(Option<String>, String), SymbolId>,
 }
 
 impl ProjectSymbols {
     /// Collect top-level function name spans and variable definitions from
-    /// `files` in canonical project order.
+    /// `files` in canonical project order, descending into supported control
+    /// flow (`if`, `for`, `while`, braced blocks) while skipping function
+    /// bodies.
     pub(crate) fn from_files<'a>(
         files: &[(String, Arc<SourceFile>)],
         package_of: impl Fn(&str) -> Option<&'a str>,
@@ -171,27 +199,18 @@ impl ProjectSymbols {
         let mut symbols = Self::default();
         for (path, file) in files {
             let pkg = package_of(path).map(str::to_string);
-            for stmt in &file.stmts {
-                match stmt {
-                    Stmt::Assign { target, value, .. } => {
-                        record_top_level_assign(
-                            &mut symbols,
-                            path,
-                            &file.source,
-                            pkg.as_deref(),
-                            target,
-                            value,
-                        );
-                    }
-                    Stmt::For {
-                        name, name_span, ..
-                    } if source_matches(&file.source, *name_span, name) => {
-                        let id = SymbolId::new(path.clone(), *name_span, SymbolKind::Variable);
-                        symbols.vars.insert((pkg.clone(), name.clone()), id);
-                    }
-                    _ => {}
-                }
-            }
+            let mut file_vars: HashMap<(Option<String>, String), SymbolId> = HashMap::new();
+            collect_top_level_stmts(
+                &file.stmts,
+                &mut symbols,
+                &mut file_vars,
+                path,
+                &file.source,
+                pkg.as_deref(),
+            );
+            // Later files in project order override earlier files, while
+            // within each file the first assignment stays canonical.
+            symbols.vars.extend(file_vars);
         }
         symbols
     }
@@ -202,24 +221,7 @@ impl ProjectSymbols {
 
     pub(crate) fn resolve_var(&self, namespace: Option<&str>, name: &str) -> Option<&SymbolId> {
         let pkg = namespace.map(str::to_string);
-        if let Some(id) = self.vars.get(&(pkg.clone(), name.to_string())) {
-            return Some(id);
-        }
-        // Quoted spellings (`x` vs `` `x` ``) bind the same R name.
-        let semantic = semantic_argument_name(name);
-        if semantic != name {
-            if let Some(id) = self.vars.get(&(pkg.clone(), semantic.to_string())) {
-                return Some(id);
-            }
-        } else {
-            for quote in ['`', '\'', '"'] {
-                let quoted = format!("{quote}{name}{quote}");
-                if let Some(id) = self.vars.get(&(pkg.clone(), quoted)) {
-                    return Some(id);
-                }
-            }
-        }
-        None
+        self.vars.get(&(pkg, canonical_key(name).to_string()))
     }
 
     /// Resolve a bare variable for a file in `namespace`: package files see
@@ -237,12 +239,11 @@ impl ProjectSymbols {
         // across all files in the group. Only return a match when unique
         // across non-namespaced or single-project bindings.
         if namespace.is_none() {
+            let target_key = canonical_key(name);
             let mut matches = self
                 .vars
                 .iter()
-                .filter(|((_, var_name), _)| {
-                    semantic_argument_name(var_name) == semantic_argument_name(name)
-                })
+                .filter(|((_, var_name), _)| var_name == target_key)
                 .map(|(_, id)| id);
             let first = matches.next()?;
             if matches.next().is_none() {
@@ -253,8 +254,89 @@ impl ProjectSymbols {
     }
 }
 
+fn collect_top_level_stmts(
+    stmts: &[Stmt],
+    symbols: &mut ProjectSymbols,
+    file_vars: &mut HashMap<(Option<String>, String), SymbolId>,
+    path: &str,
+    source: &str,
+    pkg: Option<&str>,
+) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Assign {
+                target,
+                value,
+                span,
+            } => {
+                if !is_super_assign_stmt(*span, value) {
+                    record_top_level_assign(symbols, file_vars, path, source, pkg, target, value);
+                }
+            }
+            Stmt::For {
+                name,
+                name_span,
+                body,
+                ..
+            } => {
+                if source_matches(source, *name_span, name) {
+                    let key = (pkg.map(str::to_string), canonical_key(name).to_string());
+                    let id = SymbolId::new(path, *name_span, SymbolKind::Variable);
+                    file_vars.entry(key).or_insert(id);
+                }
+                collect_top_level_stmts(body, symbols, file_vars, path, source, pkg);
+            }
+            Stmt::While { body, .. } => {
+                collect_top_level_stmts(body, symbols, file_vars, path, source, pkg);
+            }
+            Stmt::If { then, else_, .. } => {
+                collect_top_level_stmts(then, symbols, file_vars, path, source, pkg);
+                if let Some(else_stmts) = else_ {
+                    collect_top_level_stmts(else_stmts, symbols, file_vars, path, source, pkg);
+                }
+            }
+            Stmt::Expr(expr) => {
+                collect_top_level_expr(expr, symbols, file_vars, path, source, pkg);
+            }
+            // Do not descend into function bodies (inner scopes).
+            Stmt::FunctionDef { .. } | Stmt::Return { .. } => {}
+        }
+    }
+}
+
+fn collect_top_level_expr(
+    expr: &Expr,
+    symbols: &mut ProjectSymbols,
+    file_vars: &mut HashMap<(Option<String>, String), SymbolId>,
+    path: &str,
+    source: &str,
+    pkg: Option<&str>,
+) {
+    match expr {
+        Expr::Block { body, .. } => {
+            collect_top_level_stmts(body, symbols, file_vars, path, source, pkg);
+        }
+        Expr::If { then, else_, .. } => {
+            collect_top_level_expr(then, symbols, file_vars, path, source, pkg);
+            if let Some(else_expr) = else_ {
+                collect_top_level_expr(else_expr, symbols, file_vars, path, source, pkg);
+            }
+        }
+        Expr::BinOp {
+            op: BinOpKind::Assign,
+            lhs,
+            rhs,
+            ..
+        } => {
+            record_top_level_assign(symbols, file_vars, path, source, pkg, lhs, rhs);
+        }
+        _ => {}
+    }
+}
+
 fn record_top_level_assign(
     symbols: &mut ProjectSymbols,
+    file_vars: &mut HashMap<(Option<String>, String), SymbolId>,
     path: &str,
     source: &str,
     pkg: Option<&str>,
@@ -274,29 +356,27 @@ fn record_top_level_assign(
             symbols.fn_ids.entry(fn_id).or_insert(sym_id);
         }
         Expr::BinOp {
-            op: ry_core::ast::BinOpKind::Assign,
+            op: BinOpKind::Assign,
             lhs,
             rhs,
             ..
         } => {
             // Chained assignment: `f <- g <- function(...) ...`.
-            record_top_level_assign(symbols, path, source, pkg, lhs, rhs);
+            record_top_level_assign(symbols, file_vars, path, source, pkg, lhs, rhs);
             if let Expr::Function { span: fn_span, .. } = rhs.as_ref() {
                 let fn_id = FunctionId::new(path, *fn_span);
                 let sym_id = SymbolId::new(path, *span, SymbolKind::Function);
                 symbols.fn_ids.entry(fn_id).or_insert(sym_id);
             } else {
+                let key = (pkg.map(str::to_string), canonical_key(name).to_string());
                 let id = SymbolId::new(path, *span, SymbolKind::Variable);
-                symbols
-                    .vars
-                    .insert((pkg.map(str::to_string), name.clone()), id);
+                file_vars.entry(key).or_insert(id);
             }
         }
         _ => {
+            let key = (pkg.map(str::to_string), canonical_key(name).to_string());
             let id = SymbolId::new(path, *span, SymbolKind::Variable);
-            symbols
-                .vars
-                .insert((pkg.map(str::to_string), name.clone()), id);
+            file_vars.entry(key).or_insert(id);
         }
     }
 }
@@ -325,13 +405,24 @@ fn in_nse_context(scope: &Scope) -> bool {
         || scope.unseen_callee_argument
 }
 
+/// Deferred dynamic binding invalidation computed before evaluating a call's
+/// arguments and applied after they finish (so `assign("x", x + 1L)` still
+/// resolves the RHS read of `x` to the pre-existing binding).
+#[derive(Clone, Debug)]
+pub(crate) enum PendingDynamicEffect {
+    Names(Vec<String>),
+    Frame,
+}
+
 #[derive(Clone, Default)]
 struct FrameBindings {
-    /// Bindings defined directly in this frame (local to the frame).
+    /// Bindings defined directly in this frame (local to the frame), keyed by
+    /// [`canonical_key`].
     local: HashMap<String, SymbolId>,
-    /// Shadowed/unknown markers (e.g. `deferred_captures`, `superassigned`,
-    /// or `assign("x", ...)`) that must not fall through to an enclosing frame.
-    shadowed: std::collections::HashSet<String>,
+    /// Shadowed/unknown markers (e.g. `deferred_captures`, `local()`/`pipe`
+    /// pronouns, or `assign("x", ...)`) that must not fall through to an
+    /// enclosing frame or project-wide table. Keyed by [`canonical_key`].
+    shadowed: HashSet<String>,
     /// Set when a dynamic binding installer (`assign(var, ...)`, `list2env`,
     /// etc.) may have rewritten any name in this frame.
     invalidated: bool,
@@ -344,13 +435,22 @@ pub(crate) struct SymbolCapture {
     /// Dynamic map of `FunctionId -> SymbolId` populated during
     /// `script-entrypoint` `source()` expansion.
     sourced_fn_ids: HashMap<FunctionId, SymbolId>,
+    /// Exact `SourceFile` snapshots loaded via `source()` during this walk so
+    /// LSP range conversion uses the exact text that produced the spans.
+    sourced_files: HashMap<String, Arc<SourceFile>>,
     /// Lexical frame stack: index 0 is the file's top-level frame; each
-    /// `enter_function_body` pushes a child frame and pops on exit.
+    /// child execution scope pushes a frame and pops on exit.
     frames: Vec<FrameBindings>,
-    /// Saved frame snapshots for branch (`if`/`else`) restoration.
+    /// Saved frame snapshots for defaults restoration.
     saved_frames: Vec<FrameBindings>,
-    /// Recorded definitions for the target file (never includes discarded
-    /// `source()`d files' definitions unless explicitly queried separately).
+    /// Function literal spans already walked with symbol capture enabled, so
+    /// expression-position and callback walkers never double-record a body.
+    walked_fn_bodies: HashSet<Span>,
+    /// Span of a direct `Stmt::Assign` function-literal RHS currently being
+    /// inferred, so `Expr::Function` defers to `enter_function_body` (which
+    /// runs with the binding name and S3 context).
+    deferred_fn_span: Option<Span>,
+    /// Recorded definitions for the target file.
     definitions: Vec<SymbolDefinition>,
     /// Recorded references for the target file.
     references: Vec<SymbolReference>,
@@ -361,8 +461,11 @@ impl SymbolCapture {
         Self {
             project,
             sourced_fn_ids: HashMap::new(),
+            sourced_files: HashMap::new(),
             frames: vec![FrameBindings::default()],
             saved_frames: Vec::new(),
+            walked_fn_bodies: HashSet::new(),
+            deferred_fn_span: None,
             definitions: Vec::new(),
             references: Vec::new(),
         }
@@ -380,23 +483,33 @@ impl SymbolCapture {
 
     /// Look up `name` from innermost frame outward.
     /// Returns `Some(Some(id))` for a resolved lexical binding,
-    /// `Some(None)` if shadowed by an untracked/deferred binding in an inner frame,
+    /// `Some(None)` if shadowed or invalidated in this/an enclosing frame,
     /// or `None` if not bound in any lexical frame.
     fn lookup_lexical(&self, name: &str) -> Option<Option<&SymbolId>> {
-        let semantic = semantic_argument_name(name);
+        let key = canonical_key(name);
         for frame in self.frames.iter().rev() {
-            if let Some(id) = frame.local.get(name) {
+            if let Some(id) = frame.local.get(key) {
                 return Some(Some(id));
             }
-            if semantic != name
-                && let Some(id) = frame.local.get(semantic)
-            {
+            if frame.invalidated || frame.shadowed.contains(key) {
+                return Some(None);
+            }
+        }
+        None
+    }
+
+    /// Look up `name` strictly in enclosing frames (excluding the current
+    /// frame), matching R's `<<-` superassignment lookup.
+    fn lookup_enclosing(&self, name: &str) -> Option<Option<&SymbolId>> {
+        if self.frames.len() <= 1 {
+            return None;
+        }
+        let key = canonical_key(name);
+        for frame in self.frames[..self.frames.len() - 1].iter().rev() {
+            if let Some(id) = frame.local.get(key) {
                 return Some(Some(id));
             }
-            if frame.invalidated
-                || frame.shadowed.contains(name)
-                || frame.shadowed.contains(semantic)
-            {
+            if frame.invalidated || frame.shadowed.contains(key) {
                 return Some(None);
             }
         }
@@ -404,8 +517,8 @@ impl SymbolCapture {
     }
 
     fn lookup_in_current_frame(&self, name: &str) -> Option<&SymbolId> {
-        let frame = self.frames.last()?;
-        frame.local.get(name)
+        let key = canonical_key(name);
+        self.frames.last()?.local.get(key)
     }
 
     fn resolve_fn_symbol(&self, id: &FunctionId) -> Option<&SymbolId> {
@@ -437,25 +550,18 @@ impl SymbolCapture {
     }
 
     pub(crate) fn mark_shadowed(&mut self, name: &str) {
-        let semantic = semantic_argument_name(name).to_string();
+        let key = canonical_key(name);
         let frame = self.current_frame_mut();
-        if !frame.local.contains_key(name) && !frame.local.contains_key(&semantic) {
-            frame.shadowed.insert(name.to_string());
-            if semantic != name {
-                frame.shadowed.insert(semantic);
-            }
+        if !frame.local.contains_key(key) {
+            frame.shadowed.insert(key.to_string());
         }
     }
 
     pub(crate) fn invalidate_binding(&mut self, name: &str) {
-        let semantic = semantic_argument_name(name).to_string();
+        let key = canonical_key(name);
         let frame = self.current_frame_mut();
-        frame.local.remove(name);
-        frame.local.remove(&semantic);
-        frame.shadowed.insert(name.to_string());
-        if semantic != name {
-            frame.shadowed.insert(semantic);
-        }
+        frame.local.remove(key);
+        frame.shadowed.insert(key.to_string());
     }
 
     pub(crate) fn invalidate_frame(&mut self) {
@@ -464,7 +570,13 @@ impl SymbolCapture {
         frame.invalidated = true;
     }
 
-    pub(crate) fn finish(self) -> FileSymbolFacts {
+    pub(crate) fn record_sourced_file(&mut self, file: &Arc<SourceFile>) {
+        self.sourced_files
+            .entry(file.path.clone())
+            .or_insert_with(|| Arc::clone(file));
+    }
+
+    pub(crate) fn finish(self) -> (FileSymbolFacts, HashMap<String, Arc<SourceFile>>) {
         let mut definitions = self.definitions;
         definitions.sort_by(|a, b| {
             a.span
@@ -484,10 +596,36 @@ impl SymbolCapture {
         });
         references.dedup_by(|a, b| a.target == b.target && a.span == b.span);
 
-        FileSymbolFacts {
-            definitions,
-            references,
+        (
+            FileSymbolFacts {
+                definitions,
+                references,
+            },
+            self.sourced_files,
+        )
+    }
+}
+
+/// Extract literal string names from a `rm(..., list = ...)` argument.
+fn literal_string_list(expr: &Expr) -> Option<Vec<String>> {
+    match expr {
+        Expr::String(s, _) => Some(vec![s.clone()]),
+        Expr::Call { func, args, .. }
+            if callee_name(func).is_some_and(|name| bare_name(canonical_key(&name)) == "c") =>
+        {
+            let mut names = Vec::with_capacity(args.len());
+            for arg in args {
+                if arg.name.is_some() {
+                    return None;
+                }
+                match &arg.value {
+                    Expr::String(s, _) => names.push(s.clone()),
+                    _ => return None,
+                }
+            }
+            Some(names)
         }
+        _ => None,
     }
 }
 
@@ -497,8 +635,11 @@ impl Checker {
         self.symbol_capture = Some(Box::new(SymbolCapture::new(project)));
     }
 
-    /// Take the captured symbol facts from the latest check.
-    pub(crate) fn take_symbol_facts(&mut self) -> FileSymbolFacts {
+    /// Take the captured symbol facts and any sourced file snapshots from the
+    /// latest check.
+    pub(crate) fn take_symbol_facts(
+        &mut self,
+    ) -> (FileSymbolFacts, HashMap<String, Arc<SourceFile>>) {
         self.symbol_capture
             .take()
             .map(|capture| capture.finish())
@@ -507,7 +648,7 @@ impl Checker {
 
     /// Whether symbol capture is active and recording for the current file
     /// (not inside a discarding walk).
-    fn capturing_symbols(&self) -> bool {
+    pub(crate) fn capturing_symbols(&self) -> bool {
         self.symbol_capture.is_some() && !self.discarding
     }
 
@@ -519,6 +660,14 @@ impl Checker {
                 .script_entrypoint
                 .as_ref()
                 .is_some_and(|state| !state.in_refinement_walk())
+    }
+
+    pub(crate) fn symbol_record_sourced_file(&mut self, file: &Arc<SourceFile>) {
+        if self.capturing_script_source()
+            && let Some(capture) = self.symbol_capture.as_mut()
+        {
+            capture.record_sourced_file(file);
+        }
     }
 
     pub(crate) fn symbol_push_frame(&mut self) {
@@ -553,60 +702,258 @@ impl Checker {
         }
     }
 
-    /// Invalidate symbol bindings affected by dynamic binding installers
-    /// (`assign`, `delayedAssign`, `makeActiveBinding`, `rm`, `remove`,
-    /// `list2env`). A literal target invalidates that binding; a dynamic
-    /// target invalidates the current frame.
-    pub(crate) fn symbol_handle_dynamic_binding(
-        &mut self,
-        lookup_name: &str,
-        args: &[ry_core::ast::Arg],
-    ) {
-        if !self.capturing_symbols() {
-            return;
-        }
-        let Some(capture) = self.symbol_capture.as_mut() else {
-            return;
-        };
-        if matches!(
-            lookup_name,
-            "assign" | "delayedAssign" | "makeActiveBinding"
-        ) {
-            if let Some(ry_core::ast::Expr::String(target, _)) = args.first().map(|a| &a.value) {
-                capture.invalidate_binding(target);
-            } else {
-                capture.invalidate_frame();
-            }
-        } else if matches!(lookup_name, "rm" | "remove") {
-            let mut saw_dynamic = false;
-            for arg in args {
-                if arg.name.is_some() {
-                    if arg.name.as_deref() == Some("list") {
-                        saw_dynamic = true;
-                    }
-                    continue;
-                }
-                match &arg.value {
-                    ry_core::ast::Expr::Ident { name, .. } => capture.invalidate_binding(name),
-                    ry_core::ast::Expr::String(name, _) => capture.invalidate_binding(name),
-                    _ => saw_dynamic = true,
-                }
-            }
-            if saw_dynamic {
-                capture.invalidate_frame();
-            }
-        } else if lookup_name == "list2env" {
-            capture.invalidate_frame();
-        }
-    }
-
-    /// Mark an untracked deferred/superassigned capture in the current frame so
-    /// reads inside this frame do not falsely resolve to an outer binding.
     pub(crate) fn symbol_mark_shadowed(&mut self, name: &str) {
         if self.capturing_symbols()
             && let Some(capture) = self.symbol_capture.as_mut()
         {
             capture.mark_shadowed(name);
+        }
+    }
+
+    pub(crate) fn symbol_invalidate_frame(&mut self) {
+        if self.capturing_symbols()
+            && let Some(capture) = self.symbol_capture.as_mut()
+        {
+            capture.invalidate_frame();
+        }
+    }
+
+    pub(crate) fn symbol_mark_fn_walked(&mut self, span: Span) -> bool {
+        if self.capturing_symbols()
+            && let Some(capture) = self.symbol_capture.as_mut()
+        {
+            return capture.walked_fn_bodies.insert(span);
+        }
+        false
+    }
+
+    pub(crate) fn symbol_set_deferred_fn_span(&mut self, span: Option<Span>) -> Option<Span> {
+        if let Some(capture) = self.symbol_capture.as_mut() {
+            return std::mem::replace(&mut capture.deferred_fn_span, span);
+        }
+        None
+    }
+
+    pub(crate) fn symbol_is_deferred_fn_span(&self, span: Span) -> bool {
+        self.symbol_capture
+            .as_ref()
+            .is_some_and(|capture| capture.deferred_fn_span == Some(span))
+    }
+
+    /// Walk an expression-position function literal body purely to capture
+    /// symbols (without duplicating diagnostics or already-walked bodies).
+    pub(crate) fn record_expr_function_symbols(
+        &mut self,
+        params: &[Param],
+        body: &[Stmt],
+        span: Span,
+        scope: &Scope,
+    ) {
+        if !self.capturing_symbols() || self.symbol_is_deferred_fn_span(span) {
+            return;
+        }
+        if self
+            .symbol_capture
+            .as_ref()
+            .is_some_and(|capture| capture.walked_fn_bodies.contains(&span))
+        {
+            return;
+        }
+        let diag_len = self.diagnostics.len();
+        let decl_len = self.declaration_findings.len();
+        self.enter_function_body(None, false, params, body, span, scope);
+        self.diagnostics.truncate(diag_len);
+        self.declaration_findings.truncate(decl_len);
+    }
+
+    /// Whether `envir` is proven to refer to an environment distinct from the
+    /// current calling frame (so `assign(..., envir = e)` or `rm(..., envir = e)`
+    /// cannot mutate current-frame bindings).
+    fn proven_other_environment(&self, envir: &Expr, scope: &Scope) -> bool {
+        match envir {
+            Expr::Call { func, .. } => callee_name(func).is_some_and(|name| {
+                let bare = bare_name(canonical_key(&name));
+                matches!(
+                    bare,
+                    "new.env" | "asNamespace" | "getNamespace" | "loadNamespace"
+                ) && (!name.contains("::") || is_base_qualified(&name))
+            }),
+            Expr::Ident { name, .. } => {
+                // `environment()` is a call; a plain variable bound to an
+                // environment object (e.g. `e <- new.env()`) is distinct from
+                // the current frame unless it's a known global alias.
+                !matches!(name.as_str(), ".GlobalEnv")
+                    && scope
+                        .get(name)
+                        .is_some_and(|ty| ty.mode == ry_core::types::Mode::Environment)
+            }
+            _ => false,
+        }
+    }
+
+    /// Classify any dynamic binding effect of a call BEFORE evaluating its
+    /// arguments, so the effect can be applied strictly AFTER argument
+    /// evaluation (preserving reads like `x <- 1L; assign("x", x + 1L)`).
+    pub(crate) fn classify_dynamic_symbol_effect(
+        &self,
+        func: &Expr,
+        args: &[Arg],
+        scope: &Scope,
+    ) -> Option<PendingDynamicEffect> {
+        if !self.capturing_symbols() {
+            return None;
+        }
+        let name = callee_name(func)?;
+        let semantic_name = scope.function_alias(&name).unwrap_or(&name);
+        let lookup_name = bare_name(canonical_key(semantic_name));
+        if !matches!(
+            lookup_name,
+            "assign" | "delayedAssign" | "makeActiveBinding" | "rm" | "remove" | "list2env"
+        ) {
+            return None;
+        }
+        // Only unqualified or `base::`/`base:::` calls act as base installers.
+        if semantic_name.contains("::") && !is_base_qualified(semantic_name) {
+            return None;
+        }
+        if !semantic_name.contains("::")
+            && self
+                .imported_from
+                .get(lookup_name)
+                .is_some_and(|pkg| pkg != "base")
+        {
+            return None;
+        }
+        if self
+            .call_head_binding(semantic_name, lookup_name, scope)
+            .is_local()
+        {
+            return None;
+        }
+
+        match lookup_name {
+            "assign" => {
+                let matched = match_arguments(
+                    &["x", "value", "pos", "envir", "inherits", "immediate"],
+                    args,
+                );
+                let inherits_true = matched
+                    .arg_for_param(4)
+                    .is_some_and(|i| !matches!(args[i].value, Expr::Logical(false, _)));
+                let env_arg = matched
+                    .arg_for_param(3)
+                    .or_else(|| matched.arg_for_param(2))
+                    .map(|i| &args[i].value);
+                if !inherits_true
+                    && matched.arg_for_param(2).is_none()
+                    && env_arg.is_some_and(|e| self.proven_other_environment(e, scope))
+                {
+                    return None;
+                }
+                if let Some(target_idx) = matched.arg_for_param(0)
+                    && let Expr::String(target, _) = &args[target_idx].value
+                {
+                    Some(PendingDynamicEffect::Names(vec![target.clone()]))
+                } else {
+                    Some(PendingDynamicEffect::Frame)
+                }
+            }
+            "delayedAssign" => {
+                let matched = match_arguments(&["x", "value", "eval.env", "assign.env"], args);
+                if let Some(env_idx) = matched.arg_for_param(3)
+                    && self.proven_other_environment(&args[env_idx].value, scope)
+                {
+                    return None;
+                }
+                if let Some(target_idx) = matched.arg_for_param(0)
+                    && let Expr::String(target, _) = &args[target_idx].value
+                {
+                    Some(PendingDynamicEffect::Names(vec![target.clone()]))
+                } else {
+                    Some(PendingDynamicEffect::Frame)
+                }
+            }
+            "makeActiveBinding" => {
+                let matched = match_arguments(&["sym", "fun", "env"], args);
+                if let Some(env_idx) = matched.arg_for_param(2)
+                    && self.proven_other_environment(&args[env_idx].value, scope)
+                {
+                    return None;
+                }
+                if let Some(target_idx) = matched.arg_for_param(0)
+                    && let Expr::String(target, _) = &args[target_idx].value
+                {
+                    Some(PendingDynamicEffect::Names(vec![target.clone()]))
+                } else {
+                    Some(PendingDynamicEffect::Frame)
+                }
+            }
+            "rm" | "remove" => {
+                let mut names = Vec::new();
+                let mut saw_dynamic = false;
+                let mut inherits_true = false;
+                let mut env_expr: Option<&Expr> = None;
+                let mut has_pos = false;
+                for arg in args {
+                    match arg.name.as_deref() {
+                        Some("list") => match literal_string_list(&arg.value) {
+                            Some(list) => names.extend(list),
+                            None => saw_dynamic = true,
+                        },
+                        Some("envir") => env_expr = Some(&arg.value),
+                        Some("pos") => has_pos = true,
+                        Some("inherits") => {
+                            inherits_true = !matches!(arg.value, Expr::Logical(false, _));
+                        }
+                        Some(_) => saw_dynamic = true,
+                        None => match &arg.value {
+                            Expr::Ident { name, .. } => names.push(name.clone()),
+                            Expr::String(name, _) => names.push(name.clone()),
+                            _ => saw_dynamic = true,
+                        },
+                    }
+                }
+                if !inherits_true
+                    && !has_pos
+                    && env_expr.is_some_and(|e| self.proven_other_environment(e, scope))
+                {
+                    return None;
+                }
+                if saw_dynamic {
+                    Some(PendingDynamicEffect::Frame)
+                } else if names.is_empty() {
+                    None
+                } else {
+                    Some(PendingDynamicEffect::Names(names))
+                }
+            }
+            "list2env" => {
+                let matched = match_arguments(&["x", "envir", "parent", "hash", "size"], args);
+                if let Some(env_idx) = matched.arg_for_param(1)
+                    && self.proven_other_environment(&args[env_idx].value, scope)
+                {
+                    return None;
+                }
+                Some(PendingDynamicEffect::Frame)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn apply_dynamic_symbol_effect(&mut self, effect: Option<PendingDynamicEffect>) {
+        let Some(effect) = effect else {
+            return;
+        };
+        let Some(capture) = self.symbol_capture.as_mut() else {
+            return;
+        };
+        match effect {
+            PendingDynamicEffect::Names(names) => {
+                for name in names {
+                    capture.invalidate_binding(&name);
+                }
+            }
+            PendingDynamicEffect::Frame => capture.invalidate_frame(),
         }
     }
 
@@ -623,13 +970,14 @@ impl Checker {
             return;
         }
         let path = self.path.clone();
+        let key = canonical_key(name).to_string();
         let Some(capture) = self.symbol_capture.as_mut() else {
             return;
         };
         let id = SymbolId::new(path, name_span, SymbolKind::Parameter);
         let frame = capture.current_frame_mut();
-        frame.shadowed.remove(name);
-        frame.local.insert(name.to_string(), id.clone());
+        frame.shadowed.remove(&key);
+        frame.local.insert(key, id.clone());
         capture.definitions.push(SymbolDefinition {
             id,
             name: name.to_string(),
@@ -637,6 +985,25 @@ impl Checker {
             kind: SymbolKind::Parameter,
             is_top_level: false,
         });
+    }
+
+    /// Record a superassignment (`name <<- expr`): resolve strictly in
+    /// enclosing frames and emit a write reference when proven. Never creates
+    /// a phantom local definition.
+    pub(crate) fn record_symbol_superassign(&mut self, name: &str, target_span: Span) {
+        if !self.capturing_symbols() || !source_matches(&self.source, target_span, name) {
+            return;
+        }
+        let Some(capture) = self.symbol_capture.as_mut() else {
+            return;
+        };
+        if let Some(Some(target)) = capture.lookup_enclosing(name).map(|opt| opt.cloned()) {
+            capture.references.push(SymbolReference {
+                target,
+                span: target_span,
+                is_write: true,
+            });
+        }
     }
 
     /// Record a binding assignment (`name <- expr` or `for (name in ...)`).
@@ -657,6 +1024,7 @@ impl Checker {
             return;
         }
         let path = self.path.clone();
+        let key = canonical_key(name).to_string();
         let Some(capture) = self.symbol_capture.as_mut() else {
             return;
         };
@@ -679,8 +1047,8 @@ impl Checker {
                 capture.sourced_fn_ids.insert(fn_id, id.clone());
             }
             let frame = capture.current_frame_mut();
-            frame.shadowed.remove(name);
-            frame.local.insert(name.to_string(), id.clone());
+            frame.shadowed.remove(&key);
+            frame.local.insert(key, id.clone());
             if emit_here {
                 capture.definitions.push(SymbolDefinition {
                     id,
@@ -714,8 +1082,8 @@ impl Checker {
 
         let id = SymbolId::new(path, target_span, SymbolKind::Variable);
         let frame = capture.current_frame_mut();
-        frame.shadowed.remove(name);
-        frame.local.insert(name.to_string(), id.clone());
+        frame.shadowed.remove(&key);
+        frame.local.insert(key, id.clone());
         if emit_here {
             capture.definitions.push(SymbolDefinition {
                 id,
@@ -771,7 +1139,8 @@ impl Checker {
         }
 
         // 1. Lexical binding (parameter, local variable, enclosing closure
-        //    capture, or same-file / sourced top-level binding).
+        //    capture, or same-file / sourced top-level binding). Also catches
+        //    shadowed/dynamically-invalidated entries (`Some(None)`).
         if let Some(lexical) = self
             .symbol_capture
             .as_ref()
@@ -792,7 +1161,7 @@ impl Checker {
         // If `scope` knows about `name` as a local binding but our capture
         // didn't track it (e.g. dynamic/unproven binding), never fall through to
         // a project-wide symbol with the same spelling.
-        if scope.get(name).is_some() {
+        if scope.get(name).is_some() || scope.get(canonical_key(name)).is_some() {
             return;
         }
 
@@ -844,20 +1213,21 @@ impl Checker {
         }
 
         // 4. Cross-file top-level variable in pooled/package mode.
-        if self.script_entrypoint.is_none() && self.known_vars.contains(name) {
-            if let Some(target) = self.symbol_capture.as_ref().and_then(|capture| {
+        if self.script_entrypoint.is_none()
+            && (self.known_vars.contains(name) || self.known_vars.contains(canonical_key(name)))
+            && let Some(target) = self.symbol_capture.as_ref().and_then(|capture| {
                 capture
                     .project
                     .resolve_bare_var(self.namespace.as_deref(), name)
                     .cloned()
-            }) && let Some(capture) = self.symbol_capture.as_mut()
-            {
-                capture.references.push(SymbolReference {
-                    target,
-                    span,
-                    is_write: false,
-                });
-            }
+            })
+            && let Some(capture) = self.symbol_capture.as_mut()
+        {
+            capture.references.push(SymbolReference {
+                target,
+                span,
+                is_write: false,
+            });
         }
     }
 
@@ -880,27 +1250,32 @@ impl Checker {
         let callee = Callee::parse(semantic_name);
         let qualified = callee.is_qualified();
 
-        // Bare call head: a lexical function literal, parameter, or callable
-        // local in an inner frame shadows any same-named project function.
-        if !qualified
-            && (scope.is_lexical_function(lookup_name)
-                || scope.is_parameter(lookup_name)
-                || scope.binding_may_be_callee(lookup_name))
-        {
+        // Bare call head: check dynamic invalidation/shadowing first (e.g.
+        // `rm("helper"); helper()` must not fall back to a project function),
+        // while preserving qualified `pkg::helper` lookups.
+        if !qualified {
             let lexical = self
                 .symbol_capture
                 .as_ref()
                 .and_then(|capture| capture.lookup_lexical(lookup_name));
-            if let Some(Some(target)) = lexical.map(|opt| opt.cloned())
-                && let Some(capture) = self.symbol_capture.as_mut()
-            {
-                capture.references.push(SymbolReference {
-                    target,
-                    span,
-                    is_write: false,
-                });
+            if let Some(None) = lexical {
+                return;
             }
-            return;
+            if scope.is_lexical_function(lookup_name)
+                || scope.is_parameter(lookup_name)
+                || scope.binding_may_be_callee(lookup_name)
+            {
+                if let Some(Some(target)) = lexical.map(|opt| opt.cloned())
+                    && let Some(capture) = self.symbol_capture.as_mut()
+                {
+                    capture.references.push(SymbolReference {
+                        target,
+                        span,
+                        is_write: false,
+                    });
+                }
+                return;
+            }
         }
 
         // Project function (bare or current-package qualified `pkg::sym`).
@@ -911,19 +1286,17 @@ impl Checker {
             && (qualified
                 || self.script_entrypoint.is_none()
                 || self.script_entrypoint_binds(lookup_name, user_fn, scope))
-        {
-            if let Some(target) = self
+            && let Some(target) = self
                 .symbol_capture
                 .as_ref()
                 .and_then(|capture| capture.resolve_fn_symbol(&user_fn.id()).cloned())
-                && let Some(capture) = self.symbol_capture.as_mut()
-            {
-                capture.references.push(SymbolReference {
-                    target,
-                    span,
-                    is_write: false,
-                });
-            }
+            && let Some(capture) = self.symbol_capture.as_mut()
+        {
+            capture.references.push(SymbolReference {
+                target,
+                span,
+                is_write: false,
+            });
         }
         // External / stub / unknown call head: record nothing.
     }

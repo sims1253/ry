@@ -177,6 +177,10 @@ pub struct Project {
         Arc<crate::script_entrypoint::ScriptSources>,
         Arc<crate::script_entrypoint::ScriptSourceGraph>,
     )>,
+    /// Exact `SourceFile` snapshots captured during the latest symbol
+    /// navigation query (used so LSP range conversion reads the exact text
+    /// that produced sourced-file spans without re-reading disk).
+    last_symbol_sources: HashMap<String, Arc<SourceFile>>,
     /// How many files the last `refine_and_emit` emitted rather than
     /// served from cache. Tests assert on it.
     #[doc(hidden)]
@@ -838,6 +842,7 @@ impl Project {
     /// Mark every file dirty so the next incremental check re-emits all.
     fn mark_all_dirty(&mut self) {
         self.script_source_cache = None;
+        self.last_symbol_sources.clear();
         let paths: Vec<String> = self.files.iter().map(|(p, _)| p.clone()).collect();
         for p in paths {
             self.dirty_paths.insert(p);
@@ -1149,9 +1154,34 @@ impl Project {
         ))
     }
 
+    /// Return the exact source text for `path` from the current project
+    /// snapshot (`self.files`, the latest symbol query's sourced snapshots,
+    /// or the cached `ScriptSourceGraph::parsed_disk`), avoiding disk
+    /// re-reads during LSP range conversion.
+    pub fn source_text_for(&self, path: &str) -> Option<&str> {
+        if let Some((_, file)) = self.files.iter().find(|(p, _)| p == path) {
+            return Some(file.source.as_str());
+        }
+        if let Some(file) = self.last_symbol_sources.get(path) {
+            return Some(file.source.as_str());
+        }
+        if let Some((sources, graph)) = &self.script_source_cache {
+            if let Some(identity) = ry_config::scoped_path_identity(Path::new(path))
+                && let Some(Some(file)) = sources.get(&identity)
+            {
+                return Some(file.source.as_str());
+            }
+            if let Some(text) = graph.source_text_for(path) {
+                return Some(text);
+            }
+        }
+        None
+    }
+
     /// Capture resolved symbol navigation facts (definitions and references)
     /// for a single file in the project.
     pub fn symbol_facts_for(&mut self, target_path: &str) -> crate::FileSymbolFacts {
+        self.last_symbol_sources.clear();
         if let Some(options) = self.script_entrypoint.clone() {
             let Some((_, file)) = self.files.iter().find(|(p, _)| p == target_path) else {
                 return crate::FileSymbolFacts::default();
@@ -1162,7 +1192,9 @@ impl Project {
             let mut checker = self.build_script_checker(target_path, box_modules);
             checker.enable_symbol_capture(Arc::new(crate::symbols::ProjectSymbols::default()));
             let _ = checker.emit_script_entrypoint(&file, &options, sources, Some(graph));
-            return checker.take_symbol_facts();
+            let (facts, sourced_files) = checker.take_symbol_facts();
+            self.last_symbol_sources = sourced_files;
+            return facts;
         }
         if !self.files.iter().any(|(p, _)| p == target_path) {
             return crate::FileSymbolFacts::default();
@@ -1175,7 +1207,7 @@ impl Project {
         self.run_with_shared_emitters(&[index], |emitter, file| {
             emitter.enable_symbol_capture(Arc::clone(&project_symbols));
             emitter.emit_diagnostics(file);
-            emitter.take_symbol_facts()
+            emitter.take_symbol_facts().0
         })
         .into_iter()
         .next()
@@ -1243,7 +1275,7 @@ impl Project {
                         Arc::clone(&sources),
                         Some(Arc::clone(&graph)),
                     );
-                    (file_path.clone(), checker.take_symbol_facts())
+                    (file_path.clone(), checker.take_symbol_facts().0)
                 })
                 .collect()
         } else {
@@ -1258,7 +1290,7 @@ impl Project {
             let mut gathered = self.run_with_shared_emitters(&other_indices, |emitter, file| {
                 emitter.enable_symbol_capture(Arc::clone(&project_symbols));
                 emitter.emit_diagnostics(file);
-                emitter.take_symbol_facts()
+                emitter.take_symbol_facts().0
             });
             gathered.push((path.to_string(), target_facts));
             gathered

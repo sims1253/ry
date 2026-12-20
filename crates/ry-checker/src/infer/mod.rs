@@ -280,7 +280,11 @@ impl Checker {
             return None;
         }
         match s {
-            Stmt::Assign { target, value, .. } => {
+            Stmt::Assign {
+                target,
+                value,
+                span: stmt_span,
+            } => {
                 self.drop_scalar_facts_for_complex_assignment(target, value, scope);
                 if !scope.uncertainty.ops_environment
                     && !ops_chooser::ordinary_assignment(self, target, value)
@@ -291,7 +295,16 @@ impl Checker {
                     self.capture_references && self.reference_value_known(value, scope);
                 let scope_marked_origin = expression_has_list_origin(value, scope);
                 let class_write = self.prepare_class_attribute(target, value, scope);
+                let deferred_fn = match value {
+                    Expr::Function { span, .. } if !self.discarding => Some(*span),
+                    _ => None,
+                };
+                let prev_deferred =
+                    deferred_fn.map(|span| self.symbol_set_deferred_fn_span(Some(span)));
                 let vt = self.infer(value, scope);
+                if let Some(prev) = prev_deferred {
+                    self.symbol_set_deferred_fn_span(prev);
+                }
                 let rhs_unseen = std::mem::take(&mut self.tail_unseen_exit_nulls);
                 // The value keeps list origin whenever its inferred mode
                 // is `List` — broader than the stubs' `mode: list`
@@ -342,11 +355,13 @@ impl Checker {
                 if self.try_assign_value(target, vt, class_write, scope)
                     && let Some(name) = binding_name(target)
                 {
-                    let fn_literal_span = match value {
-                        Expr::Function { span, .. } => Some(*span),
-                        _ => None,
-                    };
-                    self.record_symbol_binding(name, span_of(target), fn_literal_span);
+                    if !crate::symbols::is_super_assign_stmt(*stmt_span, value) {
+                        let fn_literal_span = match value {
+                            Expr::Function { span, .. } => Some(*span),
+                            _ => None,
+                        };
+                        self.record_symbol_binding(name, span_of(target), fn_literal_span);
+                    }
                     // Preserve ordinary raw-key scope inference. Only the
                     // opt-in declaration identity uses the decoded spelling
                     // of an unescaped backtick identifier.
@@ -981,11 +996,24 @@ impl Checker {
             return RType::unknown();
         }
         match stmt {
-            Stmt::Assign { target, value, .. } => {
+            Stmt::Assign {
+                target,
+                value,
+                span: stmt_span,
+            } => {
                 let class_write = self.prepare_class_attribute(target, value, scope);
                 let vt = self.infer(value, scope);
                 let rhs_unseen = std::mem::take(&mut self.tail_unseen_exit_nulls);
-                self.try_assign_value(target, vt.clone(), class_write, scope);
+                if self.try_assign_value(target, vt.clone(), class_write, scope)
+                    && let Some(name) = binding_name(target)
+                    && !crate::symbols::is_super_assign_stmt(*stmt_span, value)
+                {
+                    let fn_literal_span = match value {
+                        Expr::Function { span, .. } => Some(*span),
+                        _ => None,
+                    };
+                    self.record_symbol_binding(name, span_of(target), fn_literal_span);
+                }
                 self.tail_unseen_exit_nulls = rhs_unseen;
                 vt
             }
@@ -1475,11 +1503,15 @@ impl Checker {
                     if self.try_assign_value(lhs, rt.clone(), class_write, scope)
                         && let Some(name) = binding_name(lhs)
                     {
-                        let fn_literal_span = match rhs.as_ref() {
-                            Expr::Function { span, .. } => Some(*span),
-                            _ => None,
-                        };
-                        self.record_symbol_binding(name, span_of(lhs), fn_literal_span);
+                        if *op == BinOpKind::SuperAssign {
+                            self.record_symbol_superassign(name, span_of(lhs));
+                        } else {
+                            let fn_literal_span = match rhs.as_ref() {
+                                Expr::Function { span, .. } => Some(*span),
+                                _ => None,
+                            };
+                            self.record_symbol_binding(name, span_of(lhs), fn_literal_span);
+                        }
                         if let Some(value) = known_string {
                             scope.set_known_string(name, value);
                         }
@@ -1824,7 +1856,7 @@ impl Checker {
                 self.invalidate_declaration_identities(scope);
                 result
             }
-            Expr::Function { params, body, .. } => {
+            Expr::Function { params, body, span } => {
                 // Pass 3: build a `Mode::Function` value with an
                 // inferred `fn_sig` when we can. This mirrors the
                 // non-emitting inference path so a function literal in a
@@ -1832,6 +1864,10 @@ impl Checker {
                 // resolves the same way as one inside a return slot.
                 let value =
                     self.function_value_from_literal(params, body, scope, self.closure_depth);
+                // Capture symbols inside expression-position function literals
+                // (e.g. `cb <- identity(function(x) x + 1L)`). Direct
+                // `Stmt::Assign` RHS literals defer to `enter_function_body`.
+                self.record_expr_function_symbols(params, body, *span, scope);
                 // A closure defined here may later superassign into the
                 // bindings this scope flattens; its definition is the
                 // point after which those bindings are unknown-typed

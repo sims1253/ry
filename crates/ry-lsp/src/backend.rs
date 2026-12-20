@@ -371,9 +371,14 @@ impl ProjectCache {
         target_path: &str,
         byte_offset: usize,
         sync: WorkspaceSync<'_>,
-    ) -> Option<ry_checker::SymbolLocation> {
+    ) -> Option<(ry_checker::SymbolLocation, Option<String>)> {
         let _ = self.sync_workspace(sync);
-        self.project.goto_definition(target_path, byte_offset)
+        let location = self.project.goto_definition(target_path, byte_offset)?;
+        let source = self
+            .project
+            .source_text_for(&location.path)
+            .map(str::to_owned);
+        Some((location, source))
     }
 
     pub(super) fn find_references_with_workspace(
@@ -382,10 +387,21 @@ impl ProjectCache {
         byte_offset: usize,
         include_declaration: bool,
         sync: WorkspaceSync<'_>,
-    ) -> Vec<ry_checker::SymbolLocation> {
+    ) -> Vec<(ry_checker::SymbolLocation, Option<String>)> {
         let _ = self.sync_workspace(sync);
-        self.project
-            .find_references(target_path, byte_offset, include_declaration)
+        let locations = self
+            .project
+            .find_references(target_path, byte_offset, include_declaration);
+        locations
+            .into_iter()
+            .map(|location| {
+                let source = self
+                    .project
+                    .source_text_for(&location.path)
+                    .map(str::to_owned);
+                (location, source)
+            })
+            .collect()
     }
 }
 
@@ -693,8 +709,9 @@ impl Backend {
             &str,
         ) -> Option<T>,
     ) -> Option<T> {
-        let (user_stubs, eligible, owner_root, candidate_open, candidate_disk) = {
+        let (generation, user_stubs, eligible, owner_root, candidate_open, candidate_disk) = {
             let state = lock(&self.state);
+            let generation = state.diag_generation;
             let stubs = Arc::clone(state.context_for_path(path).session.stubs());
             let eligible = state.docs.active(path).is_some_and(|doc| {
                 state.eligibility_for_path_with_len(path, Some(doc.text.len() as u64))
@@ -707,12 +724,12 @@ impl Backend {
             } else {
                 (Vec::new(), Vec::new())
             };
-            (stubs, eligible, owner_root, open, disk)
+            (generation, stubs, eligible, owner_root, open, disk)
         };
-        let (file, text) = parsed_file(&self.state, path).ok()?;
         if !eligible {
             return None;
         }
+        let (file, text) = parsed_file(&self.state, path).ok()?;
         let (target_key, sibling_open_paths, group_disk_files) =
             group_candidates(path, &candidate_open, &candidate_disk);
         let mut parsed_siblings = Vec::with_capacity(sibling_open_paths.len());
@@ -772,7 +789,7 @@ impl Backend {
                 metadata_buffers,
             )
         };
-        let workspace = {
+        let (workspace, fresh_entry) = {
             let overlays = build_metadata_overlays(metadata_buffers);
             let effective_fallback = effective_fallback_root(&fallback_root, &group_files);
             let resolution_root = group_resolution_root(target_key.as_deref(), effective_fallback);
@@ -781,24 +798,51 @@ impl Backend {
                 .zip(cached_input.as_ref())
                 .is_some_and(|(_, input)| input.matches(&resolution_root, &group_files, &overlays));
             if cache_hit {
-                cached_workspace.expect("checked above")
+                (cached_workspace.expect("checked above"), None)
             } else {
                 let refs: Vec<&SourceFile> =
                     group_files.iter().map(|(_, _, f)| f.as_ref()).collect();
-                resolve_group_live(
+                match resolve_group_live(
                     target_key.as_deref(),
                     effective_fallback,
                     &refs,
                     &config,
                     &user_stubs,
                     &overlays,
-                )
-                .unwrap_or_else(|error| {
-                    tracing::warn!(%error, "navigation workspace resolution degraded");
-                    cached_workspace.unwrap_or_default()
-                })
+                ) {
+                    Ok(context) => {
+                        let input_key = WorkspaceInputKey::from_inputs(
+                            resolution_root,
+                            &group_files,
+                            &overlays,
+                        );
+                        (context.clone(), Some((context, input_key)))
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "navigation workspace resolution degraded");
+                        (cached_workspace.unwrap_or_default(), None)
+                    }
+                }
             }
         };
+        if let Some((context, input_key)) = fresh_entry {
+            let mut state = lock(&self.state);
+            if state.diag_generation == generation {
+                let state = &mut *state;
+                let ctx = match &owner_root {
+                    Some(root) => state
+                        .folder_contexts
+                        .iter_mut()
+                        .find(|ctx| &ctx.root == root)
+                        .unwrap_or(&mut state.fallback),
+                    None => &mut state.fallback,
+                };
+                if Arc::ptr_eq(ctx.session.stubs(), &user_stubs) {
+                    ctx.workspace_contexts.insert(target_key.clone(), context);
+                    ctx.workspace_inputs.insert(target_key.clone(), input_key);
+                }
+            }
+        }
         let checked_files: HashMap<String, Arc<SourceFile>> = group_files
             .iter()
             .map(|(p, _, f)| (p.clone(), Arc::clone(f)))

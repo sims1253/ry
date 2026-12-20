@@ -23,7 +23,7 @@ impl Checker {
     /// placeholder keeps RY080 and findings from closures nested in its
     /// body: only the formals list was replaced, and they survive
     /// verbatim (issue #380).
-    pub(super) fn enter_function_body(
+    pub(crate) fn enter_function_body(
         &mut self,
         function_name: Option<&str>,
         named_binding: bool,
@@ -57,6 +57,7 @@ impl Checker {
         if let Some(state) = self.script_entrypoint.as_mut() {
             state.enter_fn_body();
         }
+        self.symbol_mark_fn_walked(span);
         self.symbol_push_frame();
         let mut fn_scope = scope.function_execution_scope();
         fn_scope.invalidate_ops_environment();
@@ -67,12 +68,8 @@ impl Checker {
         // A `<<-` writer anywhere in the enclosing body may have run
         // before this body does, whatever the definition order (#706).
         if let Some(writes) = self.superassigned_captures.last() {
-            let mark = !self.discarding;
             for name in writes {
                 fn_scope.insert(name.clone(), RType::unknown());
-                if mark && let Some(capture) = self.symbol_capture.as_mut() {
-                    capture.mark_shadowed(name);
-                }
             }
         }
         if let Some(captures) = self.deferred_captures.last() {
@@ -333,9 +330,7 @@ impl Checker {
         if let Some(state) = self.script_entrypoint.as_mut() {
             state.enter_fn_body();
         }
-        self.symbol_push_frame();
         let sig = self.build_function_signature(params, body, captured_scope, depth);
-        self.symbol_pop_frame();
         if let Some(state) = self.script_entrypoint.as_mut() {
             state.leave_fn_body();
         }

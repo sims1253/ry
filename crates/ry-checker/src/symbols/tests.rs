@@ -382,3 +382,347 @@ fn unicode_byte_offsets_across_files() {
     assert_eq!(def.span.start, def_off);
     assert_eq!(slice_loc(&files, &def), "café");
 }
+
+#[test]
+fn superassignment_targets_enclosing_binding_without_phantom_local_def() {
+    let src = "\
+x <- 1L
+f <- function() {
+  x <<- 2L
+  x + 1L
+}
+g <- function() {
+  orphan <<- 9L
+  orphan + 1L
+}
+z <- x
+";
+    let mut project = project_with(&[("super.R", src)]);
+    let top_x = nth_offset(src, "x <- 1L", 0);
+    let super_x = nth_offset(src, "x <<- 2L", 0);
+    let in_f_x = nth_offset(src, "x + 1L", 0);
+    let after_x = nth_offset(src, "z <- x", 0) + 5;
+    let orphan_write = nth_offset(src, "orphan <<- 9L", 0);
+    let orphan_read = nth_offset(src, "orphan + 1L", 0);
+
+    assert_eq!(
+        project
+            .goto_definition("super.R", super_x)
+            .unwrap()
+            .span
+            .start,
+        top_x
+    );
+    assert_eq!(
+        project
+            .goto_definition("super.R", in_f_x)
+            .unwrap()
+            .span
+            .start,
+        top_x
+    );
+    assert_eq!(
+        project
+            .goto_definition("super.R", after_x)
+            .unwrap()
+            .span
+            .start,
+        top_x
+    );
+
+    let refs = project.find_references("super.R", top_x, true);
+    assert_eq!(
+        refs.iter().map(|l| l.span.start).collect::<Vec<_>>(),
+        vec![top_x, super_x, in_f_x, after_x]
+    );
+
+    // Unbound superassignment target must not create a phantom local definition.
+    assert_eq!(project.goto_definition("super.R", orphan_write), None);
+    assert_eq!(project.goto_definition("super.R", orphan_read), None);
+}
+
+#[test]
+fn block_value_assignment_records_final_binding() {
+    let src = "\
+answer <- {
+  inner <- 1L
+}
+out <- inner + answer
+";
+    let mut project = project_with(&[("blk.R", src)]);
+    let inner_def = nth_offset(src, "inner <- 1L", 0);
+    let inner_use = nth_offset(src, "inner + answer", 0);
+    let answer_def = nth_offset(src, "answer <-", 0);
+    let answer_use = nth_offset(src, "+ answer", 0) + 2;
+
+    assert_eq!(
+        project
+            .goto_definition("blk.R", inner_use)
+            .unwrap()
+            .span
+            .start,
+        inner_def
+    );
+    assert_eq!(
+        project
+            .goto_definition("blk.R", answer_use)
+            .unwrap()
+            .span
+            .start,
+        answer_def
+    );
+}
+
+#[test]
+fn local_and_callback_child_frames_isolate_shadowed_bindings() {
+    let src = "\
+x <- 0L
+local({
+  x <- 1L
+  x + 0L
+})
+lapply(1L, function(x) x + 0L)
+final <- x
+";
+    let mut project = project_with(&[("frames.R", src)]);
+    let outer_x = nth_offset(src, "x <- 0L", 0);
+    let local_x = nth_offset(src, "x <- 1L", 0);
+    let local_use = nth_offset(src, "x + 0L", 0);
+    let cb_param = nth_offset(src, "function(x)", 0) + "function(".len();
+    let cb_use = nth_offset(src, "x + 0L", 1);
+    let final_x = nth_offset(src, "final <- x", 0) + "final <- ".len();
+
+    assert_eq!(
+        project
+            .goto_definition("frames.R", local_use)
+            .unwrap()
+            .span
+            .start,
+        local_x
+    );
+    assert_eq!(
+        project
+            .goto_definition("frames.R", cb_use)
+            .unwrap()
+            .span
+            .start,
+        cb_param
+    );
+    assert_eq!(
+        project
+            .goto_definition("frames.R", final_x)
+            .unwrap()
+            .span
+            .start,
+        outer_x
+    );
+
+    let outer_refs = project.find_references("frames.R", outer_x, true);
+    assert_eq!(
+        outer_refs.iter().map(|l| l.span.start).collect::<Vec<_>>(),
+        vec![outer_x, final_x]
+    );
+}
+
+#[test]
+fn expression_position_function_literals_capture_symbols() {
+    let src = "\
+out <- (function(x) x + 1L)(1L)
+cb <- identity(function(y) y + 2L)
+";
+    let mut project = project_with(&[("exprfn.R", src)]);
+    let x_param = nth_offset(src, "function(x)", 0) + "function(".len();
+    let x_use = nth_offset(src, "x + 1L", 0);
+    let y_param = nth_offset(src, "function(y)", 0) + "function(".len();
+    let y_use = nth_offset(src, "y + 2L", 0);
+
+    assert_eq!(
+        project
+            .goto_definition("exprfn.R", x_use)
+            .unwrap()
+            .span
+            .start,
+        x_param
+    );
+    assert_eq!(
+        project
+            .goto_definition("exprfn.R", y_use)
+            .unwrap()
+            .span
+            .start,
+        y_param
+    );
+    let x_refs = project.find_references("exprfn.R", x_param, true);
+    assert_eq!(
+        x_refs.iter().map(|l| l.span.start).collect::<Vec<_>>(),
+        vec![x_param, x_use]
+    );
+}
+
+#[test]
+fn top_level_control_flow_and_consistent_variable_identity_across_files() {
+    let a = "\
+if (TRUE) {
+  helper <- function(v) v + 1L
+}
+shared <- 1L
+shared <- 2L
+";
+    let b = "\
+caller <- function() {
+  helper(shared)
+}
+";
+    let mut project = pkg_project_with("cf", &[("R/a.R", a), ("R/b.R", b)]);
+    let helper_def = nth_offset(a, "helper", 0);
+    let first_shared = nth_offset(a, "shared <- 1L", 0);
+    let second_shared = nth_offset(a, "shared <- 2L", 0);
+    let b_helper = nth_offset(b, "helper", 0);
+    let b_shared = nth_offset(b, "shared", 0);
+
+    let h_def = project.goto_definition("R/b.R", b_helper).unwrap();
+    assert_eq!(h_def.path, "R/a.R");
+    assert_eq!(h_def.span.start, helper_def);
+
+    let s_def = project.goto_definition("R/b.R", b_shared).unwrap();
+    assert_eq!(s_def.path, "R/a.R");
+    assert_eq!(s_def.span.start, first_shared);
+
+    let s_refs = project.find_references("R/a.R", first_shared, true);
+    assert_eq!(
+        s_refs
+            .iter()
+            .map(|l| (l.path.as_str(), l.span.start))
+            .collect::<Vec<_>>(),
+        vec![
+            ("R/a.R", first_shared),
+            ("R/a.R", second_shared),
+            ("R/b.R", b_shared),
+        ]
+    );
+}
+
+#[test]
+fn backticked_parameter_shadows_top_level_binding() {
+    let src = "\
+x <- 0L
+f <- function(`x`) x + 1L
+z <- x
+";
+    let mut project = project_with(&[("bt.R", src)]);
+    let top_x = nth_offset(src, "x <- 0L", 0);
+    let param_x = nth_offset(src, "`x`", 0);
+    let body_x = nth_offset(src, "x + 1L", 0);
+    let z_x = nth_offset(src, "z <- x", 0) + "z <- ".len();
+
+    assert_eq!(
+        project.goto_definition("bt.R", body_x).unwrap().span.start,
+        param_x
+    );
+    assert_eq!(
+        project.goto_definition("bt.R", z_x).unwrap().span.start,
+        top_x
+    );
+}
+
+#[test]
+fn dynamic_binding_invalidation_respects_qualifier_order_formals_envir_and_rm() {
+    let a = "helper <- function() 1L\n";
+    let b = "\
+f1 <- function() {
+  x <- 1L
+  otherpkg::assign(\"x\", 2L)
+  x + 0L
+}
+f2 <- function() {
+  x <- 1L
+  assign(\"x\", x + 1L)
+  x + 2L
+}
+f3 <- function() {
+  x <- 1L
+  assign(value = \"hello\", \"x\")
+  x + 3L
+}
+f4 <- function() {
+  x <- 1L
+  e <- new.env()
+  assign(\"x\", 2L, envir = e)
+  x + 4L
+}
+f5 <- function() {
+  rm(\"helper\")
+  a <- helper()
+  b <- dynpkg::helper()
+  a + b
+}
+";
+    let mut project = pkg_project_with("dynpkg", &[("R/a.R", a), ("R/b.R", b)]);
+
+    // 8a: otherpkg::assign must not invalidate current-frame x.
+    let f1_def = nth_offset(b, "x <- 1L", 0);
+    let f1_use = nth_offset(b, "x + 0L", 0);
+    assert_eq!(
+        project.goto_definition("R/b.R", f1_use).unwrap().span.start,
+        f1_def
+    );
+
+    // 8b: assign("x", x + 1L) resolves RHS x before invalidating subsequent reads.
+    let f2_def = nth_offset(b, "x <- 1L", 1);
+    let f2_rhs = nth_offset(b, "x + 1L", 0);
+    let f2_after = nth_offset(b, "x + 2L", 0);
+    assert_eq!(
+        project.goto_definition("R/b.R", f2_rhs).unwrap().span.start,
+        f2_def
+    );
+    assert_eq!(project.goto_definition("R/b.R", f2_after), None);
+
+    // 8c: named arg matching `assign(value = "hello", "x")` targets "x".
+    let f3_after = nth_offset(b, "x + 3L", 0);
+    assert_eq!(project.goto_definition("R/b.R", f3_after), None);
+
+    // 8c: assign into a proven separate environment `e <- new.env()` keeps local x.
+    let f4_def = nth_offset(b, "x <- 1L", 3);
+    let f4_use = nth_offset(b, "x + 4L", 0);
+    assert_eq!(
+        project.goto_definition("R/b.R", f4_use).unwrap().span.start,
+        f4_def
+    );
+
+    // 8d: rm("helper") blocks bare fallback to project function, keeps pkg::helper.
+    let f5_bare = nth_offset(b, "helper()", 0);
+    let f5_qual = nth_offset(b, "dynpkg::helper()", 0);
+    assert_eq!(project.goto_definition("R/b.R", f5_bare), None);
+    let q_def = project.goto_definition("R/b.R", f5_qual).unwrap();
+    assert_eq!(q_def.path, "R/a.R");
+    assert_eq!(q_def.span.start, 0);
+}
+
+#[test]
+fn script_entrypoint_source_text_matches_analyzed_snapshot() {
+    let fixture = ry_testkit::FixtureProject::empty().unwrap();
+    let helper_src = "# original\nmy_helper <- function() 1L\n";
+    let main_src = "source(\"helper.R\")\nmy_helper()\n";
+    fixture.write_file("helper.R", helper_src).unwrap();
+    fixture.write_file("main.R", main_src).unwrap();
+    let helper_path = fixture.path("helper.R").to_string_lossy().into_owned();
+    let main_path = fixture.path("main.R").to_string_lossy().into_owned();
+
+    let mut project = Project::new();
+    project.set_script_entrypoint(Some(ScriptEntrypointOptions::new(
+        fixture.root().to_path_buf(),
+    )));
+    // Add only main.R so helper.R is loaded from disk into the snapshot.
+    project.add_file(main_path.clone(), parse(&main_path, main_src));
+
+    let call_off = nth_offset(main_src, "my_helper()", 0);
+    let def = project.goto_definition(&main_path, call_off).unwrap();
+    assert_eq!(def.path, helper_path);
+
+    // Overwrite helper.R on disk AFTER analysis; source_text_for must still
+    // return the exact analyzed snapshot text.
+    fixture
+        .write_file("helper.R", "\n\n\n# mutated\nmy_helper <- function() 2L\n")
+        .unwrap();
+    assert_eq!(project.source_text_for(&helper_path), Some(helper_src));
+}

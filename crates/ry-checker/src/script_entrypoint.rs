@@ -314,6 +314,19 @@ impl ScriptSourceGraph {
         }
         globals
     }
+
+    /// Return the exact source text cached in `parsed_disk` for `path`, if any.
+    pub(crate) fn source_text_for(&self, path: &str) -> Option<&str> {
+        if let Some(identity) = ry_config::scoped_path_identity(Path::new(path))
+            && let Some(file) = self.parsed_disk.get(&identity)
+        {
+            return Some(file.source.as_str());
+        }
+        self.parsed_disk
+            .values()
+            .find(|file| file.path == path)
+            .map(|file| file.source.as_str())
+    }
 }
 
 fn summarize_file(file: &SourceFile, source_formals: &[&str]) -> FileSourceSummary {
@@ -1158,19 +1171,32 @@ impl Checker {
 
         // Ordinary statement: walk first (so `f <- f()` still sees old `f`),
         // then remove any overwritten non-function binding from live_defs.
-        let overwritten = if let Stmt::Assign { target, .. } = stmt {
-            binding_name(target).map(|name| (name.to_string(), crate::infer::span_of(target)))
+        let overwritten = if let Stmt::Assign {
+            target,
+            value,
+            span,
+        } = stmt
+        {
+            binding_name(target).map(|name| {
+                (
+                    name.to_string(),
+                    crate::infer::span_of(target),
+                    crate::symbols::is_super_assign_stmt(*span, value),
+                )
+            })
         } else {
             None
         };
         self.walk_stmt(stmt, scope, None);
-        if let Some((name, target_span)) = overwritten
+        if let Some((name, target_span, is_super)) = overwritten
             && self.enclosing_formals.is_empty()
             && scope.is_file_frame()
         {
-            self.remove_script_live_def(&name);
-            if self.discarding {
-                self.record_symbol_binding(&name, target_span, None);
+            if !is_super {
+                self.remove_script_live_def(&name);
+                if self.discarding {
+                    self.record_symbol_binding(&name, target_span, None);
+                }
             }
         }
         if let Some(state) = self.script_entrypoint.as_mut()
@@ -1458,6 +1484,7 @@ impl Checker {
         };
 
         let saved = self.save_file_state(true);
+        self.symbol_record_sourced_file(&sourced);
         self.path = sourced.path.clone();
         self.native_path.clone_from(&sourced.native_path);
         self.source.clone_from(&sourced.source);

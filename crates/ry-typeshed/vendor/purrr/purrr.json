@@ -1,7 +1,7 @@
 {
   "schema_version": "2",
   "package": "purrr",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "functions": {
     "%>%": {
       "params": [
@@ -198,7 +198,8 @@
     "compact": {
       "params": [
         ".x",
-        ".p"
+        ".p",
+        ".progress"
       ],
       "higher_order": {
         "callback_param": ".p",
@@ -325,7 +326,8 @@
       "params": [
         ".x",
         ".p",
-        "..."
+        "...",
+        ".progress"
       ],
       "higher_order": {
         "callback_param": ".p",
@@ -714,7 +716,8 @@
           "name": ".f",
           "required": true
         },
-        "..."
+        "...",
+        ".progress"
       ],
       "return": {
         "mode": "opaque",
@@ -1315,7 +1318,8 @@
       "params": [
         ".x",
         ".p",
-        "..."
+        "...",
+        ".progress"
       ],
       "higher_order": {
         "callback_param": ".p",
@@ -1612,7 +1616,8 @@
           "name": ".f",
           "required": true
         },
-        "..."
+        "...",
+        ".progress"
       ],
       "return": {
         "mode": "opaque",
@@ -1634,7 +1639,8 @@
           "name": ".f",
           "required": true
         },
-        "..."
+        "...",
+        ".progress"
       ],
       "return": {
         "mode": "opaque",
@@ -1657,7 +1663,8 @@
           "required": true
         },
         "...",
-        ".else"
+        ".else",
+        ".progress"
       ],
       "return": {
         "mode": "opaque",
@@ -2099,7 +2106,8 @@
         ".p",
         ".f",
         "...",
-        ".else"
+        ".else",
+        ".progress"
       ],
       "return": {
         "mode": "list",
@@ -2213,7 +2221,8 @@
           "name": ".f",
           "required": true
         },
-        "..."
+        "...",
+        ".progress"
       ],
       "return": {
         "mode": "opaque",
@@ -2235,7 +2244,8 @@
           "name": ".f",
           "required": true
         },
-        "..."
+        "...",
+        ".progress"
       ],
       "return": {
         "mode": "opaque",
@@ -2257,7 +2267,8 @@
           "name": ".f",
           "required": true
         },
-        "..."
+        "...",
+        ".progress"
       ],
       "return": {
         "mode": "opaque",
@@ -2304,7 +2315,8 @@
           "required": true
         },
         "...",
-        ".else"
+        ".else",
+        ".progress"
       ],
       "return": {
         "mode": "opaque",

@@ -1,13 +1,222 @@
 {
   "schema_version": "2",
   "package": "cmdstanr",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "partial": true,
   "functions": {
+    "as.CmdStanDiagnose": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as.CmdStanGQ": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as.CmdStanLaplace": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as.CmdStanMCMC": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as.CmdStanMLE": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as.CmdStanPathfinder": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as.CmdStanVB": {
+      "params": [
+        {
+          "name": "object",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_cmdstan_fit": {
+      "params": [
+        {
+          "name": "files",
+          "required": true
+        },
+        "variables",
+        "check_diagnostics",
+        "format"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_draws": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        },
+        "..."
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "as_mcmc.list": {
+      "params": [
+        {
+          "name": "x",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "check_cmdstan_toolchain": {
+      "params": [
+        "fix",
+        "quiet"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "check_syntax_stan_file": {
+      "params": [
+        {
+          "name": "stan_file",
+          "required": true
+        },
+        "include_paths",
+        "pedantic",
+        "stanc_options",
+        "quiet"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cmdstan_default_install_path": {
+      "params": [
+        "wsl"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cmdstan_default_path": {
+      "params": [
+        "dir"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cmdstan_make_local": {
+      "params": [
+        "dir",
+        "cpp_options",
+        "append"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "cmdstan_model": {
       "params": [
         "stan_file",
-        "..."
+        "exe_file",
+        "quiet",
+        "dir",
+        "pedantic",
+        "include_paths",
+        "user_header",
+        "cpp_options",
+        "stanc_options",
+        "force_recompile"
       ],
       "return": {
         "mode": "opaque",
@@ -18,10 +227,31 @@
         ]
       }
     },
+    "cmdstan_path": {
+      "params": [],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "cmdstan_version": {
+      "params": [
+        "error_on_NA"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
     "cmdstanr_example": {
       "params": [
         "example",
-        "..."
+        "method",
+        "...",
+        "quiet",
+        "force_recompile"
       ],
       "return": {
         "mode": "opaque",
@@ -29,15 +259,231 @@
         "na": false
       }
     },
-    "compile": {
+    "compile_stan_file": {
       "params": [
-        "stan_file",
-        "..."
+        {
+          "name": "stan_file",
+          "required": true
+        },
+        "quiet",
+        "dir",
+        "pedantic",
+        "include_paths",
+        "user_header",
+        "cpp_options",
+        "stanc_options",
+        "force_recompile"
       ],
       "return": {
         "mode": "character",
         "length": "1",
         "na": false
+      }
+    },
+    "draws_to_csv": {
+      "params": [
+        {
+          "name": "draws",
+          "required": true
+        },
+        "sampler_diagnostics",
+        "dir",
+        "basename"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "eng_cmdstan": {
+      "params": [
+        {
+          "name": "options",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "format_stan_file": {
+      "params": [
+        {
+          "name": "stan_file",
+          "required": true
+        },
+        "include_paths",
+        "overwrite_file",
+        "canonicalize",
+        "backup",
+        "max_line_length",
+        "quiet"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "install_cmdstan": {
+      "params": [
+        "dir",
+        "cores",
+        "quiet",
+        "overwrite",
+        "timeout",
+        "version",
+        "release_url",
+        "release_file",
+        "cpp_options",
+        "check_toolchain",
+        "wsl",
+        "copy_make_local"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "print_example_program": {
+      "params": [
+        "example"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "print_stan_file": {
+      "params": [
+        {
+          "name": "file",
+          "required": true
+        },
+        "fold",
+        "summary"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "read_cmdstan_csv": {
+      "params": [
+        {
+          "name": "files",
+          "required": true
+        },
+        "variables",
+        "sampler_diagnostics",
+        "format"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "rebuild_cmdstan": {
+      "params": [
+        "dir",
+        "cores",
+        "quiet",
+        "timeout"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "register_knitr_engine": {
+      "params": [
+        "override"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "set_cmdstan_path": {
+      "params": [
+        "path"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "stan_build_info": {
+      "params": [
+        {
+          "name": "exe_file",
+          "required": true
+        }
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "variables_stan_file": {
+      "params": [
+        {
+          "name": "stan_file",
+          "required": true
+        },
+        "include_paths"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "write_stan_file": {
+      "params": [
+        {
+          "name": "code",
+          "required": true
+        },
+        "dir",
+        "basename",
+        "force_overwrite",
+        "hash_salt"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
+      }
+    },
+    "write_stan_json": {
+      "params": [
+        {
+          "name": "data",
+          "required": true
+        },
+        {
+          "name": "file",
+          "required": true
+        },
+        "always_decimal",
+        "variables"
+      ],
+      "return": {
+        "mode": "opaque",
+        "length": "unknown",
+        "na": true
       }
     }
   }

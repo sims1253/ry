@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-20
+
+- Bundle ry 0.17.0 with cross-file Go-to-Definition and Find-References via
+  resolved symbol identity, value-origin `relatedInformation` for `RY040`,
+  `RY060`, `RY061`, and `RY092`, opt-in `script-mode = "entrypoint"` for
+  ordered `source()` analysis, `ry.lint.profile` (`errors-only`, `recommended`,
+  `strict`) setting support, inline rule slugs, `DESCRIPTION` `Collate:`
+  ordering, unsaved buffer metadata overlays, Pass-2 incremental invalidation
+  and `publishDiagnostics` deduplication, `lsp-types` 0.97, and `r-typeshed`
+  0.9.1. See the core `CHANGELOG.md`.
+
 ## [0.16.0] - 2026-12-14
 
 - Bundle ry 0.16.0 with `RY131` (`missing-box-module`), `RY132`

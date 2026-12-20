@@ -1,15 +1,24 @@
 {
-  "schema_version": 1,
+  "bigrquery::RY091::tests/testthat/test-dplyr.R:182:16": {
+    "package": "bigrquery",
+    "code": "RY091",
+    "path": "tests/testthat/test-dplyr.R",
+    "line": 182,
+    "column": 16,
+    "severity": "warning",
+    "message": "missing required argument `suffix` in call to `sql_join_suffix`"
+  },
   "corpus": "posit",
-  "ry_version": "0.9.0-dev",
-  "identity_fields": [
-    "package",
-    "code",
-    "path",
-    "line",
-    "column"
-  ],
   "findings": {
+    "bigrquery::RY091::tests/testthat/test-dplyr.R:182:16": {
+      "package": "bigrquery",
+      "code": "RY091",
+      "path": "tests/testthat/test-dplyr.R",
+      "line": 182,
+      "column": 16,
+      "severity": "warning",
+      "message": "missing required argument `suffix` in call to `sql_join_suffix`"
+    },
     "broom::RY010::R/mass-rlm.R:49:16": {
       "package": "broom",
       "code": "RY010",
@@ -1260,6 +1269,15 @@
       "severity": "warning",
       "message": "`if` condition is `opaque<len=0>`, expected length-1 logical (or a value R coerces to logical)"
     },
+    "sparklyr::RY091::R/spark_sql.R:100:13": {
+      "package": "sparklyr",
+      "code": "RY091",
+      "path": "R/spark_sql.R",
+      "line": 100,
+      "column": 13,
+      "severity": "warning",
+      "message": "missing required argument `con` in call to `as.sql`"
+    },
     "sparklyr::RY103::R/worker_apply.R:522:40": {
       "package": "sparklyr",
       "code": "RY103",
@@ -1431,5 +1449,23 @@
       "severity": "warning",
       "message": "variable `path_package` is not bound in this scope"
     }
+  },
+  "identity_fields": [
+    "package",
+    "code",
+    "path",
+    "line",
+    "column"
+  ],
+  "ry_version": "0.9.0-dev",
+  "schema_version": 1,
+  "sparklyr::RY091::R/spark_sql.R:100:13": {
+    "package": "sparklyr",
+    "code": "RY091",
+    "path": "R/spark_sql.R",
+    "line": 100,
+    "column": 13,
+    "severity": "warning",
+    "message": "missing required argument `con` in call to `as.sql`"
   }
 }

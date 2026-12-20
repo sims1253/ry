@@ -892,3 +892,113 @@ u2 <- g(2L)
         vec![updated_f_call]
     );
 }
+
+#[test]
+fn sourced_same_file_reassignment_preserves_first_binding_identity() {
+    let fixture = ry_testkit::FixtureProject::empty().unwrap();
+    let helpers_src = "\
+x <- 1L
+x <- 2L
+";
+    let entry_src = "\
+source(\"helpers.R\")
+x + 1L
+";
+    fixture.write_file("helpers.R", helpers_src).unwrap();
+    fixture.write_file("entry.R", entry_src).unwrap();
+    let helpers_path = fixture.path("helpers.R").to_string_lossy().into_owned();
+    let entry_path = fixture.path("entry.R").to_string_lossy().into_owned();
+
+    let mut project = Project::new();
+    project.set_script_entrypoint(Some(ScriptEntrypointOptions::new(
+        fixture.root().to_path_buf(),
+    )));
+    project.add_file(helpers_path.clone(), parse(&helpers_path, helpers_src));
+    project.add_file(entry_path.clone(), parse(&entry_path, entry_src));
+
+    let first_x = nth_offset(helpers_src, "x <- 1L", 0);
+    let second_x = nth_offset(helpers_src, "x <- 2L", 0);
+    let entry_x = nth_offset(entry_src, "x + 1L", 0);
+
+    let refs = project.find_references(&helpers_path, first_x, true);
+    let summary: Vec<_> = refs
+        .iter()
+        .map(|l| (l.path.as_str(), l.span.start))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (entry_path.as_str(), entry_x),
+            (helpers_path.as_str(), first_x),
+            (helpers_path.as_str(), second_x),
+        ]
+    );
+}
+
+#[test]
+fn top_level_superassign_list2env_quoted_target_and_block_rhs() {
+    let a = "\
+\"quoted_var\" <- 1L
+blk_out <- {
+  blk_helper <- function() 1L
+  blk_helper()
+}
+x <- 1L
+x <<- 2L
+y <- 3L
+list2env(list(a = 1L))
+z <- y + x
+";
+    let b = "\
+use_it <- function() {
+  blk_out + quoted_var
+}
+";
+    let mut project = pkg_project_with("ocr2", &[("R/a.R", a), ("R/b.R", b)]);
+    let quoted_def = nth_offset(a, "\"quoted_var\"", 0);
+    let blk_out_def = nth_offset(a, "blk_out <-", 0);
+    let blk_helper_def = nth_offset(a, "blk_helper <-", 0);
+    let blk_helper_call = nth_offset(a, "blk_helper()", 0);
+    let top_x = nth_offset(a, "x <- 1L", 0);
+    let super_x = nth_offset(a, "x <<- 2L", 0);
+    let top_y = nth_offset(a, "y <- 3L", 0);
+    let read_y = nth_offset(a, "y + x", 0);
+    let read_x = nth_offset(a, "+ x", 0) + 2;
+    let b_blk_out = nth_offset(b, "blk_out", 0);
+    let b_quoted = nth_offset(b, "quoted_var", 0);
+
+    // Top-level `x <<- 2L` records write ref to `x <- 1L`.
+    assert_eq!(
+        project
+            .goto_definition("R/a.R", super_x)
+            .unwrap()
+            .span
+            .start,
+        top_x
+    );
+    let x_refs = project.find_references("R/a.R", top_x, true);
+    assert_eq!(
+        x_refs.iter().map(|l| l.span.start).collect::<Vec<_>>(),
+        vec![top_x, super_x, read_x]
+    );
+
+    // Default `list2env(list(a = 1L))` creates a new env and keeps `y`.
+    assert_eq!(
+        project.goto_definition("R/a.R", read_y).unwrap().span.start,
+        top_y
+    );
+
+    // Quoted target and block-assignment LHS resolve cross-file.
+    let q_target = project.goto_definition("R/b.R", b_quoted).unwrap();
+    assert_eq!(q_target.path, "R/a.R");
+    assert_eq!(q_target.span.start, quoted_def);
+
+    let o_target = project.goto_definition("R/b.R", b_blk_out).unwrap();
+    assert_eq!(o_target.path, "R/a.R");
+    assert_eq!(o_target.span.start, blk_out_def);
+
+    // Function inside assignment RHS block resolves inside R/a.R and is indexed.
+    let h_target = project.goto_definition("R/a.R", blk_helper_call).unwrap();
+    assert_eq!(h_target.path, "R/a.R");
+    assert_eq!(h_target.span.start, blk_helper_def);
+}

@@ -830,7 +830,11 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                 }
                 _ => live
                     .drain_diagnostics_idle(step_mark, Duration::from_millis(400))
-                    .unwrap_or_default()
+                    .map_err(|error| {
+                        TestCaseError::fail(format!(
+                            "diagnostics drain failed after step {step} ({operation:?}): {error}"
+                        ))
+                    })?
                     .into_iter()
                     .map(|(uri, diags)| (uri, sorted_diagnostics(&diags)))
                     .collect(),

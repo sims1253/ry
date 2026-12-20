@@ -54,6 +54,10 @@ pub(super) struct State {
     /// publishes only while its own generation holds, and diagnostic data
     /// carries it so code actions can reject findings from older passes.
     diag_generation: u64,
+    /// Last `diag_generation` actually sent via `publishDiagnostics` per URI,
+    /// so `code_action` keeps accepting un-republished sibling diagnostics
+    /// while still rejecting stale generations on republished files (#1025).
+    published_generation: HashMap<Uri, u64>,
 
     /// Analysis context for files no workspace folder owns. Its `root` is the
     /// client's `rootUri` (empty without one); it is never indexed.

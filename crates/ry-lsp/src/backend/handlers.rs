@@ -316,11 +316,16 @@ impl Backend {
             {
                 return None;
             }
+            let expected_generation = state
+                .published_generation
+                .get(&uri)
+                .copied()
+                .unwrap_or(state.diag_generation);
             (
                 state.supports_document_changes.then_some(doc.version),
                 state
                     .supports_diagnostic_data
-                    .then(|| diagnostic_origin(&path, doc.version, state.diag_generation)),
+                    .then(|| diagnostic_origin(&path, doc.version, expected_generation)),
             )
         };
 
@@ -330,7 +335,8 @@ impl Backend {
             .iter()
             .filter(|diagnostic| diagnostic.source.as_deref() == Some("ry"))
             .filter(|diagnostic| {
-                // The origin stamp must match; a `fix` member may ride along.
+                // The origin stamp must match the last publication sent for
+                // this URI; a `fix` member may ride along.
                 required_origin.as_ref().is_none_or(|origin| {
                     diagnostic.data.as_ref().and_then(|data| data.get("ry")) == origin.get("ry")
                 })

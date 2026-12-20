@@ -142,6 +142,10 @@ fn find_cycle_members(
     deps: &[Vec<usize>],
     active: &[bool],
 ) -> Option<Vec<usize>> {
+    // Fast-path direct mutual recursion without allocating DFS state.
+    if deps[start].binary_search(&target).is_ok() {
+        return Some(vec![target, start]);
+    }
     let mut visited = HashSet::from([start]);
     let mut parent: HashMap<usize, usize> = HashMap::new();
     let mut stack = vec![start];
@@ -182,16 +186,21 @@ impl Checker {
         self.run_fixpoint_with_pruning(scope, None);
     }
 
-    /// Run the fixpoint with optional transitive caller pruning. Returns the
-    /// cached [`CallerVisibleSignature`]s computed during end-of-pass checks
-    /// (empty when `prune` is `None`).
+    /// Run the fixpoint with optional transitive caller pruning. Returns
+    /// complete [`CallerVisibleSignature`]s computed during end-of-pass
+    /// pruning checks when `prune` is `Some`, or an empty map when `prune`
+    /// is `None`.
     ///
-    /// Scoped returns start at bottom (not computed): a call to such a
-    /// function makes its path unreachable, so recursion keeps its base
-    /// case. The first pass visits functions in name order to observe
-    /// their reads; later passes visit strongly connected components of
-    /// that read graph callee-first, so acyclic chains settle in one pass
-    /// and only recursive components iterate.
+    /// When `prune` is `None`, every function in `scope` (or all functions
+    /// when `scope` is `None`) starts at bottom (not computed): a call to
+    /// such a function makes its path unreachable, so recursion keeps its base
+    /// case. When `prune` is `Some`, only `seeds` and their recursive SCC
+    /// partners start at bottom; other in-scope callers keep their seeded
+    /// return types until a callee changes or a new cycle closes through them.
+    /// The first pass visits pending functions in name order to observe their
+    /// reads; later passes visit strongly connected components of that read
+    /// graph callee-first, so acyclic chains settle in one pass and only
+    /// recursive components iterate.
     pub(crate) fn run_fixpoint_with_pruning(
         &mut self,
         scope: Option<&HashSet<String>>,
@@ -240,7 +249,8 @@ impl Checker {
         let mut prev_scc_members: Vec<Vec<usize>> = Vec::new();
         let mut pruned = vec![false; names.len()];
         let mut visited = vec![false; names.len()];
-        let mut woke_callers_for_sig = vec![false; names.len()];
+        let mut sig_dirty = vec![false; names.len()];
+        let mut last_checked_sigs: Vec<Option<CallerVisibleSignature>> = vec![None; names.len()];
         let mut computed_signatures: HashMap<String, CallerVisibleSignature> = HashMap::new();
 
         let mut pending: std::collections::BTreeSet<_> = if let Some(ref cfg) = prune {
@@ -314,46 +324,50 @@ impl Checker {
         let mut evaluation_pending = true;
         let mut passes = 0;
 
-        let wake_target =
-            |target: usize,
-             active: &[bool],
-             pruned: &mut [bool],
-             prev_scc_of: &[usize],
-             prev_scc_members: &[Vec<usize>],
-             slots: &[usize],
-             uncomputed: &mut FxSet<usize>,
-             pending: &mut std::collections::BTreeSet<usize>,
-             current_component: Option<(usize, &[usize])>,
-             queue: Option<&mut std::collections::BTreeSet<usize>>| {
-                if !active[target] {
-                    return;
-                }
-                let mut queue = queue;
-                if pruned[target] {
-                    let scc = prev_scc_of[target];
-                    for &member in &prev_scc_members[scc] {
-                        if active[member] && pruned[member] {
-                            pruned[member] = false;
-                            uncomputed.insert(slots[member]);
-                            if let Some((id, component_of)) = current_component
-                                && component_of[member] == id
-                                && let Some(ref mut q) = queue
-                            {
-                                q.insert(member);
-                            } else {
-                                pending.insert(member);
+        let wake_target = |target: usize,
+                           active: &[bool],
+                           pruned: &mut [bool],
+                           prev_scc_of: &[usize],
+                           prev_scc_members: &[Vec<usize>],
+                           slots: &[usize],
+                           uncomputed: &mut FxSet<usize>,
+                           pending: &mut std::collections::BTreeSet<usize>,
+                           current_component: Option<(usize, &[usize])>,
+                           queue: Option<&mut std::collections::BTreeSet<usize>>|
+         -> usize {
+            if !active[target] {
+                return 0;
+            }
+            let mut unpruned_into_queue = 0;
+            let mut queue = queue;
+            if pruned[target] {
+                let scc = prev_scc_of[target];
+                for &member in &prev_scc_members[scc] {
+                    if active[member] && pruned[member] {
+                        pruned[member] = false;
+                        uncomputed.insert(slots[member]);
+                        if let Some((id, component_of)) = current_component
+                            && component_of[member] == id
+                            && let Some(ref mut q) = queue
+                        {
+                            if q.insert(member) {
+                                unpruned_into_queue += 1;
                             }
+                        } else {
+                            pending.insert(member);
                         }
                     }
-                } else if let Some((id, component_of)) = current_component
-                    && component_of[target] == id
-                    && let Some(ref mut q) = queue
-                {
-                    q.insert(target);
-                } else {
-                    pending.insert(target);
                 }
-            };
+            } else if let Some((id, component_of)) = current_component
+                && component_of[target] == id
+                && let Some(ref mut q) = queue
+            {
+                q.insert(target);
+            } else {
+                pending.insert(target);
+            }
+            unpruned_into_queue
+        };
 
         while passes < MAX_FIXPOINT_DEPTH && (!pending.is_empty() || evaluation_pending) {
             passes += 1;
@@ -402,6 +416,7 @@ impl Checker {
                     } else if let Some(index) = queue.pop_first() {
                         budget -= 1;
                         visited[index] = true;
+                        sig_dirty[index] = true;
                         computed_signatures.remove(&names[index]);
                         *self.refinement_reads.get_mut() = Some(std::mem::take(&mut reads));
                         let result = self.refine_fn_return(&names[index]);
@@ -409,6 +424,13 @@ impl Checker {
                         if prune.is_some() {
                             for &dependency in &reads {
                                 for &dep_idx in &owners[dependency] {
+                                    // Record newly observed edges before cycle
+                                    // detection so cycles formed through edited
+                                    // or freshly added functions are caught.
+                                    if let Err(pos) = prev_deps[index].binary_search(&dep_idx) {
+                                        prev_deps[index].insert(pos, dep_idx);
+                                    }
+                                    prev_callers_by_idx[dep_idx].insert(index);
                                     if pruned[dep_idx]
                                         && let Some(cycle) =
                                             find_cycle_members(dep_idx, index, &prev_deps, &active)
@@ -478,15 +500,18 @@ impl Checker {
                                     .get(&names[source_idx])
                                     .is_some_and(|base| self.return_slots.0.get(slot) == Some(base))
                         });
-                        if return_matches_baseline {
-                            continue;
-                        }
-                        if let Some(ref _cfg) = prune {
+                        if prune.is_some() {
+                            // Always wake this run's readers (e.g. an edited
+                            // seed caller visited earlier in the same pass
+                            // while this callee was still bottom). Only skip
+                            // prior-run callers when the return matches baseline.
                             let mut targets: HashSet<usize> =
                                 callers[slot].iter().copied().collect();
-                            targets.extend(prev_callers_by_idx[source_idx].iter().copied());
+                            if !return_matches_baseline {
+                                targets.extend(prev_callers_by_idx[source_idx].iter().copied());
+                            }
                             for caller in targets {
-                                wake_target(
+                                let added = wake_target(
                                     caller,
                                     &active,
                                     &mut pruned,
@@ -498,6 +523,9 @@ impl Checker {
                                     (!widen).then_some((id, &component_of)),
                                     (!widen).then_some(&mut queue),
                                 );
+                                // Credit budget for newly unpruned members so
+                                // wake volume does not trigger premature widening.
+                                budget += added * MAX_FIXPOINT_DEPTH;
                             }
                         } else {
                             for &caller in &callers[slot] {
@@ -566,16 +594,19 @@ impl Checker {
                 && pending.is_empty()
                 && !evaluation_pending
             {
-                let to_check: Vec<usize> = (0..names.len())
-                    .filter(|&index| visited[index] && !woke_callers_for_sig[index])
-                    .collect();
+                let to_check: Vec<usize> =
+                    (0..names.len()).filter(|&index| sig_dirty[index]).collect();
                 for index in to_check {
+                    sig_dirty[index] = false;
                     let function = self.fn_table.functions[&names[index]].clone();
                     let sig = self.caller_visible_signature(&function);
-                    let sig_changed = cfg.prev_signatures.get(&names[index]) != Some(&sig);
+                    let baseline = last_checked_sigs[index]
+                        .as_ref()
+                        .or_else(|| cfg.prev_signatures.get(&names[index]));
+                    let sig_changed = baseline != Some(&sig);
+                    last_checked_sigs[index] = Some(sig.clone());
                     computed_signatures.insert(names[index].clone(), sig);
                     if sig_changed {
-                        woke_callers_for_sig[index] = true;
                         let mut targets: HashSet<usize> =
                             callers[slots[index]].iter().copied().collect();
                         targets.extend(prev_callers_by_idx[index].iter().copied());

@@ -42,7 +42,7 @@ fn signature_stable_edit_skips_unchanged_sibling_but_return_change_updates_it() 
             }
         }
     });
-    let (mut session, server) = spawn_session(&[fixture.root()], json!({}), Some(capabilities));
+    let (mut session, server) = spawn_session(&[fixture.root()], capabilities, None);
     sync_barrier(&mut session, &a_uri);
 
     let a_open = open_published(&mut session, &a_uri, 1, a_initial);
@@ -80,9 +80,16 @@ fn signature_stable_edit_skips_unchanged_sibling_but_return_change_updates_it() 
     assert_eq!(count_code(&a_break, "RY040"), 0);
     let b_updated = session.published_diagnostics_after(&b_uri, b_mark).unwrap();
     assert_eq!(count_code(&b_updated, "RY040"), 1);
+    let b_diag = b_updated["params"]["diagnostics"][0].clone();
+    assert!(
+        b_diag
+            .pointer("/data/ry/generation")
+            .is_some_and(|v| v.is_u64()),
+        "dataSupport: true must include data.ry.generation on published diagnostics: {b_diag}"
+    );
 
     // Another signature-stable edit in a.R while b.R has non-empty diagnostics
-    // (with dataSupport: true so generation increments): b.R must NOT republish.
+    // (with dataSupport: true so diag_generation advances): b.R must NOT republish.
     let b_mark = session.publication_mark();
     let _ = change_published(
         &mut session,
@@ -96,6 +103,47 @@ fn signature_stable_edit_skips_unchanged_sibling_but_return_change_updates_it() 
         b_mark,
         "signature-stable edit with existing sibling diagnostic",
     );
+
+    // Code actions on the un-republished sibling b.R MUST still work even
+    // though diag_generation advanced past b_diag's data.ry.generation.
+    let actions = session
+        .request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": b_uri },
+                "range": b_diag["range"],
+                "context": { "diagnostics": [b_diag] }
+            }),
+        )
+        .unwrap();
+    assert!(
+        actions.as_array().is_some_and(|arr| !arr.is_empty()),
+        "code actions must still be returned for un-republished sibling b.R: {actions}"
+    );
+
+    // A diagnostic stamped with a stale document version or wrong generation
+    // MUST still be rejected.
+    for (field, value, label) in [
+        ("version", json!(99), "stale-version"),
+        ("generation", json!(0), "stale-generation"),
+    ] {
+        let mut stale_diag = b_updated["params"]["diagnostics"][0].clone();
+        stale_diag["data"]["ry"][field] = value;
+        let stale_actions = session
+            .request(
+                "textDocument/codeAction",
+                json!({
+                    "textDocument": { "uri": b_uri },
+                    "range": stale_diag["range"],
+                    "context": { "diagnostics": [stale_diag] }
+                }),
+            )
+            .unwrap();
+        assert!(
+            stale_actions.is_null() || stale_actions.as_array().is_some_and(Vec::is_empty),
+            "{label} diagnostic must not yield code actions: {stale_actions}"
+        );
+    }
 
     // Fixing the return type in a.R MUST clear b.R's diagnostics with [].
     let b_mark = session.publication_mark();

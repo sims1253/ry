@@ -208,13 +208,14 @@ impl S4Inventory {
         self.computed_name || self.generics.contains_key(name)
     }
 
-    /// Whether the project registers a method, interpretable or not, for a
-    /// generic `generic` accepts.
     /// Generics that register `fn_name` as one of their S4 methods.
-    pub(crate) fn generics_for_method<'a>(
+    pub(crate) fn generics_for_method<'a, 'b>(
         &'a self,
-        fn_name: &'a str,
-    ) -> impl Iterator<Item = &'a str> + 'a {
+        fn_name: &'b str,
+    ) -> impl Iterator<Item = &'a str> + 'a
+    where
+        'b: 'a,
+    {
         self.generics.iter().filter_map(move |(generic, info)| {
             info.methods
                 .iter()
@@ -223,6 +224,8 @@ impl S4Inventory {
         })
     }
 
+    /// Whether the project registers a method, interpretable or not, for a
+    /// generic `generic` accepts.
     pub(crate) fn defines_method(&self, generic: impl Fn(&str) -> bool) -> bool {
         self.all_incomplete
             || self.generics.iter().any(|(name, entry)| {

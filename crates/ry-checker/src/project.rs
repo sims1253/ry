@@ -213,10 +213,10 @@ struct TableSnapshot {
     /// Another file's registration, or literal binding, changes whether a
     /// method gets its dispatch bindings.
     registered_s3_methods: FxSet<String>,
-    /// Project S3 method registration keys `(generic, class)`. Adding,
-    /// removing, or remapping a registration changes dispatch resolution
-    /// (R6 member guards, group-generic existence, RY050 miss checks).
-    s3_methods: BTreeSet<(String, String)>,
+    /// Project S3 method registrations `(generic, class) -> owner names`.
+    /// Adding, removing, or remapping a registration changes dispatch
+    /// resolution (R6 member guards, group-generic existence, RY050 checks).
+    s3_methods: BTreeMap<(String, String), Vec<String>>,
     /// Project `length.<class>` methods whose body does not match
     /// `length(unclass(x))` (#701). Flipping one affects global `length(x) == 1`
     /// guards even in files that do not directly call the method.
@@ -260,7 +260,7 @@ impl TableSnapshot {
             known_vars: table.known_vars.clone(),
             namespaces,
             registered_s3_methods: table.registered_s3_methods.clone(),
-            s3_methods: table.s3_methods.keys().cloned().collect(),
+            s3_methods: Self::s3_method_map(table),
             untrusted_length_methods: Self::untrusted_length_methods(table),
             unrecorded_global_literals: table.unrecorded_global_literals.clone(),
             capture_rebounds: table.rebound_after_capture.clone(),
@@ -278,6 +278,24 @@ impl TableSnapshot {
             capture_writes_mask_return: table.capture_writes.names.contains("return")
                 || table.capture_writes.names.contains("`return`"),
         }
+    }
+
+    fn s3_method_map(table: &FnTable) -> BTreeMap<(String, String), Vec<String>> {
+        let mut by_slot: HashMap<usize, Vec<String>> = HashMap::new();
+        for (name, function) in table.functions.live() {
+            by_slot
+                .entry(function.return_slot)
+                .or_default()
+                .push(name.clone());
+        }
+        for owners in by_slot.values_mut() {
+            owners.sort_unstable();
+        }
+        table
+            .s3_methods
+            .iter()
+            .map(|(key, &slot)| (key.clone(), by_slot.get(&slot).cloned().unwrap_or_default()))
+            .collect()
     }
 
     fn has_arithmetic_method_uses(table: &FnTable) -> bool {

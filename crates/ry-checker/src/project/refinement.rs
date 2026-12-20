@@ -132,12 +132,7 @@ impl Project {
             || prev.members != self.fn_table.member_fingerprint()
             // A registration changes another file's method frame.
             || prev.registered_s3_methods != self.fn_table.registered_s3_methods
-            || prev.s3_methods.len() != self.fn_table.s3_methods.len()
-            || self
-                .fn_table
-                .s3_methods
-                .keys()
-                .any(|key| !prev.s3_methods.contains(key))
+            || prev.s3_methods != TableSnapshot::s3_method_map(&self.fn_table)
         {
             return None;
         }
@@ -330,27 +325,26 @@ impl Project {
             .retain(|name, _| refiner.fn_table.functions.binds(name));
         // Build complete CallerVisibleSignatures for every live function:
         // reuse cached entries from pruning and `prev_fn_signatures` for
-        // functions outside the refinement scope, and compute freshly for
-        // everything else (all functions on a full run).
+        // functions outside the refinement scope, cloning `UserFn` lazily
+        // only when computing a fresh signature.
         let current_signatures: HashMap<String, CallerVisibleSignature> = {
-            let names_and_fns: Vec<(String, _)> = refiner
-                .fn_table
-                .functions
-                .live()
-                .map(|(name, function)| (name.clone(), function.clone()))
-                .collect();
+            let names: Vec<String> = refiner.fn_table.functions.names().cloned().collect();
             let scoped_set = fixpoint_scope.as_ref().map(|(_, scope)| scope);
-            let mut sigs = HashMap::with_capacity(names_and_fns.len());
-            for (name, function) in names_and_fns {
+            let mut sigs = HashMap::with_capacity(names.len());
+            for name in names {
                 if let Some(sig) = computed_signatures.remove(&name) {
                     sigs.insert(name, sig);
                 } else if scoped_set.is_some_and(|scope| !scope.contains(&name))
                     && let Some(prev_sig) = self.prev_fn_signatures.get(&name)
                 {
                     let mut sig = prev_sig.clone();
-                    sig.parameters = function.params.clone();
+                    let params = &refiner.fn_table.functions[&name].params;
+                    if sig.parameters != *params {
+                        sig.parameters = params.clone();
+                    }
                     sigs.insert(name, sig);
                 } else {
+                    let function = refiner.fn_table.functions[&name].clone();
                     sigs.insert(name, refiner.caller_visible_signature(&function));
                 }
             }

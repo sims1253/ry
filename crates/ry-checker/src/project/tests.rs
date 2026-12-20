@@ -1423,6 +1423,101 @@ fn pass2_pruning_handles_cycle_losing_base_case_and_new_cycle() {
         parse_file("a.R", "a <- function(n) b(n)\n").into(),
     );
     assert_matches_cold(&mut new_cycle);
+
+    // Three-node cycle formed through two freshly edited edges (a -> b and
+    // b -> c) closing back through pruned caller c (c -> a).
+    let mut multi_edge_cycle = Project::new();
+    multi_edge_cycle.add_file("a.R".into(), parse_file("a.R", "a <- function(n) 1L\n"));
+    multi_edge_cycle.add_file("b.R".into(), parse_file("b.R", "b <- function(n) 1L\n"));
+    multi_edge_cycle.add_file("c.R".into(), parse_file("c.R", "c <- function(n) a(n)\n"));
+    multi_edge_cycle.check();
+    multi_edge_cycle.update_file(
+        "a.R".into(),
+        parse_file("a.R", "a <- function(n) b(n)\n").into(),
+    );
+    multi_edge_cycle.update_file(
+        "b.R".into(),
+        parse_file("b.R", "b <- function(n) c(n)\n").into(),
+    );
+    assert_matches_cold(&mut multi_edge_cycle);
+    assert_eq!(
+        multi_edge_cycle.prev_fn_returns["a"],
+        ry_core::RType::unknown()
+    );
+    assert_eq!(
+        multi_edge_cycle.prev_fn_returns["b"],
+        ry_core::RType::unknown()
+    );
+    assert_eq!(
+        multi_edge_cycle.prev_fn_returns["c"],
+        ry_core::RType::unknown()
+    );
+}
+
+#[test]
+fn pass2_pruning_wakes_earlier_seed_caller_when_callee_matches_baseline() {
+    let mut project = Project::new();
+    project.add_file("a.R".into(), parse_file("a.R", "a <- function() 1L\n"));
+    project.add_file(
+        "b.R".into(),
+        parse_file("b.R", "b <- function() { x <- 1L; x }\n"),
+    );
+    project.add_file("c.R".into(), parse_file("c.R", "c <- function() b()\n"));
+    project.check();
+
+    // Edit both a and b (with a < b alphabetically): a reads b while b is
+    // still bottom, and b then converges to its previous integer baseline
+    // and identical signature. a must still be woken via this run's
+    // callers[b_slot], while pruned prior-run caller c stays skipped.
+    project.update_file(
+        "a.R".into(),
+        parse_file("a.R", "a <- function() b()\n").into(),
+    );
+    project.update_file(
+        "b.R".into(),
+        parse_file("b.R", "b <- function() { y <- 1L; y }\n").into(),
+    );
+    assert_matches_cold(&mut project);
+    assert_eq!(project.prev_fn_returns["a"].mode, ry_core::Mode::Integer);
+    assert!(
+        !project.last_refinement_counts.contains_key("c"),
+        "pruned prior caller c should stay skipped when b matches baseline: {:?}",
+        project.last_refinement_counts
+    );
+}
+
+#[test]
+fn pass2_pruning_detects_signature_drift_on_subsequent_refinement() {
+    let mut project = Project::new();
+    project.add_file(
+        "a.R".into(),
+        parse_file("a.R", "a <- function() unknown_ext()\n"),
+    );
+    project.add_file("b.R".into(), parse_file("b.R", "b <- function() a()\n"));
+    project.add_file(
+        "c.R".into(),
+        parse_file("c.R", "c <- function(x) { if (!is.numeric(x)) b(); x }\n"),
+    );
+    project.check();
+    let prev_c = project.prev_fn_returns["c"].clone();
+
+    // Edit both a and b so both keep return type `unknown` while a flips
+    // `diverges_return_blind` from false to true. Even if b is checked once
+    // before a wakes it, re-refining b must re-check b's signature and wake c.
+    project.update_file(
+        "a.R".into(),
+        parse_file("a.R", "a <- function() stop('boom')\n").into(),
+    );
+    project.update_file(
+        "b.R".into(),
+        parse_file(
+            "b.R",
+            "b <- function() { if (FALSE) stop('dead') else a() }\n",
+        )
+        .into(),
+    );
+    assert_matches_cold(&mut project);
+    assert_ne!(project.prev_fn_returns["c"], prev_c);
 }
 
 #[test]

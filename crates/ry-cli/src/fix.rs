@@ -14,6 +14,7 @@ pub(crate) const MAX_PASSES: usize = 8;
 #[derive(Default)]
 pub(crate) struct Summary {
     applied: BTreeMap<String, usize>,
+    applied_unsafe: BTreeMap<String, usize>,
     failed: usize,
 }
 
@@ -21,15 +22,28 @@ impl Summary {
     /// Report what changed on stderr, so stdout keeps the diagnostics.
     pub(crate) fn report(&self, include_unsafe: bool) {
         for (path, count) in &self.applied {
-            crate::eprintln_safe!("ry: {path}: applied {count} fix(es)");
+            let unsafe_count = self.applied_unsafe.get(path).copied().unwrap_or(0);
+            if unsafe_count > 0 {
+                crate::eprintln_safe!(
+                    "ry: {path}: applied {count} fix(es) ({unsafe_count} unsafe)"
+                );
+            } else {
+                crate::eprintln_safe!("ry: {path}: applied {count} fix(es)");
+            }
         }
         let total: usize = self.applied.values().sum();
+        let total_unsafe: usize = self.applied_unsafe.values().sum();
         if total == 0 {
             if include_unsafe {
                 crate::eprintln_safe!("ry: no fixes to apply");
             } else {
                 crate::eprintln_safe!("ry: no safe fixes to apply");
             }
+        } else if total_unsafe > 0 {
+            crate::eprintln_safe!(
+                "ry: applied {total} fix(es) ({total_unsafe} unsafe) in {} file(s)",
+                self.applied.len()
+            );
         } else {
             crate::eprintln_safe!(
                 "ry: applied {total} fix(es) in {} file(s)",
@@ -80,6 +94,10 @@ pub(crate) fn apply_fixes(
         match write_if_unchanged(native, source, &applied.source) {
             Ok(true) => {
                 *summary.applied.entry(path.to_string()).or_default() += applied.applied;
+                if applied.applied_unsafe > 0 {
+                    *summary.applied_unsafe.entry(path.to_string()).or_default() +=
+                        applied.applied_unsafe;
+                }
                 wrote = true;
             }
             Ok(false) => crate::eprintln_safe!(

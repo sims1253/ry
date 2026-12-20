@@ -1331,3 +1331,75 @@ fn discovered_config_anchor_is_normalized() {
     let vendored = fixture.path("vendor/v.R");
     assert!(ctx.session.is_excluded(vendored.to_str().unwrap()));
 }
+
+#[test]
+fn lint_profile_deserializes_leniently_and_preserves_precedence() {
+    use ry_checker::Severity;
+    use ry_config::{Config, RuleProfile};
+
+    // Valid kebab-case values deserialize to their enum variants.
+    for (raw, expected) in [
+        ("errors-only", RuleProfile::ErrorsOnly),
+        ("recommended", RuleProfile::Recommended),
+        ("strict", RuleProfile::Strict),
+    ] {
+        let settings: crate::settings::LintSettings =
+            serde_json::from_value(serde_json::json!({ "profile": raw })).unwrap();
+        assert_eq!(settings.profile, Some(expected), "{raw}");
+    }
+
+    // Invalid string or wrong JSON type yields `profile: None` without
+    // discarding sibling settings in the same folder object.
+    for bad in [
+        serde_json::json!("error-only"),
+        serde_json::json!(42),
+        serde_json::json!(null),
+    ] {
+        let folder: crate::settings::FolderSettings = serde_json::from_value(serde_json::json!({
+            "enable": false,
+            "configuration": "custom.toml",
+            "baseline": "base.json",
+            "lint": {
+                "profile": bad,
+                "select": ["RY040"],
+                "ignore": ["RY010"]
+            }
+        }))
+        .expect("invalid lint.profile must not fail FolderSettings deserialization");
+        assert_eq!(folder.lint.profile, None);
+        assert_eq!(folder.lint.select, Some(vec!["RY040".to_string()]));
+        assert_eq!(folder.lint.ignore, Some(vec!["RY010".to_string()]));
+        assert_eq!(folder.enable, Some(false));
+        assert_eq!(folder.configuration.as_deref(), Some("custom.toml"));
+        assert_eq!(folder.baseline.as_deref(), Some("base.json"));
+    }
+
+    // Editor `profile` overrides `ry.toml` `profile`.
+    let base = Config {
+        profile: Some(RuleProfile::ErrorsOnly),
+        ..Config::default()
+    };
+    let editor_strict: crate::settings::LintSettings =
+        serde_json::from_value(serde_json::json!({ "profile": "strict" })).unwrap();
+    let merged = editor_strict.apply(&base);
+    assert_eq!(merged.profile, Some(RuleProfile::Strict));
+    let filter = ry_checker::filter_from_config(&merged);
+    assert_eq!(
+        filter.effective("RY003", Severity::Info),
+        Some(Severity::Info)
+    );
+
+    // Explicit editor `select` still takes precedence over `profile`.
+    let editor_select: crate::settings::LintSettings = serde_json::from_value(serde_json::json!({
+        "profile": "strict",
+        "select": ["RY040"]
+    }))
+    .unwrap();
+    let filter = ry_checker::filter_from_config(&editor_select.apply(&base));
+    assert_eq!(
+        filter.effective("RY040", Severity::Error),
+        Some(Severity::Error)
+    );
+    assert_eq!(filter.effective("RY010", Severity::Warning), None);
+    assert_eq!(filter.effective("RY003", Severity::Info), None);
+}

@@ -37,6 +37,7 @@ pub struct FolderSettings {
 #[serde(default, rename_all = "camelCase")]
 pub struct LintSettings {
     /// Curated rule selection preset (`errors-only`, `recommended`, or `strict`).
+    #[serde(default, deserialize_with = "lenient_profile")]
     pub profile: Option<ry_config::RuleProfile>,
     /// Replaces the default rule set. An empty list selects nothing.
     pub select: Option<Vec<String>>,
@@ -45,6 +46,18 @@ pub struct LintSettings {
     pub ignore: Option<Vec<String>>,
     pub error: Option<Vec<String>>,
     pub warn: Option<Vec<String>>,
+}
+
+/// Consume the JSON value for `lint.profile` without failing the enclosing
+/// settings object when an editor supplies an unknown preset or wrong type.
+fn lenient_profile<'de, D>(deserializer: D) -> Result<Option<ry_config::RuleProfile>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let Some(value) = Option::<serde_json::Value>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_value::<ry_config::RuleProfile>(value).ok())
 }
 
 impl LintSettings {

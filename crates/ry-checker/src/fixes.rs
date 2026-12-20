@@ -421,6 +421,8 @@ pub struct Applied {
     pub source: String,
     /// Fixes applied.
     pub applied: usize,
+    /// Unsafe fixes among [`Self::applied`].
+    pub applied_unsafe: usize,
     /// Fixes refused because an edit overlapped an earlier accepted fix
     /// or did not fit `source`.
     pub refused: usize,
@@ -470,9 +472,14 @@ pub fn apply<'a>(source: &str, path: &str, fixes: impl IntoIterator<Item = &'a F
         cursor = edit.range.end;
     }
     out.push_str(&source[cursor..]);
+    let applied_unsafe = accepted_fixes
+        .iter()
+        .filter(|fix| fix.applicability == Applicability::Unsafe)
+        .count();
     Applied {
         source: out,
         applied: accepted_fixes.len(),
+        applied_unsafe,
         refused,
     }
 }
@@ -738,6 +745,7 @@ mod tests {
             Applied {
                 source: "XcdZef".into(),
                 applied: 2,
+                applied_unsafe: 0,
                 refused: 3
             }
         );

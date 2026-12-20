@@ -377,6 +377,12 @@ fn unsafe_fixes_flag_applies_ry034_and_ry102_fixes() {
         ],
     );
     assert!(applied.success(), "{applied:?}");
+    assert!(
+        applied.stderr().contains(
+            "ry: a.R: applied 2 fix(es) (2 unsafe)\nry: applied 2 fix(es) (2 unsafe) in 1 file(s)"
+        ),
+        "{applied:?}"
+    );
     assert_eq!(
         std::fs::read_to_string(files.root().join("a.R")).unwrap(),
         "x <- 1L\ny <- is.na(x)\nz <- list(\"a\" = 1L)\n"

@@ -11,8 +11,10 @@ export interface ISettings {
   logLevel?: string;
 }
 
+export type RuleProfile = "errors-only" | "recommended" | "strict";
+
 export interface ILintSettings {
-  profile?: string;
+  profile?: RuleProfile;
   select?: string[];
   extendSelect?: string[];
   ignore?: string[];
@@ -61,7 +63,7 @@ function readSettings(config: vscode.WorkspaceConfiguration): ISettings {
       "fromEnvironment",
     ),
     lint: {
-      profile: getExplicitValue<string>(config, "lint.profile"),
+      profile: getExplicitValue<RuleProfile>(config, "lint.profile"),
       select: getExplicitValue<string[]>(config, "lint.select"),
       extendSelect: getExplicitValue<string[]>(config, "lint.extendSelect"),
       ignore: getExplicitValue<string[]>(config, "lint.ignore"),

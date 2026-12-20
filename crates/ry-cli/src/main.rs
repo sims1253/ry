@@ -155,7 +155,7 @@ struct CheckArgs {
     #[arg(short = 'W', long)]
     watch: bool,
     /// Apply safe fixes in place, then re-check and report what remains.
-    /// Unsafe fixes appear in JSON output unless `--unsafe-fixes` is passed.
+    /// Unsafe fixes are also applied in place when `--unsafe-fixes` is passed.
     #[arg(long, conflicts_with = "watch")]
     fix: bool,
     /// Also apply unsafe fixes when used with `--fix`.

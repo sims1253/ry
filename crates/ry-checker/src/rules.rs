@@ -680,12 +680,9 @@ pub fn find(code: &str) -> Option<&'static Rule> {
 /// Returns the registered rule metadata for codes like `RY061`/`ry061` and
 /// slugs like `dollar-on-atomic`/`DOLLAR-ON-ATOMIC`.
 pub fn resolve(token: &str) -> Option<&'static Rule> {
-    let upper = token.to_ascii_uppercase();
-    if let Some(rule) = RULES.iter().find(|r| r.code == upper) {
-        return Some(rule);
-    }
-    let lower = token.to_ascii_lowercase();
-    RULES.iter().find(|r| r.name == lower)
+    RULES
+        .iter()
+        .find(|r| r.code.eq_ignore_ascii_case(token) || r.name.eq_ignore_ascii_case(token))
 }
 
 /// All rule codes, expanded for the `all` shorthand in CLI severity filters.

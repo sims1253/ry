@@ -676,6 +676,15 @@ pub fn find(code: &str) -> Option<&'static Rule> {
     RULES.iter().find(|r| r.code == code || r.name == code)
 }
 
+/// Resolve a user-supplied rule code or slug case-insensitively.
+/// Returns the registered rule metadata for codes like `RY061`/`ry061` and
+/// slugs like `dollar-on-atomic`/`DOLLAR-ON-ATOMIC`.
+pub fn resolve(token: &str) -> Option<&'static Rule> {
+    RULES
+        .iter()
+        .find(|r| r.code.eq_ignore_ascii_case(token) || r.name.eq_ignore_ascii_case(token))
+}
+
 /// All rule codes, expanded for the `all` shorthand in CLI severity filters.
 pub fn all_codes() -> Vec<&'static str> {
     RULES.iter().map(|r| r.code).collect()
@@ -767,6 +776,89 @@ mod tests {
             ..preview()
         };
         assert_eq!(effective(selected, code), None);
+    }
+
+    #[test]
+    fn resolve_matches_codes_and_slugs_case_insensitively() {
+        assert_eq!(resolve("RY061").unwrap().code, "RY061");
+        assert_eq!(resolve("ry061").unwrap().code, "RY061");
+        assert_eq!(resolve("dollar-on-atomic").unwrap().code, "RY061");
+        assert_eq!(resolve("DOLLAR-ON-ATOMIC").unwrap().code, "RY061");
+        assert!(resolve("not-a-rule").is_none());
+    }
+
+    #[test]
+    fn rule_profiles_filter_by_status_and_severity() {
+        use ry_config::{Config, RuleProfile};
+        let eff = |cfg: &Config, code: &str| {
+            let sev = find(code).unwrap().default_severity;
+            crate::filter_from_config(cfg).effective(code, sev)
+        };
+
+        // `recommended` matches default (stable on, preview/opt-in off).
+        let default_cfg = Config::default();
+        let recommended = Config {
+            profile: Some(RuleProfile::Recommended),
+            ..Config::default()
+        };
+        for rule in RULES {
+            assert_eq!(
+                eff(&recommended, rule.code),
+                eff(&default_cfg, rule.code),
+                "{}",
+                rule.code
+            );
+        }
+
+        // `errors-only` keeps only stable error-severity rules.
+        let errors_only = Config {
+            profile: Some(RuleProfile::ErrorsOnly),
+            ..Config::default()
+        };
+        assert_eq!(eff(&errors_only, "RY000"), Some(Severity::Error));
+        assert_eq!(eff(&errors_only, "RY040"), Some(Severity::Error));
+        assert_eq!(eff(&errors_only, "RY061"), Some(Severity::Error));
+        assert_eq!(eff(&errors_only, "RY010"), None);
+        assert_eq!(eff(&errors_only, "RY034"), None);
+        assert_eq!(eff(&errors_only, "RY003"), None);
+        assert_eq!(eff(&errors_only, "RY113"), None);
+        assert_eq!(eff(&errors_only, TEST_PREVIEW.code), None);
+
+        // `strict` enables stable, opt-in, and preview rules.
+        let strict = Config {
+            profile: Some(RuleProfile::Strict),
+            ..Config::default()
+        };
+        for rule in RULES {
+            assert_eq!(
+                eff(&strict, rule.code),
+                Some(rule.default_severity),
+                "{}",
+                rule.code
+            );
+        }
+
+        // Precedence: explicit `select` replaces `profile`; `extend-select`
+        // adds to it; `warn`/`ignore` override it.
+        let overridden = Config {
+            profile: Some(RuleProfile::ErrorsOnly),
+            extend_select: vec!["compare-na".into()],
+            warn: vec!["unbound-variable".into()],
+            ignore: vec!["dollar-on-atomic".into()],
+            ..Config::default()
+        };
+        assert_eq!(eff(&overridden, "RY034"), Some(Severity::Warning));
+        assert_eq!(eff(&overridden, "RY010"), Some(Severity::Warning));
+        assert_eq!(eff(&overridden, "RY061"), None);
+
+        let selected = Config {
+            profile: Some(RuleProfile::Strict),
+            select: Some(vec!["RY010".into()]),
+            ..Config::default()
+        };
+        assert_eq!(eff(&selected, "RY010"), Some(Severity::Warning));
+        assert_eq!(eff(&selected, "RY040"), None);
+        assert_eq!(eff(&selected, "RY003"), None);
     }
 
     #[test]

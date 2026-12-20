@@ -229,6 +229,111 @@ pub(crate) fn remove_directive(
     })
 }
 
+/// A safe fix removing a leading UTF-8 byte order mark (`U+FEFF`, 3 bytes).
+/// R's parser rejects a leading BOM in every execution context except
+/// `parse(keep.source = TRUE)`.
+pub(crate) fn remove_bom(source: &str, path: &str) -> Option<Fix> {
+    if !source.starts_with('\u{feff}') {
+        return None;
+    }
+    Some(Fix {
+        message: "remove leading UTF-8 byte order mark".to_string(),
+        applicability: Applicability::Safe,
+        edits: vec![Edit {
+            path: path.to_string(),
+            range: 0..'\u{feff}'.len_utf8(),
+            replacement: String::new(),
+        }],
+    })
+}
+
+/// An unsafe fix rewriting `x == NA` / `NA == x` to `is.na(x)` and
+/// `x != NA` / `NA != x` to `!is.na(x)`. Always `Unsafe` because it
+/// changes runtime semantics from `NA` to a logical TRUE/FALSE value.
+pub(crate) fn compare_na(
+    source: &str,
+    path: &str,
+    span: ry_core::Span,
+    op: ry_core::ast::BinOpKind,
+    other_span: ry_core::Span,
+) -> Option<Fix> {
+    use ry_core::ast::BinOpKind;
+    let other_text = source.get(other_span.start..other_span.end)?.trim();
+    if other_text.is_empty() || source.get(span.start..span.end).is_none() {
+        return None;
+    }
+    // Preserve comments between operands (e.g. `x == # note\n NA`) while
+    // still allowing `#` inside the kept operand (e.g. `"a#b" == NA`).
+    let before = source.get(span.start..other_span.start)?;
+    let after = source.get(other_span.end..span.end)?;
+    if before.contains('#') || after.contains('#') {
+        return None;
+    }
+    let replacement = match op {
+        BinOpKind::Eq => format!("is.na({other_text})"),
+        BinOpKind::Ne => format!("!is.na({other_text})"),
+        _ => return None,
+    };
+    let message = format!("replace comparison with `{replacement}`");
+    Some(Fix {
+        message,
+        applicability: Applicability::Unsafe,
+        edits: vec![Edit {
+            path: path.to_string(),
+            range: span.start..span.end,
+            replacement,
+        }],
+    })
+}
+
+/// An unsafe fix replacing `<-` with `=` for a mistyped named element
+/// inside `list()`, `c()`, `data.frame()`, or `structure()`. Always
+/// `Unsafe` because it removes the side-effect assignment and names the
+/// element.
+pub(crate) fn named_element_arrow(
+    source: &str,
+    path: &str,
+    arg_span: ry_core::Span,
+    lhs_span: ry_core::Span,
+    rhs_span: ry_core::Span,
+    name: &str,
+) -> Option<Fix> {
+    // Lowering strips outer grouping parens while retaining operand spans.
+    // Rewriting `<-` to `=` inside `list(("a" <- 1))` or `list(("a") <- 1)`
+    // leaves an unnamed assignment expression, so require only whitespace
+    // between the argument start and the LHS token.
+    let prefix = source.get(arg_span.start..lhs_span.start)?;
+    if !prefix.trim().is_empty() || rhs_span.end > arg_span.end {
+        return None;
+    }
+    let lhs_text = source.get(lhs_span.start..lhs_span.end)?;
+    if lhs_text.is_empty() || lhs_text.starts_with('(') {
+        return None;
+    }
+    let gap = source.get(lhs_span.end..rhs_span.start)?;
+    let (before_arrow, after_arrow) = gap.split_once("<-")?;
+    // Allow whitespace around `<-` and opening parens on a parenthesized RHS
+    // (lowering strips those parens from `rhs_span`), while rejecting `)`
+    // after `lhs` or comments inside the operator gap.
+    if !before_arrow.trim().is_empty()
+        || !after_arrow
+            .bytes()
+            .all(|byte| byte == b'(' || byte.is_ascii_whitespace())
+    {
+        return None;
+    }
+    let start = lhs_span.end + before_arrow.len();
+    Some(Fix {
+        message: format!("replace `<-` with `=` to name element `{name}`"),
+        applicability: Applicability::Unsafe,
+        edits: vec![Edit {
+            path: path.to_string(),
+            range: start..start + 2,
+            replacement: "=".to_string(),
+        }],
+    })
+}
+
 /// A safe fix removing the unused `code` from a `# ry: ignore` code list,
 /// or the whole directive when `code` is its only entry. `None` when the
 /// list cannot be located exactly: a bare list followed by prose, or a
@@ -272,19 +377,18 @@ pub(crate) fn remove_ignore_code(
         }
         offset += token.len() + 1;
     }
-    // Every entry must be a rule code, so bare-list prose never shifts
-    // which separator an edit removes.
-    if tokens.iter().any(|(_, token)| {
-        let code = token.to_ascii_uppercase();
-        crate::rules::find(&code).is_none_or(|rule| rule.code != code)
-    }) {
+    // Every entry must be a registered rule code or slug, so bare-list
+    // prose never shifts which separator an edit removes.
+    if tokens
+        .iter()
+        .any(|(_, token)| crate::rules::resolve(token).is_none())
+    {
         return None;
     }
-    let mut matching = tokens
-        .iter()
-        .enumerate()
-        .filter(|(_, (_, token))| token.eq_ignore_ascii_case(code));
-    let (index, _) = matching.next()?;
+    let mut matching = tokens.iter().enumerate().filter(|(_, (_, token))| {
+        crate::rules::resolve(token).is_some_and(|rule| rule.code == code)
+    });
+    let (index, (_, matched_token)) = matching.next()?;
     if matching.next().is_some() {
         return None;
     }
@@ -308,7 +412,7 @@ pub(crate) fn remove_ignore_code(
     };
     let base = comment.start + list_offset;
     Some(Fix {
-        message: format!("remove `{code}` from the ignore directive"),
+        message: format!("remove `{matched_token}` from the ignore directive"),
         applicability: Applicability::Safe,
         edits: vec![Edit {
             path: path.to_string(),
@@ -324,6 +428,8 @@ pub struct Applied {
     pub source: String,
     /// Fixes applied.
     pub applied: usize,
+    /// Unsafe fixes among [`Self::applied`].
+    pub applied_unsafe: usize,
     /// Fixes refused because an edit overlapped an earlier accepted fix
     /// or did not fit `source`.
     pub refused: usize,
@@ -373,9 +479,14 @@ pub fn apply<'a>(source: &str, path: &str, fixes: impl IntoIterator<Item = &'a F
         cursor = edit.range.end;
     }
     out.push_str(&source[cursor..]);
+    let applied_unsafe = accepted_fixes
+        .iter()
+        .filter(|fix| fix.applicability == Applicability::Unsafe)
+        .count();
     Applied {
         source: out,
         applied: accepted_fixes.len(),
+        applied_unsafe,
         refused,
     }
 }
@@ -516,6 +627,116 @@ mod tests {
     }
 
     #[test]
+    fn unused_ignore_slugs_are_removed_and_duplicates_refused() {
+        assert_eq!(
+            removed("1L == 1L # ry: ignore[compare-na]\n", "RY034").as_deref(),
+            Some("1L == 1L\n")
+        );
+        assert_eq!(
+            removed("1L == 1L # ry: ignore[compare-na, RY102]\n", "RY034").as_deref(),
+            Some("1L == 1L # ry: ignore[RY102]\n")
+        );
+        assert_eq!(
+            removed("1L == 1L # ry: ignore[RY102, COMPARE-NA]\n", "RY034").as_deref(),
+            Some("1L == 1L # ry: ignore[RY102]\n")
+        );
+        // Same rule spelled as both code and slug is ambiguous.
+        assert_eq!(
+            removed("1L == 1L # ry: ignore[RY034, compare-na]\n", "RY034"),
+            None
+        );
+    }
+
+    #[test]
+    fn bom_fix_removes_only_leading_feff() {
+        let src = "\u{feff}x <- 1\n";
+        let fix = remove_bom(src, "a.R").expect("BOM should produce a fix");
+        assert_eq!(fix.applicability, Applicability::Safe);
+        assert_eq!(apply(src, "a.R", [&fix]).source, "x <- 1\n");
+        assert!(remove_bom("x <- 1\n", "a.R").is_none());
+    }
+
+    #[test]
+    fn ry034_fix_is_unsafe_and_rewrites_eq_and_ne() {
+        for (src, expected) in [
+            ("x == NA\n", "is.na(x)\n"),
+            ("NA == x\n", "is.na(x)\n"),
+            ("x != NA\n", "!is.na(x)\n"),
+            ("NA != x\n", "!is.na(x)\n"),
+            ("df$col == NA\n", "is.na(df$col)\n"),
+            ("\"a#b\" == NA\n", "is.na(\"a#b\")\n"),
+        ] {
+            let file = ry_core::RParser::new().unwrap().parse("a.R", src).unwrap();
+            let mut checker = crate::Checker::new("a.R");
+            checker.check(&file);
+            let diag = checker
+                .take_diagnostics()
+                .into_iter()
+                .find(|d| d.code == "RY034")
+                .unwrap_or_else(|| panic!("expected RY034 for {src}"));
+            let fix = diag.fix.expect("RY034 should attach an unsafe fix");
+            assert_eq!(fix.applicability, Applicability::Unsafe, "{src}");
+            assert_eq!(apply(src, "a.R", [&fix]).source, expected, "{src}");
+        }
+        // `NA == NA` has no unambiguous operand to pass to `is.na()`, and
+        // comments between operands must not be deleted.
+        for src in ["NA == NA\n", "x == # note\n NA\n"] {
+            let file = ry_core::RParser::new().unwrap().parse("a.R", src).unwrap();
+            let mut checker = crate::Checker::new("a.R");
+            checker.check(&file);
+            let diag = checker
+                .take_diagnostics()
+                .into_iter()
+                .find(|d| d.code == "RY034")
+                .unwrap_or_else(|| panic!("expected RY034 for {src}"));
+            assert!(diag.fix.is_none(), "expected no fix for {src}: {diag:?}");
+        }
+    }
+
+    #[test]
+    fn ry102_fix_is_unsafe_and_replaces_arrow_with_equals() {
+        for (src, expected) in [
+            ("list(\"a\" <- 1)\n", "list(\"a\" = 1)\n"),
+            ("list(a <- 1, b = 2)\n", "list(a = 1, b = 2)\n"),
+            ("list(\"a\" <- (1 + 2))\n", "list(\"a\" = (1 + 2))\n"),
+        ] {
+            let file = ry_core::RParser::new().unwrap().parse("a.R", src).unwrap();
+            let mut checker = crate::Checker::new("a.R");
+            checker.check(&file);
+            let diag = checker
+                .take_diagnostics()
+                .into_iter()
+                .find(|d| d.code == "RY102")
+                .unwrap_or_else(|| panic!("expected RY102 for {src}"));
+            let fix = diag.fix.expect("RY102 should attach an unsafe fix");
+            assert_eq!(fix.applicability, Applicability::Unsafe, "{src}");
+            assert_eq!(apply(src, "a.R", [&fix]).source, expected, "{src}");
+        }
+
+        // Grouped assignments still assign inside `(...)` when `<-` becomes
+        // `=`, so RY102 must report without offering a fix.
+        for src in [
+            "list((\"a\" <- 1))\n",
+            "list(((a <- 1)), b = 2)\n",
+            "list((\"a\") <- 1)\n",
+        ] {
+            let file = ry_core::RParser::new().unwrap().parse("a.R", src).unwrap();
+            let mut checker = crate::Checker::new("a.R");
+            checker.check(&file);
+            let diag = checker
+                .take_diagnostics()
+                .into_iter()
+                .find(|d| d.code == "RY102")
+                .unwrap_or_else(|| panic!("expected RY102 for {src}"));
+            assert!(
+                diag.fix.is_none(),
+                "expected no RY102 fix for grouped assignment {src}, got {:?}",
+                diag.fix
+            );
+        }
+    }
+
+    #[test]
     fn apply_refuses_overlapping_and_misfit_edits() {
         let src = "abcdef";
         let fixes = [
@@ -532,6 +753,7 @@ mod tests {
             Applied {
                 source: "XcdZef".into(),
                 applied: 2,
+                applied_unsafe: 0,
                 refused: 3
             }
         );

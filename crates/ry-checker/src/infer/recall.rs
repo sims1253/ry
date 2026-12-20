@@ -199,6 +199,7 @@ impl Checker {
             let Expr::BinOp {
                 op: BinOpKind::Assign,
                 lhs,
+                rhs,
                 span,
                 ..
             } = &argument.value
@@ -211,11 +212,29 @@ impl Checker {
             if matches!(lhs.as_ref(), Expr::Ident { .. }) && !builds_named_structure {
                 continue;
             }
-            let spelling = self.source_text(span_of(lhs)).unwrap_or(name).to_string();
+            let lhs_span = span_of(lhs);
+            let rhs_span = span_of(rhs);
+            let spelling = self.source_text(lhs_span).unwrap_or(name).to_string();
             let message = format!(
                 "`<-` inside `{lookup_name}()` assigns `{name}` and leaves the element unnamed; write `{spelling} = ...` to name it"
             );
-            self.emit(Severity::Warning, *span, "RY102", message);
+            self.emit_fixable(
+                Severity::Warning,
+                *span,
+                "RY102",
+                message,
+                Vec::new(),
+                |source, path| {
+                    crate::fixes::named_element_arrow(
+                        source,
+                        path,
+                        argument.span,
+                        lhs_span,
+                        rhs_span,
+                        &spelling,
+                    )
+                },
+            );
         }
     }
 

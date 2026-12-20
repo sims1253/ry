@@ -660,6 +660,63 @@ fn code_action_skips_unsuppressible_directive_diagnostics() {
 }
 
 #[test]
+fn code_action_recognizes_inline_rule_slugs() {
+    let uri = crate::uri::parse_uri("file:///tmp/test.R").unwrap();
+    let mut parser = ry_core::RParser::new().unwrap();
+    let file = parse_src(
+        "test.R",
+        "x <- 1L + \"s\"; z <- missing  # ry: ignore[invalid-arithmetic] why\n",
+    );
+    // Already suppressed via its slug, so no redundant action is offered.
+    let diag_ry040 = lsp_diag(0, 5, 13, "RY040");
+    assert!(make_ignore_action(&uri, &diag_ry040, &file, &mut parser).is_none());
+
+    // Merging another diagnostic canonicalizes the slug to its RY code and
+    // preserves trailing prose.
+    let diag_ry010 = lsp_diag(0, 20, 27, "RY010");
+    let action = make_ignore_action(&uri, &diag_ry010, &file, &mut parser)
+        .expect("should offer ignore action for RY010");
+    let edit = &action.edit.unwrap().changes.unwrap()[&uri][0];
+    assert_eq!(
+        edit.new_text,
+        "x <- 1L + \"s\"; z <- missing  # ry: ignore[RY010, RY040] why"
+    );
+}
+
+#[test]
+fn quick_fix_marks_bom_safe_and_ry034_unsafe() {
+    use crate::diagnostics::{fix_data, make_fix_action};
+    let uri = crate::uri::parse_uri("file:///tmp/test.R").unwrap();
+    let bom_src = "\u{feff}x <- 1L\n";
+    let mut bom_file = ry_core::RParser::new()
+        .unwrap()
+        .parse("test.R", bom_src)
+        .unwrap();
+    bom_file.leading_bom = true;
+    let mut checker = ry_checker::Checker::new("test.R");
+    checker.check(&bom_file);
+    let bom_diag = checker.take_diagnostics().into_iter().next().unwrap();
+    let mut lsp_bom = diagnostic_to_lsp_with_source(&bom_diag, bom_src, None);
+    lsp_bom.data = Some(serde_json::json!({"fix": fix_data(&bom_diag, bom_src).unwrap()}));
+    let bom_action = make_fix_action(&uri, &lsp_bom).expect("BOM quick fix");
+    assert_eq!(bom_action.is_preferred, Some(true));
+
+    let na_src = "x <- 1L; y <- x == NA\n";
+    let na_file = parse_src("test.R", na_src);
+    let mut checker = ry_checker::Checker::new("test.R");
+    checker.check(&na_file);
+    let na_diag = checker
+        .take_diagnostics()
+        .into_iter()
+        .find(|d| d.code == "RY034")
+        .unwrap();
+    let mut lsp_na = diagnostic_to_lsp_with_source(&na_diag, na_src, None);
+    lsp_na.data = Some(serde_json::json!({"fix": fix_data(&na_diag, na_src).unwrap()}));
+    let na_action = make_fix_action(&uri, &lsp_na).expect("RY034 quick fix");
+    assert_eq!(na_action.is_preferred, Some(false));
+}
+
+#[test]
 fn diag_code_from_lsp_extracts_string_code() {
     let diag = lsp_diag(0, 0, 1, "RY040");
     assert_eq!(diag_code_from_lsp(&diag), "RY040");
@@ -1273,4 +1330,76 @@ fn discovered_config_anchor_is_normalized() {
     assert_eq!(ctx.session.config_root(), Some(fixture.root()));
     let vendored = fixture.path("vendor/v.R");
     assert!(ctx.session.is_excluded(vendored.to_str().unwrap()));
+}
+
+#[test]
+fn lint_profile_deserializes_leniently_and_preserves_precedence() {
+    use ry_checker::Severity;
+    use ry_config::{Config, RuleProfile};
+
+    // Valid kebab-case values deserialize to their enum variants.
+    for (raw, expected) in [
+        ("errors-only", RuleProfile::ErrorsOnly),
+        ("recommended", RuleProfile::Recommended),
+        ("strict", RuleProfile::Strict),
+    ] {
+        let settings: crate::settings::LintSettings =
+            serde_json::from_value(serde_json::json!({ "profile": raw })).unwrap();
+        assert_eq!(settings.profile, Some(expected), "{raw}");
+    }
+
+    // Invalid string or wrong JSON type yields `profile: None` without
+    // discarding sibling settings in the same folder object.
+    for bad in [
+        serde_json::json!("error-only"),
+        serde_json::json!(42),
+        serde_json::json!(null),
+    ] {
+        let folder: crate::settings::FolderSettings = serde_json::from_value(serde_json::json!({
+            "enable": false,
+            "configuration": "custom.toml",
+            "baseline": "base.json",
+            "lint": {
+                "profile": bad,
+                "select": ["RY040"],
+                "ignore": ["RY010"]
+            }
+        }))
+        .expect("invalid lint.profile must not fail FolderSettings deserialization");
+        assert_eq!(folder.lint.profile, None);
+        assert_eq!(folder.lint.select, Some(vec!["RY040".to_string()]));
+        assert_eq!(folder.lint.ignore, Some(vec!["RY010".to_string()]));
+        assert_eq!(folder.enable, Some(false));
+        assert_eq!(folder.configuration.as_deref(), Some("custom.toml"));
+        assert_eq!(folder.baseline.as_deref(), Some("base.json"));
+    }
+
+    // Editor `profile` overrides `ry.toml` `profile`.
+    let base = Config {
+        profile: Some(RuleProfile::ErrorsOnly),
+        ..Config::default()
+    };
+    let editor_strict: crate::settings::LintSettings =
+        serde_json::from_value(serde_json::json!({ "profile": "strict" })).unwrap();
+    let merged = editor_strict.apply(&base);
+    assert_eq!(merged.profile, Some(RuleProfile::Strict));
+    let filter = ry_checker::filter_from_config(&merged);
+    assert_eq!(
+        filter.effective("RY003", Severity::Info),
+        Some(Severity::Info)
+    );
+
+    // Explicit editor `select` still takes precedence over `profile`.
+    let editor_select: crate::settings::LintSettings = serde_json::from_value(serde_json::json!({
+        "profile": "strict",
+        "select": ["RY040"]
+    }))
+    .unwrap();
+    let filter = ry_checker::filter_from_config(&editor_select.apply(&base));
+    assert_eq!(
+        filter.effective("RY040", Severity::Error),
+        Some(Severity::Error)
+    );
+    assert_eq!(filter.effective("RY010", Severity::Warning), None);
+    assert_eq!(filter.effective("RY003", Severity::Info), None);
 }

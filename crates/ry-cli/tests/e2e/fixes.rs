@@ -336,3 +336,134 @@ fn fix_reports_an_unwritable_file_and_fixes_the_rest() {
     assert!(fixed.stdout().contains("[RY113]"), "{fixed:?}");
     assert_eq!(fixed.code(), Some(1));
 }
+
+#[test]
+fn fix_removes_leading_utf8_bom() {
+    let files = FixtureProject::empty().unwrap();
+    let path = files.root().join("bom.R");
+    std::fs::write(&path, b"\xef\xbb\xbfx <- 1L\n").unwrap();
+    let fixed = ry(&files, &["bom.R", "--fix", "--output-format", "concise"]);
+    assert!(fixed.success(), "{fixed:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"x <- 1L\n");
+    assert!(fixed.stdout().is_empty(), "{fixed:?}");
+}
+
+#[test]
+fn unsafe_fixes_flag_applies_ry034_and_ry102_fixes() {
+    let source = "x <- 1L\ny <- x == NA\nz <- list(\"a\" <- 1L)\n";
+    let files = project(source);
+
+    // Without `--unsafe-fixes`, `--fix` leaves unsafe fixes untouched.
+    let safe_only = ry(&files, &["a.R", "--fix", "--output-format", "concise"]);
+    assert_eq!(
+        std::fs::read_to_string(files.root().join("a.R")).unwrap(),
+        source,
+        "{safe_only:?}"
+    );
+
+    // `--unsafe-fixes` requires `--fix`.
+    let refused = ry(&files, &["a.R", "--unsafe-fixes"]);
+    assert_eq!(refused.code(), Some(2), "{refused:?}");
+
+    // With `--fix --unsafe-fixes`, both unsafe fixes apply cleanly.
+    let applied = ry(
+        &files,
+        &[
+            "a.R",
+            "--fix",
+            "--unsafe-fixes",
+            "--output-format",
+            "concise",
+        ],
+    );
+    assert!(applied.success(), "{applied:?}");
+    assert!(
+        applied.stderr().contains(
+            "ry: a.R: applied 2 fix(es) (2 unsafe)\nry: applied 2 fix(es) (2 unsafe) in 1 file(s)"
+        ),
+        "{applied:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(files.root().join("a.R")).unwrap(),
+        "x <- 1L\ny <- is.na(x)\nz <- list(\"a\" = 1L)\n"
+    );
+}
+
+#[test]
+fn profile_flag_and_config_select_curated_rule_sets() {
+    // Contains: RY040 (error), RY010 (warning), RY003 (opt-in info).
+    let source = "a <- \"x\" + 1L\nb <- missing_name\nif (1L) 2L\n";
+    let files = project(source);
+
+    let errors_only = check()
+        .args([
+            "a.R",
+            "--profile",
+            "errors-only",
+            "--output-format",
+            "json",
+            "--exit-zero",
+        ])
+        .cwd(files.root())
+        .run();
+    let codes = |out: &CliOutput| -> Vec<String> {
+        out.json()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["code"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(codes(&errors_only), ["RY040"], "{errors_only:?}");
+
+    let recommended = check()
+        .args([
+            "a.R",
+            "--profile",
+            "recommended",
+            "--output-format",
+            "json",
+            "--exit-zero",
+        ])
+        .cwd(files.root())
+        .run();
+    let rec_codes = codes(&recommended);
+    assert!(rec_codes.contains(&"RY040".to_string()), "{rec_codes:?}");
+    assert!(rec_codes.contains(&"RY010".to_string()), "{rec_codes:?}");
+    assert!(!rec_codes.contains(&"RY003".to_string()), "{rec_codes:?}");
+
+    let strict = check()
+        .args([
+            "a.R",
+            "--profile",
+            "strict",
+            "--output-format",
+            "json",
+            "--exit-zero",
+        ])
+        .cwd(files.root())
+        .run();
+    let strict_codes = codes(&strict);
+    assert!(
+        strict_codes.contains(&"RY040".to_string()),
+        "{strict_codes:?}"
+    );
+    assert!(
+        strict_codes.contains(&"RY010".to_string()),
+        "{strict_codes:?}"
+    );
+    assert!(
+        strict_codes.contains(&"RY003".to_string()),
+        "{strict_codes:?}"
+    );
+
+    // `ry.toml` `profile = "errors-only"` works identically without the flag.
+    files
+        .write_file("ry.toml", "profile = \"errors-only\"\n")
+        .unwrap();
+    let from_cfg = check()
+        .args(["a.R", "--output-format", "json", "--exit-zero"])
+        .cwd(files.root())
+        .run();
+    assert_eq!(codes(&from_cfg), ["RY040"], "{from_cfg:?}");
+}

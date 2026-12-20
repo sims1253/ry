@@ -42,6 +42,7 @@ for package declarations, rule settings, and suppressions.
 | `ry.path`              | `[]`              | Ordered list of candidate `ry` executables; first executable wins |
 | `ry.importStrategy`    | `fromEnvironment` | `fromEnvironment` or `useBundled`                                 |
 | `ry.configuration`     |                   | Path to a `ry.toml`, overriding discovery                         |
+| `ry.lint.profile`      |                   | Curated preset (`errors-only`, `recommended`, or `strict`)        |
 | `ry.lint.select`       | `[]`              | Rules to select (replaces defaults)                               |
 | `ry.lint.extendSelect` | `[]`              | Additional rules to enable                                        |
 | `ry.lint.ignore`       | `[]`              | Rules to suppress                                                 |

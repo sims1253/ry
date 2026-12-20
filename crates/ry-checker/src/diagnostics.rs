@@ -242,8 +242,8 @@ fn next_code_line(lines: &[&str], start: usize) -> Option<usize> {
 /// A comment body parsed into a line or file directive. The marker must
 /// start the body, so prose like `# TODO: add ry: ignore` does not match.
 /// Markers are case-insensitive. Forms: `ry: ignore`, `ry:ignore`,
-/// `ry: ignore[]` (all codes), `ry: ignore[RY040, RY010]`, `noqa`,
-/// `noqa: RY040`, and `noqa[RY040]`.
+/// `ry: ignore[]` (all codes), `ry: ignore[RY040, dollar-on-atomic]`,
+/// `noqa`, `noqa: RY040`, `noqa: dollar-on-atomic`, and `noqa[RY040]`.
 #[derive(Debug)]
 enum ParsedDirective {
     Line(SuppressionKind, SuppressionOrigin),
@@ -317,7 +317,7 @@ fn parse_native_codes(text: &str) -> SuppressionKind {
         if first_group.starts_with(',') {
             return SuppressionKind::Invalid("empty entry in ignore list".into());
         }
-        if !looks_like_rule_code(first) {
+        if !is_bare_rule_token(first) {
             return SuppressionKind::All;
         }
         let mut list = String::new();
@@ -335,9 +335,9 @@ fn parse_native_codes(text: &str) -> SuppressionKind {
                     continue;
                 }
             }
-            if !word.split(',').next().is_some_and(looks_like_rule_code) {
+            if !word.split(',').next().is_some_and(is_bare_rule_token) {
                 if comma_pending {
-                    return SuppressionKind::Invalid("expected rule code after `,`".into());
+                    return SuppressionKind::Invalid("expected rule code or slug after `,`".into());
                 }
                 break;
             }
@@ -367,12 +367,11 @@ fn parse_native_codes(text: &str) -> SuppressionKind {
         .split([',', ' ', '\t'])
         .filter(|token| !token.is_empty())
     {
-        let code = token.to_ascii_uppercase();
-        if rules::find(&code).is_none_or(|rule| rule.code != code) {
-            return SuppressionKind::Invalid(format!("unknown ry rule code `{token}`"));
-        }
-        if !codes.contains(&code) {
-            codes.push(code);
+        let Some(rule) = rules::resolve(token) else {
+            return SuppressionKind::Invalid(format!("unknown ry rule `{token}`"));
+        };
+        if !codes.iter().any(|existing| existing == rule.code) {
+            codes.push(rule.code.to_string());
         }
     }
     SuppressionKind::Selective(codes)
@@ -394,17 +393,26 @@ fn parse_noqa_codes(text: &str) -> SuppressionKind {
     } else {
         text.trim_prefix(':').trim()
     };
-    let codes: Vec<String> = list
+    let mut codes: Vec<String> = Vec::new();
+    for token in list
         .split([',', ' ', '\t'])
         .filter(|token| !token.is_empty())
-        .map(str::to_ascii_uppercase)
-        .filter(|code| rules::find(code).is_some_and(|rule| rule.code == code))
-        .collect();
+    {
+        if let Some(rule) = rules::resolve(token)
+            && !codes.iter().any(|existing| existing == rule.code)
+        {
+            codes.push(rule.code.to_string());
+        }
+    }
     if codes.is_empty() {
         SuppressionKind::Foreign
     } else {
         SuppressionKind::Selective(codes)
     }
+}
+
+fn is_bare_rule_token(token: &str) -> bool {
+    looks_like_rule_code(token) || rules::resolve(token).is_some()
 }
 
 fn looks_like_rule_code(token: &str) -> bool {
@@ -520,6 +528,7 @@ pub struct SeverityFilter {
     expanded_errors: Vec<&'static str>,
     expanded_warns: Vec<&'static str>,
     expanded_ignores: Vec<&'static str>,
+    profile: Option<ry_config::RuleProfile>,
     selected: Option<Vec<&'static str>>,
     extended_selection: Vec<&'static str>,
     preview: bool,
@@ -527,13 +536,14 @@ pub struct SeverityFilter {
 }
 
 impl SeverityFilter {
-    /// Resolve a user-provided token (rule code, rule name, or "all")
-    /// into the list of matching codes.
+    /// Resolve a user-provided token (rule code, rule slug, or "all")
+    /// into the list of matching codes. Case-insensitive for both codes and
+    /// slugs.
     pub(crate) fn expand(token: &str) -> Vec<&'static str> {
-        if token == "all" {
+        if token.eq_ignore_ascii_case("all") {
             return rules::all_codes();
         }
-        match rules::find(token) {
+        match rules::resolve(token) {
             Some(r) => vec![r.code],
             None => Vec::new(),
         }
@@ -565,6 +575,11 @@ impl SeverityFilter {
     pub fn add_extend_select(&mut self, token: &str) {
         self.extended_selection.extend(Self::expand(token));
     }
+    /// Apply a curated rule profile (`errors-only`, `recommended`, or
+    /// `strict`) when no explicit `select` list is set.
+    pub fn set_profile(&mut self, profile: ry_config::RuleProfile) {
+        self.profile = Some(profile);
+    }
     /// Add preview rules to the default rule set (`preview = true`).
     pub fn enable_preview(&mut self) {
         self.preview = true;
@@ -592,10 +607,22 @@ impl SeverityFilter {
             return Some(Severity::Warning);
         }
         let selected = self.selected.as_ref().map_or_else(
-            || match rules::status(code) {
-                rules::RuleStatus::Stable => true,
-                rules::RuleStatus::Preview => self.preview,
-                rules::RuleStatus::OptIn => false,
+            || {
+                let status = rules::status(code);
+                let default_enabled = match status {
+                    rules::RuleStatus::Stable => true,
+                    rules::RuleStatus::Preview => self.preview,
+                    rules::RuleStatus::OptIn => false,
+                };
+                match self.profile {
+                    None | Some(ry_config::RuleProfile::Recommended) => default_enabled,
+                    Some(ry_config::RuleProfile::ErrorsOnly) => {
+                        let registry_default =
+                            rules::find(code).map_or(default, |rule| rule.default_severity);
+                        default_enabled && registry_default == Severity::Error
+                    }
+                    Some(ry_config::RuleProfile::Strict) => true,
+                }
             },
             |selected| selected.contains(&code),
         ) || self.extended_selection.contains(&code);

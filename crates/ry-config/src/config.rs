@@ -456,6 +456,31 @@ impl TypeshedTrust {
     }
 }
 
+/// Curated rule selection preset for `profile` in `ry.toml` and `--profile`.
+///
+/// Leaving `profile` unset keeps ry's built-in default (stable rules, plus
+/// preview rules when `preview = true`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum RuleProfile {
+    /// Only stable error-severity rules (definite runtime and syntax errors).
+    ErrorsOnly,
+    /// All stable rules (ry's curated default balance).
+    Recommended,
+    /// All rules, including opt-in and preview lints.
+    Strict,
+}
+
+impl RuleProfile {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ErrorsOnly => "errors-only",
+            Self::Recommended => "recommended",
+            Self::Strict => "strict",
+        }
+    }
+}
+
 /// Parsed contents of a `ry.toml` project config file. Missing fields take
 /// their value from [`Config::default`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -482,6 +507,9 @@ pub struct Config {
     /// Ordered config-root-relative rule severity overrides.
     #[serde(alias = "rule-overrides")]
     pub rule_overrides: Vec<RuleOverrideConfig>,
+    /// Curated rule selection preset (`errors-only`, `recommended`, or
+    /// `strict`). Omitting the key retains ry's default-enabled set.
+    pub profile: Option<RuleProfile>,
     /// Replace the default-enabled rule set. An empty list disables every rule;
     /// omitting the key retains the default-enabled set.
     pub select: Option<Vec<String>>,
@@ -558,6 +586,7 @@ impl Default for Config {
             warn: Vec::new(),
             ignore: Vec::new(),
             rule_overrides: Vec::new(),
+            profile: None,
             select: None,
             extend_select: Vec::new(),
             preview: false,
@@ -746,6 +775,8 @@ pub struct CliOverrides {
     pub error_on_warning: Option<bool>,
     /// `--exit-zero`, when the flag was passed explicitly.
     pub exit_zero: Option<bool>,
+    /// `--profile`, when the flag was passed explicitly.
+    pub profile: Option<RuleProfile>,
     /// `--preview`, when the flag was passed explicitly.
     pub preview: Option<bool>,
     /// `--output-format`, when the flag was passed explicitly.
@@ -772,6 +803,9 @@ impl Config {
         }
         if let Some(exit_zero) = cli.exit_zero {
             self.exit_zero = exit_zero;
+        }
+        if let Some(profile) = cli.profile {
+            self.profile = Some(profile);
         }
         if let Some(preview) = cli.preview {
             self.preview = preview;

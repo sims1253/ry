@@ -88,6 +88,7 @@ warn = ["RY070", "invalid-arithmetic"]
 ignore = ["RY033"]
 select = ["RY010", "RY040"]
 extend-select = ["RY003"]
+profile = "recommended"
 preview = true
 exclude = ["renv", "tests/snaps/**"]
 include-build-ignored = ["vignettes/benchmark.R"]
@@ -179,6 +180,9 @@ max-depth = 1
             format!("typeshed-trust = \"{trust}\"\n"),
         ));
     }
+    for profile in ["errors-only", "recommended", "strict"] {
+        fixtures.push(("profile variant", format!("profile = \"{profile}\"\n")));
+    }
 
     for (name, toml_text) in fixtures {
         let json = toml_to_json(&toml_text);
@@ -240,6 +244,7 @@ fn invalid_ry_toml_fixtures_fail_schema_validation() {
             "typeshed-trust = \"strict\"\n",
         ),
         ("invalid output-format enum", "output-format = \"xml\"\n"),
+        ("invalid profile enum", "profile = \"minimal\"\n"),
         ("zero max-serialized-bytes", "max-serialized-bytes = 0\n"),
         (
             "max-serialized-bytes above 256 MiB",

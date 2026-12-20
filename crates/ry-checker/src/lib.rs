@@ -90,9 +90,13 @@ pub fn build_filter(error: &[String], warn: &[String], ignore: &[String]) -> Sev
 }
 
 /// Convenience: build a [`SeverityFilter`] directly from a config's
-/// `error`, `warn`, `ignore`, `select`, `extend_select`, and `preview` fields.
+/// `error`, `warn`, `ignore`, `profile`, `select`, `extend_select`, and
+/// `preview` fields.
 pub fn filter_from_config(cfg: &ry_config::Config) -> SeverityFilter {
     let mut filter = build_filter(&cfg.error, &cfg.warn, &cfg.ignore);
+    if let Some(profile) = cfg.profile {
+        filter.set_profile(profile);
+    }
     if cfg.preview {
         filter.enable_preview();
     }

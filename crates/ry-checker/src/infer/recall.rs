@@ -225,7 +225,14 @@ impl Checker {
                 message,
                 Vec::new(),
                 |source, path| {
-                    crate::fixes::named_element_arrow(source, path, lhs_span, rhs_span, &spelling)
+                    crate::fixes::named_element_arrow(
+                        source,
+                        path,
+                        argument.span,
+                        lhs_span,
+                        rhs_span,
+                        &spelling,
+                    )
                 },
             );
         }

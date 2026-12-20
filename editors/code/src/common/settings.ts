@@ -12,6 +12,7 @@ export interface ISettings {
 }
 
 export interface ILintSettings {
+  profile?: string;
   select?: string[];
   extendSelect?: string[];
   ignore?: string[];
@@ -60,6 +61,7 @@ function readSettings(config: vscode.WorkspaceConfiguration): ISettings {
       "fromEnvironment",
     ),
     lint: {
+      profile: getExplicitValue<string>(config, "lint.profile"),
       select: getExplicitValue<string[]>(config, "lint.select"),
       extendSelect: getExplicitValue<string[]>(config, "lint.extendSelect"),
       ignore: getExplicitValue<string[]>(config, "lint.ignore"),

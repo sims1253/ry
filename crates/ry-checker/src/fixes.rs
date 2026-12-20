@@ -286,20 +286,36 @@ pub(crate) fn compare_na(
 pub(crate) fn named_element_arrow(
     source: &str,
     path: &str,
+    arg_span: ry_core::Span,
     lhs_span: ry_core::Span,
     rhs_span: ry_core::Span,
     name: &str,
 ) -> Option<Fix> {
+    // Lowering strips outer grouping parens while retaining operand spans.
+    // Rewriting `<-` to `=` inside `list(("a" <- 1))` or `list(("a") <- 1)`
+    // leaves an unnamed assignment expression, so require only whitespace
+    // between the argument start and the LHS token.
+    let prefix = source.get(arg_span.start..lhs_span.start)?;
+    if !prefix.trim().is_empty() || rhs_span.end > arg_span.end {
+        return None;
+    }
     let lhs_text = source.get(lhs_span.start..lhs_span.end)?;
     if lhs_text.is_empty() || lhs_text.starts_with('(') {
         return None;
     }
     let gap = source.get(lhs_span.end..rhs_span.start)?;
-    if gap.trim() != "<-" {
+    let (before_arrow, after_arrow) = gap.split_once("<-")?;
+    // Allow whitespace around `<-` and opening parens on a parenthesized RHS
+    // (lowering strips those parens from `rhs_span`), while rejecting `)`
+    // after `lhs` or comments inside the operator gap.
+    if !before_arrow.trim().is_empty()
+        || !after_arrow
+            .bytes()
+            .all(|byte| byte == b'(' || byte.is_ascii_whitespace())
+    {
         return None;
     }
-    let offset = gap.find("<-")?;
-    let start = lhs_span.end + offset;
+    let start = lhs_span.end + before_arrow.len();
     Some(Fix {
         message: format!("replace `<-` with `=` to name element `{name}`"),
         applicability: Applicability::Unsafe,
@@ -667,6 +683,7 @@ mod tests {
         for (src, expected) in [
             ("list(\"a\" <- 1)\n", "list(\"a\" = 1)\n"),
             ("list(a <- 1, b = 2)\n", "list(a = 1, b = 2)\n"),
+            ("list(\"a\" <- (1 + 2))\n", "list(\"a\" = (1 + 2))\n"),
         ] {
             let file = ry_core::RParser::new().unwrap().parse("a.R", src).unwrap();
             let mut checker = crate::Checker::new("a.R");
@@ -679,6 +696,28 @@ mod tests {
             let fix = diag.fix.expect("RY102 should attach an unsafe fix");
             assert_eq!(fix.applicability, Applicability::Unsafe, "{src}");
             assert_eq!(apply(src, "a.R", [&fix]).source, expected, "{src}");
+        }
+
+        // Grouped assignments still assign inside `(...)` when `<-` becomes
+        // `=`, so RY102 must report without offering a fix.
+        for src in [
+            "list((\"a\" <- 1))\n",
+            "list(((a <- 1)), b = 2)\n",
+            "list((\"a\") <- 1)\n",
+        ] {
+            let file = ry_core::RParser::new().unwrap().parse("a.R", src).unwrap();
+            let mut checker = crate::Checker::new("a.R");
+            checker.check(&file);
+            let diag = checker
+                .take_diagnostics()
+                .into_iter()
+                .find(|d| d.code == "RY102")
+                .unwrap_or_else(|| panic!("expected RY102 for {src}"));
+            assert!(
+                diag.fix.is_none(),
+                "expected no RY102 fix for grouped assignment {src}, got {:?}",
+                diag.fix
+            );
         }
     }
 

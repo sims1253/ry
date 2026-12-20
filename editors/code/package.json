@@ -119,6 +119,21 @@
           "scope": "machine-overridable",
           "type": "string"
         },
+        "ry.lint.profile": {
+          "default": null,
+          "enum": [
+            null,
+            "errors-only",
+            "recommended",
+            "strict"
+          ],
+          "markdownDescription": "Curated rule selection preset (`errors-only`, `recommended`, or `strict`). Leave unset to use `ry.toml` or the default rule set.",
+          "scope": "resource",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "ry.lint.select": {
           "default": [],
           "markdownDescription": "Rules to select (replaces the default set).",

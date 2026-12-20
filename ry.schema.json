@@ -245,6 +245,40 @@
         "$ref": "#/definitions/RuleOverrideConfig"
       }
     },
+    "script-mode": {
+      "description": "Analysis mode for non-package scripts (`pooled` or `entrypoint`).\nDefault: `pooled`.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/ScriptMode"
+        }
+      ],
+      "default": "pooled"
+    },
+    "script-working-dir": {
+      "description": "Starting modeled working directory for resolving relative literal\n`source()` paths in `script-mode = \"entrypoint\"`. Relative entries are\nanchored at the directory containing this `ry.toml`. Defaults to the\n`ry.toml` directory (or workspace root when no config file is loaded).",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "script_mode": {
+      "description": "Snake-case alias for `script-mode`.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/ScriptMode"
+        }
+      ],
+      "default": "pooled"
+    },
+    "script_working_dir": {
+      "description": "Snake-case alias for `script-working-dir`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
     "select": {
       "description": "Replace the default-enabled rule set. An empty list disables every rule;\nomitting the key retains the default-enabled set.",
       "type": [
@@ -380,6 +414,22 @@
         "required": [
           "rule-overrides",
           "rule_overrides"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "script-mode",
+          "script_mode"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "script-working-dir",
+          "script_working_dir"
         ]
       }
     },
@@ -597,6 +647,21 @@
           "description": "All rules, including opt-in and preview lints.",
           "type": "string",
           "const": "strict"
+        }
+      ]
+    },
+    "ScriptMode": {
+      "description": "Analysis mode for non-package R scripts (files outside any `DESCRIPTION`).",
+      "oneOf": [
+        {
+          "description": "Pool non-package scripts together so functions and top-level bindings\nare visible across the group regardless of `source()` order. Default.",
+          "type": "string",
+          "const": "pooled"
+        },
+        {
+          "description": "Analyze each non-package script as an isolated entrypoint under a\nfresh-session assumption, following proven top-level literal `source()`\ncalls in execution order.",
+          "type": "string",
+          "const": "entrypoint"
         }
       ]
     },

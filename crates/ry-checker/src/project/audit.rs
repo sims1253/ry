@@ -132,6 +132,7 @@ impl Project {
             user_stubs: Arc::clone(&self.configured_stubs),
             configured_stubs: Arc::clone(&self.configured_stubs),
             open_buffer_paths: self.open_buffer_paths.clone(),
+            script_entrypoint: self.script_entrypoint.clone(),
             ..Project::default()
         }
     }

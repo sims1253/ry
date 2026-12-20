@@ -456,6 +456,29 @@ impl TypeshedTrust {
     }
 }
 
+/// Analysis mode for non-package R scripts (files outside any `DESCRIPTION`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScriptMode {
+    /// Pool non-package scripts together so functions and top-level bindings
+    /// are visible across the group regardless of `source()` order. Default.
+    #[default]
+    Pooled,
+    /// Analyze each non-package script as an isolated entrypoint under a
+    /// fresh-session assumption, following proven top-level literal `source()`
+    /// calls in execution order.
+    Entrypoint,
+}
+
+impl ScriptMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pooled => "pooled",
+            Self::Entrypoint => "entrypoint",
+        }
+    }
+}
+
 /// Curated rule selection preset for `profile` in `ry.toml` and `--profile`.
 ///
 /// Leaving `profile` unset keeps ry's built-in default (stable rules, plus
@@ -527,6 +550,16 @@ pub struct Config {
     /// Default: false.
     #[serde(alias = "check-test-fixtures")]
     pub check_test_fixtures: bool,
+    /// Analysis mode for non-package scripts (`pooled` or `entrypoint`).
+    /// Default: `pooled`.
+    #[serde(alias = "script-mode")]
+    pub script_mode: ScriptMode,
+    /// Starting modeled working directory for resolving relative literal
+    /// `source()` paths in `script-mode = "entrypoint"`. Relative entries are
+    /// anchored at the directory containing this `ry.toml`. Defaults to the
+    /// `ry.toml` directory (or workspace root when no config file is loaded).
+    #[serde(alias = "script-working-dir")]
+    pub script_working_dir: Option<PathBuf>,
     /// Diagnostic output format. Default: `"full"`.
     #[serde(alias = "output-format")]
     #[schemars(schema_with = "crate::schema::output_format_schema")]
@@ -593,6 +626,8 @@ impl Default for Config {
             exclude: Vec::new(),
             include_build_ignored: Vec::new(),
             check_test_fixtures: false,
+            script_mode: ScriptMode::default(),
+            script_working_dir: None,
             output_format: DEFAULT_OUTPUT_FORMAT.to_string(),
             verbose: 0,
             quiet: 0,
@@ -690,6 +725,11 @@ impl Config {
             && baseline.is_relative()
         {
             *baseline = root.join(&*baseline);
+        }
+        if let Some(working_dir) = &mut cfg.script_working_dir
+            && working_dir.is_relative()
+        {
+            *working_dir = root.join(&*working_dir);
         }
         cfg.validate_limits(path)?;
         cfg.root = Some(root);

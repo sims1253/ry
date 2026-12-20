@@ -250,6 +250,9 @@ pub(super) struct ProjectCache {
     /// Version and snapshot of every installed file. Indexed files all
     /// carry version zero, so `Arc` identity also decides freshness.
     files: HashMap<String, (i32, Arc<SourceFile>)>,
+    /// Literal sourced dependency paths observed in the last script-entrypoint
+    /// check, used to invalidate the cache when watched non-R dependencies edit.
+    script_sourced_paths: HashSet<PathBuf>,
 }
 
 pub(super) struct ProjectCheckResult {
@@ -263,15 +266,27 @@ pub(super) struct ProjectCheckResult {
 /// version (zero for indexed disk files), and the parsed snapshot.
 type PackageFile = (String, i32, Arc<SourceFile>);
 
+/// Inputs synchronized into a [`ProjectCache`] before checking or computing
+/// editor facts.
+pub(super) struct WorkspaceSync<'a> {
+    pub files: Vec<(String, i32, Arc<SourceFile>)>,
+    pub user_stubs: Arc<std::collections::BTreeMap<String, ry_typeshed::Typeshed>>,
+    pub workspace: ry_workspace::WorkspaceContext,
+    pub records: Vec<ry_core::declarations::DeclarationRecord>,
+    pub open_paths: &'a HashSet<String>,
+    pub script_entrypoint: Option<ry_checker::ScriptEntrypointOptions>,
+}
+
 impl ProjectCache {
-    fn sync_workspace(
-        &mut self,
-        files: Vec<(String, i32, Arc<SourceFile>)>,
-        user_stubs: Arc<std::collections::BTreeMap<String, ry_typeshed::Typeshed>>,
-        workspace: ry_workspace::WorkspaceContext,
-        records: Vec<ry_core::declarations::DeclarationRecord>,
-        open_paths: &HashSet<String>,
-    ) -> HashMap<String, Arc<SourceFile>> {
+    fn sync_workspace(&mut self, sync: WorkspaceSync<'_>) -> HashMap<String, Arc<SourceFile>> {
+        let WorkspaceSync {
+            files,
+            user_stubs,
+            workspace,
+            records,
+            open_paths,
+            script_entrypoint,
+        } = sync;
         let checked_files = files
             .iter()
             .map(|(path, _, file)| (path.clone(), Arc::clone(file)))
@@ -292,6 +307,7 @@ impl ProjectCache {
         self.project.set_user_stubs(user_stubs);
         self.project.set_declaration_records(records);
         self.project.set_open_buffer_paths(open_paths.clone());
+        self.project.set_script_entrypoint(script_entrypoint);
         let mut order: Vec<String> = files.iter().map(|(path, _, _)| path.clone()).collect();
         if let Some(root) = workspace.package_root.as_deref() {
             ry_workspace::order_package_paths(root, workspace.package_collate.as_ref(), &mut order);
@@ -316,16 +332,10 @@ impl ProjectCache {
         checked_files
     }
 
-    pub(super) fn check_with_workspace(
-        &mut self,
-        files: Vec<(String, i32, Arc<SourceFile>)>,
-        user_stubs: Arc<std::collections::BTreeMap<String, ry_typeshed::Typeshed>>,
-        workspace: ry_workspace::WorkspaceContext,
-        records: Vec<ry_core::declarations::DeclarationRecord>,
-        open_paths: &HashSet<String>,
-    ) -> ProjectCheckResult {
-        let checked_files = self.sync_workspace(files, user_stubs, workspace, records, open_paths);
+    pub(super) fn check_with_workspace(&mut self, sync: WorkspaceSync<'_>) -> ProjectCheckResult {
+        let checked_files = self.sync_workspace(sync);
         let mut diagnostics = self.project.check_incremental();
+        self.script_sourced_paths = self.project.script_sourced_paths().into_iter().collect();
         ry_checker::append_declaration_diagnostics(
             &mut diagnostics,
             self.project.declaration_findings(),
@@ -336,16 +346,21 @@ impl ProjectCache {
         }
     }
 
+    pub(super) fn references_script_dep(&self, path: &Path) -> bool {
+        self.script_sourced_paths.contains(path)
+    }
+
+    pub(super) fn invalidate_script_sources(&mut self) -> Vec<String> {
+        self.project.invalidate_script_sources();
+        self.files.keys().cloned().collect()
+    }
+
     pub(super) fn editor_facts_for_with_workspace(
         &mut self,
         target_path: &str,
-        files: Vec<(String, i32, Arc<SourceFile>)>,
-        user_stubs: Arc<std::collections::BTreeMap<String, ry_typeshed::Typeshed>>,
-        workspace: ry_workspace::WorkspaceContext,
-        records: Vec<ry_core::declarations::DeclarationRecord>,
-        open_paths: &HashSet<String>,
+        sync: WorkspaceSync<'_>,
     ) -> ry_checker::project::EditorFacts {
-        let _ = self.sync_workspace(files, user_stubs, workspace, records, open_paths);
+        let _ = self.sync_workspace(sync);
         self.project.editor_facts_for(target_path)
     }
 }
@@ -899,13 +914,22 @@ impl Backend {
                         .map(|(_, _, f)| Arc::clone(f))
                         .collect();
                     let adopted = ry_checker::frontend::adopted_records(&adoptable, &config);
+                    let script_entrypoint = ry_checker::frontend::script_entrypoint_options(
+                        target_key.as_deref(),
+                        &workspace,
+                        &config,
+                        effective_fallback_root(&fallback_root, &group_files),
+                    );
                     let facts = guard.editor_facts_for_with_workspace(
                         path,
-                        group_files,
-                        Arc::clone(&user_stubs),
-                        workspace,
-                        adopted.records,
-                        &open_paths,
+                        WorkspaceSync {
+                            files: group_files,
+                            user_stubs: Arc::clone(&user_stubs),
+                            workspace,
+                            records: adopted.records,
+                            open_paths: &open_paths,
+                            script_entrypoint,
+                        },
                     );
                     Analysis {
                         hints: collect_inlay_hints(&facts.assignments, &text),

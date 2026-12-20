@@ -1055,8 +1055,15 @@ fn run_check_once(
                 .entry((pkg.name.clone(), pkg.library.clone()))
                 .or_insert_with(|| pkg.clone());
         }
-        let input =
-            pipeline::CheckInput::new(&parsed, &group.indices, &ctx.user_stubs, group.context);
+        let script_entrypoint =
+            pipeline::script_entrypoint_for_group(&group, ctx.resolution_config);
+        let input = pipeline::CheckInput::new(
+            &parsed,
+            &group.indices,
+            &ctx.user_stubs,
+            group.context,
+            script_entrypoint,
+        );
         let checked = check_project(
             input,
             adopted.records,

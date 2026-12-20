@@ -54,6 +54,9 @@ impl Checker {
         let saved_guarded_nulls = std::mem::take(&mut self.guarded_null_names);
         let saved_tail_unseen_nulls = std::mem::take(&mut self.tail_unseen_exit_nulls);
         let saved_shadowed_call_heads = std::mem::take(&mut self.shadowed_diverging_call_heads);
+        if let Some(state) = self.script_entrypoint.as_mut() {
+            state.enter_fn_body();
+        }
         let mut fn_scope = scope.function_execution_scope();
         fn_scope.invalidate_ops_environment();
         // A new frame's own bindings start with nothing run in it. Bindings
@@ -244,6 +247,9 @@ impl Checker {
         self.guarded_null_names = saved_guarded_nulls;
         self.tail_unseen_exit_nulls = saved_tail_unseen_nulls;
         self.shadowed_diverging_call_heads = saved_shadowed_call_heads;
+        if let Some(state) = self.script_entrypoint.as_mut() {
+            state.leave_fn_body();
+        }
         if let Some(kind) = self
             .dynamic_closure_literals
             .placeholders
@@ -310,7 +316,14 @@ impl Checker {
         if depth >= MAX_CLOSURE_DEPTH {
             return base;
         }
-        match self.build_function_signature(params, body, captured_scope, depth) {
+        if let Some(state) = self.script_entrypoint.as_mut() {
+            state.enter_fn_body();
+        }
+        let sig = self.build_function_signature(params, body, captured_scope, depth);
+        if let Some(state) = self.script_entrypoint.as_mut() {
+            state.leave_fn_body();
+        }
+        match sig {
             Some(sig) => base.with_fn_sig(sig),
             None => base,
         }

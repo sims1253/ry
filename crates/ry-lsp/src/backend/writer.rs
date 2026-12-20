@@ -1080,12 +1080,38 @@ impl IndexWriter {
                     || path.ends_with(".RData")
                     || path.ends_with(".rdata")
             });
+        let changed_paths: Vec<PathBuf> = changes
+            .iter()
+            .filter_map(|change| uri_to_file_path(&change.uri))
+            .map(identity)
+            .collect();
         let sources: Vec<PathBuf> = changes
             .iter()
             .filter_map(|change| uri_to_file_path(&change.uri))
             .filter(|path| ry_workspace::is_source_path(path))
             .collect();
-        if !resolution_changed && sources.is_empty() {
+        let candidate_caches: Vec<Arc<Mutex<ProjectCache>>> = if changed_paths.is_empty() {
+            Vec::new()
+        } else {
+            let state = lock(&self.state);
+            state
+                .folder_contexts
+                .iter()
+                .chain(std::iter::once(&state.fallback))
+                .flat_map(|ctx| ctx.package_caches.values().cloned())
+                .collect()
+        };
+        let mut invalidated_script_files: Vec<String> = Vec::new();
+        for cache in candidate_caches {
+            let mut guard = lock(&cache);
+            if changed_paths
+                .iter()
+                .any(|path| guard.references_script_dep(path))
+            {
+                invalidated_script_files.extend(guard.invalidate_script_sources());
+            }
+        }
+        if !resolution_changed && sources.is_empty() && invalidated_script_files.is_empty() {
             return;
         }
         if config_or_baseline_changed {
@@ -1106,6 +1132,7 @@ impl IndexWriter {
                     publish.push(path.to_string_lossy().into_owned());
                 }
             }
+            publish.extend(invalidated_script_files);
             if publish.is_empty() {
                 return;
             }
@@ -1718,8 +1745,8 @@ impl IndexWriter {
                 .as_ref()
                 .zip(job.cached_input.as_ref())
                 .is_some_and(|(_, input)| input.matches(&resolution_root, &job.files, &overlays));
-            let workspace = if cache_hit {
-                job.cached_workspace.expect("checked above")
+            let (workspace, pending_context_update) = if cache_hit {
+                (job.cached_workspace.expect("checked above"), None)
             } else {
                 let refs: Vec<&SourceFile> =
                     job.files.iter().map(|(_, _, file)| file.as_ref()).collect();
@@ -1734,17 +1761,12 @@ impl IndexWriter {
                     Ok(context) => {
                         let input_key =
                             WorkspaceInputKey::from_inputs(resolution_root, &job.files, &overlays);
-                        updated_contexts.push((
-                            job.owner,
-                            job.package_root,
-                            context.clone(),
-                            input_key,
-                        ));
-                        context
+                        let pending = Some((context.clone(), input_key));
+                        (context, pending)
                     }
                     Err(error) => {
                         tracing::warn!(%error, "live workspace resolution degraded");
-                        job.cached_workspace.unwrap_or_default()
+                        (job.cached_workspace.unwrap_or_default(), None)
                     }
                 }
             };
@@ -1759,13 +1781,23 @@ impl IndexWriter {
                     .collect();
                 let adopted =
                     ry_checker::frontend::adopted_records(&adoptable, job.ctx.session.config());
-                let mut result = project.check_with_workspace(
-                    job.files,
-                    Arc::clone(job.ctx.session.stubs()),
-                    workspace,
-                    adopted.records,
-                    &open_paths,
+                let script_entrypoint = ry_checker::frontend::script_entrypoint_options(
+                    job.package_root.as_deref(),
+                    &workspace,
+                    job.ctx.session.config(),
+                    effective_fallback,
                 );
+                if let Some((context, input_key)) = pending_context_update {
+                    updated_contexts.push((job.owner, job.package_root, context, input_key));
+                }
+                let mut result = project.check_with_workspace(WorkspaceSync {
+                    files: job.files,
+                    user_stubs: Arc::clone(job.ctx.session.stubs()),
+                    workspace,
+                    records: adopted.records,
+                    open_paths: &open_paths,
+                    script_entrypoint,
+                });
                 for diagnostic in adopted.diagnostics {
                     if let Some((_, diagnostics)) = result
                         .diagnostics

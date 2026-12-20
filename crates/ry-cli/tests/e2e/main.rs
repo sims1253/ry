@@ -19,6 +19,7 @@ mod reduce_e2e;
 mod related_locations;
 mod report_inputs;
 mod rule_examples;
+mod script_entrypoint;
 mod stdin_e2e;
 mod stub_drift;
 mod support;

@@ -568,6 +568,23 @@ impl Checker {
         let head_binding = self.call_head_binding(&semantic_name, &lookup_name, scope);
         let head_masked = head_binding.is_local();
 
+        // Any `source()` call reaching `infer_call_inner` in script-entrypoint
+        // mode is outside an unconditional top-level statement (branches,
+        // loops, nested expressions, or deferred function bodies). Never
+        // expand it; record it and degrade conservatively.
+        if let Some(state) = self.script_entrypoint.as_mut() {
+            if (!head_masked && semantic_name == "source")
+                || matches!(semantic_name.as_str(), "base::source" | "base:::source")
+            {
+                state.note_non_top_level_source(&self.path, span);
+                scope.mark_search_path_unknown();
+            } else if (!head_masked && semantic_name == "setwd")
+                || matches!(semantic_name.as_str(), "base::setwd" | "base:::setwd")
+            {
+                state.note_setwd();
+            }
+        }
+
         if lookup_name == "local"
             && let Some(result) =
                 self.infer_local_environment_call(&name, func, &semantic_name, args, scope)
@@ -861,6 +878,12 @@ impl Checker {
             if dispatch_args[0].class.is_unknown() {
                 self.note_opaque_call(span, OpacityReason::S3UnknownClass, &lookup_name);
             }
+        }
+
+        if call.head.script_bound
+            && let Some(state) = self.script_entrypoint.as_mut()
+        {
+            state.propagate_fn_effects(&lookup_name, scope);
         }
 
         // A contract describes the selected definition, which is also the
@@ -1556,6 +1579,13 @@ impl Checker {
         head: &CallHead,
     ) -> Option<RType> {
         if name.contains("::") {
+            return None;
+        }
+        // In script-entrypoint mode, live top-level definitions are grounded
+        // in `(source_path, definition_span)` and refined incrementally across
+        // forward references and rebindings; do not let an older `fn_sig` (or
+        // `None`) cached in `scope` at definition time mask the refined slot.
+        if head.script_bound {
             return None;
         }
         let t = head.lexical_binding.as_ref()?;

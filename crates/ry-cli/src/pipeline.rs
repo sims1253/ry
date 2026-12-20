@@ -14,6 +14,7 @@ pub(crate) struct CheckInput {
     pub files: Vec<(String, Arc<ry_core::SourceFile>)>,
     pub user_stubs: Arc<BTreeMap<String, ry_typeshed::Typeshed>>,
     pub workspace: ry_workspace::WorkspaceContext,
+    pub script_entrypoint: Option<ry_checker::ScriptEntrypointOptions>,
 }
 
 impl CheckInput {
@@ -23,6 +24,7 @@ impl CheckInput {
         indices: &[usize],
         user_stubs: &Arc<BTreeMap<String, ry_typeshed::Typeshed>>,
         workspace: ry_workspace::WorkspaceContext,
+        script_entrypoint: Option<ry_checker::ScriptEntrypointOptions>,
     ) -> Self {
         Self {
             files: indices
@@ -31,6 +33,7 @@ impl CheckInput {
                 .collect(),
             user_stubs: Arc::clone(user_stubs),
             workspace,
+            script_entrypoint,
         }
     }
 
@@ -38,6 +41,7 @@ impl CheckInput {
         let mut project = ry_checker::Project::new();
         project.set_declaration_records(records);
         project.set_user_stubs(self.user_stubs);
+        project.set_script_entrypoint(self.script_entrypoint);
         ry_checker::frontend::set_workspace_context(&mut project, self.workspace);
         for (path, file) in self.files {
             project.add_file_arc(path, file);
@@ -47,6 +51,19 @@ impl CheckInput {
 }
 
 pub(crate) use ry_checker::frontend::adopted_records;
+
+/// Build script-entrypoint options for a resolved CLI workspace group.
+pub(crate) fn script_entrypoint_for_group(
+    group: &ry_workspace::ResolvedGroup,
+    cfg: &config::Config,
+) -> Option<ry_checker::ScriptEntrypointOptions> {
+    ry_checker::frontend::script_entrypoint_options(
+        group.key.as_deref(),
+        &group.context,
+        cfg,
+        &group.resolution_root,
+    )
+}
 
 /// Check one package group's files with workspace metadata and adopted
 /// declaration records.
@@ -74,6 +91,7 @@ pub(crate) struct CapturedFacts {
     pub scopes: Vec<(String, Vec<ry_checker::ScopeRecord>)>,
     pub references: Vec<(String, ry_checker::ReferenceFacts)>,
     pub opacity: Vec<(String, ry_checker::FileOpacity)>,
+    pub script_sourced_paths: Vec<PathBuf>,
 }
 
 /// Which optional facts a capture run records besides scope snapshots.
@@ -90,6 +108,7 @@ pub(crate) fn check_project_with_facts_capture(
     options: CaptureOptions,
     records: Vec<DeclarationRecord>,
 ) -> CapturedFacts {
+    let is_script_entrypoint = input.script_entrypoint.is_some();
     let mut project = input.into_project(records);
     project.enable_scope_capture();
     if options.references {
@@ -99,10 +118,16 @@ pub(crate) fn check_project_with_facts_capture(
         project.enable_opacity_capture();
     }
     project.check_facts();
+    let script_sourced_paths = if is_script_entrypoint {
+        project.script_sourced_paths()
+    } else {
+        Vec::new()
+    };
     CapturedFacts {
         scopes: project.take_scope_records(),
         references: project.take_reference_facts(),
         opacity: project.take_opacity(),
+        script_sourced_paths,
     }
 }
 
@@ -276,6 +301,7 @@ mod tests {
                 files: vec![("test.R".to_string(), Arc::new(file))],
                 user_stubs: Arc::new(BTreeMap::new()),
                 workspace,
+                script_entrypoint: None,
             };
             check_project(input, Vec::new(), None)
                 .iter()

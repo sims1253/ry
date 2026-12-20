@@ -448,14 +448,26 @@ pub(crate) fn run_dump_facts(
     let mut contexts = Vec::new();
     let mut exported = Vec::new();
     for group in groups {
-        let input = pipeline::CheckInput::new(&parsed, &group.indices, &user_stubs, group.context);
-        let workspace = &input.workspace;
+        let script_entrypoint = pipeline::script_entrypoint_for_group(&group, &cfg);
+        let is_script_entrypoint = script_entrypoint.is_some();
+        let input = pipeline::CheckInput::new(
+            &parsed,
+            &group.indices,
+            &user_stubs,
+            group.context,
+            script_entrypoint,
+        );
+        let workspace = input.workspace.clone();
         let mut context_sources: Vec<_> = input
             .files
             .iter()
             .map(|(path, _)| sources[path].clone())
             .collect();
         context_sources.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+        let group_source_ids: BTreeSet<String> = context_sources
+            .iter()
+            .filter_map(|s| s["path"].as_str().map(str::to_string))
+            .collect();
         let builtin_environments: BTreeMap<_, _> = input
             .files
             .iter()
@@ -466,20 +478,6 @@ pub(crate) fn run_dump_facts(
                 )
             })
             .collect();
-        let context = json!({
-            "builtin_environments": builtin_environments,
-            "root": file_identity(&group.resolution_root)?,
-            "build": build,
-            "config_hash": json_digest(&configuration),
-            "typeshed": typeshed,
-            "sources": context_sources,
-            "workspace_hash": json_digest(&workspace_value(workspace)),
-            "degraded_scopes": workspace.degraded_scopes.iter().map(|(path, reason)| {
-                Ok((utf8_path(path)?, reason.description()))
-            }).collect::<Result<Vec<_>>>()?,
-        });
-        let context_id = json_digest(&context);
-        contexts.push(json!({"id": context_id, "inputs": context}));
         let imported = workspace.imported_bindings.clone();
         let group_files = input.files.clone();
         let records = if annotations {
@@ -511,6 +509,55 @@ pub(crate) fn run_dump_facts(
             },
             records.clone(),
         );
+        let mut context = json!({
+            "builtin_environments": builtin_environments,
+            "root": file_identity(&group.resolution_root)?,
+            "build": build,
+            "config_hash": json_digest(&configuration),
+            "typeshed": typeshed,
+            "sources": context_sources,
+            "workspace_hash": json_digest(&workspace_value(&workspace)),
+            "degraded_scopes": workspace.degraded_scopes.iter().map(|(path, reason)| {
+                Ok((utf8_path(path)?, reason.description()))
+            }).collect::<Result<Vec<_>>>()?,
+        });
+        if is_script_entrypoint {
+            let mut script_sources = Vec::new();
+            for dep in &facts.script_sourced_paths {
+                let id = file_identity(dep).unwrap_or_else(|_| dep.to_string_lossy().into_owned());
+                if group_source_ids.contains(&id) {
+                    continue;
+                }
+                let entry = match std::fs::metadata(dep)
+                    .ok()
+                    .filter(std::fs::Metadata::is_file)
+                    .and_then(|_| std::fs::File::open(dep).ok())
+                    .and_then(|handle| {
+                        let mut bytes = Vec::new();
+                        std::io::Read::read_to_end(
+                            &mut std::io::Read::take(handle, 8 * 1024 * 1024 + 1),
+                            &mut bytes,
+                        )
+                        .ok()
+                        .filter(|_| bytes.len() <= 8 * 1024 * 1024)
+                        .map(|_| bytes)
+                    }) {
+                    Some(bytes) => json!({
+                        "path": id,
+                        "source_hash": digest(&bytes),
+                    }),
+                    None => json!({
+                        "path": id,
+                        "missing": true,
+                    }),
+                };
+                script_sources.push(entry);
+            }
+            script_sources.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+            context["script_sources"] = Value::Array(script_sources);
+        }
+        let context_id = json_digest(&context);
+        contexts.push(json!({"id": context_id, "inputs": context}));
         let mut opacity_captures: HashMap<_, _> = facts.opacity.into_iter().collect();
         let mut captures: HashMap<_, _> = facts.scopes.into_iter().collect();
         let mut reference_captures: HashMap<_, _> = facts.references.into_iter().collect();

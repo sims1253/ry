@@ -72,18 +72,52 @@ fn has_uvr_project_marker(dir: &Path) -> bool {
     dir.join("uvr.toml").is_file() || dir.join("uvr.lock").is_file()
 }
 
+#[derive(Clone, Copy)]
+enum ProjectLibraryKind {
+    Uvr,
+    Rv,
+    Renv,
+}
+
+impl ProjectLibraryKind {
+    const ALL: [Self; 3] = [Self::Uvr, Self::Rv, Self::Renv];
+
+    fn library_root(self, dir: &Path) -> Option<LibraryRoot> {
+        match self {
+            Self::Uvr => {
+                let lib = dir.join(".uvr/library");
+                (has_uvr_project_marker(dir) && lib.is_dir()).then(|| LibraryRoot::exact(lib))
+            }
+            Self::Rv => {
+                let lib = dir.join("rv/library");
+                (has_rv_project_marker(dir) && lib.is_dir()).then(|| LibraryRoot::nested(lib, 3))
+            }
+            Self::Renv => {
+                let lib = dir.join("renv/library");
+                lib.is_dir().then(|| LibraryRoot::nested(lib, 3))
+            }
+        }
+    }
+}
+
 fn has_project_library_dir(dir: &Path) -> bool {
-    (has_uvr_project_marker(dir) && dir.join(".uvr/library").is_dir())
-        || (has_rv_project_marker(dir) && dir.join("rv/library").is_dir())
-        || dir.join("renv/library").is_dir()
+    ProjectLibraryKind::ALL
+        .into_iter()
+        .any(|kind| kind.library_root(dir).is_some())
 }
 
 /// Nearest ancestor directory (starting at the path itself for
 /// directories, at the parent for files) holding a project-local R library
 /// (`.uvr/library` beside `uvr.toml`/`uvr.lock`, `rv/library` beside
-/// `rproject.toml`/`rv.lock`, or `renv/library`).
+/// `rproject.toml`/`rv.lock`, or `renv/library`). Bare filenames with an
+/// empty or missing `parent()` return `None` instead of probing CWD.
 pub fn enclosing_script_project_root(path: &Path) -> Option<PathBuf> {
-    let start = if path.is_dir() { path } else { path.parent()? };
+    let start = if path.is_dir() {
+        path
+    } else {
+        path.parent()
+            .filter(|parent| !parent.as_os_str().is_empty())?
+    };
     start
         .ancestors()
         .find(|ancestor| has_project_library_dir(ancestor))
@@ -159,8 +193,9 @@ pub struct ResolvedGroup {
     /// The group key from [`group_by_package_root`].
     pub key: Option<PathBuf>,
     /// Indices into the input files. Package groups are ordered by
-    /// `DESCRIPTION` `Collate:` when present (and C-locale alphabetical
-    /// order for unlisted `R/` files or when `Collate:` is absent);
+    /// `DESCRIPTION` `Collate:` when present (unlisted `R/` files follow in
+    /// C-locale alphabetical order, and non-`R/` files follow sorted by path
+    /// string; when `Collate:` is absent, `R/` files sort in C-locale order);
     /// non-package groups stay ascending.
     pub indices: Vec<usize>,
     pub resolution_root: PathBuf,
@@ -1053,10 +1088,9 @@ fn resolve_workspace_context_with_libraries(
         file_attached.extend(namespace_only.iter().cloned());
         let file_scope_id = if probe_libraries {
             let file_path = Path::new(&file.path);
-            // Match `r_library_roots`: when a path has no parent directory
-            // (e.g. a bare filename with `parent()` equal to `None` or `""`),
-            // skip project-library probing rather than inspecting CWD-relative
-            // `.uvr/library`, `rv/library`, or `renv/library` paths.
+            // Bare filenames whose `parent()` is `None` or `Some("")` skip
+            // CWD-relative project-library probing, matching
+            // `enclosing_script_project_root`.
             let start = if file_path.is_dir() {
                 Some(file_path)
             } else {
@@ -1584,11 +1618,13 @@ fn active_collate_field<'a>(fields: &'a HashMap<String, String>, os_type: &str) 
         .map(String::as_str)
 }
 
-/// Parse a `Collate:` value matching R's `tools:::.read_collate_field` /
-/// `scan(what = character(), strip.white = TRUE, quiet = TRUE)`: whitespace
-/// separates tokens, single and double quotes group filenames containing
-/// spaces (with `\` escaping the next char inside quotes), `#` is literal,
-/// and duplicate entries keep their first position.
+/// Parse a `Collate:` value into `R/`-relative paths: whitespace separates
+/// tokens, single and double quotes group filenames containing spaces (with
+/// `\` escaping the active quote character and other backslashes kept
+/// literal, matching `scan(..., allowEscapes = FALSE)` on ordinary escaped
+/// quotes/paths), `#` is literal, and duplicate entries keep their first
+/// position. Consecutive backslashes immediately before a closing quote are
+/// not special-cased like R's C-level `scan()`.
 fn parse_collate_field(value: &str) -> Vec<String> {
     let mut files = Vec::new();
     let mut seen = HashSet::new();
@@ -1604,8 +1640,11 @@ fn parse_collate_field(value: &str) -> Vec<String> {
             chars.next();
             while let Some(c) = chars.next() {
                 if c == '\\' {
-                    if let Some(escaped) = chars.next() {
-                        token.push(escaped);
+                    if chars.peek() == Some(&quote) {
+                        chars.next();
+                        token.push(quote);
+                    } else {
+                        token.push('\\');
                     }
                 } else if c == quote {
                     break;
@@ -1623,7 +1662,8 @@ fn parse_collate_field(value: &str) -> Vec<String> {
             }
         }
         let normalized = normalize_relative_posix(Path::new(&token));
-        if !normalized.is_empty() && seen.insert(normalized.clone()) {
+        if !normalized.is_empty() && !seen.contains(&normalized) {
+            seen.insert(normalized.clone());
             files.push(normalized);
         }
     }
@@ -1950,27 +1990,10 @@ fn installed_libraries_disabled() -> bool {
 /// the project root (#812), `rv/library` when `rproject.toml` or
 /// `rv.lock` sits at the project root (#1032), and nearby `renv/library` roots.
 fn project_library_roots(start: &Path) -> Vec<LibraryRoot> {
-    let mut roots = Vec::new();
-    if let Some(uvr) = start.ancestors().find_map(|ancestor| {
-        let lib = ancestor.join(".uvr/library");
-        (has_uvr_project_marker(ancestor) && lib.is_dir()).then_some(lib)
-    }) {
-        roots.push(LibraryRoot::exact(uvr));
-    }
-    if let Some(rv) = start.ancestors().find_map(|ancestor| {
-        let lib = ancestor.join("rv/library");
-        (has_rv_project_marker(ancestor) && lib.is_dir()).then_some(lib)
-    }) {
-        roots.push(LibraryRoot::nested(rv, 3));
-    }
-    if let Some(renv) = start
-        .ancestors()
-        .map(|ancestor| ancestor.join("renv/library"))
-        .find(|candidate| candidate.is_dir())
-    {
-        roots.push(LibraryRoot::nested(renv, 3));
-    }
-    roots
+    ProjectLibraryKind::ALL
+        .into_iter()
+        .filter_map(|kind| start.ancestors().find_map(|dir| kind.library_root(dir)))
+        .collect()
 }
 
 fn ambient_library_roots() -> Vec<LibraryRoot> {
@@ -3069,6 +3092,8 @@ mod package_grouping_tests {
         assert_eq!(groups[&Some(canonicalize_dir(&proj_rv))], vec![2]);
         assert_eq!(groups[&Some(canonicalize_dir(&proj_uvr))], vec![3]);
         assert_eq!(groups[&None], vec![4, 5]);
+        assert_eq!(enclosing_script_project_root(Path::new("foo.R")), None);
+        assert_eq!(enclosing_script_project_root(Path::new("")), None);
     }
 
     #[test]

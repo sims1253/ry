@@ -263,16 +263,27 @@ pub(super) struct ProjectCheckResult {
 /// version (zero for indexed disk files), and the parsed snapshot.
 type PackageFile = (String, i32, Arc<SourceFile>);
 
+/// Inputs synchronized into a [`ProjectCache`] before checking or computing
+/// editor facts.
+pub(super) struct WorkspaceSync<'a> {
+    pub files: Vec<(String, i32, Arc<SourceFile>)>,
+    pub user_stubs: Arc<std::collections::BTreeMap<String, ry_typeshed::Typeshed>>,
+    pub workspace: ry_workspace::WorkspaceContext,
+    pub records: Vec<ry_core::declarations::DeclarationRecord>,
+    pub open_paths: &'a HashSet<String>,
+    pub script_entrypoint: Option<ry_checker::ScriptEntrypointOptions>,
+}
+
 impl ProjectCache {
-    fn sync_workspace(
-        &mut self,
-        files: Vec<(String, i32, Arc<SourceFile>)>,
-        user_stubs: Arc<std::collections::BTreeMap<String, ry_typeshed::Typeshed>>,
-        workspace: ry_workspace::WorkspaceContext,
-        records: Vec<ry_core::declarations::DeclarationRecord>,
-        open_paths: &HashSet<String>,
-        script_entrypoint: Option<ry_checker::ScriptEntrypointOptions>,
-    ) -> HashMap<String, Arc<SourceFile>> {
+    fn sync_workspace(&mut self, sync: WorkspaceSync<'_>) -> HashMap<String, Arc<SourceFile>> {
+        let WorkspaceSync {
+            files,
+            user_stubs,
+            workspace,
+            records,
+            open_paths,
+            script_entrypoint,
+        } = sync;
         let checked_files = files
             .iter()
             .map(|(path, _, file)| (path.clone(), Arc::clone(file)))
@@ -318,23 +329,8 @@ impl ProjectCache {
         checked_files
     }
 
-    pub(super) fn check_with_workspace(
-        &mut self,
-        files: Vec<(String, i32, Arc<SourceFile>)>,
-        user_stubs: Arc<std::collections::BTreeMap<String, ry_typeshed::Typeshed>>,
-        workspace: ry_workspace::WorkspaceContext,
-        records: Vec<ry_core::declarations::DeclarationRecord>,
-        open_paths: &HashSet<String>,
-        script_entrypoint: Option<ry_checker::ScriptEntrypointOptions>,
-    ) -> ProjectCheckResult {
-        let checked_files = self.sync_workspace(
-            files,
-            user_stubs,
-            workspace,
-            records,
-            open_paths,
-            script_entrypoint,
-        );
+    pub(super) fn check_with_workspace(&mut self, sync: WorkspaceSync<'_>) -> ProjectCheckResult {
+        let checked_files = self.sync_workspace(sync);
         let mut diagnostics = self.project.check_incremental();
         ry_checker::append_declaration_diagnostics(
             &mut diagnostics,
@@ -346,25 +342,12 @@ impl ProjectCache {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn editor_facts_for_with_workspace(
         &mut self,
         target_path: &str,
-        files: Vec<(String, i32, Arc<SourceFile>)>,
-        user_stubs: Arc<std::collections::BTreeMap<String, ry_typeshed::Typeshed>>,
-        workspace: ry_workspace::WorkspaceContext,
-        records: Vec<ry_core::declarations::DeclarationRecord>,
-        open_paths: &HashSet<String>,
-        script_entrypoint: Option<ry_checker::ScriptEntrypointOptions>,
+        sync: WorkspaceSync<'_>,
     ) -> ry_checker::project::EditorFacts {
-        let _ = self.sync_workspace(
-            files,
-            user_stubs,
-            workspace,
-            records,
-            open_paths,
-            script_entrypoint,
-        );
+        let _ = self.sync_workspace(sync);
         self.project.editor_facts_for(target_path)
     }
 }
@@ -926,12 +909,14 @@ impl Backend {
                     );
                     let facts = guard.editor_facts_for_with_workspace(
                         path,
-                        group_files,
-                        Arc::clone(&user_stubs),
-                        workspace,
-                        adopted.records,
-                        &open_paths,
-                        script_entrypoint,
+                        WorkspaceSync {
+                            files: group_files,
+                            user_stubs: Arc::clone(&user_stubs),
+                            workspace,
+                            records: adopted.records,
+                            open_paths: &open_paths,
+                            script_entrypoint,
+                        },
                     );
                     Analysis {
                         hints: collect_inlay_hints(&facts.assignments, &text),

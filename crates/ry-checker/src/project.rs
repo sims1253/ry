@@ -170,6 +170,13 @@ pub struct Project {
     script_entrypoint: Option<crate::ScriptEntrypointOptions>,
     /// Per-file script-entrypoint reports from the last check.
     script_entrypoint_reports: HashMap<String, crate::ScriptEntrypointReport>,
+    /// Cached `(sources, source_graph)` for script-entrypoint mode, cleared
+    /// whenever files, open buffers, stubs, or mode options change.
+    #[allow(clippy::type_complexity)]
+    script_source_cache: Option<(
+        Arc<crate::script_entrypoint::ScriptSources>,
+        Arc<crate::script_entrypoint::ScriptSourceGraph>,
+    )>,
     /// How many files the last `refine_and_emit` emitted rather than
     /// served from cache. Tests assert on it.
     #[doc(hidden)]
@@ -553,6 +560,7 @@ impl Project {
         }
         self.script_entrypoint = options;
         self.script_entrypoint_reports.clear();
+        self.script_source_cache = None;
         self.collected_files.clear();
         self.mark_all_dirty();
     }
@@ -616,19 +624,34 @@ impl Project {
         checker
     }
 
-    fn check_script_entrypoints(
+    fn script_sources_and_graph(
         &mut self,
-        options: crate::ScriptEntrypointOptions,
-    ) -> Vec<(String, Vec<Diagnostic>)> {
+        options: &crate::ScriptEntrypointOptions,
+    ) -> (
+        Arc<crate::script_entrypoint::ScriptSources>,
+        Arc<crate::script_entrypoint::ScriptSourceGraph>,
+    ) {
+        if let Some((sources, graph)) = &self.script_source_cache {
+            return (Arc::clone(sources), Arc::clone(graph));
+        }
         let sources = self.build_script_sources();
         let mut formals_probe = Checker::new("__script_source_graph__");
         formals_probe.set_user_stubs(Arc::clone(&self.user_stubs));
         let source_formals = formals_probe.source_formals();
         let graph = Arc::new(crate::script_entrypoint::ScriptSourceGraph::build(
-            &options,
+            options,
             &sources,
             &source_formals,
         ));
+        self.script_source_cache = Some((Arc::clone(&sources), Arc::clone(&graph)));
+        (sources, graph)
+    }
+
+    fn check_script_entrypoints(
+        &mut self,
+        options: crate::ScriptEntrypointOptions,
+    ) -> Vec<(String, Vec<Diagnostic>)> {
+        let (sources, graph) = self.script_sources_and_graph(&options);
         let emit_indices: Vec<usize> = self
             .files
             .iter()
@@ -636,7 +659,8 @@ impl Project {
             .filter(|(_, (path, _))| {
                 let wanted = self.capture_references
                     || self.capture_opacity
-                    || self.dirty_paths.contains(path);
+                    || self.dirty_paths.contains(path)
+                    || self.audit_stale_paths.contains(path.as_str());
                 wanted
                     && self
                         .audit_emit_filter
@@ -782,6 +806,7 @@ impl Project {
 
     /// Mark every file dirty so the next incremental check re-emits all.
     fn mark_all_dirty(&mut self) {
+        self.script_source_cache = None;
         let paths: Vec<String> = self.files.iter().map(|(p, _)| p.clone()).collect();
         for p in paths {
             self.dirty_paths.insert(p);
@@ -982,22 +1007,18 @@ impl Project {
     /// nothing to redo, then runs a single capturing pass over `target_path`.
     pub fn editor_facts_for(&mut self, target_path: &str) -> EditorFacts {
         if let Some(options) = self.script_entrypoint.clone() {
+            if !self.files.iter().any(|(p, _)| p == target_path) {
+                return EditorFacts::default();
+            }
+            let (sources, graph) = self.script_sources_and_graph(&options);
             let Some((_, file)) = self.files.iter().find(|(p, _)| p == target_path) else {
                 return EditorFacts::default();
             };
-            let sources = self.build_script_sources();
             let mut checker = self.build_script_checker(target_path);
-            let source_formals = checker.source_formals();
-            let graph = Arc::new(crate::script_entrypoint::ScriptSourceGraph::build(
-                &options,
-                &sources,
-                &source_formals,
-            ));
             checker.enable_assignment_capture();
             checker.enable_use_capture();
             let (_, report) = checker.emit_script_entrypoint(file, &options, sources, Some(graph));
-            self.script_entrypoint_reports
-                .insert(target_path.to_string(), report);
+            let _ = report;
             return EditorFacts {
                 assignments: checker.take_assignment_types(),
                 uses: checker.take_use_facts(),
@@ -1139,6 +1160,7 @@ impl Project {
         self.degraded_use.store(false, Ordering::Relaxed);
         self.audit_twin = None;
         self.audit_stale_paths.clear();
+        self.script_source_cache = None;
         self.collected_files.clear();
         self.file_known_vars.clear();
         self.dirty_paths = self.files.iter().map(|(p, _)| p.clone()).collect();

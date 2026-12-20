@@ -84,8 +84,11 @@ pub enum SourceFallbackReason {
     /// `source()` appeared inside a branch, loop, nested expression, or
     /// deferred function body rather than an unconditional top-level statement.
     NonTopLevel,
-    /// Sourced file does not exist or could not be read.
+    /// Sourced file does not exist.
     MissingFile(PathBuf),
+    /// Sourced file exists (or could not be stat'd) but failed to read with a
+    /// non-`NotFound` I/O error.
+    UnreadableFile(PathBuf),
     /// Sourced file is open in an editor as an unavailable/over-cap buffer.
     UnavailableOverlay(PathBuf),
     /// Sourced file failed decoding or R parsing.
@@ -135,6 +138,9 @@ struct FileSourceSummary {
 #[derive(Debug, Default)]
 pub(crate) struct ScriptSourceGraph {
     summaries: HashMap<PathBuf, FileSourceSummary>,
+    /// Disk-loaded files parsed while building the graph, reused by runtime
+    /// `expand_script_source_call` so each disk file is parsed at most once.
+    parsed_disk: HashMap<PathBuf, Arc<SourceFile>>,
     /// Forward reachability from each file in `sources` (resolved with the
     /// configured starting working directory and `chdir` semantics).
     forward: HashMap<PathBuf, HashSet<PathBuf>>,
@@ -160,6 +166,7 @@ impl ScriptSourceGraph {
 
         let mut graph = Self {
             summaries,
+            parsed_disk: HashMap::new(),
             forward: HashMap::new(),
             reverse: HashMap::new(),
         };
@@ -208,10 +215,13 @@ impl ScriptSourceGraph {
                 continue;
             }
             if !self.summaries.contains_key(&current) {
-                match load_source_file(&current, sources) {
-                    Ok(file) => {
+                match load_source_file(&current, sources, Some(&self.parsed_disk)) {
+                    Ok((file, from_disk)) => {
                         self.summaries
                             .insert(current.clone(), summarize_file(&file, source_formals));
+                        if from_disk {
+                            self.parsed_disk.insert(current.clone(), file);
+                        }
                     }
                     Err(_) => continue,
                 }
@@ -236,10 +246,13 @@ impl ScriptSourceGraph {
                     wd.clone()
                 };
                 if !self.summaries.contains_key(&target) {
-                    match load_source_file(&target, sources) {
-                        Ok(file) => {
+                    match load_source_file(&target, sources, Some(&self.parsed_disk)) {
+                        Ok((file, from_disk)) => {
                             self.summaries
                                 .insert(target.clone(), summarize_file(&file, source_formals));
+                            if from_disk {
+                                self.parsed_disk.insert(target.clone(), file);
+                            }
                         }
                         Err(_) => continue,
                     }
@@ -287,40 +300,70 @@ fn summarize_file(file: &SourceFile, source_formals: &[&str]) -> FileSourceSumma
     let mut top_level_bindings = assigned_names_in_body(&file.stmts);
     let mut source_calls = Vec::new();
     let mut source_shadowed = false;
+    let mut source_aliases: HashMap<String, String> = HashMap::new();
     for stmt in &file.stmts {
         let call = match stmt {
             Stmt::Expr(Expr::Call { func, args, .. }) => Some((func, args)),
             Stmt::Assign {
-                target,
                 value: Expr::Call { func, args, .. },
                 ..
-            } => {
-                if let Some(name) = binding_name(target)
-                    && semantic_argument_name(name) == "source"
-                {
-                    source_shadowed = true;
-                }
-                Some((func, args))
-            }
-            Stmt::Assign { target, .. } => {
-                if let Some(name) = binding_name(target) {
-                    top_level_bindings.insert(name.to_string());
-                    if semantic_argument_name(name) == "source" {
-                        source_shadowed = true;
-                    }
-                }
-                None
-            }
+            } => Some((func, args)),
             _ => None,
         };
         if let Some((func, args)) = call
             && let Some(raw_name) = callee_name(func)
-            && (matches!(raw_name.as_str(), "base::source" | "base:::source")
-                || (raw_name == "source" && !source_shadowed))
-            && let SourceCallSpec::Literal { file, chdir, .. } =
-                parse_source_call(args, source_formals)
         {
-            source_calls.push((file.to_string(), chdir));
+            let semantic_name = source_aliases
+                .get(raw_name.as_str())
+                .map(String::as_str)
+                .unwrap_or(raw_name.as_str());
+            let is_source = matches!(semantic_name, "base::source" | "base:::source")
+                || (semantic_name == "source" && !source_shadowed);
+            if is_source
+                && let SourceCallSpec::Literal { file, chdir, .. } =
+                    parse_source_call(args, source_formals)
+            {
+                source_calls.push((file.to_string(), chdir));
+            }
+        }
+        if let Stmt::Assign { target, value, .. } = stmt
+            && let Some(name) = binding_name(target)
+        {
+            top_level_bindings.insert(name.to_string());
+            let semantic = semantic_argument_name(name);
+            let new_alias = match value {
+                Expr::Ident { name: rhs, .. } => {
+                    let resolved = source_aliases
+                        .get(rhs.as_str())
+                        .map(String::as_str)
+                        .unwrap_or(rhs.as_str());
+                    if matches!(resolved, "base::source" | "base:::source")
+                        || (resolved == "source" && !source_shadowed)
+                    {
+                        Some(resolved.to_string())
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some(target_name) = new_alias {
+                source_aliases.insert(name.to_string(), target_name.clone());
+                if semantic != name {
+                    source_aliases.insert(semantic.to_string(), target_name);
+                }
+                if semantic == "source" {
+                    source_shadowed = false;
+                }
+            } else {
+                source_aliases.remove(name);
+                if semantic != name {
+                    source_aliases.remove(semantic);
+                }
+                if semantic == "source" {
+                    source_shadowed = true;
+                }
+            }
         }
     }
     FileSourceSummary {
@@ -362,6 +405,7 @@ pub(crate) struct ScriptEntrypointState {
     working_dir: PathBuf,
     budgets: SourceBudgets,
     sources: Arc<ScriptSources>,
+    graph: Option<Arc<ScriptSourceGraph>>,
     active_stack: Vec<PathBuf>,
     sourced_files: usize,
     steps_used: usize,
@@ -383,12 +427,13 @@ pub(crate) struct ScriptEntrypointState {
     /// Depth inside deferred function bodies (`enter_function_body`,
     /// `function_value_from_literal`, and return-type refinement).
     in_fn_body: usize,
+    /// True while `script_refine_live_fns` runs `run_fixpoint_scoped` with
+    /// `self.path` cleared, so deferred `source()` calls inside bodies do not
+    /// record bogus empty-path events.
+    in_refinement_walk: bool,
     /// Set when a non-top-level `source()` call runs outside a deferred
     /// function body (for example inside `if (cond) source(...)` or a loop).
     opaque_source_seen: bool,
-    /// True once an opaque `source()` effect has already degraded the live
-    /// top-level function table and scope.
-    degraded: bool,
 }
 
 impl ScriptEntrypointState {
@@ -396,6 +441,7 @@ impl ScriptEntrypointState {
         entry_id: PathBuf,
         options: &ScriptEntrypointOptions,
         sources: Arc<ScriptSources>,
+        graph: Arc<ScriptSourceGraph>,
         deferred_globals: HashSet<String>,
     ) -> Self {
         let working_dir = ry_config::scoped_path_identity(&options.working_dir)
@@ -404,6 +450,7 @@ impl ScriptEntrypointState {
             working_dir,
             budgets: options.budgets,
             sources,
+            graph: Some(graph),
             active_stack: vec![entry_id],
             sourced_files: 0,
             steps_used: 0,
@@ -414,8 +461,8 @@ impl ScriptEntrypointState {
             syntactic_callers: HashMap::new(),
             events: Vec::new(),
             in_fn_body: 0,
+            in_refinement_walk: false,
             opaque_source_seen: false,
-            degraded: false,
         }
     }
 
@@ -453,13 +500,23 @@ impl ScriptEntrypointState {
     }
 
     pub(crate) fn note_non_top_level_source(&mut self, caller_path: &str, span: Span) {
-        self.events.push(SourceEvent {
-            caller_path: caller_path.to_string(),
-            span,
-            target_path: None,
-            chdir: false,
-            fallback: Some(SourceFallbackReason::NonTopLevel),
+        if self.in_refinement_walk {
+            return;
+        }
+        let already_recorded = self.events.iter().any(|event| {
+            event.fallback == Some(SourceFallbackReason::NonTopLevel)
+                && event.caller_path == caller_path
+                && event.span == span
         });
+        if !already_recorded {
+            self.events.push(SourceEvent {
+                caller_path: caller_path.to_string(),
+                span,
+                target_path: None,
+                chdir: false,
+                fallback: Some(SourceFallbackReason::NonTopLevel),
+            });
+        }
         if self.in_fn_body == 0 {
             self.opaque_source_seen = true;
         }
@@ -583,10 +640,14 @@ fn entry_identity(file: &SourceFile) -> PathBuf {
     ry_config::scoped_path_identity(path).unwrap_or_else(|| path.to_path_buf())
 }
 
+/// Load a sourced file, preferring open-buffer overlays in `sources`, then
+/// disk files cached in `disk_cache`, and finally parsing from disk. Returns
+/// `(file, from_disk)` where `from_disk` is true only when parsed from disk.
 fn load_source_file(
     target: &Path,
     sources: &ScriptSources,
-) -> Result<Arc<SourceFile>, SourceFallbackReason> {
+    disk_cache: Option<&HashMap<PathBuf, Arc<SourceFile>>>,
+) -> Result<(Arc<SourceFile>, bool), SourceFallbackReason> {
     if let Some(overlay) = sources.get(target) {
         let Some(file) = overlay else {
             return Err(SourceFallbackReason::UnavailableOverlay(
@@ -596,12 +657,18 @@ fn load_source_file(
         return if box_imports::rejected_by_r(file) {
             Err(SourceFallbackReason::UnparseableFile(target.to_path_buf()))
         } else {
-            Ok(Arc::clone(file))
+            Ok((Arc::clone(file), false))
         };
     }
+    if let Some(cached) = disk_cache.and_then(|cache| cache.get(target)) {
+        return Ok((Arc::clone(cached), false));
+    }
     let file = ry_workspace::parse_source_file(target, None).map_err(|error| match error {
-        ry_workspace::SourceError::Read(_) => {
+        ry_workspace::SourceError::Read(err) if err.kind() == std::io::ErrorKind::NotFound => {
             SourceFallbackReason::MissingFile(target.to_path_buf())
+        }
+        ry_workspace::SourceError::Read(_) => {
+            SourceFallbackReason::UnreadableFile(target.to_path_buf())
         }
         ry_workspace::SourceError::Parse { .. } => {
             SourceFallbackReason::UnparseableFile(target.to_path_buf())
@@ -610,7 +677,7 @@ fn load_source_file(
     if box_imports::rejected_by_r(&file) {
         return Err(SourceFallbackReason::UnparseableFile(target.to_path_buf()));
     }
-    Ok(Arc::new(file))
+    Ok((Arc::new(file), true))
 }
 
 /// Saved per-file checker state swapped when stepping into a sourced file or
@@ -632,6 +699,7 @@ struct SavedFileState {
     formal_reads: crate::FxMap<Span, crate::FxSet<String>>,
     dynamic_closure_literals: crate::infer::dynamic_closure::DynamicClosures,
     network_guarded_spans: Vec<Span>,
+    network_wrapper_cache: HashMap<Span, bool>,
     assertion_probe_spans: Vec<(Span, crate::ProbeKind)>,
     guarded_null_names: Vec<String>,
     tail_unseen_exit_nulls: Vec<String>,
@@ -639,6 +707,34 @@ struct SavedFileState {
 }
 
 impl Checker {
+    fn rebuild_file_indexes(&mut self, stmts: &[Stmt]) {
+        self.vacuous_guards.clear();
+        self.vacuous_helpers.clear();
+        self.vacuous_map_results.clear();
+        self.stmt_continuations.clear();
+        self.formal_shadows.clear();
+        self.formal_reads.clear();
+        self.assertion_probe_spans.clear();
+        crate::infer::vacuous::index_statement_continuations(
+            stmts,
+            &mut self.stmt_continuations,
+            &mut self.formal_shadows,
+        );
+        crate::infer::index_formal_reads(stmts, &mut self.formal_reads);
+        self.index_vacuous_helpers(stmts);
+        self.dynamic_closure_literals = Default::default();
+        crate::infer::dynamic_closure::index_dynamic_closure_literals(
+            stmts,
+            &mut self.dynamic_closure_literals,
+        );
+        self.network_guarded_spans.clear();
+        self.network_wrapper_cache.clear();
+        crate::infer::network::index_guarded_spans(
+            stmts,
+            &self.stmt_continuations,
+            &mut self.network_guarded_spans,
+        );
+    }
     /// Whether `function` is the unique live definition bound to `name` at
     /// this execution point in script-entrypoint mode (grounded in
     /// `(source_path, definition_span)`).
@@ -684,37 +780,12 @@ impl Checker {
         self.return_slots = Arc::new(ReturnSlots::default());
         self.known_vars = Arc::new(std::collections::HashSet::new());
         self.fn_rebind_cache.clear();
-        self.vacuous_guards.clear();
-        self.vacuous_helpers.clear();
-        self.vacuous_map_results.clear();
-        self.stmt_continuations.clear();
-        self.formal_shadows.clear();
-        self.formal_reads.clear();
-        self.assertion_probe_spans.clear();
         self.reset_opacity_capture();
-        crate::infer::vacuous::index_statement_continuations(
-            &file.stmts,
-            &mut self.stmt_continuations,
-            &mut self.formal_shadows,
-        );
-        crate::infer::index_formal_reads(&file.stmts, &mut self.formal_reads);
-        self.index_vacuous_helpers(&file.stmts);
-        self.dynamic_closure_literals = Default::default();
-        crate::infer::dynamic_closure::index_dynamic_closure_literals(
-            &file.stmts,
-            &mut self.dynamic_closure_literals,
-        );
-        self.network_guarded_spans.clear();
-        self.network_wrapper_cache.clear();
+        self.rebuild_file_indexes(&file.stmts);
         self.load_hook_frames.clear();
         self.lazy_context_depth = 0;
         self.closure_depth = 0;
         self.network_load_context_file = false;
-        crate::infer::network::index_guarded_spans(
-            &file.stmts,
-            &self.stmt_continuations,
-            &mut self.network_guarded_spans,
-        );
 
         let encoding_flagged = self.emit_encoding_diagnostics(file);
         self.emit_parse_errors(file);
@@ -734,19 +805,20 @@ impl Checker {
             self.start_reference_scope(&mut scope, crate::whole_file_span(&file.source));
         }
         let entry_id = entry_identity(file);
-        let deferred_globals = match graph {
-            Some(graph) => graph.deferred_globals_for(&entry_id),
+        let graph = match graph {
+            Some(graph) => graph,
             None => {
                 let formals = self.source_formals();
-                ScriptSourceGraph::build(options, &sources, &formals)
-                    .deferred_globals_for(&entry_id)
+                Arc::new(ScriptSourceGraph::build(options, &sources, &formals))
             }
         };
+        let deferred_globals = graph.deferred_globals_for(&entry_id);
         self.superassigned_captures.push(Default::default());
         self.script_entrypoint = Some(ScriptEntrypointState::new(
             entry_id,
             options,
             sources,
+            graph,
             deferred_globals,
         ));
 
@@ -945,12 +1017,18 @@ impl Checker {
         }
         let saved = self.save_file_state(true);
         let prev_deps = self.refinement_dependencies.replace(HashMap::new());
-        if let Some(state) = self.script_entrypoint.as_mut() {
+        let prev_refining = if let Some(state) = self.script_entrypoint.as_mut() {
+            let prev = state.in_refinement_walk;
+            state.in_refinement_walk = true;
             state.enter_fn_body();
-        }
+            prev
+        } else {
+            false
+        };
         self.run_fixpoint_scoped(Some(&affected));
         if let Some(state) = self.script_entrypoint.as_mut() {
             state.leave_fn_body();
+            state.in_refinement_walk = prev_refining;
         }
         let recorded = self.refinement_dependencies.take().unwrap_or_default();
         self.refinement_dependencies = prev_deps;
@@ -1042,7 +1120,6 @@ impl Checker {
         if let Some(state) = self.script_entrypoint.as_mut() {
             state.refinement_deps.clear();
             state.syntactic_callers.clear();
-            state.degraded = true;
         }
     }
 
@@ -1081,7 +1158,7 @@ impl Checker {
             let _ = self.infer(&args[idx].value, scope);
         }
 
-        let (target, sources, preflight_error) = {
+        let (target, sources, graph, preflight_error) = {
             let state = self
                 .script_entrypoint
                 .as_mut()
@@ -1101,7 +1178,12 @@ impl Checker {
             } else {
                 None
             };
-            (target, Arc::clone(&state.sources), error)
+            (
+                target,
+                Arc::clone(&state.sources),
+                state.graph.clone(),
+                error,
+            )
         };
 
         if let Some(reason) = preflight_error {
@@ -1118,22 +1200,23 @@ impl Checker {
             return RType::new(Mode::List, Length::Unknown);
         }
 
-        let sourced = match load_source_file(&target, &sources) {
-            Ok(file) => file,
-            Err(reason) => {
-                if let Some(state) = self.script_entrypoint.as_mut() {
-                    state.events.push(SourceEvent {
-                        caller_path,
-                        span,
-                        target_path: Some(target),
-                        chdir,
-                        fallback: Some(reason),
-                    });
+        let (sourced, _) =
+            match load_source_file(&target, &sources, graph.as_deref().map(|g| &g.parsed_disk)) {
+                Ok(loaded) => loaded,
+                Err(reason) => {
+                    if let Some(state) = self.script_entrypoint.as_mut() {
+                        state.events.push(SourceEvent {
+                            caller_path,
+                            span,
+                            target_path: Some(target),
+                            chdir,
+                            fallback: Some(reason),
+                        });
+                    }
+                    self.degrade_script_source_effect(scope);
+                    return RType::new(Mode::List, Length::Unknown);
                 }
-                self.degrade_script_source_effect(scope);
-                return RType::new(Mode::List, Length::Unknown);
-            }
-        };
+            };
 
         let prev_working_dir = {
             let state = self
@@ -1165,6 +1248,7 @@ impl Checker {
         self.path = sourced.path.clone();
         self.native_path.clone_from(&sourced.native_path);
         self.source.clone_from(&sourced.source);
+        self.rebuild_file_indexes(&sourced.stmts);
 
         for stmt in &sourced.stmts {
             let over_budget = {
@@ -1176,7 +1260,7 @@ impl Checker {
                     state.budget_exhausted = true;
                     state.events.push(SourceEvent {
                         caller_path: sourced.path.clone(),
-                        span: Span::default(),
+                        span: crate::infer::vacuous::stmt_span(stmt),
                         target_path: Some(target.clone()),
                         chdir,
                         fallback: Some(SourceFallbackReason::BudgetExhausted("max_steps")),
@@ -1222,6 +1306,7 @@ impl Checker {
             formal_reads: std::mem::take(&mut self.formal_reads),
             dynamic_closure_literals: std::mem::take(&mut self.dynamic_closure_literals),
             network_guarded_spans: std::mem::take(&mut self.network_guarded_spans),
+            network_wrapper_cache: std::mem::take(&mut self.network_wrapper_cache),
             assertion_probe_spans: std::mem::take(&mut self.assertion_probe_spans),
             guarded_null_names: std::mem::take(&mut self.guarded_null_names),
             tail_unseen_exit_nulls: std::mem::take(&mut self.tail_unseen_exit_nulls),
@@ -1250,6 +1335,7 @@ impl Checker {
         self.formal_reads = saved.formal_reads;
         self.dynamic_closure_literals = saved.dynamic_closure_literals;
         self.network_guarded_spans = saved.network_guarded_spans;
+        self.network_wrapper_cache = saved.network_wrapper_cache;
         self.assertion_probe_spans = saved.assertion_probe_spans;
         self.guarded_null_names = saved.guarded_null_names;
         self.tail_unseen_exit_nulls = saved.tail_unseen_exit_nulls;

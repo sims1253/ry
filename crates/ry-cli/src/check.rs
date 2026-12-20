@@ -1055,12 +1055,8 @@ fn run_check_once(
                 .entry((pkg.name.clone(), pkg.library.clone()))
                 .or_insert_with(|| pkg.clone());
         }
-        let script_entrypoint = ry_checker::frontend::script_entrypoint_options(
-            group.key.as_deref(),
-            &group.context,
-            ctx.resolution_config,
-            &group.resolution_root,
-        );
+        let script_entrypoint =
+            pipeline::script_entrypoint_for_group(&group, ctx.resolution_config);
         let input = pipeline::CheckInput::new(
             &parsed,
             &group.indices,

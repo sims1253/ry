@@ -52,6 +52,19 @@ impl CheckInput {
 
 pub(crate) use ry_checker::frontend::adopted_records;
 
+/// Build script-entrypoint options for a resolved CLI workspace group.
+pub(crate) fn script_entrypoint_for_group(
+    group: &ry_workspace::ResolvedGroup,
+    cfg: &config::Config,
+) -> Option<ry_checker::ScriptEntrypointOptions> {
+    ry_checker::frontend::script_entrypoint_options(
+        group.key.as_deref(),
+        &group.context,
+        cfg,
+        &group.resolution_root,
+    )
+}
+
 /// Check one package group's files with workspace metadata and adopted
 /// declaration records.
 ///

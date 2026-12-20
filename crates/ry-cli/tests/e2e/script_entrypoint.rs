@@ -10,11 +10,14 @@ fn check_json(dir: &std::path::Path, args: &[&str]) -> Vec<Value> {
         .args(args.iter().map(|arg| dir.join(arg)))
         .run();
     let stdout = output.stdout();
+    let stderr = output.stderr();
+    assert!(
+        matches!(output.code(), Some(0 | 1)),
+        "unexpected exit code {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.code()
+    );
     serde_json::from_str(&stdout).unwrap_or_else(|err| {
-        panic!(
-            "invalid json output: {err}\nstdout:\n{stdout}\nstderr:\n{}",
-            output.stderr()
-        )
+        panic!("invalid json output: {err}\nstdout:\n{stdout}\nstderr:\n{stderr}")
     })
 }
 
@@ -78,7 +81,7 @@ fn script_working_dir_and_chdir_work_via_cli() {
             ("work/nested.R", b"x <- \"from_work_root\"\n"),
             (
                 "scripts/entry_chdir.R",
-                b"base::source(\"sub/loader.R\", chdir = TRUE)\nx + \"oops\"\n",
+                b"base::source(\"sub/loader.R\", chdir = TRUE)\nx + 1L\n",
             ),
             (
                 "scripts/entry_no_chdir.R",
@@ -89,12 +92,12 @@ fn script_working_dir_and_chdir_work_via_cli() {
 
     let diags = check_json(tmp.path(), &["scripts"]);
     assert!(
-        codes_for(&diags, "entry_chdir.R").contains(&"RY040".to_string()),
-        "{diags:#?}"
+        !codes_for(&diags, "entry_chdir.R").contains(&"RY040".to_string()),
+        "chdir = TRUE must resolve sub/nested.R (integer x), got: {diags:#?}"
     );
     assert!(
         codes_for(&diags, "entry_no_chdir.R").contains(&"RY040".to_string()),
-        "{diags:#?}"
+        "chdir = FALSE must resolve work/nested.R (character x), got: {diags:#?}"
     );
 }
 

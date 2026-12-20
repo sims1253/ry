@@ -23,7 +23,8 @@ pub fn is_script_entrypoint_group(
 
 /// Build [`crate::ScriptEntrypointOptions`] for a non-package group when
 /// `script-mode = "entrypoint"` is enabled, anchoring relative
-/// `script-working-dir` values at `fallback_root`.
+/// `script-working-dir` values at `config.root` (falling back to
+/// `fallback_root` when `config.root` is unset).
 pub fn script_entrypoint_options(
     key: Option<&Path>,
     workspace: &ry_workspace::WorkspaceContext,
@@ -33,13 +34,16 @@ pub fn script_entrypoint_options(
     if !is_script_entrypoint_group(key, workspace, config) {
         return None;
     }
-    let working_dir = match &config.script_working_dir {
-        Some(dir) if dir.is_absolute() => dir.clone(),
-        Some(dir) => fallback_root.join(dir),
-        None => config
+    let anchor = || {
+        config
             .root
             .clone()
-            .unwrap_or_else(|| fallback_root.to_path_buf()),
+            .unwrap_or_else(|| fallback_root.to_path_buf())
+    };
+    let working_dir = match &config.script_working_dir {
+        Some(dir) if dir.is_absolute() => dir.clone(),
+        Some(dir) => anchor().join(dir),
+        None => anchor(),
     };
     Some(crate::ScriptEntrypointOptions::new(working_dir))
 }
@@ -163,4 +167,46 @@ pub fn ambiguous_typehint_identity(path: &str) -> Diagnostic {
         "RY117",
         "Native source paths share one display name; typehint attachment is ambiguous and was skipped.",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn relative_script_working_dir_anchors_at_config_root() {
+        let workspace = ry_workspace::WorkspaceContext::default();
+        let config_root = PathBuf::from("/workspace/project");
+        let fallback_root = PathBuf::from("/workspace/project/scripts");
+        let config = ry_config::Config {
+            root: Some(config_root.clone()),
+            script_mode: ry_config::ScriptMode::Entrypoint,
+            script_working_dir: Some(PathBuf::from("work")),
+            ..ry_config::Config::default()
+        };
+
+        let options = script_entrypoint_options(None, &workspace, &config, &fallback_root)
+            .expect("entrypoint options");
+        assert_eq!(options.working_dir, config_root.join("work"));
+
+        // When config.root is unset, fall back to fallback_root.
+        let no_root = ry_config::Config {
+            root: None,
+            ..config.clone()
+        };
+        let options = script_entrypoint_options(None, &workspace, &no_root, &fallback_root)
+            .expect("entrypoint options");
+        assert_eq!(options.working_dir, fallback_root.join("work"));
+
+        // Absolute script-working-dir wins over both roots.
+        let abs = PathBuf::from("/abs/workdir");
+        let abs_cfg = ry_config::Config {
+            script_working_dir: Some(abs.clone()),
+            ..config
+        };
+        let options = script_entrypoint_options(None, &workspace, &abs_cfg, &fallback_root)
+            .expect("entrypoint options");
+        assert_eq!(options.working_dir, abs);
+    }
 }

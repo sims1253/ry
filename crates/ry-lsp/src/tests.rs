@@ -991,14 +991,14 @@ fn check(
     stubs: std::sync::Arc<std::collections::BTreeMap<String, ry_typeshed::Typeshed>>,
 ) -> Vec<(String, Vec<Diagnostic>)> {
     cache
-        .check_with_workspace(
+        .check_with_workspace(crate::backend::WorkspaceSync {
             files,
-            stubs,
-            Default::default(),
-            Vec::new(),
-            &Default::default(),
-            None,
-        )
+            user_stubs: stubs,
+            workspace: Default::default(),
+            records: Vec::new(),
+            open_paths: &Default::default(),
+            script_entrypoint: None,
+        })
         .diagnostics
 }
 

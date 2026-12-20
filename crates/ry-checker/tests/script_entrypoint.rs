@@ -565,7 +565,8 @@ fn budgets_bound_expansion_and_apply_partial_recovery() {
         matches!(
             e.fallback,
             Some(SourceFallbackReason::BudgetExhausted("max_steps"))
-        )
+        ) && e.span.line == 1
+            && e.span.start > 0
     }));
     assert!(diags_for(&all3, &entry3).iter().all(|d| d.code != "RY010"));
 }
@@ -877,5 +878,157 @@ a() + 1L
         vec![2, 4],
         "expected RY040 on both forward-def and rebound caller sites: {:?}",
         diags_for(&all, &entry)
+    );
+}
+
+#[test]
+fn aliased_and_shadowed_source_match_deferred_global_graph() {
+    let tmp = tempfile::tempdir().unwrap();
+    let helpers = tmp.path().join("helpers.R");
+    let entry = tmp.path().join("entry.R");
+    let helpers_src = "h <- function() later_via_alias\n";
+    let entry_src = "\
+src <- source
+src(\"helpers.R\")
+later_via_alias <- 1L
+h()
+";
+    std::fs::write(&helpers, helpers_src).unwrap();
+    std::fs::write(&entry, entry_src).unwrap();
+
+    let (all, reports) = check_entrypoint_files(
+        tmp.path(),
+        &[(&helpers, helpers_src), (&entry, entry_src)],
+        SourceBudgets::default(),
+    );
+    assert_eq!(report_for(&reports, &entry).sourced_files, 1);
+    assert!(
+        diags_for(&all, &helpers).iter().all(|d| d.code != "RY010"),
+        "aliased src <- source; src(\"helpers.R\") must populate deferred globals: {:?}",
+        diags_for(&all, &helpers)
+    );
+
+    // Shadowing `source` must prevent static graph edges too, so helpers.R
+    // does NOT receive deferred globals from a shadowed call.
+    let shadowed_entry = tmp.path().join("shadowed_entry.R");
+    let shadowed_helpers = tmp.path().join("shadowed_helpers.R");
+    let shadowed_helpers_src = "hs <- function() from_shadowed_caller\n";
+    let shadowed_entry_src = "\
+source <- function(path) path
+source(\"shadowed_helpers.R\")
+from_shadowed_caller <- 1L
+";
+    std::fs::write(&shadowed_helpers, shadowed_helpers_src).unwrap();
+    std::fs::write(&shadowed_entry, shadowed_entry_src).unwrap();
+
+    let (shadowed_all, shadowed_reports) = check_entrypoint_files(
+        tmp.path(),
+        &[
+            (&shadowed_helpers, shadowed_helpers_src),
+            (&shadowed_entry, shadowed_entry_src),
+        ],
+        SourceBudgets::default(),
+    );
+    assert_eq!(
+        report_for(&shadowed_reports, &shadowed_entry).sourced_files,
+        0
+    );
+    assert!(
+        diags_for(&shadowed_all, &shadowed_helpers)
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("from_shadowed_caller")),
+        "shadowed source() must not fabricate deferred-global edges: {:?}",
+        diags_for(&shadowed_all, &shadowed_helpers)
+    );
+
+    // Rebinding an alias to a non-source function clears the alias in the graph.
+    let rebound_entry = tmp.path().join("rebound_entry.R");
+    let rebound_helpers = tmp.path().join("rebound_helpers.R");
+    let rebound_helpers_src = "hr <- function() from_rebound_caller\n";
+    let rebound_entry_src = "\
+src <- base::source
+src <- function(path) path
+src(\"rebound_helpers.R\")
+from_rebound_caller <- 1L
+";
+    std::fs::write(&rebound_helpers, rebound_helpers_src).unwrap();
+    std::fs::write(&rebound_entry, rebound_entry_src).unwrap();
+
+    let (rebound_all, rebound_reports) = check_entrypoint_files(
+        tmp.path(),
+        &[
+            (&rebound_helpers, rebound_helpers_src),
+            (&rebound_entry, rebound_entry_src),
+        ],
+        SourceBudgets::default(),
+    );
+    assert_eq!(
+        report_for(&rebound_reports, &rebound_entry).sourced_files,
+        0
+    );
+    assert!(
+        diags_for(&rebound_all, &rebound_helpers)
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("from_rebound_caller")),
+        "rebound alias must not fabricate deferred-global edges: {:?}",
+        diags_for(&rebound_all, &rebound_helpers)
+    );
+}
+
+#[test]
+fn non_top_level_source_inside_function_body_emits_one_event_with_caller_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let entry = tmp.path().join("entry.R");
+    let src = "f <- function() { source(\"x.R\"); 1 }\nf()\nf()\n";
+    std::fs::write(&entry, src).unwrap();
+
+    let (_, reports) =
+        check_entrypoint_files(tmp.path(), &[(&entry, src)], SourceBudgets::default());
+    let report = report_for(&reports, &entry);
+    let non_top_level: Vec<_> = report
+        .events
+        .iter()
+        .filter(|e| e.fallback == Some(SourceFallbackReason::NonTopLevel))
+        .collect();
+    assert_eq!(
+        non_top_level.len(),
+        1,
+        "expected exactly one deduped NonTopLevel event, got {:?}",
+        report.events
+    );
+    assert_eq!(
+        non_top_level[0].caller_path,
+        entry.to_string_lossy().as_ref(),
+        "NonTopLevel event must carry non-empty caller_path"
+    );
+}
+
+#[test]
+fn editor_facts_for_does_not_overwrite_cached_entrypoint_report() {
+    let tmp = tempfile::tempdir().unwrap();
+    let entry = tmp.path().join("entry.R");
+    let entry_key = entry.to_string_lossy().into_owned();
+    let initial_src = "x <- 1L\n";
+    std::fs::write(&entry, initial_src).unwrap();
+
+    let mut project = Project::new();
+    project.set_script_entrypoint(Some(ScriptEntrypointOptions::new(tmp.path().to_path_buf())));
+    project.add_file(entry_key.clone(), parse(&entry, initial_src));
+    let _ = project.check();
+    let before = project
+        .script_entrypoint_report(&entry_key)
+        .expect("report after check")
+        .clone();
+
+    // Update buffer without calling check_incremental(), then request editor facts.
+    let updated_src = "source(\"missing.R\")\nx <- 2L\n";
+    project.update_file(entry_key.clone(), Arc::new(parse(&entry, updated_src)));
+    let _ = project.editor_facts_for(&entry_key);
+    let after = project
+        .script_entrypoint_report(&entry_key)
+        .expect("report still present");
+    assert_eq!(
+        *after, before,
+        "editor_facts_for must not persist a report ahead of diagnostics"
     );
 }

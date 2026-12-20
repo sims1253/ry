@@ -448,12 +448,7 @@ pub(crate) fn run_dump_facts(
     let mut contexts = Vec::new();
     let mut exported = Vec::new();
     for group in groups {
-        let script_entrypoint = ry_checker::frontend::script_entrypoint_options(
-            group.key.as_deref(),
-            &group.context,
-            &cfg,
-            &group.resolution_root,
-        );
+        let script_entrypoint = pipeline::script_entrypoint_for_group(&group, &cfg);
         let input = pipeline::CheckInput::new(
             &parsed,
             &group.indices,

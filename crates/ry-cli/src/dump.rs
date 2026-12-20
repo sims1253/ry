@@ -532,12 +532,7 @@ pub(crate) fn run_dump_types(
         for (path, reason) in &group.context.degraded_scopes {
             crate::eprintln_safe!("{}", reason.notice(path));
         }
-        let script_entrypoint = ry_checker::frontend::script_entrypoint_options(
-            group.key.as_deref(),
-            &group.context,
-            &cfg,
-            &group.resolution_root,
-        );
+        let script_entrypoint = pipeline::script_entrypoint_for_group(&group, &cfg);
         let input = pipeline::CheckInput::new(
             &parsed,
             &group.indices,

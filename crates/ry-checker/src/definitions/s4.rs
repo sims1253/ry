@@ -46,6 +46,13 @@ pub(crate) struct S4Inventory {
     computed_class: bool,
 }
 
+/// Source location of a top-level `setClass()` call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClassDefinitionRef {
+    pub(crate) path: String,
+    pub(crate) span: ry_core::Span,
+}
+
 /// What a top-level `setClass()` call with literal arguments declares.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct S4Class {
@@ -61,6 +68,8 @@ pub(crate) struct S4Class {
     /// Whether the class definition uses a bare `setClass`, `representation`,
     /// `prototype`, `list`, or `c` head that an open search path could mask.
     pub(crate) bare_head: bool,
+    /// Source location of the defining `setClass()` call, when recorded.
+    pub(crate) definition: Option<ClassDefinitionRef>,
 }
 
 /// What a proven class chain declares for its instances.
@@ -105,6 +114,11 @@ impl S4ClassChain<'_> {
 
     pub(crate) fn bare_head(&self) -> bool {
         self.classes.iter().any(|class| class.bare_head)
+    }
+
+    /// The concrete class whose `setClass()` call anchors this chain.
+    pub(crate) fn defining_class(&self) -> Option<&S4Class> {
+        self.classes.first().copied()
     }
 }
 
@@ -621,6 +635,7 @@ mod tests {
                 attributes: vec!["tag".into()],
                 contains: vec![],
                 bare_head: true,
+                ..S4Class::default()
             },
         );
         inv.note_class_definition(Some("Child"));
@@ -632,6 +647,7 @@ mod tests {
                 attributes: vec!["extra".into()],
                 contains: vec!["Base".into()],
                 bare_head: false,
+                ..S4Class::default()
             },
         );
         assert_eq!(

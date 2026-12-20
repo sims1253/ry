@@ -909,6 +909,7 @@ impl Checker {
         lookup_name: &str,
         head: &CallHead,
         arg_types: &[RType],
+        arg_origins: &[Option<crate::value_origin::ValueOrigin>],
         args: &[Arg],
         scope: &Scope,
         span: Span,
@@ -928,7 +929,7 @@ impl Checker {
                     scope,
                     span,
                 );
-                self.check_contract_demand(lookup_name, head, args, arg_types);
+                self.check_contract_demand(lookup_name, head, args, arg_types, arg_origins);
             }
             ResolvedCallee::Stub(signature) => {
                 self.check_typeshed_call_arguments(
@@ -937,11 +938,12 @@ impl Checker {
                     signature,
                     args,
                     arg_types,
+                    arg_origins,
                     span,
                 );
             }
             _ => {
-                self.check_contract_demand(lookup_name, head, args, arg_types);
+                self.check_contract_demand(lookup_name, head, args, arg_types, arg_origins);
             }
         }
         self.check_declaration_call(

@@ -1177,6 +1177,30 @@ impl Project {
         symbols
     }
 
+    /// Return the exact parsed source file snapshot for `path` from the current
+    /// project snapshot (`self.files`, cached symbol query sourced snapshots, or
+    /// the cached `ScriptSourceGraph::parsed_disk`), avoiding both disk re-reads
+    /// and source string clones.
+    pub fn source_file_for(&self, path: &str) -> Option<Arc<SourceFile>> {
+        if let Some((_, file)) = self.files.iter().find(|(p, _)| p == path) {
+            return Some(Arc::clone(file));
+        }
+        if let Some(file) = self.last_symbol_sources.get(path) {
+            return Some(Arc::clone(file));
+        }
+        if let Some((sources, graph)) = &self.script_source_cache {
+            if let Some(identity) = ry_config::scoped_path_identity(Path::new(path))
+                && let Some(Some(file)) = sources.get(&identity)
+            {
+                return Some(Arc::clone(file));
+            }
+            if let Some(file) = graph.source_file_for(path) {
+                return Some(file);
+            }
+        }
+        None
+    }
+
     /// Return the exact source text for `path` from the current project
     /// snapshot (`self.files`, cached symbol query sourced snapshots, or
     /// the cached `ScriptSourceGraph::parsed_disk`), avoiding disk

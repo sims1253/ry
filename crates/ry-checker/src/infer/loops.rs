@@ -48,6 +48,9 @@ pub(crate) fn join_path(paths: &mut Option<Box<Scope>>, incoming: &Scope) {
     joined
         .lexical_definitions
         .retain(|name, definition| incoming.lexical_definition(name) == Some(*definition));
+    joined
+        .value_origins
+        .retain(|name, origin| incoming.value_origin(name) == Some(origin));
     if !joined.binding_origins.is_empty() || !incoming.binding_origins.is_empty() {
         let origin_names: Vec<String> = joined
             .binding_origins
@@ -238,11 +241,13 @@ impl Checker {
             let scalar_before = scope.scalar_asserted_bindings.clone();
             let vector_before = scope.loop_vector_bindings.clone();
             let origins_before = scope.binding_origins.clone();
+            let value_origins_before = scope.value_origins.clone();
             scope.uncertainty |= exit.uncertainty;
             if exit.data_mask_env_unknown() {
                 scope.invalidate_data_mask_env();
             }
             let exit_origins = exit.binding_origins;
+            let exit_value_origins = exit.value_origins;
             for (binding, ty) in exit.bindings {
                 let list_origin = exit.list_origin_bindings.contains(&binding);
                 let exit_origin = exit_origins
@@ -274,9 +279,16 @@ impl Checker {
                         .filter(|definition| {
                             entered || scope.lexical_definition(&binding) == Some(*definition)
                         });
+                let value_origin = exit_value_origins
+                    .get(&binding)
+                    .cloned()
+                    .filter(|origin| entered || value_origins_before.get(&binding) == Some(origin));
                 scope.insert(binding.clone(), ty);
                 if origin != crate::use_facts::TypeOrigin::Inferred {
                     scope.set_binding_origin(binding.clone(), origin);
+                }
+                if let Some(vo) = value_origin {
+                    scope.set_value_origin(binding.clone(), vo);
                 }
                 if list_origin {
                     scope.mark_list_origin(binding.clone());

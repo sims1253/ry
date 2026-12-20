@@ -1642,6 +1642,7 @@ impl IndexWriter {
                         supports_diagnostic_data
                             .then(|| diagnostic_origin(&path, version, generation)),
                         None,
+                        &|_| None,
                     );
                     by_uri.insert(uri, warnings);
                 }
@@ -1855,7 +1856,23 @@ impl IndexWriter {
             let ProjectCheckResult {
                 diagnostics: per_file,
                 files: checked_files,
+                related_sources,
             } = result;
+            let resolve_related = |target_path: &str| {
+                if !supports_related_information {
+                    return None;
+                }
+                let text = checked_files
+                    .get(target_path)
+                    .or_else(|| related_sources.get(target_path))
+                    .map(|file| file.source.as_str())?;
+                let uri = match open_uris.get(target_path) {
+                    Some((uris, _)) if uris.len() == 1 => uris[0].clone(),
+                    Some(_) => return None,
+                    None => path_to_uri(target_path),
+                };
+                Some((uri, text))
+            };
             for (diagnostic_path, diagnostics) in per_file {
                 let Some(file) = checked_files.get(&diagnostic_path) else {
                     continue;
@@ -1864,8 +1881,8 @@ impl IndexWriter {
                     continue;
                 }
                 let uris = publication_uris(&diagnostic_path);
-                // Related items share the diagnostic's display path, so they
-                // have a location only when that path names one document.
+                // A related item has a location only when its display path
+                // names one unambiguous document.
                 let related_uri = uris
                     .first()
                     .filter(|_| uris.len() == 1 && supports_related_information);
@@ -1879,6 +1896,7 @@ impl IndexWriter {
                         .filter(|_| supports_diagnostic_data)
                         .map(|version| diagnostic_origin(&diagnostic_path, *version, generation)),
                     related_uri,
+                    &resolve_related,
                 );
                 outgoing.push((diagnostic_path, Some(diagnostics)));
             }

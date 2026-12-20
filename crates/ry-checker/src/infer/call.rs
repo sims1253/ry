@@ -830,6 +830,7 @@ impl Checker {
             &lookup_name,
             &call.head,
             &call.arg_types,
+            &call.arg_origins,
             args,
             scope,
             span,
@@ -901,9 +902,14 @@ impl Checker {
         // The lexical-callable stage. Must run before the constructor and
         // dispatch stages below so a local binding shadows a same-named
         // builtin (R's lexical scoping).
-        if let Some(t) =
-            self.infer_lexical_callable_call(&name, args, &call.arg_types, span, &call.head)
-        {
+        if let Some(t) = self.infer_lexical_callable_call(
+            &name,
+            args,
+            &call.arg_types,
+            &call.arg_origins,
+            span,
+            &call.head,
+        ) {
             return t;
         }
 
@@ -1375,10 +1381,23 @@ impl Checker {
             .as_ref()
             .map(|signature| (signature, match_params(&signature.params, args)));
         let mut arg_types: Vec<RType> = Vec::with_capacity(args.len());
+        let mut arg_origins: Vec<Option<crate::value_origin::ValueOrigin>> =
+            Vec::with_capacity(args.len());
         for (index, a) in args.iter().enumerate() {
             let declared_mode = declared_binding
                 .as_ref()
                 .and_then(|(signature, bindings)| eval_mode_for_arg(signature, bindings, index));
+            let is_masked_arg = matches!(
+                declared_mode,
+                Some(EvalMode::DataMask | EvalMode::TidySelect)
+            ) && supplied_data_mask_source
+                .as_ref()
+                .is_some_and(|(source_index, _, _)| *source_index != index);
+            let arg_origin = if is_masked_arg {
+                None
+            } else {
+                self.value_origin_for_expr(&a.value, scope)
+            };
             let user_dispatch = head.inherited_s3_metadata
                 || user_function.is_some()
                 || supplied_data_mask_source
@@ -1416,6 +1435,7 @@ impl Checker {
                 // declared-contract checks.
                 let mut unevaluated = scope.independent_execution_scope();
                 arg_types.push(self.infer_discarding(&a.value, &mut unevaluated));
+                arg_origins.push(None);
                 continue;
             }
             if let Some(parameter) = user_param
@@ -1430,6 +1450,7 @@ impl Checker {
                     self.infer_user_param_arg(parameter, forced, &a.value, scope)
             {
                 arg_types.push(captured);
+                arg_origins.push(None);
                 continue;
             }
             if let Some((_, data, _)) = supplied_data_mask_source
@@ -1437,6 +1458,7 @@ impl Checker {
                 .filter(|(source_index, _, _)| *source_index == index)
             {
                 arg_types.push(data.clone());
+                arg_origins.push(arg_origin);
                 continue;
             }
             // An unnamed `!!!expr` argument is rlang's list-splicing idiom
@@ -1512,9 +1534,11 @@ impl Checker {
                 self.infer_with_injection(value, scope, injection)
             };
             arg_types.push(if spliced { RType::unknown() } else { inferred });
+            arg_origins.push(if spliced { None } else { arg_origin });
         }
         CallResolution {
             arg_types,
+            arg_origins,
             head,
             locally_shadows_stub: false,
         }
@@ -1581,11 +1605,13 @@ impl Checker {
     /// inferred `fn_sig` resolves to the signature's return type (this is
     /// what makes `c <- make_counter(); v <- c()` work). Qualified calls
     /// bypass local bindings: `pkg::f()` selects `f` from `pkg`.
+    #[allow(clippy::too_many_arguments)]
     fn infer_lexical_callable_call(
         &mut self,
         name: &str,
         args: &[Arg],
         arg_types: &[RType],
+        arg_origins: &[Option<crate::value_origin::ValueOrigin>],
         span: Span,
         head: &CallHead,
     ) -> Option<RType> {
@@ -1612,7 +1638,7 @@ impl Checker {
             // choice (no false positives, possible false negatives).
             return Some(RType::unknown());
         }
-        if let Some(result) = self.callable_function_union(t, args, arg_types) {
+        if let Some(result) = self.callable_function_union(t, args, arg_types, arg_origins) {
             return Some(result);
         }
         // An arithmetic result of unknown mode is not a function either
@@ -1672,6 +1698,7 @@ impl Checker {
         ty: &RType,
         args: &[Arg],
         arg_types: &[RType],
+        arg_origins: &[Option<crate::value_origin::ValueOrigin>],
     ) -> Option<RType> {
         let members = ty.members.as_ref()?;
         if ty.mode != Mode::Union || !members.iter().any(|member| member.mode == Mode::Function) {
@@ -1696,7 +1723,11 @@ impl Checker {
                     .iter()
                     .all(|expected| types_provably_incompatible(actual, expected))
             {
-                self.emit(
+                let mut related = Vec::new();
+                if let Some(Some(origin)) = arg_origins.get(index) {
+                    origin.push_related(&mut related);
+                }
+                self.emit_related(
                     Severity::Error,
                     args[index].span,
                     "RY092",
@@ -1705,6 +1736,7 @@ impl Checker {
                         index + 1,
                         actual.mode
                     ),
+                    related,
                 );
             }
         }
@@ -1800,6 +1832,7 @@ impl Checker {
 /// Inferred actuals paired with the call head selected before evaluation.
 struct CallResolution {
     arg_types: Vec<RType>,
+    arg_origins: Vec<Option<crate::value_origin::ValueOrigin>>,
     head: CallHead,
     locally_shadows_stub: bool,
 }

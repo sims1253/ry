@@ -105,10 +105,24 @@ impl Diagnostic {
         self
     }
 
-    /// Attach related locations, keeping the first [`MAX_RELATED`].
-    pub fn with_related(mut self, mut related: Vec<Related>) -> Self {
-        related.truncate(MAX_RELATED);
-        self.related = related;
+    /// Attach related locations, deduplicating `(path, span, message)` while
+    /// preserving order and keeping the first [`MAX_RELATED`].
+    pub fn with_related(mut self, related: Vec<Related>) -> Self {
+        let mut deduped = Vec::with_capacity(related.len().min(MAX_RELATED));
+        for item in related {
+            if !deduped.iter().any(|existing: &Related| {
+                existing.path == item.path
+                    && existing.span.start == item.span.start
+                    && existing.span.end == item.span.end
+                    && existing.message == item.message
+            }) {
+                deduped.push(item);
+                if deduped.len() == MAX_RELATED {
+                    break;
+                }
+            }
+        }
+        self.related = deduped;
         self
     }
 

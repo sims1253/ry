@@ -100,6 +100,16 @@ impl Checker {
             }
             _ => scope.clear_condition_aliases(),
         }
+        // Value-origin provenance dies with any binding a call may rebind.
+        match effect {
+            CallEffect::None | CallEffect::RunsCallerCode => {}
+            CallEffect::Writes(writes) if !writes.opaque => {
+                scope.retain_value_origins(|name| {
+                    !writes.names.contains(semantic_argument_name(name))
+                });
+            }
+            _ => scope.clear_value_origins(),
+        }
         // A failed-namespace fact (RY123) dies with any call that could
         // load a namespace, including one that runs caller code (a
         // callback may itself load the package); only inert calls keep it.

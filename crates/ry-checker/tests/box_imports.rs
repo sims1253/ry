@@ -85,9 +85,15 @@ fn box_fixtures() {
         callers += 1;
         let mut checker = Checker::new(&path.to_string_lossy());
         let diagnostics = checker.check(&parse(&path, &source));
-        // Attached and member box calls carry no call-site binding evidence.
+        // Attached and member box calls carry no call-site binding evidence;
+        // a local function shadowing the attachment may still explain RY040.
+        let path_str = path.to_string_lossy();
         assert!(
-            diagnostics.iter().all(|d| d.related.is_empty()),
+            diagnostics.iter().all(|d| {
+                d.related
+                    .iter()
+                    .all(|r| r.path == path_str.as_ref() && !matches!(d.code, "RY090" | "RY091"))
+            }),
             "{}: {diagnostics:?}",
             path.display()
         );

@@ -22,7 +22,11 @@ impl Checker {
         let bare = semantic_argument_name(semantic_name);
         let target = assertion_call_target(bare)?;
         if let Some(Expr::Ident { name: var, .. }) = args.first().map(|a| &a.value) {
+            let preserved_origin = scope.value_origin(var).cloned();
             scope.insert(var.clone(), target);
+            if let Some(origin) = preserved_origin {
+                scope.set_value_origin(var.clone(), origin);
+            }
         }
         Some(RType::new(Mode::Null, Length::Zero))
     }
@@ -297,8 +301,25 @@ impl Checker {
                 // its parameter target.
                 if !params_degraded {
                     let subject_label = var.unwrap_or(&assertion.subject_param);
+                    let mut related = Vec::new();
+                    if let Some(user_fn) = resolution.head.user_function()
+                        && let Some(param_index) = user_fn
+                            .params
+                            .iter()
+                            .position(|p| p.name == assertion.subject_param)
+                    {
+                        related.push(crate::value_origin::user_param_related(
+                            user_fn,
+                            param_index,
+                            &assertion.subject_param,
+                            lookup_name,
+                        ));
+                    }
+                    if let Some(Some(origin)) = resolution.arg_origins.get(subject_index) {
+                        origin.push_related(&mut related);
+                    }
                     if size_disjoint && !standalone_check_provably_rejects(actual, &target) {
-                        self.emit(
+                        self.emit_related(
                             Severity::Error,
                             args[subject_index].span,
                             "RY092",
@@ -306,9 +327,10 @@ impl Checker {
                                 "argument `{subject_label}` to `{lookup_name}` has incompatible length (`{actual}`), expected length {}",
                                 explicit_size.map_or("unknown".to_string(), |l| format!("{l:?}"))
                             ),
+                            related,
                         );
                     } else {
-                        self.emit(
+                        self.emit_related(
                             Severity::Error,
                             args[subject_index].span,
                             "RY092",
@@ -316,6 +338,7 @@ impl Checker {
                                 "argument `{subject_label}` to `{lookup_name}` is `{actual}`, expected {}",
                                 expected_type_label(&target)
                             ),
+                            related,
                         );
                     }
                 }
@@ -323,7 +346,11 @@ impl Checker {
             } else if let Some(var) = var
                 && !checkmate_missing_weakens
             {
+                let preserved_origin = scope.value_origin(var).cloned();
                 scope.insert(var.to_string(), target.clone());
+                if let Some(origin) = preserved_origin {
+                    scope.set_value_origin(var.to_string(), origin);
+                }
                 narrowed_target = true;
             }
         }

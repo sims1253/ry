@@ -107,6 +107,12 @@ impl Checker {
         }
         for parameter in params {
             fn_scope.insert_parameter(parameter.name.clone(), RType::unknown());
+            if !self.discarding {
+                fn_scope.set_value_origin(
+                    parameter.name.clone(),
+                    crate::value_origin::ValueOrigin::parameter(&self.path, parameter),
+                );
+            }
             self.record_symbol_param(&parameter.name, parameter.span);
         }
         // RY110's `map`-family provenance (issue #479) resolves by bare
@@ -182,6 +188,12 @@ impl Checker {
                 fn_scope.insert_parameter_default(p.name.clone(), t);
             } else {
                 fn_scope.insert_parameter(p.name.clone(), t);
+            }
+            if !self.discarding {
+                fn_scope.set_value_origin(
+                    p.name.clone(),
+                    crate::value_origin::ValueOrigin::parameter(&self.path, p),
+                );
             }
         }
         self.symbol_restore_frame();

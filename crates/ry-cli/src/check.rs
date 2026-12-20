@@ -1064,11 +1064,16 @@ fn run_check_once(
             group.context,
             script_entrypoint,
         );
+        let mut related_sources = HashMap::new();
         let checked = check_project(
             input,
             adopted.records,
             ctx.statistics.then_some(&mut opacity),
+            &mut related_sources,
         );
+        for (path, text) in related_sources {
+            srcs.entry(path).or_insert(text);
+        }
         debug_assert_eq!(files.len(), checked.len());
         for (file, (path, diagnostics)) in files.iter().zip(checked) {
             let filter = ctx

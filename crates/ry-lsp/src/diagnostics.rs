@@ -94,10 +94,27 @@ pub(super) fn make_fix_action(uri: &Uri, diag: &LspDiagnostic) -> Option<CodeAct
 /// information and the display path names exactly one document. Related
 /// items in this same file whose spans fit `text` then become
 /// `relatedInformation`; others are dropped, never relocated.
+#[cfg(test)]
 pub(super) fn diagnostic_to_lsp_with_source(
     d: &RyDiagnostic,
     text: &str,
     related_uri: Option<&Uri>,
+) -> LspDiagnostic {
+    diagnostic_to_lsp_with_related(d, text, related_uri, &|_| None)
+}
+
+/// Convert a ry diagnostic with support for both same-file and cross-file
+/// `relatedInformation`.
+///
+/// For same-file items (`related.path == d.path`), uses `related_uri` and
+/// `text`. For cross-file items, queries `resolve_related(&related.path)` to
+/// obtain that file's own URI and source snapshot; items whose target source
+/// is unavailable or whose span does not fit that source are dropped honestly.
+pub(super) fn diagnostic_to_lsp_with_related<'a>(
+    d: &RyDiagnostic,
+    text: &str,
+    related_uri: Option<&Uri>,
+    resolve_related: &(dyn Fn(&str) -> Option<(Uri, &'a str)> + 'a),
 ) -> LspDiagnostic {
     let start = byte_offset_to_position(text, d.span.start);
     let end = byte_offset_to_position(text, d.span.end);
@@ -114,33 +131,35 @@ pub(super) fn diagnostic_to_lsp_with_source(
         Severity::Warning => Some(DiagnosticSeverity::WARNING),
         Severity::Info => Some(DiagnosticSeverity::INFORMATION),
     };
+    let related_items: Vec<_> = d
+        .related
+        .iter()
+        .filter_map(|related| {
+            let (uri, target_text) = if related.path == d.path {
+                (related_uri?.clone(), text)
+            } else {
+                resolve_related(&related.path)?
+            };
+            let range = related.range_in(target_text)?;
+            Some(DiagnosticRelatedInformation {
+                location: Location {
+                    uri,
+                    range: Range {
+                        start: byte_offset_to_position(target_text, range.start),
+                        end: byte_offset_to_position(target_text, range.end),
+                    },
+                },
+                message: related.message.clone(),
+            })
+        })
+        .collect();
     LspDiagnostic {
         range: Range { start, end },
         severity,
         code: Some(NumberOrString::String(d.code.to_string())),
         source: Some("ry".to_string()),
         message: ry_checker::format::labelled_message(d).into_owned(),
-        related_information: related_uri.and_then(|uri| {
-            let related: Vec<_> = d
-                .related
-                .iter()
-                .filter(|related| related.path == d.path)
-                .filter_map(|related| {
-                    let range = related.range_in(text)?;
-                    Some(DiagnosticRelatedInformation {
-                        location: Location {
-                            uri: uri.clone(),
-                            range: Range {
-                                start: byte_offset_to_position(text, range.start),
-                                end: byte_offset_to_position(text, range.end),
-                            },
-                        },
-                        message: related.message.clone(),
-                    })
-                })
-                .collect();
-            (!related.is_empty()).then_some(related)
-        }),
+        related_information: (!related_items.is_empty()).then_some(related_items),
         ..Default::default()
     }
 }

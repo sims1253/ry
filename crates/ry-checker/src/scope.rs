@@ -250,6 +250,10 @@ pub struct Scope {
     /// Non-inferred provenance for bindings whose type came from an adopted
     /// declaration (or a join involving one). Absent means `TypeOrigin::Inferred`.
     pub(crate) binding_origins: FxMap<String, crate::use_facts::TypeOrigin>,
+    /// Proven value/schema origin locations for diagnostic `related` notes (#581).
+    /// Cleared on reassignment, invalidation, and fresh execution frames;
+    /// preserved on narrowing and kept across branch merges only when equal.
+    pub(crate) value_origins: PersistentMap<String, crate::value_origin::ValueOrigin>,
     /// Bare-identifier function aliases, keyed by the local binding name.
     /// The value is the ultimate semantic callee name used by call inference.
     pub function_aliases: FxMap<String, String>,
@@ -343,6 +347,7 @@ impl Scope {
         scope.loop_vector_bindings.clear();
         scope.known_strings.clear();
         scope.condition_aliases.clear();
+        scope.value_origins.clear();
         scope.unreachable = false;
         // The new frame's code is never the syntactic operand of the
         // caller's in-flight `[` argument, so data.table select forms
@@ -448,6 +453,7 @@ impl Scope {
                 .chain(self.loop_vector_bindings.iter())
                 .chain(self.default_parameter_bindings.iter())
                 .chain(self.binding_origins.keys())
+                .chain(self.value_origins.keys())
                 .chain(self.list_origin_bindings.iter())
                 .chain(self.lexical_functions.iter())
                 .chain(self.lexical_definitions.keys())
@@ -472,6 +478,7 @@ impl Scope {
         self.list_origin_bindings.clear();
         self.default_parameter_bindings.clear();
         self.binding_origins.clear();
+        self.value_origins.clear();
         self.function_aliases.clear();
         self.keep_box_calls_after_writes();
         self.lexical_functions.clear();
@@ -615,6 +622,9 @@ impl Scope {
         if !self.binding_origins.is_empty() {
             self.binding_origins.remove(&name);
         }
+        if !self.value_origins.is_empty() {
+            self.value_origins.remove(&name);
+        }
         if !self.narrowed_bindings.is_empty() {
             self.narrowed_bindings.remove(&name);
         }
@@ -698,6 +708,9 @@ impl Scope {
         if !self.binding_origins.is_empty() {
             self.binding_origins.remove(&name);
         }
+        if !self.value_origins.is_empty() {
+            self.value_origins.remove(&name);
+        }
         let previous = self.bindings.insert(name.clone(), t);
         self.finish_binding_change(journal, previous);
         self.parameter_bindings.insert(name.clone());
@@ -726,6 +739,50 @@ impl Scope {
         } else {
             self.binding_origins.insert(name, origin);
         }
+    }
+
+    pub(crate) fn value_origin(&self, name: &str) -> Option<&crate::value_origin::ValueOrigin> {
+        self.value_origins.get(name)
+    }
+
+    pub(crate) fn set_value_origin(
+        &mut self,
+        name: impl Into<String>,
+        origin: crate::value_origin::ValueOrigin,
+    ) {
+        let name = name.into();
+        if self.value_origins.get(&name) == Some(&origin) {
+            return;
+        }
+        self.journal_value_origin(&name);
+        self.value_origins.insert(name, origin);
+    }
+
+    pub(crate) fn clear_value_origin(&mut self, name: &str) {
+        if !self.value_origins.contains_key(name) {
+            return;
+        }
+        self.journal_value_origin(name);
+        self.value_origins.remove(name);
+    }
+
+    pub(crate) fn retain_value_origins(&mut self, keep: impl Fn(&str) -> bool) {
+        if self.value_origins.is_empty() {
+            return;
+        }
+        let lost: Vec<String> = self
+            .value_origins
+            .keys()
+            .filter(|name| !keep(name))
+            .cloned()
+            .collect();
+        for name in lost {
+            self.clear_value_origin(&name);
+        }
+    }
+
+    pub(crate) fn clear_value_origins(&mut self) {
+        self.retain_value_origins(|_| false);
     }
 
     pub(crate) fn mark_list_origin(&mut self, name: impl Into<String>) {

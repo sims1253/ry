@@ -665,30 +665,33 @@ impl SymbolCapture {
     }
 }
 
-/// Extract literal string names from a `rm(..., list = ...)` argument.
-fn literal_string_list(expr: &Expr) -> Option<Vec<String>> {
-    match expr {
-        Expr::String(s, _) => Some(vec![s.clone()]),
-        Expr::Call { func, args, .. }
-            if callee_name(func).is_some_and(|name| bare_name(canonical_key(&name)) == "c") =>
-        {
-            let mut names = Vec::with_capacity(args.len());
-            for arg in args {
-                if arg.name.is_some() {
-                    return None;
-                }
-                match &arg.value {
-                    Expr::String(s, _) => names.push(s.clone()),
-                    _ => return None,
-                }
-            }
-            Some(names)
-        }
-        _ => None,
-    }
-}
-
 impl Checker {
+    /// Extract literal string names from a `rm(..., list = ...)` argument,
+    /// requiring `base` provenance for `c(...)`.
+    fn literal_string_list(&self, expr: &Expr, scope: &Scope) -> Option<Vec<String>> {
+        match expr {
+            Expr::String(s, _) => Some(vec![s.clone()]),
+            Expr::Call { func, args, .. }
+                if callee_name(func).is_some_and(|name| {
+                    bare_name(canonical_key(&name)) == "c" && self.base_call_head(&name, scope)
+                }) =>
+            {
+                let mut names = Vec::with_capacity(args.len());
+                for arg in args {
+                    if arg.name.is_some() {
+                        return None;
+                    }
+                    match &arg.value {
+                        Expr::String(s, _) => names.push(s.clone()),
+                        _ => return None,
+                    }
+                }
+                Some(names)
+            }
+            _ => None,
+        }
+    }
+
     /// Enable symbol identity capture for Go-to-Definition and Find-References.
     pub(crate) fn enable_symbol_capture(&mut self, project: Arc<ProjectSymbols>) {
         self.symbol_capture = Some(Box::new(SymbolCapture::new(project)));
@@ -957,7 +960,7 @@ impl Checker {
                 let mut has_pos = false;
                 for arg in args {
                     match arg.name.as_deref() {
-                        Some("list") => match literal_string_list(&arg.value) {
+                        Some("list") => match self.literal_string_list(&arg.value, scope) {
                             Some(list) => names.extend(list),
                             None => saw_dynamic = true,
                         },
@@ -1388,9 +1391,11 @@ impl Checker {
         // later top-level `source()`). Defer resolution until top-level
         // execution finishes; top-level calls stay strictly order-sensitive.
         if !qualified
-            && self.script_entrypoint.is_some()
+            && self
+                .script_entrypoint
+                .as_ref()
+                .is_some_and(|state| state.in_fn_body())
             && let Some(capture) = self.symbol_capture.as_mut()
-            && !capture.is_top_level()
         {
             capture.deferred_calls.push((lookup_name.to_string(), span));
         }

@@ -1291,11 +1291,33 @@ impl Project {
         } else if let Some(options) = self.script_entrypoint.clone() {
             let (sources, graph) = self.script_sources_and_graph(&options);
             let box_modules = self.build_box_modules();
-            let missing: Vec<(String, Arc<SourceFile>)> = self
-                .files
-                .iter()
+            // Include both registered files and disk-sourced snapshots loaded
+            // through `source()` so references inside unopened disk helpers are
+            // found while unrelated scripts stay excluded.
+            let mut candidate_paths: Vec<String> = Vec::new();
+            let mut candidates: Vec<(String, Arc<SourceFile>)> = Vec::new();
+            let mut seen_paths: HashSet<String> = HashSet::new();
+            for (file_path, file) in &self.files {
+                if seen_paths.insert(file_path.clone()) {
+                    candidate_paths.push(file_path.clone());
+                    candidates.push((file_path.clone(), Arc::clone(file)));
+                }
+            }
+            for (file_path, file) in &self.last_symbol_sources {
+                if seen_paths.insert(file_path.clone()) {
+                    candidate_paths.push(file_path.clone());
+                    candidates.push((file_path.clone(), Arc::clone(file)));
+                }
+            }
+            for file in graph.parsed_disk_files() {
+                if seen_paths.insert(file.path.clone()) {
+                    candidate_paths.push(file.path.clone());
+                    candidates.push((file.path.clone(), Arc::clone(file)));
+                }
+            }
+            let missing: Vec<(String, Arc<SourceFile>)> = candidates
+                .into_iter()
                 .filter(|(file_path, _)| !self.symbol_facts_cache.contains_key(file_path))
-                .map(|(file_path, file)| (file_path.clone(), Arc::clone(file)))
                 .collect();
             let computed: Vec<(
                 String,
@@ -1322,11 +1344,11 @@ impl Project {
                 self.last_symbol_sources.extend(sourced);
                 self.symbol_facts_cache.insert(file_path, facts);
             }
-            self.files
-                .iter()
-                .filter_map(|(file_path, _)| {
-                    let facts = self.symbol_facts_cache.get(file_path)?.clone();
-                    Some((file_path.clone(), facts))
+            candidate_paths
+                .into_iter()
+                .filter_map(|file_path| {
+                    let facts = self.symbol_facts_cache.get(&file_path)?.clone();
+                    Some((file_path, facts))
                 })
                 .collect()
         } else {
@@ -1456,6 +1478,7 @@ impl Project {
         self.audit_twin = None;
         self.audit_stale_paths.clear();
         self.script_source_cache = None;
+        self.clear_symbol_cache();
         self.collected_files.clear();
         self.file_known_vars.clear();
         self.dirty_paths = self.files.iter().map(|(p, _)| p.clone()).collect();

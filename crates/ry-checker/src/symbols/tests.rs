@@ -770,6 +770,9 @@ fn script_entrypoint_self_recursion_and_forward_refs_resolve() {
 fact <- function(n) {
   if (n <= 1L) 1L else n * fact(n - 1L)
 }
+base::local({
+  late_helper()
+})
 caller <- function() {
   late_helper()
 }
@@ -800,7 +803,14 @@ late_helper <- function() 1L
         vec![fact_def, fact_call]
     );
 
-    let helper_call = nth_offset(src, "late_helper()", 0);
+    // Eager `base::local({ late_helper() })` must not falsely resolve forward.
+    let eager_call = nth_offset(src, "late_helper()", 0);
+    assert!(
+        project.goto_definition(&entry_path, eager_call).is_none(),
+        "eager base::local() call should not defer forward resolution"
+    );
+
+    let helper_call = nth_offset(src, "late_helper()", 1);
     let helper_def = nth_offset(src, "late_helper <-", 0);
     assert_eq!(
         project
@@ -1001,4 +1011,95 @@ use_it <- function() {
     let h_target = project.goto_definition("R/a.R", blk_helper_call).unwrap();
     assert_eq!(h_target.path, "R/a.R");
     assert_eq!(h_target.span.start, blk_helper_def);
+}
+
+#[test]
+fn rm_list_requires_base_c_provenance() {
+    let shadowed_src = "\
+c <- function(...) \"x\"
+x <- 1L
+rm(list = c(\"y\"))
+x + 1L
+";
+    let base_src = "\
+c <- function(...) \"x\"
+x <- 1L
+rm(list = base::c(\"y\"))
+x + 1L
+";
+    let mut shadowed = pkg_project_with("rmshad", &[("R/a.R", shadowed_src)]);
+    let shadowed_use = nth_offset(shadowed_src, "x + 1L", 0);
+    assert!(
+        shadowed.goto_definition("R/a.R", shadowed_use).is_none(),
+        "shadowed c() inside rm(list = ...) must conservatively invalidate the frame"
+    );
+
+    let mut base = pkg_project_with("rmbase", &[("R/a.R", base_src)]);
+    let base_def = nth_offset(base_src, "x <- 1L", 0);
+    let base_use = nth_offset(base_src, "x + 1L", 0);
+    let target = base.goto_definition("R/a.R", base_use).unwrap();
+    assert_eq!(target.path, "R/a.R");
+    assert_eq!(target.span.start, base_def);
+}
+
+#[test]
+fn script_entrypoint_find_references_includes_disk_sourced_helper_and_check_resets_cache() {
+    let fixture = ry_testkit::FixtureProject::empty().unwrap();
+    let helper_src = "\
+helper <- function() 1L
+helper()
+";
+    let unrelated_src = "\
+helper <- function() 2L
+helper()
+";
+    let main_src = "\
+source(\"helper.R\")
+helper()
+";
+    fixture.write_file("helper.R", helper_src).unwrap();
+    fixture.write_file("unrelated.R", unrelated_src).unwrap();
+    fixture.write_file("main.R", main_src).unwrap();
+    let helper_path = fixture.path("helper.R").to_string_lossy().into_owned();
+    let main_path = fixture.path("main.R").to_string_lossy().into_owned();
+
+    // Only register main.R; helper.R and unrelated.R stay disk-only.
+    let mut project = Project::new();
+    project.set_script_entrypoint(Some(ScriptEntrypointOptions::new(
+        fixture.root().to_path_buf(),
+    )));
+    project.add_file(main_path.clone(), parse(&main_path, main_src));
+
+    let helper_def = nth_offset(helper_src, "helper <-", 0);
+    let helper_internal_call = nth_offset(helper_src, "helper()", 0);
+    let main_call = nth_offset(main_src, "helper()", 0);
+
+    let refs = project.find_references(&main_path, main_call, true);
+    let summary: Vec<_> = refs
+        .iter()
+        .map(|l| (l.path.as_str(), l.span.start))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (helper_path.as_str(), helper_def),
+            (helper_path.as_str(), helper_internal_call),
+            (main_path.as_str(), main_call),
+        ]
+    );
+
+    // Mutate disk-only helper.R and run a full check(): cached symbol facts
+    // and source text snapshots must be cleared and refreshed.
+    let updated_helper_src = "\n\nhelper <- function() 3L\nhelper()\n";
+    fixture.write_file("helper.R", updated_helper_src).unwrap();
+    let _ = project.check();
+
+    let updated_def = nth_offset(updated_helper_src, "helper <-", 0);
+    let target = project.goto_definition(&main_path, main_call).unwrap();
+    assert_eq!(target.path, helper_path);
+    assert_eq!(target.span.start, updated_def);
+    assert_eq!(
+        project.source_text_for(&helper_path),
+        Some(updated_helper_src)
+    );
 }

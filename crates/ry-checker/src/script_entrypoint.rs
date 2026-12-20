@@ -315,6 +315,11 @@ impl ScriptSourceGraph {
         globals
     }
 
+    /// Iterate over disk-sourced files cached during graph construction.
+    pub(crate) fn parsed_disk_files(&self) -> impl Iterator<Item = &Arc<SourceFile>> {
+        self.parsed_disk.values()
+    }
+
     /// Return the exact source text cached in `parsed_disk` for `path`, if any.
     pub(crate) fn source_text_for(&self, path: &str) -> Option<&str> {
         if let Some(identity) = ry_config::scoped_path_identity(Path::new(path))

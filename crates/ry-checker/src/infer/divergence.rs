@@ -25,6 +25,24 @@ impl Checker {
         self.block_diverges_with_visited(stmts, &mut HashSet::new(), DivergenceView::Full, None)
     }
 
+    pub(crate) fn user_fn_diverges_return_blind(&self, function: &UserFn) -> bool {
+        let mut writes = crate::collect::default_local_writes(&function.source_params);
+        for param in &function.params {
+            if param.name != "..." {
+                writes
+                    .names
+                    .insert(semantic_argument_name(&param.name).to_string());
+            }
+        }
+        let mut visited = HashSet::new();
+        self.block_diverges_with_visited(
+            &function.body,
+            &mut visited,
+            DivergenceView::ReturnBlind,
+            Some(&mut writes),
+        )
+    }
+
     /// Single-expression entry for the [`DivergenceView::Full`] view
     /// (RY108's expression-position `if` arms: `lim <- if (missing(p))
     /// return(...)`); the statement-list entry is

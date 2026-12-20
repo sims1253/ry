@@ -60,9 +60,39 @@ pub(super) enum SettingsUpdate {
     Panic,
 }
 
-/// What a pass sent for one display path: every destination URI, and those
-/// that received diagnostics.
-type Published = (String, HashSet<Uri>, HashSet<Uri>);
+/// What was last sent to the client for one URI via
+/// `textDocument/publishDiagnostics`.
+#[derive(Clone, Debug, PartialEq)]
+struct LastPublished {
+    version: Option<i32>,
+    normalized_diagnostics: Vec<LspDiagnostic>,
+}
+
+/// Strip `data.ry.generation` so identical findings across passes compare
+/// equal even when `publishDiagnostics.dataSupport` is enabled.
+fn normalize_for_dedup(diagnostics: &[LspDiagnostic]) -> Vec<LspDiagnostic> {
+    diagnostics
+        .iter()
+        .map(|diag| {
+            let mut copy = diag.clone();
+            if let Some(serde_json::Value::Object(root)) = &mut copy.data
+                && let Some(serde_json::Value::Object(ry)) = root.get_mut("ry")
+            {
+                ry.remove("generation");
+            }
+            copy
+        })
+        .collect()
+}
+
+/// What a pass checked for one display path: every destination URI, those
+/// that currently carry diagnostics, and notifications actually sent.
+struct Published {
+    path: String,
+    destinations: HashSet<Uri>,
+    non_empty: HashSet<Uri>,
+    sent: Vec<(Uri, LastPublished)>,
+}
 
 /// Replies to asynchronous server-initiated requests routed back from the
 /// main loop so the writer never blocks waiting on the client (#976).
@@ -166,6 +196,9 @@ pub(super) struct IndexWriter {
     /// URIs whose last publication carried diagnostics, keyed by display
     /// path. A URI that stops receiving publications gets an empty one.
     published_uris: HashMap<String, HashSet<Uri>>,
+    /// Last diagnostics and version actually sent per URI, used to skip
+    /// redundant `textDocument/publishDiagnostics` notifications (#1025).
+    last_published: HashMap<Uri, LastPublished>,
 }
 
 impl IndexWriter {
@@ -188,6 +221,7 @@ impl IndexWriter {
             deadline: None,
             indexed: false,
             published_uris: HashMap::new(),
+            last_published: HashMap::new(),
         }
     }
 
@@ -397,6 +431,7 @@ impl IndexWriter {
         if reload {
             self.reload_folder_contexts();
         }
+        self.last_published.clear();
         // Register before the scan reads, so an edit after the read produces
         // an event. If registration is still in flight, defer the scan until
         // it settles without blocking the writer loop.
@@ -904,6 +939,10 @@ impl IndexWriter {
         }
         self.published_uris
             .retain(|path, _| !under_removed_root(path));
+        self.last_published.retain(|uri, _| {
+            !uri_to_file_path(uri)
+                .is_some_and(|path| removed.iter().any(|root| path.starts_with(root)))
+        });
         self.clear(to_clear);
         if had_added && self.pending_pull.is_some() {
             // Reissue the in-flight pull so newly added folders receive the
@@ -985,6 +1024,7 @@ impl IndexWriter {
         if config_or_baseline_changed {
             self.reload_folder_contexts();
             self.refresh_watchers();
+            self.last_published.clear();
         }
 
         // Closed files to republish alongside every open document.
@@ -1777,6 +1817,7 @@ impl IndexWriter {
             let mut diagnostics = diagnostics.unwrap_or_default();
             let mut warnings = collision_diagnostics.remove(&path).unwrap_or_default();
             let mut non_empty = HashSet::new();
+            let mut sent = Vec::new();
             for uri in &uris {
                 // The active document owns the check results. Other URIs at
                 // the path get only their own RY117, never its findings.
@@ -1794,10 +1835,22 @@ impl IndexWriter {
                     .get(&path)
                     .copied()
                     .filter(|_| owner && checked);
-                self.client
-                    .publish_diagnostics(uri.clone(), for_uri, version);
+                let snapshot = LastPublished {
+                    version,
+                    normalized_diagnostics: normalize_for_dedup(&for_uri),
+                };
+                if self.last_published.get(uri) != Some(&snapshot) {
+                    self.client
+                        .publish_diagnostics(uri.clone(), for_uri, version);
+                    sent.push((uri.clone(), snapshot));
+                }
             }
-            published.push((path, uris.into_iter().collect(), non_empty));
+            published.push(Published {
+                path,
+                destinations: uris.into_iter().collect(),
+                non_empty,
+                sent,
+            });
         }
         Some(published)
     }
@@ -1808,11 +1861,14 @@ impl IndexWriter {
     /// cap), and tracked paths that are no longer eligible, open, or indexed.
     fn reconcile(&mut self, requested: &HashSet<String>, published: Vec<Published>) {
         let mut stale: HashSet<Uri> = HashSet::new();
-        for (path, destinations, non_empty) in published {
-            let previous = self.published_uris.remove(&path).unwrap_or_default();
-            stale.extend(previous.difference(&destinations).cloned());
-            if !non_empty.is_empty() {
-                self.published_uris.insert(path, non_empty);
+        for item in published {
+            let previous = self.published_uris.remove(&item.path).unwrap_or_default();
+            stale.extend(previous.difference(&item.destinations).cloned());
+            if !item.non_empty.is_empty() {
+                self.published_uris.insert(item.path, item.non_empty);
+            }
+            for (uri, snapshot) in item.sent {
+                self.last_published.insert(uri, snapshot);
             }
         }
         {
@@ -1835,12 +1891,17 @@ impl IndexWriter {
             for path in dropped {
                 stale.extend(self.published_uris.remove(&path).unwrap_or_default());
             }
+            self.last_published.retain(|uri, _| {
+                let path = uri_to_path(uri);
+                state.docs.contains(&path) || state.disk_files.contains_key(path.as_str())
+            });
         }
         self.clear(stale);
     }
 
-    fn clear(&self, uris: impl IntoIterator<Item = Uri>) {
+    fn clear(&mut self, uris: impl IntoIterator<Item = Uri>) {
         for uri in uris {
+            self.last_published.remove(&uri);
             self.client.publish_diagnostics(uri, Vec::new(), None);
         }
     }

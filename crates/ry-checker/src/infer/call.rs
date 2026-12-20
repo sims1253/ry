@@ -213,6 +213,15 @@ impl Checker {
         mask
     }
 
+    pub(crate) fn user_fn_outward_rebind_summary(
+        &self,
+        function: &UserFn,
+    ) -> (u8, std::collections::BTreeSet<String>) {
+        let direct =
+            direct_body_outward_rebind(&function.source_params, &function.body, &self.fn_table);
+        (direct.mask, direct.callees.into_iter().collect())
+    }
+
     fn project_fn_outward_rebind_mask(&mut self, root: &str) -> u8 {
         self.fn_rebind_cache
             .sync_table(Arc::as_ptr(&self.fn_table) as usize);

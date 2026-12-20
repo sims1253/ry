@@ -58,12 +58,18 @@ fn opening_and_closing_unchanged_documents_never_flips_use_r() {
             Some((version, text)) => session.open(uri, version, text).unwrap(),
             None => session.close(uri).unwrap(),
         }
-        let publish = session.published_diagnostics_after(&use_uri, mark).unwrap();
+        let mut latest = only_use.clone();
+        let publish = session
+            .drain_diagnostics_idle(mark, std::time::Duration::from_millis(500))
+            .unwrap();
+        if let Some(diags) = publish.get(&use_uri) {
+            latest = json!({"params": {"uri": use_uri, "diagnostics": diags}});
+        }
         assert!(
-            !has_ry040(&publish),
-            "{step} must keep use.R clean: {publish}"
+            !has_ry040(&latest),
+            "{step} must keep use.R clean: {latest}"
         );
-        states.push(publish);
+        states.push(latest);
     }
     join_session(session, server);
 
@@ -130,9 +136,15 @@ fn same_path_buffer_replaces_its_own_disk_bytes() {
     // the debounce lands between them.
     let open_mark = session.publication_mark();
     session.open(&a_uri, 1, A_CHAR).unwrap();
-    let _ = session
-        .published_diagnostics_after(&use_uri, open_mark)
+    let open_updates = session
+        .drain_diagnostics_idle(open_mark, std::time::Duration::from_millis(500))
         .unwrap();
+    if let Some(diags) = open_updates.get(&use_uri) {
+        assert!(
+            has_ry040(&json!({"params": {"diagnostics": diags}})),
+            "opening a.R with its disk bytes must keep use.R flagged"
+        );
+    }
     drain_publications(&mut session, &use_uri);
     let edit_mark = session.publication_mark();
     session.change(&a_uri, 2, json!([{"text": F_INT}])).unwrap();
@@ -173,9 +185,13 @@ fn open_buffer_does_not_outrank_a_later_sorted_closed_file() {
 
     let open_a_mark = session.publication_mark();
     session.open(&a_uri, 1, A_CHAR).unwrap();
-    let opened = session
-        .published_diagnostics_after(&use_uri, open_a_mark)
+    let updates = session
+        .drain_diagnostics_idle(open_a_mark, std::time::Duration::from_millis(500))
         .unwrap();
+    let opened = updates
+        .get(&use_uri)
+        .map(|diags| json!({"params": {"diagnostics": diags}}))
+        .unwrap_or_else(|| json!({"params": {"diagnostics": []}}));
     assert!(
         !has_ry040(&opened),
         "opening a.R alone must not flip the winner to its buffer: {opened}"

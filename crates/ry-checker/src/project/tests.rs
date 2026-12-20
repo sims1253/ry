@@ -1225,3 +1225,301 @@ fn s7_unrelated_call_edit_keeps_incremental_refinement_path() {
     );
     let _ = assert_matches_cold(&mut boundary_proj);
 }
+
+#[test]
+fn s3_and_s4_methods_do_not_trigger_nuclear_reemission() {
+    let mut project = Project::new();
+    project.add_file(
+        "s3.R".into(),
+        parse_file("s3.R", "print.widget <- function(x, ...) 1L\n"),
+    );
+    project.add_file(
+        "s4.R".into(),
+        parse_file(
+            "s4.R",
+            "setClass('Box', slots = c(v = 'numeric'))\n\
+             setGeneric('render_box', function(x) standardGeneric('render_box'))\n\
+             setMethod('render_box', signature('Box'), function(x) 1L)\n",
+        ),
+    );
+    project.add_file("a.R".into(), parse_file("a.R", "helper <- function() 1L\n"));
+    project.add_file(
+        "b.R".into(),
+        parse_file("b.R", "unrelated <- function() 2L\n"),
+    );
+    project.add_file(
+        "use_s3.R".into(),
+        parse_file(
+            "use_s3.R",
+            "use_s3 <- function() print(structure(1L, class = 'widget')) + 1L\n",
+        ),
+    );
+    project.add_file(
+        "use_s4.R".into(),
+        parse_file(
+            "use_s4.R",
+            "use_s4 <- function() render_box(new('Box')) + 1L\n",
+        ),
+    );
+    project.check();
+
+    // Changing an unrelated function's return type (without introducing a new
+    // string literal that would trigger S4's global slot-probe check) must
+    // only re-emit a.R, not s3.R, s4.R, b.R, use_s3.R, or use_s4.R.
+    project.update_file(
+        "a.R".into(),
+        parse_file("a.R", "helper <- function() 1.5\n").into(),
+    );
+    assert_matches_cold(&mut project);
+    assert_eq!(project.emit_count, 1);
+
+    // Changing the S3 method return type re-emits s3.R and its caller
+    // use_s3.R, not s4.R, a.R, b.R, or use_s4.R.
+    project.update_file(
+        "s3.R".into(),
+        parse_file("s3.R", "print.widget <- function(x, ...) TRUE\n").into(),
+    );
+    assert_matches_cold(&mut project);
+    assert_eq!(project.emit_count, 2, "only s3.R and use_s3.R should emit");
+
+    // Changing the S4 method return type re-emits s4.R and its caller
+    // use_s4.R, not s3.R, a.R, b.R, or use_s3.R.
+    project.update_file(
+        "s4.R".into(),
+        parse_file(
+            "s4.R",
+            "setClass('Box', slots = c(v = 'numeric'))\n\
+             setGeneric('render_box', function(x) standardGeneric('render_box'))\n\
+             setMethod('render_box', signature('Box'), function(x) TRUE)\n",
+        )
+        .into(),
+    );
+    assert_matches_cold(&mut project);
+    assert_eq!(project.emit_count, 2, "only s4.R and use_s4.R should emit");
+
+    // Changing a method to character still updates callers accurately vs cold.
+    project.update_file(
+        "s3.R".into(),
+        parse_file("s3.R", "print.widget <- function(x, ...) 'chr'\n").into(),
+    );
+    let diags = assert_matches_cold(&mut project);
+    assert!(count(&diags, "use_s3.R", "RY040") > 0, "{diags:?}");
+
+    project.update_file(
+        "s4.R".into(),
+        parse_file(
+            "s4.R",
+            "setClass('Box', slots = c(v = 'numeric'))\n\
+             setGeneric('render_box', function(x) standardGeneric('render_box'))\n\
+             setMethod('render_box', signature('Box'), function(x) 'chr')\n",
+        )
+        .into(),
+    );
+    let diags = assert_matches_cold(&mut project);
+    assert!(count(&diags, "use_s4.R", "RY040") > 0, "{diags:?}");
+}
+
+#[test]
+fn length_method_storage_flip_reemits_global_guards() {
+    let mut project = Project::new();
+    project.add_file(
+        "len.R".into(),
+        parse_file("len.R", "length.box <- function(x) length(unclass(x))\n"),
+    );
+    project.add_file(
+        "use.R".into(),
+        parse_file(
+            "use.R",
+            "f <- function(x) { if (length(x) == 1L) x + 1L }\n",
+        ),
+    );
+    project.check();
+    project.update_file(
+        "len.R".into(),
+        parse_file(
+            "len.R",
+            "length.box <- function(x) length(unclass(x)) + 1L\n",
+        )
+        .into(),
+    );
+    assert_matches_cold(&mut project);
+    assert_eq!(project.emit_count, 2);
+}
+
+#[test]
+fn pass2_prunes_callers_on_signature_stable_edit_and_at_intermediate_hop() {
+    let mut project = Project::new();
+    project.add_file(
+        "leaf.R".into(),
+        parse_file("leaf.R", "leaf <- function() { x <- 1L; x }\n"),
+    );
+    project.add_file(
+        "mid.R".into(),
+        parse_file("mid.R", "mid <- function() { leaf(); 2L }\n"),
+    );
+    project.add_file(
+        "top.R".into(),
+        parse_file("top.R", "top <- function() mid()\n"),
+    );
+    project.check();
+
+    // Signature-stable body edit in leaf.R: neither mid nor top re-refines.
+    project.update_file(
+        "leaf.R".into(),
+        parse_file("leaf.R", "leaf <- function() { y <- 1L; y }\n").into(),
+    );
+    assert_matches_cold(&mut project);
+    assert_eq!(
+        project
+            .last_refinement_counts
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>(),
+        vec!["leaf".to_string()],
+        "{:?}",
+        project.last_refinement_counts
+    );
+    assert_eq!(project.emit_count, 1);
+
+    // Return-type-changing edit in leaf.R: mid re-refines, but since mid's
+    // own return type stays 2L and its signature is unchanged, top is pruned.
+    project.update_file(
+        "leaf.R".into(),
+        parse_file("leaf.R", "leaf <- function() 'changed'\n").into(),
+    );
+    assert_matches_cold(&mut project);
+    assert!(project.last_refinement_counts.contains_key("leaf"));
+    assert!(project.last_refinement_counts.contains_key("mid"));
+    assert!(
+        !project.last_refinement_counts.contains_key("top"),
+        "top should be pruned when mid's return and signature are unchanged: {:?}",
+        project.last_refinement_counts
+    );
+}
+
+#[test]
+fn pass2_pruning_handles_cycle_losing_base_case_and_new_cycle() {
+    // Existing cycle loses its base case.
+    let mut cycle = Project::new();
+    cycle.add_file(
+        "a.R".into(),
+        parse_file("a.R", "a <- function(n) if (n == 0L) 1L else b(n - 1L)\n"),
+    );
+    cycle.add_file("b.R".into(), parse_file("b.R", "b <- function(n) a(n)\n"));
+    cycle.check();
+    cycle.update_file(
+        "a.R".into(),
+        parse_file("a.R", "a <- function(n) b(n)\n").into(),
+    );
+    assert_matches_cold(&mut cycle);
+
+    // Previously acyclic pair gains a cycle with no base case.
+    let mut new_cycle = Project::new();
+    new_cycle.add_file("a.R".into(), parse_file("a.R", "a <- function(n) 1L\n"));
+    new_cycle.add_file("b.R".into(), parse_file("b.R", "b <- function(n) a(n)\n"));
+    new_cycle.check();
+    new_cycle.update_file(
+        "a.R".into(),
+        parse_file("a.R", "a <- function(n) b(n)\n").into(),
+    );
+    assert_matches_cold(&mut new_cycle);
+}
+
+#[test]
+fn caller_visible_signature_tracks_force_divergence_writes_and_masked_return() {
+    // 1. Interprocedural force propagation change (#1084).
+    let mut force_proj = Project::new();
+    force_proj.add_file(
+        "helper.R".into(),
+        parse_file("helper.R", "h <- function(x) { force(x); 1L }\n"),
+    );
+    force_proj.add_file(
+        "wrap.R".into(),
+        parse_file("wrap.R", "w <- function(x) { if (FALSE) x; 1L }\n"),
+    );
+    force_proj.add_file("call.R".into(), parse_file("call.R", "w()\n"));
+    let initial = force_proj.check();
+    assert_eq!(count(&initial, "call.R", "RY091"), 0, "{initial:?}");
+    force_proj.update_file(
+        "wrap.R".into(),
+        parse_file("wrap.R", "w <- function(x) { h(x); 1L }\n").into(),
+    );
+    let updated = assert_matches_cold(&mut force_proj);
+    assert_eq!(count(&updated, "call.R", "RY091"), 1, "{updated:?}");
+
+    // 2. Divergence summary change with unchanged `unknown` return type.
+    let mut div_proj = Project::new();
+    div_proj.add_file(
+        "opaque.R".into(),
+        parse_file("opaque.R", "opaque_fn <- function() unknown_ext()\n"),
+    );
+    div_proj.add_file(
+        "halt.R".into(),
+        parse_file("halt.R", "halt <- function() opaque_fn()\n"),
+    );
+    div_proj.add_file(
+        "caller.R".into(),
+        parse_file(
+            "caller.R",
+            "f <- function(x) { if (!is.numeric(x)) halt(); x }\n",
+        ),
+    );
+    div_proj.check();
+    let prev_caller = div_proj.prev_fn_returns["f"].clone();
+    div_proj.update_file(
+        "halt.R".into(),
+        parse_file("halt.R", "halt <- function() stop('boom')\n").into(),
+    );
+    assert_matches_cold(&mut div_proj);
+    assert_ne!(div_proj.prev_fn_returns["f"], prev_caller);
+
+    // 3. Outward writes change.
+    let mut write_proj = Project::new();
+    write_proj.add_file(
+        "mut.R".into(),
+        parse_file("mut.R", "touch <- function() 1L\n"),
+    );
+    write_proj.add_file(
+        "use.R".into(),
+        parse_file(
+            "use.R",
+            "g <- function(x) { stopifnot(length(x) == 1L); touch(); x }\n",
+        ),
+    );
+    write_proj.check();
+    write_proj.update_file(
+        "mut.R".into(),
+        parse_file("mut.R", "touch <- function() { x <<- 2L; 1L }\n").into(),
+    );
+    let before_writes = write_proj.prev_fn_signatures["touch"]
+        .outward_writes
+        .clone();
+    assert_matches_cold(&mut write_proj);
+    assert_ne!(
+        write_proj.prev_fn_signatures["touch"].outward_writes,
+        before_writes
+    );
+
+    // 4. Local return masking change (#1084).
+    let mut mask_proj = Project::new();
+    mask_proj.add_file(
+        "ret.R".into(),
+        parse_file(
+            "ret.R",
+            "rfn <- function(x) { if (FALSE) return(1L); force(x); 1L }\n",
+        ),
+    );
+    mask_proj.add_file("use.R".into(), parse_file("use.R", "rfn()\n"));
+    mask_proj.check();
+    assert!(!mask_proj.prev_fn_signatures["rfn"].local_return_masked);
+    mask_proj.update_file(
+        "ret.R".into(),
+        parse_file(
+            "ret.R",
+            "rfn <- function(x) { return <- function(v) v; if (FALSE) return(1L); force(x); 1L }\n",
+        )
+        .into(),
+    );
+    assert_matches_cold(&mut mask_proj);
+    assert!(mask_proj.prev_fn_signatures["rfn"].local_return_masked);
+}

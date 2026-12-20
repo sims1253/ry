@@ -217,7 +217,17 @@ fn event_burst_converges() {
         has_ry010(&b),
         "the burst's final broken b.R must reach the client"
     );
-    let c = await_diagnostics_where(&mut settled.session, &c_uri, |d| !has_ry010(d), 6);
+    // c.R may have already been published in the same pass while awaiting b.R;
+    // drain any remaining notifications from the start of the burst without
+    // demanding a redundant republication.
+    let c_store = settled
+        .session
+        .drain_diagnostics_idle(0, std::time::Duration::from_millis(500))
+        .unwrap();
+    let c = c_store
+        .get(&c_uri)
+        .map(|diags| harness::sorted_diagnostics(diags))
+        .unwrap_or_default();
     assert!(
         !has_ry010(&c),
         "the burst's final clean c.R must reach the client"

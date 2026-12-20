@@ -252,9 +252,13 @@ fn save_then_close_converges_with_fresh_server() {
 
         let close_mark = session.publication_mark();
         session.close(&a_uri).unwrap();
-        let after = session
-            .published_diagnostics_after(&use_uri, close_mark)
+        let updates = session
+            .drain_diagnostics_idle(close_mark, std::time::Duration::from_millis(500))
             .unwrap();
+        let after = updates
+            .get(&use_uri)
+            .map(|diags| json!({"params": {"diagnostics": diags}}))
+            .unwrap_or_else(|| edited.clone());
         assert!(
             !has_ry040(&after),
             "notify_save={notify_save}: save-then-close must keep the saved integer f"

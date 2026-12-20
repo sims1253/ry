@@ -1099,6 +1099,33 @@ impl Checker {
         }
     }
 
+    /// Compute the complete caller-visible signature summary for `function`
+    /// against the current project tables without recording refinement reads.
+    pub(crate) fn caller_visible_signature(&mut self, function: &UserFn) -> CallerVisibleSignature {
+        let saved_reads = self.refinement_reads.get_mut().take();
+        let saved_namespace =
+            std::mem::replace(&mut self.namespace, function.source_package.clone());
+        let outward_writes = function.outward_writes().clone();
+        let default_local_writes = crate::collect::default_local_writes(&function.source_params);
+        let (outward_rebind_mask, outward_rebind_callees) =
+            self.user_fn_outward_rebind_summary(function);
+        let diverges_return_blind = self.user_fn_diverges_return_blind(function);
+        let force_summary = self.user_fn_force_summary(function);
+        self.namespace = saved_namespace;
+        *self.refinement_reads.get_mut() = saved_reads;
+        CallerVisibleSignature {
+            parameters: function.params.clone(),
+            contract: function.contract,
+            local_return_masked: function.local_return_masked,
+            outward_writes,
+            default_local_writes,
+            outward_rebind_mask,
+            outward_rebind_callees,
+            diverges_return_blind,
+            force_summary,
+        }
+    }
+
     /// Restore propagated caller-visible metadata for functions outside the
     /// current fixpoint scope. Pass-1 caches contain definition-local flags;
     /// without this seed, an unrelated incremental edit would silently drop

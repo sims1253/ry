@@ -162,9 +162,14 @@ fn removing_a_folder_clears_its_closed_disk_files() {
             }),
         )
         .unwrap();
-    let removed = session.quiesce_diagnostics(&keep_uri, mark, DRAIN).unwrap();
+    let removed = session.quiesce_diagnostics(&a_uri, mark, DRAIN).unwrap();
     assert_cleared(&removed, &a_uri);
-    assert_ry010(&removed, &keep_uri);
+    assert!(
+        removed
+            .get(&keep_uri)
+            .is_none_or(|diags| ry010_count(diags) == 1),
+        "{keep_uri} must remain at one RY010 after removing folder B: {removed:?}"
+    );
 
     join_session(session, server);
 }
@@ -221,7 +226,7 @@ fn removing_every_folder_never_reindexes_the_removed_root() {
     ] {
         let mark = session.publication_mark();
         session.notify(method, params).unwrap();
-        let store = session.quiesce_diagnostics(&open_uri, mark, DRAIN).unwrap();
+        let store = session.drain_diagnostics_idle(mark, DRAIN).unwrap();
         assert!(
             store.get(&closed_uri).is_none_or(Vec::is_empty),
             "{method} re-indexed the removed folder: {store:?}"

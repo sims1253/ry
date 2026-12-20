@@ -6,7 +6,9 @@ use std::ops::ControlFlow;
 mod method_screens;
 mod scalar_guards;
 
-pub(crate) use method_screens::{LengthMethod, MethodScreens, is_arithmetic_method_name};
+pub(crate) use method_screens::{
+    LengthMethod, MethodScreens, body_is_storage_length, is_arithmetic_method_name,
+};
 pub(crate) struct OperandEvidence {
     pub known_null: bool,
     pub dispatchable_null: bool,

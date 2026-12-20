@@ -125,6 +125,46 @@ fn inherit_nse_flags(
     changed
 }
 
+/// Snapshot inputs enabling sound Pass-2 transitive fixpoint pruning (#1025).
+/// Only `seeds` (and their recursive SCC partners) start uncomputed; callers
+/// stay seeded at `prev_returns` until a callee's refined return type or
+/// converged [`CallerVisibleSignature`] actually differs from the snapshot.
+pub(crate) struct PruneConfig<'a> {
+    pub(crate) seeds: &'a HashSet<String>,
+    pub(crate) prev_returns: &'a HashMap<String, RType>,
+    pub(crate) prev_signatures: &'a HashMap<String, CallerVisibleSignature>,
+    pub(crate) prev_dependencies: &'a HashMap<String, HashSet<String>>,
+}
+
+fn find_cycle_members(
+    start: usize,
+    target: usize,
+    deps: &[Vec<usize>],
+    active: &[bool],
+) -> Option<Vec<usize>> {
+    let mut visited = HashSet::from([start]);
+    let mut parent: HashMap<usize, usize> = HashMap::new();
+    let mut stack = vec![start];
+    while let Some(node) = stack.pop() {
+        if node == target {
+            let mut cycle = vec![target];
+            let mut cur = target;
+            while cur != start {
+                cur = parent[&cur];
+                cycle.push(cur);
+            }
+            return Some(cycle);
+        }
+        for &next in &deps[node] {
+            if active[next] && visited.insert(next) {
+                parent.insert(next, node);
+                stack.push(next);
+            }
+        }
+    }
+    None
+}
+
 impl Checker {
     // Pass 2: refine all function return types until convergence. S3
     // methods sit in `functions` under their full name, with
@@ -138,6 +178,13 @@ impl Checker {
     /// Functions outside the scope keep their seeded return type, so the
     /// set must include every function whose definition or callees
     /// changed.
+    pub(crate) fn run_fixpoint_scoped(&mut self, scope: Option<&HashSet<String>>) {
+        self.run_fixpoint_with_pruning(scope, None);
+    }
+
+    /// Run the fixpoint with optional transitive caller pruning. Returns the
+    /// cached [`CallerVisibleSignature`]s computed during end-of-pass checks
+    /// (empty when `prune` is `None`).
     ///
     /// Scoped returns start at bottom (not computed): a call to such a
     /// function makes its path unreachable, so recursion keeps its base
@@ -145,9 +192,13 @@ impl Checker {
     /// their reads; later passes visit strongly connected components of
     /// that read graph callee-first, so acyclic chains settle in one pass
     /// and only recursive components iterate.
-    pub(crate) fn run_fixpoint_scoped(&mut self, scope: Option<&HashSet<String>>) {
+    pub(crate) fn run_fixpoint_with_pruning(
+        &mut self,
+        scope: Option<&HashSet<String>>,
+        prune: Option<PruneConfig<'_>>,
+    ) -> HashMap<String, CallerVisibleSignature> {
         if scope.is_some_and(|s| s.is_empty()) {
-            return;
+            return HashMap::new();
         }
         if self.fn_table.functions.s4().defines_method(|_| true) {
             let typeshed = &self.typeshed;
@@ -164,6 +215,11 @@ impl Checker {
         self.discarding = true;
         let mut names: Vec<_> = self.fn_table.functions.names().cloned().collect();
         names.sort_unstable();
+        let name_to_index: HashMap<&str, usize> = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (name.as_str(), index))
+            .collect();
         let slots: Vec<_> = names
             .iter()
             .map(|name| self.fn_table.functions[name].return_slot)
@@ -176,14 +232,129 @@ impl Checker {
         for (index, slot) in slots.iter().enumerate() {
             owners[*slot].push(index);
         }
-        let mut pending: std::collections::BTreeSet<_> =
-            (0..names.len()).filter(|&index| active[index]).collect();
+        let methods = s3_evaluation_methods(&self.fn_table);
+
+        let mut prev_deps: Vec<Vec<usize>> = vec![Vec::new(); names.len()];
+        let mut prev_callers_by_idx: Vec<HashSet<usize>> = vec![HashSet::new(); names.len()];
+        let mut prev_scc_of = vec![0usize; names.len()];
+        let mut prev_scc_members: Vec<Vec<usize>> = Vec::new();
+        let mut pruned = vec![false; names.len()];
+        let mut visited = vec![false; names.len()];
+        let mut woke_callers_for_sig = vec![false; names.len()];
+        let mut computed_signatures: HashMap<String, CallerVisibleSignature> = HashMap::new();
+
+        let mut pending: std::collections::BTreeSet<_> = if let Some(ref cfg) = prune {
+            for (caller, deps) in cfg.prev_dependencies {
+                if let Some(&caller_idx) = name_to_index.get(caller.as_str()) {
+                    for dep in deps {
+                        if let Some(&dep_idx) = name_to_index.get(dep.as_str()) {
+                            prev_deps[caller_idx].push(dep_idx);
+                            prev_callers_by_idx[dep_idx].insert(caller_idx);
+                        }
+                    }
+                }
+            }
+            for call in &self.fn_table.forwarded_calls {
+                if self
+                    .fn_table
+                    .functions
+                    .select(Callee::parse(&call.stub_callee))
+                    .is_some()
+                    && let (Some(&caller_idx), Some(&callee_idx)) = (
+                        name_to_index.get(call.caller.as_str()),
+                        name_to_index.get(call.callee.as_str()),
+                    )
+                {
+                    prev_deps[caller_idx].push(callee_idx);
+                    prev_callers_by_idx[callee_idx].insert(caller_idx);
+                }
+            }
+            for (generic, generic_methods) in &methods {
+                if let Some(&generic_idx) = name_to_index.get(generic.as_str()) {
+                    for method in generic_methods {
+                        if let Some(&method_idx) = name_to_index.get(method.as_str()) {
+                            prev_deps[generic_idx].push(method_idx);
+                            prev_callers_by_idx[method_idx].insert(generic_idx);
+                        }
+                    }
+                }
+            }
+            for deps in &mut prev_deps {
+                deps.sort_unstable();
+                deps.dedup();
+            }
+            prev_scc_members = components_after_dependencies(&prev_deps);
+            for (scc_id, members) in prev_scc_members.iter().enumerate() {
+                for &member in members {
+                    prev_scc_of[member] = scc_id;
+                }
+            }
+            let mut initial = std::collections::BTreeSet::new();
+            for index in 0..names.len() {
+                if active[index] && cfg.seeds.contains(&names[index]) {
+                    let scc = prev_scc_of[index];
+                    for &member in &prev_scc_members[scc] {
+                        if active[member] {
+                            initial.insert(member);
+                        }
+                    }
+                }
+            }
+            for index in 0..names.len() {
+                pruned[index] = active[index] && !initial.contains(&index);
+            }
+            initial
+        } else {
+            (0..names.len()).filter(|&index| active[index]).collect()
+        };
+
         self.uncomputed_returns = pending.iter().map(|&index| slots[index]).collect();
         let mut callers: Vec<HashSet<usize>> = vec![HashSet::new(); self.return_slots.0.len()];
-        let methods = s3_evaluation_methods(&self.fn_table);
         let mut reads = Vec::new();
         let mut evaluation_pending = true;
         let mut passes = 0;
+
+        let wake_target =
+            |target: usize,
+             active: &[bool],
+             pruned: &mut [bool],
+             prev_scc_of: &[usize],
+             prev_scc_members: &[Vec<usize>],
+             slots: &[usize],
+             uncomputed: &mut FxSet<usize>,
+             pending: &mut std::collections::BTreeSet<usize>,
+             current_component: Option<(usize, &[usize])>,
+             queue: Option<&mut std::collections::BTreeSet<usize>>| {
+                if !active[target] {
+                    return;
+                }
+                let mut queue = queue;
+                if pruned[target] {
+                    let scc = prev_scc_of[target];
+                    for &member in &prev_scc_members[scc] {
+                        if active[member] && pruned[member] {
+                            pruned[member] = false;
+                            uncomputed.insert(slots[member]);
+                            if let Some((id, component_of)) = current_component
+                                && component_of[member] == id
+                                && let Some(ref mut q) = queue
+                            {
+                                q.insert(member);
+                            } else {
+                                pending.insert(member);
+                            }
+                        }
+                    }
+                } else if let Some((id, component_of)) = current_component
+                    && component_of[target] == id
+                    && let Some(ref mut q) = queue
+                {
+                    q.insert(target);
+                } else {
+                    pending.insert(target);
+                }
+            };
+
         while passes < MAX_FIXPOINT_DEPTH && (!pending.is_empty() || evaluation_pending) {
             passes += 1;
             let attached_before = (
@@ -218,59 +389,123 @@ impl Checker {
                 let mut budget = MAX_FIXPOINT_DEPTH * component.len();
                 loop {
                     let mut changed = Vec::new();
+                    let mut woke_cycle = false;
                     // Termination bound for a recursive component.
                     let widen = budget == 0 && !queue.is_empty();
                     if widen {
                         queue.clear();
                         for &member in component {
                             if self.store_return(slots[member], RType::unknown()) {
-                                changed.push(slots[member]);
+                                changed.push((member, slots[member]));
                             }
                         }
                     } else if let Some(index) = queue.pop_first() {
                         budget -= 1;
+                        visited[index] = true;
+                        computed_signatures.remove(&names[index]);
                         *self.refinement_reads.get_mut() = Some(std::mem::take(&mut reads));
                         let result = self.refine_fn_return(&names[index]);
                         reads = self.refinement_reads.get_mut().take().unwrap();
+                        if prune.is_some() {
+                            for &dependency in &reads {
+                                for &dep_idx in &owners[dependency] {
+                                    if pruned[dep_idx]
+                                        && let Some(cycle) =
+                                            find_cycle_members(dep_idx, index, &prev_deps, &active)
+                                    {
+                                        // Newly formed cycle with a pruned
+                                        // caller: wipe every cycle member back
+                                        // to bottom so stale seeds cannot
+                                        // self-justify.
+                                        woke_cycle = true;
+                                        for member in cycle {
+                                            if active[member] {
+                                                if pruned[member] {
+                                                    pruned[member] = false;
+                                                    self.uncomputed_returns.insert(slots[member]);
+                                                }
+                                                pending.insert(member);
+                                            }
+                                        }
+                                        self.uncomputed_returns.insert(slots[index]);
+                                        pending.insert(index);
+                                    }
+                                }
+                            }
+                        }
                         let read_bottom = reads
                             .iter()
                             .any(|slot| self.uncomputed_returns.contains(slot));
                         for dependency in reads.drain(..) {
                             callers[dependency].insert(index);
                         }
+                        if woke_cycle {
+                            continue;
+                        }
                         // Without a returning path through computed callees,
                         // the return stays bottom.
                         if let Some(result) = result.or_else(|| (!read_bottom).then(RType::unknown))
                             && self.store_return(slots[index], result)
                         {
-                            changed.push(slots[index]);
+                            changed.push((index, slots[index]));
                         }
                     } else {
                         // Members still at bottom only reach each other.
                         // Before the read graph is known, revisit them in the
                         // next pass; afterwards no path returns a known value.
-                        let stuck = component
+                        let stuck: Vec<usize> = component
                             .iter()
                             .copied()
-                            .filter(|&member| self.uncomputed_returns.contains(&slots[member]));
+                            .filter(|&member| self.uncomputed_returns.contains(&slots[member]))
+                            .collect();
                         if passes == 1 {
                             pending.extend(stuck);
                             break;
                         }
-                        changed.extend(stuck.map(|member| slots[member]));
-                        if changed.is_empty() {
+                        if stuck.is_empty() {
                             break;
                         }
-                        for &slot in &changed {
-                            self.store_return(slot, RType::unknown());
+                        for member in stuck {
+                            self.store_return(slots[member], RType::unknown());
+                            changed.push((member, slots[member]));
                         }
                     }
-                    for slot in changed {
-                        for &caller in &callers[slot] {
-                            if component_of[caller] != id {
-                                pending.insert(caller);
-                            } else if !widen {
-                                queue.insert(caller);
+                    for (source_idx, slot) in changed {
+                        let return_matches_baseline = prune.as_ref().is_some_and(|cfg| {
+                            !self.uncomputed_returns.contains(&slot)
+                                && cfg
+                                    .prev_returns
+                                    .get(&names[source_idx])
+                                    .is_some_and(|base| self.return_slots.0.get(slot) == Some(base))
+                        });
+                        if return_matches_baseline {
+                            continue;
+                        }
+                        if let Some(ref _cfg) = prune {
+                            let mut targets: HashSet<usize> =
+                                callers[slot].iter().copied().collect();
+                            targets.extend(prev_callers_by_idx[source_idx].iter().copied());
+                            for caller in targets {
+                                wake_target(
+                                    caller,
+                                    &active,
+                                    &mut pruned,
+                                    &prev_scc_of,
+                                    &prev_scc_members,
+                                    &slots,
+                                    &mut self.uncomputed_returns,
+                                    &mut pending,
+                                    (!widen).then_some((id, &component_of)),
+                                    (!widen).then_some(&mut queue),
+                                );
+                            }
+                        } else {
+                            for &caller in &callers[slot] {
+                                if component_of[caller] != id {
+                                    pending.insert(caller);
+                                } else if !widen {
+                                    queue.insert(caller);
+                                }
                             }
                         }
                     }
@@ -296,18 +531,78 @@ impl Checker {
             // A parameter's evaluation mode can affect its own body as well
             // as callers, even when its return slot has not changed yet.
             for slot in metadata_changed {
-                pending.extend(owners[slot].iter().filter(|&&index| active[index]));
-                pending.extend(callers[slot].iter().copied());
+                if prune.is_some() {
+                    for &index in &owners[slot] {
+                        if active[index] && !pruned[index] {
+                            pending.insert(index);
+                        }
+                    }
+                    for &caller in &callers[slot] {
+                        if active[caller] && !pruned[caller] {
+                            pending.insert(caller);
+                        }
+                    }
+                } else {
+                    pending.extend(owners[slot].iter().filter(|&&index| active[index]));
+                    pending.extend(callers[slot].iter().copied());
+                }
             }
             // Inference can discover library()/require() through an alias.
             // Attaching a package changes bare-name resolution for every body.
             if attachments_changed {
-                pending.extend((0..names.len()).filter(|&index| active[index]));
+                for index in 0..names.len() {
+                    if active[index] {
+                        pruned[index] = false;
+                        pending.insert(index);
+                    }
+                }
+            }
+            // Once returns and metadata have settled under pruning, check
+            // every visited function's complete CallerVisibleSignature against
+            // its snapshot. This catches non-return changes (divergence, force
+            // propagation, outward writes, masked return, converged NSE flags)
+            // without falsely waking callers mid-propagation.
+            if let Some(ref cfg) = prune
+                && pending.is_empty()
+                && !evaluation_pending
+            {
+                let to_check: Vec<usize> = (0..names.len())
+                    .filter(|&index| visited[index] && !woke_callers_for_sig[index])
+                    .collect();
+                for index in to_check {
+                    let function = self.fn_table.functions[&names[index]].clone();
+                    let sig = self.caller_visible_signature(&function);
+                    let sig_changed = cfg.prev_signatures.get(&names[index]) != Some(&sig);
+                    computed_signatures.insert(names[index].clone(), sig);
+                    if sig_changed {
+                        woke_callers_for_sig[index] = true;
+                        let mut targets: HashSet<usize> =
+                            callers[slots[index]].iter().copied().collect();
+                        targets.extend(prev_callers_by_idx[index].iter().copied());
+                        for caller in targets {
+                            if active[caller] {
+                                wake_target(
+                                    caller,
+                                    &active,
+                                    &mut pruned,
+                                    &prev_scc_of,
+                                    &prev_scc_members,
+                                    &slots,
+                                    &mut self.uncomputed_returns,
+                                    &mut pending,
+                                    None,
+                                    None,
+                                );
+                            }
+                        }
+                    }
+                }
             }
         }
         tracing::debug!(
             passes,
             scoped = scope.is_some(),
+            pruned = prune.is_some(),
             converged = pending.is_empty() && !evaluation_pending,
             "fixpoint finished"
         );
@@ -316,19 +611,23 @@ impl Checker {
         if let Some(dependencies) = &mut self.refinement_dependencies {
             // Slots are local to the rebuilt table. Persist owning names, and
             // retain reads from every round rather than only the final pass.
+            // Under pruning, keep previous entries for functions that were
+            // never visited.
             for (index, name) in names.iter().enumerate() {
-                if active[index] {
+                if active[index] && (prune.is_none() || visited[index]) {
                     dependencies.insert(name.clone(), HashSet::new());
                 }
             }
             for (slot, readers) in callers.iter().enumerate() {
-                for reader in readers {
-                    let reads = dependencies.get_mut(&names[*reader]).unwrap();
-                    reads.extend(owners[slot].iter().map(|index| names[*index].clone()));
+                for &reader in readers {
+                    if let Some(reads) = dependencies.get_mut(&names[reader]) {
+                        reads.extend(owners[slot].iter().map(|index| names[*index].clone()));
+                    }
                 }
             }
         }
         self.discarding = prev_discarding;
+        computed_signatures
     }
 
     /// Store a computed return. Leaving bottom counts as a change even when

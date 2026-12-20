@@ -5,6 +5,7 @@
 mod documents;
 mod handlers;
 mod hover;
+mod navigation;
 mod writer;
 
 use documents::{Analysis, CachedAnalysis, Documents};
@@ -265,6 +266,7 @@ pub(super) struct ProjectCheckResult {
 /// One file fed into a package check: its path, the open document's
 /// version (zero for indexed disk files), and the parsed snapshot.
 type PackageFile = (String, i32, Arc<SourceFile>);
+type GroupCandidates = (Vec<(String, i32)>, Vec<(String, Arc<SourceFile>)>);
 
 /// Inputs synchronized into a [`ProjectCache`] before checking or computing
 /// editor facts.
@@ -362,6 +364,38 @@ impl ProjectCache {
     ) -> ry_checker::project::EditorFacts {
         let _ = self.sync_workspace(sync);
         self.project.editor_facts_for(target_path)
+    }
+
+    pub(super) fn goto_definition_with_workspace(
+        &mut self,
+        target_path: &str,
+        byte_offset: usize,
+        sync: WorkspaceSync<'_>,
+        convert: impl FnOnce(&ry_checker::SymbolLocation, Option<&str>) -> Option<Location>,
+    ) -> Option<Location> {
+        let _ = self.sync_workspace(sync);
+        let location = self.project.goto_definition(target_path, byte_offset)?;
+        let source = self.project.source_text_for(&location.path);
+        convert(&location, source)
+    }
+
+    pub(super) fn find_references_with_workspace(
+        &mut self,
+        target_path: &str,
+        byte_offset: usize,
+        include_declaration: bool,
+        sync: WorkspaceSync<'_>,
+        convert: impl Fn(&ry_checker::SymbolLocation, Option<&str>) -> Option<Location>,
+    ) -> Vec<Location> {
+        let _ = self.sync_workspace(sync);
+        self.project
+            .find_references(target_path, byte_offset, include_declaration)
+            .into_iter()
+            .filter_map(|location| {
+                let source = self.project.source_text_for(&location.path);
+                convert(&location, source)
+            })
+            .collect()
     }
 }
 
@@ -657,6 +691,219 @@ impl Backend {
         let _ = self.writer.send(work);
     }
 
+    /// Run a read-only navigation query against `path`'s resolved project
+    /// group (without holding `self.state` across disk I/O or checker work).
+    fn with_project_navigation<T>(
+        &self,
+        path: &str,
+        query: impl FnOnce(
+            &mut ProjectCache,
+            WorkspaceSync<'_>,
+            &HashMap<String, Arc<SourceFile>>,
+            &str,
+        ) -> Option<T>,
+    ) -> Option<T> {
+        let (generation, user_stubs, eligible, owner_root, candidate_open, candidate_disk) = {
+            let state = lock(&self.state);
+            let generation = state.diag_generation;
+            let stubs = Arc::clone(state.context_for_path(path).session.stubs());
+            let eligible = state.docs.active(path).is_some_and(|doc| {
+                state.eligibility_for_path_with_len(path, Some(doc.text.len() as u64))
+            });
+            let owner_root = state
+                .folder_context_for_path(path)
+                .map(|ctx| ctx.root.clone());
+            let (open, disk) = if eligible {
+                self.collect_group_candidates(&state, path, &owner_root)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            (generation, stubs, eligible, owner_root, open, disk)
+        };
+        if !eligible {
+            return None;
+        }
+        let (file, text) = parsed_file(&self.state, path).ok()?;
+        let (target_key, sibling_open_paths, group_disk_files) =
+            group_candidates(path, &candidate_open, &candidate_disk);
+        let mut parsed_siblings = Vec::with_capacity(sibling_open_paths.len());
+        for (sibling_path, version) in sibling_open_paths {
+            if let Ok((sibling_file, _)) = parsed_file(&self.state, &sibling_path) {
+                parsed_siblings.push((sibling_path, version, sibling_file));
+            }
+        }
+        let (
+            cache,
+            cached_workspace,
+            cached_input,
+            config,
+            fallback_root,
+            group_files,
+            open_paths,
+            colliding,
+            metadata_buffers,
+        ) = {
+            let mut state = lock(&self.state);
+            let target_version = state.docs.active(path).map_or(0, |doc| doc.version);
+            let open_paths: HashSet<String> = state.docs.paths().into_iter().collect();
+            let colliding: HashSet<String> = open_paths
+                .iter()
+                .filter(|p| state.docs.at(p).len() > 1)
+                .cloned()
+                .collect();
+            let metadata_buffers = snapshot_metadata_buffers(&state);
+            let mut group_files = group_disk_files;
+            group_files.extend(parsed_siblings);
+            group_files.push((path.to_string(), target_version, Arc::clone(&file)));
+            group_files.sort_by(|a, b| a.0.cmp(&b.0));
+
+            let state = &mut *state;
+            let ctx = match &owner_root {
+                Some(root) => state
+                    .folder_contexts
+                    .iter_mut()
+                    .find(|ctx| &ctx.root == root)
+                    .unwrap_or(&mut state.fallback),
+                None => &mut state.fallback,
+            };
+            let cache = Arc::clone(ctx.package_caches.entry(target_key.clone()).or_default());
+            let cached_workspace = ctx.workspace_contexts.get(&target_key).cloned();
+            let cached_input = ctx.workspace_inputs.get(&target_key).cloned();
+            let config = ctx.session.config().clone();
+            let fallback_root = ctx.root.clone();
+            (
+                cache,
+                cached_workspace,
+                cached_input,
+                config,
+                fallback_root,
+                group_files,
+                open_paths,
+                colliding,
+                metadata_buffers,
+            )
+        };
+        let effective_fallback =
+            effective_fallback_root(&fallback_root, &group_files).to_path_buf();
+        let (workspace, fresh_entry) = {
+            let overlays = build_metadata_overlays(metadata_buffers);
+            let resolution_root = group_resolution_root(target_key.as_deref(), &effective_fallback);
+            if let (Some(cached), Some(input)) = (cached_workspace.as_ref(), cached_input.as_ref())
+                && input.matches(&resolution_root, &group_files, &overlays)
+            {
+                (cached.clone(), None)
+            } else {
+                let refs: Vec<&SourceFile> =
+                    group_files.iter().map(|(_, _, f)| f.as_ref()).collect();
+                match resolve_group_live(
+                    target_key.as_deref(),
+                    &effective_fallback,
+                    &refs,
+                    &config,
+                    &user_stubs,
+                    &overlays,
+                ) {
+                    Ok(context) => {
+                        let input_key = WorkspaceInputKey::from_inputs(
+                            resolution_root,
+                            &group_files,
+                            &overlays,
+                        );
+                        (context.clone(), Some((context, input_key)))
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "navigation workspace resolution degraded");
+                        (cached_workspace.unwrap_or_default(), None)
+                    }
+                }
+            }
+        };
+        if let Some((context, input_key)) = fresh_entry {
+            let mut state = lock(&self.state);
+            if state.diag_generation == generation {
+                let state = &mut *state;
+                let ctx = match &owner_root {
+                    Some(root) => state
+                        .folder_contexts
+                        .iter_mut()
+                        .find(|ctx| &ctx.root == root)
+                        .unwrap_or(&mut state.fallback),
+                    None => &mut state.fallback,
+                };
+                if Arc::ptr_eq(ctx.session.stubs(), &user_stubs) {
+                    ctx.workspace_contexts.insert(target_key.clone(), context);
+                    ctx.workspace_inputs.insert(target_key.clone(), input_key);
+                }
+            }
+        }
+        let checked_files: HashMap<String, Arc<SourceFile>> = group_files
+            .iter()
+            .map(|(p, _, f)| (p.clone(), Arc::clone(f)))
+            .collect();
+        let mut guard = lock(&cache);
+        catch_unwind("editor navigation", || {
+            let adoptable: Vec<Arc<SourceFile>> = group_files
+                .iter()
+                .filter(|(p, _, _)| !colliding.contains(p))
+                .map(|(_, _, f)| Arc::clone(f))
+                .collect();
+            let adopted = ry_checker::frontend::adopted_records(&adoptable, &config);
+            let script_entrypoint = ry_checker::frontend::script_entrypoint_options(
+                target_key.as_deref(),
+                &workspace,
+                &config,
+                &effective_fallback,
+            );
+            query(
+                &mut guard,
+                WorkspaceSync {
+                    files: group_files,
+                    user_stubs: Arc::clone(&user_stubs),
+                    workspace,
+                    records: adopted.records,
+                    open_paths: &open_paths,
+                    script_entrypoint,
+                },
+                &checked_files,
+                &text,
+            )
+        })?
+    }
+
+    fn collect_group_candidates(
+        &self,
+        state: &State,
+        path: &str,
+        owner_root: &Option<PathBuf>,
+    ) -> GroupCandidates {
+        let open: Vec<(String, i32)> = state
+            .docs
+            .paths()
+            .into_iter()
+            .filter(|p| {
+                p != path
+                    && state.folder_context_for_path(p).map(|ctx| ctx.root.clone()) == *owner_root
+            })
+            .filter_map(|p| {
+                let doc = state.docs.active(&p)?;
+                state
+                    .eligibility_for_path_with_len(&p, Some(doc.text.len() as u64))
+                    .then_some((p, doc.version))
+            })
+            .collect();
+        let disk: Vec<(String, Arc<SourceFile>)> = state
+            .disk_files
+            .iter()
+            .filter(|(p, _)| !state.docs.contains(p))
+            .filter(|(p, _)| state.eligibility_for_path(p))
+            .filter(|(p, _)| {
+                state.folder_context_for_path(p).map(|ctx| ctx.root.clone()) == *owner_root
+            })
+            .map(|(p, f)| (p.clone(), Arc::clone(f)))
+            .collect();
+        (open, disk)
+    }
+
     /// The inlay hints and per-use facts of `path`, from one capturing pass
     /// with the file's full project/workspace context (`FnTable`,
     /// `WorkspaceContext`, stubs) when eligible, or a single-file pass for
@@ -688,34 +935,7 @@ impl Backend {
                     .folder_context_for_path(path)
                     .map(|ctx| ctx.root.clone());
                 let (candidate_open, candidate_disk) = if eligible {
-                    let open: Vec<(String, i32)> = state
-                        .docs
-                        .paths()
-                        .into_iter()
-                        .filter(|p| {
-                            p != path
-                                && state.folder_context_for_path(p).map(|ctx| ctx.root.clone())
-                                    == owner_root
-                        })
-                        .filter_map(|p| {
-                            let doc = state.docs.active(&p)?;
-                            state
-                                .eligibility_for_path_with_len(&p, Some(doc.text.len() as u64))
-                                .then_some((p, doc.version))
-                        })
-                        .collect();
-                    let disk: Vec<(String, Arc<SourceFile>)> = state
-                        .disk_files
-                        .iter()
-                        .filter(|(p, _)| !state.docs.contains(p))
-                        .filter(|(p, _)| state.eligibility_for_path(p))
-                        .filter(|(p, _)| {
-                            state.folder_context_for_path(p).map(|ctx| ctx.root.clone())
-                                == owner_root
-                        })
-                        .map(|(p, f)| (p.clone(), Arc::clone(f)))
-                        .collect();
-                    (open, disk)
+                    self.collect_group_candidates(&state, path, &owner_root)
                 } else {
                     (Vec::new(), Vec::new())
                 };
@@ -734,7 +954,7 @@ impl Backend {
             let analysis = if !eligible {
                 // Over-cap buffers stay out of project-wide state while still
                 // serving local hints and hover.
-                catch_unwind(|| {
+                catch_unwind("editor analysis", || {
                     let mut checker = ry_checker::Checker::new(path);
                     checker.set_user_stubs(Arc::clone(&user_stubs));
                     checker.enable_assignment_capture();
@@ -750,36 +970,8 @@ impl Backend {
                 // Group candidate paths using `group_by_package_root`
                 // (`analysis_group_key` with per-dir caching) so reports stay
                 // isolated and no disk walks run while holding `self.state`.
-                let (target_key, sibling_open_paths, group_disk_files) = {
-                    let open_len = candidate_open.len();
-                    let mut all_paths: Vec<&str> =
-                        Vec::with_capacity(1 + open_len + candidate_disk.len());
-                    all_paths.push(path);
-                    for (p, _) in &candidate_open {
-                        all_paths.push(p.as_str());
-                    }
-                    for (p, _) in &candidate_disk {
-                        all_paths.push(p.as_str());
-                    }
-                    let groups = ry_workspace::group_by_package_root(all_paths);
-                    let (key, indices) = groups
-                        .into_iter()
-                        .find(|(_, idxs)| idxs.contains(&0))
-                        .unwrap_or((None, vec![0]));
-                    let mut matched_open = Vec::new();
-                    let mut matched_disk = Vec::new();
-                    for idx in indices {
-                        if idx == 0 {
-                            continue;
-                        } else if idx <= open_len {
-                            matched_open.push(candidate_open[idx - 1].clone());
-                        } else {
-                            let (p, f) = &candidate_disk[idx - 1 - open_len];
-                            matched_disk.push((p.clone(), 0, Arc::clone(f)));
-                        }
-                    }
-                    (key, matched_open, matched_disk)
-                };
+                let (target_key, sibling_open_paths, group_disk_files) =
+                    group_candidates(path, &candidate_open, &candidate_disk);
 
                 let mut parsed_siblings = Vec::with_capacity(sibling_open_paths.len());
                 for (sibling_path, version) in sibling_open_paths {
@@ -907,7 +1099,7 @@ impl Backend {
                 if lock(&self.state).diag_generation != generation {
                     continue;
                 }
-                catch_unwind(|| {
+                catch_unwind("editor analysis", || {
                     let adoptable: Vec<Arc<SourceFile>> = group_files
                         .iter()
                         .filter(|(p, _, _)| !colliding.contains(p))
@@ -965,10 +1157,46 @@ impl Backend {
     }
 }
 
-/// Run a hint computation, turning a panic into `None` after logging it.
-fn catch_unwind<T>(f: impl FnOnce() -> T) -> Option<T> {
-    // One analysis serves inlay hints and hover.
-    crate::server::contain("editor analysis", f)
+/// Partition candidate open and disk files into the target file's package
+/// group.
+fn group_candidates(
+    path: &str,
+    candidate_open: &[(String, i32)],
+    candidate_disk: &[(String, Arc<SourceFile>)],
+) -> (Option<PathBuf>, Vec<(String, i32)>, Vec<PackageFile>) {
+    let open_len = candidate_open.len();
+    let mut all_paths: Vec<&str> = Vec::with_capacity(1 + open_len + candidate_disk.len());
+    all_paths.push(path);
+    for (p, _) in candidate_open {
+        all_paths.push(p.as_str());
+    }
+    for (p, _) in candidate_disk {
+        all_paths.push(p.as_str());
+    }
+    let groups = ry_workspace::group_by_package_root(all_paths);
+    let (key, indices) = groups
+        .into_iter()
+        .find(|(_, idxs)| idxs.contains(&0))
+        .unwrap_or((None, vec![0]));
+    let mut matched_open = Vec::new();
+    let mut matched_disk = Vec::new();
+    for idx in indices {
+        if idx == 0 {
+            continue;
+        } else if idx <= open_len {
+            matched_open.push(candidate_open[idx - 1].clone());
+        } else {
+            let (p, f) = &candidate_disk[idx - 1 - open_len];
+            matched_disk.push((p.clone(), 0, Arc::clone(f)));
+        }
+    }
+    (key, matched_open, matched_disk)
+}
+
+/// Run an editor request computation, turning a panic into `None` after
+/// logging it under `label`.
+fn catch_unwind<T>(label: &str, f: impl FnOnce() -> T) -> Option<T> {
+    crate::server::contain(label, f)
 }
 
 fn watched_paths(state: &State) -> WatchedPaths {

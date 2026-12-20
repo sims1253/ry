@@ -177,6 +177,16 @@ pub struct Project {
         Arc<crate::script_entrypoint::ScriptSources>,
         Arc<crate::script_entrypoint::ScriptSourceGraph>,
     )>,
+    /// Exact `SourceFile` snapshots captured during symbol navigation queries
+    /// (used so LSP range conversion reads the exact text that produced
+    /// sourced-file spans without re-reading disk).
+    last_symbol_sources: HashMap<String, Arc<SourceFile>>,
+    /// Cached per-file [`crate::FileSymbolFacts`] for the current project
+    /// state, invalidated on any project mutation.
+    symbol_facts_cache: HashMap<String, crate::FileSymbolFacts>,
+    /// Cached [`crate::symbols::ProjectSymbols`] shared across symbol queries
+    /// in pooled/package mode, invalidated alongside `symbol_facts_cache`.
+    cached_project_symbols: Option<Arc<crate::symbols::ProjectSymbols>>,
     /// How many files the last `refine_and_emit` emitted rather than
     /// served from cache. Tests assert on it.
     #[doc(hidden)]
@@ -364,6 +374,7 @@ impl Project {
         }
         self.declarations = Arc::new(DeclarationSet::new(records));
         self.declaration_findings.clear();
+        self.clear_symbol_cache();
         self.dirty_paths
             .extend(self.files.iter().map(|(path, _)| path.clone()));
     }
@@ -393,6 +404,7 @@ impl Project {
         }
         self.dirty_paths.insert(path.clone());
         self.files.push((path, file));
+        self.clear_symbol_cache();
         if self.script_entrypoint.is_some() {
             self.mark_all_dirty();
         }
@@ -411,6 +423,7 @@ impl Project {
         }
         self.file_known_vars.remove(&path);
         self.dirty_paths.insert(path.clone());
+        self.clear_symbol_cache();
         if let Some((_, existing)) = self
             .files
             .iter_mut()
@@ -454,6 +467,7 @@ impl Project {
             return;
         }
         self.reordered = true;
+        self.clear_symbol_cache();
         // Only a name defined in more than one file can change its winner.
         // A name defined twice in one file resolves inside that file's
         // collection.
@@ -561,6 +575,7 @@ impl Project {
         self.script_entrypoint = options;
         self.script_entrypoint_reports.clear();
         self.script_source_cache = None;
+        self.clear_symbol_cache();
         self.collected_files.clear();
         self.mark_all_dirty();
     }
@@ -591,6 +606,7 @@ impl Project {
     /// next check re-reads sourced dependencies from disk.
     pub fn invalidate_script_sources(&mut self) {
         self.script_source_cache = None;
+        self.clear_symbol_cache();
         if self.script_entrypoint.is_some() {
             self.mark_all_dirty();
         }
@@ -835,9 +851,16 @@ impl Project {
         }
     }
 
+    fn clear_symbol_cache(&mut self) {
+        self.last_symbol_sources.clear();
+        self.symbol_facts_cache.clear();
+        self.cached_project_symbols = None;
+    }
+
     /// Mark every file dirty so the next incremental check re-emits all.
     fn mark_all_dirty(&mut self) {
         self.script_source_cache = None;
+        self.clear_symbol_cache();
         let paths: Vec<String> = self.files.iter().map(|(p, _)| p.clone()).collect();
         for p in paths {
             self.dirty_paths.insert(p);
@@ -1031,6 +1054,347 @@ impl Project {
         self.mark_all_dirty();
     }
 
+    fn ensure_tables_current(&mut self) {
+        let current = self.has_prev_emit
+            && !self.reordered
+            && self.dirty_paths.is_empty()
+            && self
+                .files
+                .iter()
+                .all(|(path, _)| self.collected_files.contains_key(path));
+        if !current {
+            // Only the tables matter here, so skip the drift cross-check.
+            let _ = self.check_incremental_effective();
+        }
+    }
+
+    /// Run `walk` over each file path in `target_indices` with shared refined
+    /// project tables and workspace context, keeping panic safety via
+    /// `has_prev_emit`.
+    fn run_with_shared_emitters<T: Send>(
+        &mut self,
+        target_indices: &[usize],
+        walk: impl Fn(&mut Checker, &SourceFile) -> T + Sync,
+    ) -> Vec<(String, T)> {
+        let box_modules = self.build_box_modules();
+        let file_search_paths = self.build_file_search_paths();
+        let return_masked_packages: Arc<HashSet<String>> = Arc::new(
+            self.prev_tables
+                .namespaces
+                .iter()
+                .filter(|(_, pool)| pool.masks_return)
+                .map(|(package, _)| package.clone())
+                .collect(),
+        );
+        // The tables are taken out for the walk. If it unwinds, a cleared
+        // `has_prev_emit` makes the next call run a full check, which
+        // rebuilds them, instead of trusting the empty ones.
+        self.has_prev_emit = false;
+        let fn_table = Arc::new(std::mem::take(&mut self.fn_table));
+        let return_slots = Arc::new(std::mem::take(&mut self.return_slots));
+        let loaded = Arc::new(std::mem::take(&mut self.loaded));
+        let loaded_selections = Arc::new(std::mem::take(&mut self.loaded_selections));
+
+        let results: Vec<(String, T)> = target_indices
+            .par_iter()
+            .map(|&index| {
+                let (path, file) = &self.files[index];
+                let mut emitter = Checker::with_shared_tables(
+                    path,
+                    Arc::clone(&fn_table),
+                    Arc::clone(&return_slots),
+                );
+                emitter.set_shared_declarations(Arc::clone(&self.declarations));
+                let pool = self
+                    .source_package(path)
+                    .and_then(|package| self.prev_tables.namespaces.get(package));
+                emitter.set_shared_known_vars(Arc::new(pool.map_or_else(
+                    || fn_table.known_vars.clone(),
+                    |pool| pool.known_vars.clone(),
+                )));
+                emitter.set_namespace_superassigned(
+                    pool.map(|pool| Arc::new(pool.superassigned.clone())),
+                );
+                emitter.set_return_masked_packages(Arc::clone(&return_masked_packages));
+                emitter.set_shared_loaded(Arc::clone(&loaded));
+                emitter.set_shared_loaded_selections(Arc::clone(&loaded_selections));
+                if let Some(bare) = self.bare_loaded.get(path) {
+                    emitter.set_bare_loaded(bare.clone());
+                } else {
+                    emitter.set_bare_loaded(loaded.as_ref().clone());
+                    emitter.set_bare_selections(Arc::clone(&loaded_selections));
+                }
+                emitter.set_user_stubs(Arc::clone(&self.user_stubs));
+                emitter.set_box_modules(Arc::clone(&box_modules));
+                emitter.set_external_bindings(
+                    self.external_bindings
+                        .get(path)
+                        .cloned()
+                        .unwrap_or_default(),
+                );
+                emitter
+                    .set_package_facts(self.package_facts.get(path).cloned().unwrap_or_default());
+                emitter
+                    .set_imported_from(self.imported_from.get(path).cloned().unwrap_or_default());
+                emitter.set_file_search_paths(Arc::clone(&file_search_paths));
+                emitter.set_external_s3_methods(
+                    self.external_s3_methods
+                        .get(path)
+                        .cloned()
+                        .unwrap_or_default(),
+                );
+                emitter.set_external_s3_method_functions(
+                    self.external_s3_method_functions
+                        .get(path)
+                        .cloned()
+                        .unwrap_or_default(),
+                );
+                emitter
+                    .set_load_bindings(self.load_bindings.get(path).cloned().unwrap_or_default());
+                let out = walk(&mut emitter, file);
+                drop(emitter);
+                (path.clone(), out)
+            })
+            .collect();
+
+        self.fn_table = Arc::unwrap_or_clone(fn_table);
+        self.return_slots = Arc::unwrap_or_clone(return_slots);
+        self.loaded = Arc::unwrap_or_clone(loaded);
+        self.loaded_selections = Arc::unwrap_or_clone(loaded_selections);
+        self.has_prev_emit = true;
+        results
+    }
+
+    fn build_project_symbols(&mut self) -> Arc<crate::symbols::ProjectSymbols> {
+        if let Some(cached) = &self.cached_project_symbols {
+            return Arc::clone(cached);
+        }
+        let symbols = Arc::new(crate::symbols::ProjectSymbols::from_files(
+            &self.files,
+            |path| self.source_package(path),
+        ));
+        self.cached_project_symbols = Some(Arc::clone(&symbols));
+        symbols
+    }
+
+    /// Return the exact source text for `path` from the current project
+    /// snapshot (`self.files`, cached symbol query sourced snapshots, or
+    /// the cached `ScriptSourceGraph::parsed_disk`), avoiding disk
+    /// re-reads during LSP range conversion.
+    pub fn source_text_for(&self, path: &str) -> Option<&str> {
+        if let Some((_, file)) = self.files.iter().find(|(p, _)| p == path) {
+            return Some(file.source.as_str());
+        }
+        if let Some(file) = self.last_symbol_sources.get(path) {
+            return Some(file.source.as_str());
+        }
+        if let Some((sources, graph)) = &self.script_source_cache {
+            if let Some(identity) = ry_config::scoped_path_identity(Path::new(path))
+                && let Some(Some(file)) = sources.get(&identity)
+            {
+                return Some(file.source.as_str());
+            }
+            if let Some(text) = graph.source_text_for(path) {
+                return Some(text);
+            }
+        }
+        None
+    }
+
+    /// Capture resolved symbol navigation facts (definitions and references)
+    /// for a single file in the project, reusing cached facts until the next
+    /// project mutation.
+    pub fn symbol_facts_for(&mut self, target_path: &str) -> crate::FileSymbolFacts {
+        if let Some(cached) = self.symbol_facts_cache.get(target_path) {
+            return cached.clone();
+        }
+        if let Some(options) = self.script_entrypoint.clone() {
+            let Some((_, file)) = self.files.iter().find(|(p, _)| p == target_path) else {
+                return crate::FileSymbolFacts::default();
+            };
+            let file = Arc::clone(file);
+            let (sources, graph) = self.script_sources_and_graph(&options);
+            let box_modules = self.build_box_modules();
+            let mut checker = self.build_script_checker(target_path, box_modules);
+            checker.enable_symbol_capture(Arc::new(crate::symbols::ProjectSymbols::default()));
+            let _ = checker.emit_script_entrypoint(&file, &options, sources, Some(graph));
+            let (facts, sourced_files) = checker.take_symbol_facts();
+            self.last_symbol_sources.extend(sourced_files);
+            self.symbol_facts_cache
+                .insert(target_path.to_string(), facts.clone());
+            return facts;
+        }
+        if !self.files.iter().any(|(p, _)| p == target_path) {
+            return crate::FileSymbolFacts::default();
+        }
+        self.ensure_tables_current();
+        let Some(index) = self.files.iter().position(|(p, _)| p == target_path) else {
+            return crate::FileSymbolFacts::default();
+        };
+        let project_symbols = self.build_project_symbols();
+        let facts = self
+            .run_with_shared_emitters(&[index], |emitter, file| {
+                emitter.enable_symbol_capture(Arc::clone(&project_symbols));
+                emitter.emit_diagnostics(file);
+                emitter.take_symbol_facts().0
+            })
+            .into_iter()
+            .next()
+            .map(|(_, facts)| facts)
+            .unwrap_or_default();
+        self.symbol_facts_cache
+            .insert(target_path.to_string(), facts.clone());
+        facts
+    }
+
+    /// Resolve the definition location of the symbol at `(path, byte_offset)`
+    /// using the checker's resolved symbol identity. Returns `None` for
+    /// dynamic, external, NSE, or unresolved sites.
+    pub fn goto_definition(
+        &mut self,
+        path: &str,
+        byte_offset: usize,
+    ) -> Option<crate::SymbolLocation> {
+        let facts = self.symbol_facts_for(path);
+        let id = facts.symbol_at(byte_offset)?;
+        Some(crate::SymbolLocation::new(
+            id.path.clone(),
+            id.definition_span,
+        ))
+    }
+
+    /// Find all resolved references to the symbol at `(path, byte_offset)`
+    /// across the project group (or across `source()`-connected scripts in
+    /// script-entrypoint mode), sorted deterministically and deduplicated.
+    pub fn find_references(
+        &mut self,
+        path: &str,
+        byte_offset: usize,
+        include_declaration: bool,
+    ) -> Vec<crate::SymbolLocation> {
+        let target_facts = self.symbol_facts_for(path);
+        let Some(target_id) = target_facts.symbol_at(byte_offset).cloned() else {
+            return Vec::new();
+        };
+
+        let mut locations = Vec::new();
+        if include_declaration {
+            locations.push(crate::SymbolLocation::new(
+                target_id.path.clone(),
+                target_id.definition_span,
+            ));
+        }
+
+        let is_local_only = !target_facts.is_top_level(&target_id);
+        let all_facts: Vec<(String, crate::FileSymbolFacts)> = if is_local_only {
+            vec![(path.to_string(), target_facts)]
+        } else if let Some(options) = self.script_entrypoint.clone() {
+            let (sources, graph) = self.script_sources_and_graph(&options);
+            let box_modules = self.build_box_modules();
+            // Include both registered files and disk-sourced snapshots loaded
+            // through `source()` so references inside unopened disk helpers are
+            // found while unrelated scripts stay excluded.
+            let mut candidate_paths: Vec<String> = Vec::new();
+            let mut candidates: Vec<(String, Arc<SourceFile>)> = Vec::new();
+            let mut seen_paths: HashSet<String> = HashSet::new();
+            for (file_path, file) in &self.files {
+                if seen_paths.insert(file_path.clone()) {
+                    candidate_paths.push(file_path.clone());
+                    candidates.push((file_path.clone(), Arc::clone(file)));
+                }
+            }
+            for (file_path, file) in &self.last_symbol_sources {
+                if seen_paths.insert(file_path.clone()) {
+                    candidate_paths.push(file_path.clone());
+                    candidates.push((file_path.clone(), Arc::clone(file)));
+                }
+            }
+            for file in graph.parsed_disk_files() {
+                if seen_paths.insert(file.path.clone()) {
+                    candidate_paths.push(file.path.clone());
+                    candidates.push((file.path.clone(), Arc::clone(file)));
+                }
+            }
+            let missing: Vec<(String, Arc<SourceFile>)> = candidates
+                .into_iter()
+                .filter(|(file_path, _)| !self.symbol_facts_cache.contains_key(file_path))
+                .collect();
+            let computed: Vec<(
+                String,
+                crate::FileSymbolFacts,
+                HashMap<String, Arc<SourceFile>>,
+            )> = missing
+                .par_iter()
+                .map(|(file_path, file)| {
+                    let mut checker =
+                        self.build_script_checker(file_path, Arc::clone(&box_modules));
+                    checker
+                        .enable_symbol_capture(Arc::new(crate::symbols::ProjectSymbols::default()));
+                    let _ = checker.emit_script_entrypoint(
+                        file,
+                        &options,
+                        Arc::clone(&sources),
+                        Some(Arc::clone(&graph)),
+                    );
+                    let (facts, sourced) = checker.take_symbol_facts();
+                    (file_path.clone(), facts, sourced)
+                })
+                .collect();
+            for (file_path, facts, sourced) in computed {
+                self.last_symbol_sources.extend(sourced);
+                self.symbol_facts_cache.insert(file_path, facts);
+            }
+            candidate_paths
+                .into_iter()
+                .filter_map(|file_path| {
+                    let facts = self.symbol_facts_cache.get(&file_path)?.clone();
+                    Some((file_path, facts))
+                })
+                .collect()
+        } else {
+            let missing_indices: Vec<usize> = self
+                .files
+                .iter()
+                .enumerate()
+                .filter(|(_, (file_path, _))| !self.symbol_facts_cache.contains_key(file_path))
+                .map(|(idx, _)| idx)
+                .collect();
+            if !missing_indices.is_empty() {
+                let project_symbols = self.build_project_symbols();
+                let gathered = self.run_with_shared_emitters(&missing_indices, |emitter, file| {
+                    emitter.enable_symbol_capture(Arc::clone(&project_symbols));
+                    emitter.emit_diagnostics(file);
+                    emitter.take_symbol_facts().0
+                });
+                for (file_path, facts) in gathered {
+                    self.symbol_facts_cache.insert(file_path, facts);
+                }
+            }
+            self.files
+                .iter()
+                .filter_map(|(file_path, _)| {
+                    let facts = self.symbol_facts_cache.get(file_path)?.clone();
+                    Some((file_path.clone(), facts))
+                })
+                .collect()
+        };
+
+        for (file_path, facts) in all_facts {
+            for reference in facts.references {
+                if reference.target == target_id {
+                    locations.push(crate::SymbolLocation::new(
+                        file_path.clone(),
+                        reference.span,
+                    ));
+                }
+            }
+        }
+
+        locations.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+        locations.dedup();
+        locations
+    }
+
     /// Editor facts for one file (assignment-site types and per-use facts)
     /// using the project's full cross-file `FnTable`, `ReturnSlots`, and
     /// workspace context (#930). Brings the Pass 1 and Pass 2 tables
@@ -1059,102 +1423,23 @@ impl Project {
         if !self.files.iter().any(|(p, _)| p == target_path) {
             return EditorFacts::default();
         }
-        // Every input change marks a path dirty or, for a reorder, sets
-        // `reordered`, and the check clears both, so a clean project's
-        // tables and `prev_tables` are current.
-        let current = self.has_prev_emit
-            && !self.reordered
-            && self.dirty_paths.is_empty()
-            && self
-                .files
-                .iter()
-                .all(|(path, _)| self.collected_files.contains_key(path));
-        if !current {
-            // Only the tables matter here, so skip the drift cross-check.
-            let _ = self.check_incremental_effective();
-        }
+        self.ensure_tables_current();
         let Some(index) = self.files.iter().position(|(p, _)| p == target_path) else {
             return EditorFacts::default();
         };
-        let box_modules = self.build_box_modules();
-        // The tables are taken out for the walk. If it unwinds, a cleared
-        // `has_prev_emit` makes the next call run a full check, which
-        // rebuilds them, instead of trusting the empty ones.
-        self.has_prev_emit = false;
-        let fn_table = Arc::new(std::mem::take(&mut self.fn_table));
-        let return_masked_packages: Arc<HashSet<String>> = Arc::new(
-            self.prev_tables
-                .namespaces
-                .iter()
-                .filter(|(_, pool)| pool.masks_return)
-                .map(|(package, _)| package.clone())
-                .collect(),
-        );
-        let return_slots = Arc::new(std::mem::take(&mut self.return_slots));
-        let loaded = Arc::new(std::mem::take(&mut self.loaded));
-        let loaded_selections = Arc::new(std::mem::take(&mut self.loaded_selections));
-
-        let (path, file) = &self.files[index];
-        let mut emitter =
-            Checker::with_shared_tables(path, Arc::clone(&fn_table), Arc::clone(&return_slots));
-        emitter.set_shared_declarations(Arc::clone(&self.declarations));
-        // Only the target's own package pool is needed.
-        let pool = self
-            .source_package(path)
-            .and_then(|package| self.prev_tables.namespaces.get(package));
-        emitter.set_shared_known_vars(Arc::new(pool.map_or_else(
-            || fn_table.known_vars.clone(),
-            |pool| pool.known_vars.clone(),
-        )));
-        emitter.set_namespace_superassigned(pool.map(|pool| Arc::new(pool.superassigned.clone())));
-        emitter.set_return_masked_packages(return_masked_packages);
-        emitter.set_shared_loaded(Arc::clone(&loaded));
-        emitter.set_shared_loaded_selections(Arc::clone(&loaded_selections));
-        if let Some(bare) = self.bare_loaded.get(path) {
-            emitter.set_bare_loaded(bare.clone());
-        } else {
-            emitter.set_bare_loaded(loaded.as_ref().clone());
-            emitter.set_bare_selections(Arc::clone(&loaded_selections));
-        }
-        emitter.set_user_stubs(Arc::clone(&self.user_stubs));
-        emitter.set_box_modules(box_modules);
-        emitter.set_external_bindings(
-            self.external_bindings
-                .get(path)
-                .cloned()
-                .unwrap_or_default(),
-        );
-        emitter.set_package_facts(self.package_facts.get(path).cloned().unwrap_or_default());
-        emitter.set_imported_from(self.imported_from.get(path).cloned().unwrap_or_default());
-        emitter.set_file_search_paths(self.build_file_search_paths());
-        emitter.set_external_s3_methods(
-            self.external_s3_methods
-                .get(path)
-                .cloned()
-                .unwrap_or_default(),
-        );
-        emitter.set_external_s3_method_functions(
-            self.external_s3_method_functions
-                .get(path)
-                .cloned()
-                .unwrap_or_default(),
-        );
-        emitter.set_load_bindings(self.load_bindings.get(path).cloned().unwrap_or_default());
-        emitter.enable_assignment_capture();
-        emitter.enable_use_capture();
-        emitter.emit_diagnostics(file);
-        let facts = EditorFacts {
-            assignments: emitter.take_assignment_types(),
-            uses: emitter.take_use_facts(),
-        };
-        drop(emitter);
-
-        self.fn_table = Arc::unwrap_or_clone(fn_table);
-        self.return_slots = Arc::unwrap_or_clone(return_slots);
-        self.loaded = Arc::unwrap_or_clone(loaded);
-        self.loaded_selections = Arc::unwrap_or_clone(loaded_selections);
-        self.has_prev_emit = true;
-        facts
+        self.run_with_shared_emitters(&[index], |emitter, file| {
+            emitter.enable_assignment_capture();
+            emitter.enable_use_capture();
+            emitter.emit_diagnostics(file);
+            EditorFacts {
+                assignments: emitter.take_assignment_types(),
+                uses: emitter.take_use_facts(),
+            }
+        })
+        .into_iter()
+        .next()
+        .map(|(_, facts)| facts)
+        .unwrap_or_default()
     }
 
     pub fn set_load_bindings(
@@ -1193,6 +1478,7 @@ impl Project {
         self.audit_twin = None;
         self.audit_stale_paths.clear();
         self.script_source_cache = None;
+        self.clear_symbol_cache();
         self.collected_files.clear();
         self.file_known_vars.clear();
         self.dirty_paths = self.files.iter().map(|(p, _)| p.clone()).collect();

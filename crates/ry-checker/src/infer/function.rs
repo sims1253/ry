@@ -23,7 +23,7 @@ impl Checker {
     /// placeholder keeps RY080 and findings from closures nested in its
     /// body: only the formals list was replaced, and they survive
     /// verbatim (issue #380).
-    pub(super) fn enter_function_body(
+    pub(crate) fn enter_function_body(
         &mut self,
         function_name: Option<&str>,
         named_binding: bool,
@@ -57,6 +57,8 @@ impl Checker {
         if let Some(state) = self.script_entrypoint.as_mut() {
             state.enter_fn_body();
         }
+        self.symbol_mark_fn_walked(span);
+        self.symbol_push_frame();
         let mut fn_scope = scope.function_execution_scope();
         fn_scope.invalidate_ops_environment();
         // A new frame's own bindings start with nothing run in it. Bindings
@@ -71,9 +73,13 @@ impl Checker {
             }
         }
         if let Some(captures) = self.deferred_captures.last() {
+            let mark = !self.discarding;
             for capture in captures {
                 if fn_scope.get(capture).is_none() {
                     fn_scope.insert(capture.clone(), RType::unknown());
+                    if mark && let Some(capture_state) = self.symbol_capture.as_mut() {
+                        capture_state.mark_shadowed(capture);
+                    }
                 }
             }
         }
@@ -101,6 +107,7 @@ impl Checker {
         }
         for parameter in params {
             fn_scope.insert_parameter(parameter.name.clone(), RType::unknown());
+            self.record_symbol_param(&parameter.name, parameter.span);
         }
         // RY110's `map`-family provenance (issue #479) resolves by bare
         // local name: a formal of this function shadows any same-named
@@ -119,8 +126,10 @@ impl Checker {
         let mut default_scope = fn_scope.clone();
         // A default is forced lazily, possibly after any body statement.
         default_scope.uncertainty.unseen_rebinds = true;
+        self.symbol_save_frame();
         for name in &assigned {
             default_scope.insert(name.clone(), RType::unknown());
+            self.symbol_mark_shadowed(name);
         }
         // Defaults are forced lazily, only when a call omits the
         // argument and the body reads it: they are not load-time
@@ -175,6 +184,7 @@ impl Checker {
                 fn_scope.insert_parameter(p.name.clone(), t);
             }
         }
+        self.symbol_restore_frame();
         if self.capture_references {
             for p in params {
                 let declaration_span = Span {
@@ -247,6 +257,7 @@ impl Checker {
         self.guarded_null_names = saved_guarded_nulls;
         self.tail_unseen_exit_nulls = saved_tail_unseen_nulls;
         self.shadowed_diverging_call_heads = saved_shadowed_call_heads;
+        self.symbol_pop_frame();
         if let Some(state) = self.script_entrypoint.as_mut() {
             state.leave_fn_body();
         }

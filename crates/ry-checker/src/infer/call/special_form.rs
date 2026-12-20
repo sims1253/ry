@@ -53,7 +53,13 @@ impl Checker {
             child.invalidate_unknown_effects();
         }
         let effects_were_unknown = child.uncertainty.effects;
+        let explicit_other_env = bindings.arg_for_param(1).is_some();
+        self.symbol_push_frame();
+        if explicit_other_env {
+            self.symbol_invalidate_frame();
+        }
         let result = self.infer(block, &mut child);
+        self.symbol_pop_frame();
         scope.uncertainty.prior_base_apply_rebinds |= child.uncertainty.prior_base_apply_rebinds;
         if child.uncertainty.effects && !effects_were_unknown {
             // Eager nonlocal writes can reach the caller from this child.
@@ -80,8 +86,14 @@ impl Checker {
     ) -> RType {
         let mut child = scope.function_execution_scope();
         let mark = child.begin_snapshot();
+        if unproven_callee {
+            self.symbol_push_frame();
+        }
         for expression in expressions {
             self.infer(expression, &mut child);
+        }
+        if unproven_callee {
+            self.symbol_pop_frame();
         }
         // `finish_snapshot` restores the flags, and `load()` / `library()` may have set them.
         let search_path_unknown = child.search_path_unknown;
@@ -142,9 +154,11 @@ impl Checker {
                 // the arguments lose their caller-side value facts.
                 let mut child = scope.function_execution_scope();
                 let mark = child.begin_snapshot();
+                self.symbol_push_frame();
                 for argument in args {
                     self.infer(&argument.value, &mut child);
                 }
+                self.symbol_pop_frame();
                 let delta = child.finish_snapshot(mark, Default::default());
                 scope.uncertainty.effects |= delta.uncertainty.effects;
                 if delta.data_mask_env_unknown {
@@ -184,7 +198,9 @@ impl Checker {
         };
         let mut child = scope.function_execution_scope();
         let effects_were_unknown = child.uncertainty.effects;
+        self.symbol_push_frame();
         self.infer(&args[code].value, &mut child);
+        self.symbol_pop_frame();
         if child.uncertainty.effects && !effects_were_unknown {
             // Eager nonlocal writes can reach the caller from this child.
             scope.invalidate_unknown_effects();
@@ -215,15 +231,24 @@ impl Checker {
         let _ = self.infer(&args[0].value, scope);
         // Sequential `%do%` writes into the caller's frame. Other backends
         // may use a child environment with access to the caller's functions.
-        let mut local = if semantic_name == "%do%" {
+        let is_child_frame = semantic_name != "%do%";
+        let mut local = if !is_child_frame {
             scope.independent_execution_scope()
         } else {
             scope.function_execution_scope()
         };
-        for binding in bindings {
-            local.insert(binding, RType::unknown());
+        if is_child_frame {
+            self.symbol_push_frame();
         }
-        Some(self.infer(&args[1].value, &mut local))
+        for binding in bindings {
+            local.insert(binding.clone(), RType::unknown());
+            self.symbol_mark_shadowed(&binding);
+        }
+        let result = self.infer(&args[1].value, &mut local);
+        if is_child_frame {
+            self.symbol_pop_frame();
+        }
+        Some(result)
     }
 
     /// Unknown custom infix operators are commonly small DSLs that quote
@@ -341,6 +366,7 @@ impl Checker {
             }
             let mut child = scope.function_execution_scope();
             let injects_fixed_names = specs.iter().any(|spec| !spec.names.is_empty());
+            self.symbol_push_frame();
             for spec in specs {
                 for source in &spec.strings_from {
                     for (source_index, source_argument) in args.iter().enumerate() {
@@ -348,38 +374,41 @@ impl Checker {
                             matches.param_for_arg[source_index].and_then(|index| params.get(index));
                         if source_parameter.is_some_and(|parameter| *parameter == source) {
                             for binding in injected_string_bindings(&source_argument.value) {
-                                child.insert(binding, RType::unknown());
+                                child.insert(binding.clone(), RType::unknown());
+                                self.symbol_mark_shadowed(&binding);
                             }
                         }
                     }
                 }
                 for binding in &spec.names {
                     child.insert(binding.clone(), RType::unknown());
+                    self.symbol_mark_shadowed(binding);
                 }
             }
             // Non-empty for a non-portable `R6Class()` call only, and the
             // injected params there are exactly the three member lists.
             for (member, member_type) in &member_bindings {
                 child.insert(member.clone(), member_type.clone());
+                self.symbol_mark_shadowed(member);
             }
-            arg_types.push(
-                if injects_fixed_names
-                    && quoted_expression
-                    && matches!(argument.value, Expr::Ident { .. })
-                {
-                    // An injected expression can still be a bare captured
-                    // symbol. It is not evaluated in the caller, so avoid
-                    // reporting it unbound while retaining injected checking for
-                    // blocks and function literals below.
-                    RType::unknown()
-                } else if injects_fixed_names {
-                    self.infer_injected_expr(&argument.value, &mut child)
-                } else if quoted_expression {
-                    RType::unknown()
-                } else {
-                    self.infer(&argument.value, &mut child)
-                },
-            );
+            let injected_result = if injects_fixed_names
+                && quoted_expression
+                && matches!(argument.value, Expr::Ident { .. })
+            {
+                // An injected expression can still be a bare captured
+                // symbol. It is not evaluated in the caller, so avoid
+                // reporting it unbound while retaining injected checking for
+                // blocks and function literals below.
+                RType::unknown()
+            } else if injects_fixed_names {
+                self.infer_injected_expr(&argument.value, &mut child)
+            } else if quoted_expression {
+                RType::unknown()
+            } else {
+                self.infer(&argument.value, &mut child)
+            };
+            self.symbol_pop_frame();
+            arg_types.push(injected_result);
         }
         if !speculative {
             self.check_typeshed_call_arguments(
@@ -904,9 +933,15 @@ impl Checker {
                 // `enter_function_body`'s wider frame state.
                 let saved_executed_attachments = self.executed_attachments.clone();
                 let saved_selective_bindings = self.selective_attached_bindings.clone();
+                self.symbol_mark_fn_walked(*span);
+                self.symbol_push_frame();
+                for parameter in params {
+                    self.record_symbol_param(&parameter.name, parameter.span);
+                }
                 self.push_enclosing_formals(params, body, *span);
                 self.walk_block(body, &mut inner, None);
                 self.enclosing_formals.pop();
+                self.symbol_pop_frame();
                 self.executed_attachments = saved_executed_attachments;
                 self.selective_attached_bindings = saved_selective_bindings;
                 RType::scalar(Mode::Function)

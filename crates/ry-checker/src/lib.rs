@@ -50,6 +50,10 @@ pub use script_entrypoint::{
 };
 pub mod semantic_lists;
 mod subassign;
+pub mod symbols;
+pub use symbols::{
+    FileSymbolFacts, SymbolDefinition, SymbolId, SymbolKind, SymbolLocation, SymbolReference,
+};
 mod use_facts;
 pub use use_facts::{
     CallFact, CalleeOrigin, ReadFact, S3Dispatch, S3Method, TypeOrigin, UseFact, UseFacts,
@@ -608,6 +612,8 @@ pub struct Checker {
     assignment_types: Option<HashMap<Span, RType>>,
     // Per-use facts for editor hover, captured only on request.
     use_capture: Option<use_facts::UseCapture>,
+    // Resolved symbol identity facts for cross-file navigation, captured only on request.
+    symbol_capture: Option<Box<symbols::SymbolCapture>>,
     // Armed vacuous-all guards (RY110), installed by the pass-3 walk at
     // `if`/`stopifnot` guard sites and consumed at stub-declared call
     // arguments on the accepted path. Cleared per check run.
@@ -919,6 +925,7 @@ impl Checker {
             scope_exit_paths: Vec::new(),
             assignment_types: None,
             use_capture: None,
+            symbol_capture: None,
             vacuous_guards: Vec::new(),
             vacuous_helpers: FxMap::default(),
             vacuous_map_results: FxMap::default(),

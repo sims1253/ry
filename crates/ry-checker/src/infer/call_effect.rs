@@ -241,7 +241,7 @@ impl Checker {
 
     /// A head that resolves to base, including the `::`/`:::` operator of a
     /// qualified head: a project mask of the operator runs instead.
-    fn base_call_head(&self, name: &str, scope: &Scope) -> bool {
+    pub(crate) fn base_call_head(&self, name: &str, scope: &Scope) -> bool {
         let operator = if name.contains(":::") { ":::" } else { "::" };
         self.resolves_to_base_lenient(name, scope)
             && (!name.contains("::") || !ops_chooser::operator_rebound(self, operator, scope))

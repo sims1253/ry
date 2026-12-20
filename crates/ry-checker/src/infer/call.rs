@@ -67,8 +67,13 @@ impl Checker {
             && scope.uncertainty.unseen_rebinds)
             && self.call_proves_no_rebind(func, args, scope);
         let kind = self.base_value_kind(func, args, scope);
+        // Classify dynamic binding effects (`assign`, `rm`, `list2env`, etc.)
+        // BEFORE evaluating arguments, then apply strictly AFTER so reads like
+        // `assign("x", x + 1L)` still resolve to the prior binding.
+        let dynamic_symbol_effect = self.classify_dynamic_symbol_effect(func, args, scope);
         let result = self.infer_call_inner(func, args, scope, span, environment_known_before_call);
         self.apply_visible_frame_writes(func, args, scope);
+        self.apply_dynamic_symbol_effect(dynamic_symbol_effect);
         let result = match kind {
             Some(kind_result) => {
                 if self.capturing_uses() {
@@ -561,6 +566,7 @@ impl Checker {
             crate::semantic_lists::bare_name(&semantic_name).to_string()
         };
         self.record_call_head(&name, &semantic_name, &lookup_name, span_of(func), scope);
+        self.record_symbol_call_head(&name, &semantic_name, &lookup_name, span_of(func), scope);
 
         // R selects the call head before any builtin semantics apply (#933):
         // a head a local or project binding masks is an ordinary call, so the
@@ -1235,10 +1241,15 @@ impl Checker {
                 }
             })
             .collect();
-        if let Some(rt) = self.callback_return_type(func, &arg_types, scope) {
-            return rt;
+        let result = if let Some(rt) = self.callback_return_type(func, &arg_types, scope) {
+            rt
+        } else {
+            RType::unknown()
+        };
+        if let Expr::Function { params, body, span } = func {
+            self.record_expr_function_symbols(params, body, *span, scope);
         }
-        RType::unknown()
+        result
     }
 
     /// A callee that is not a name: a literal value errors at runtime

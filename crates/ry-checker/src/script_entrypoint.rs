@@ -314,6 +314,24 @@ impl ScriptSourceGraph {
         }
         globals
     }
+
+    /// Iterate over disk-sourced files cached during graph construction.
+    pub(crate) fn parsed_disk_files(&self) -> impl Iterator<Item = &Arc<SourceFile>> {
+        self.parsed_disk.values()
+    }
+
+    /// Return the exact source text cached in `parsed_disk` for `path`, if any.
+    pub(crate) fn source_text_for(&self, path: &str) -> Option<&str> {
+        if let Some(identity) = ry_config::scoped_path_identity(Path::new(path))
+            && let Some(file) = self.parsed_disk.get(&identity)
+        {
+            return Some(file.source.as_str());
+        }
+        self.parsed_disk
+            .values()
+            .find(|file| file.path == path)
+            .map(|file| file.source.as_str())
+    }
 }
 
 fn summarize_file(file: &SourceFile, source_formals: &[&str]) -> FileSourceSummary {
@@ -543,6 +561,14 @@ impl ScriptEntrypointState {
     /// function bodies (`in_fn_body > 0`).
     pub(crate) fn is_deferred_global(&self, name: &str) -> bool {
         self.in_fn_body > 0 && self.deferred_globals.contains(name)
+    }
+
+    pub(crate) fn in_refinement_walk(&self) -> bool {
+        self.in_refinement_walk
+    }
+
+    pub(crate) fn in_fn_body(&self) -> bool {
+        self.in_fn_body > 0
     }
 
     pub(crate) fn enter_fn_body(&mut self) {
@@ -966,6 +992,7 @@ impl Checker {
         for stmt in &file.stmts {
             self.walk_script_top_level_stmt(stmt, &mut scope);
         }
+        self.symbol_resolve_deferred_calls();
 
         let report = self
             .script_entrypoint
@@ -1106,6 +1133,9 @@ impl Checker {
                 self.remove_script_live_def(name);
             }
             self.assign_target(target, result, scope);
+            if let Some(name) = binding_name(target) {
+                self.record_symbol_binding(name, crate::infer::span_of(target), None);
+            }
             return;
         }
 
@@ -1135,6 +1165,7 @@ impl Checker {
                 }
                 state.record_syntactic_refs(&raw_name, params, body);
             }
+            self.record_symbol_binding(&raw_name, crate::infer::span_of(target), Some(*span));
             self.script_refine_live_fns(&raw_name);
             self.walk_stmt(stmt, scope, None);
             if let Some(state) = self.script_entrypoint.as_mut()
@@ -1148,17 +1179,33 @@ impl Checker {
 
         // Ordinary statement: walk first (so `f <- f()` still sees old `f`),
         // then remove any overwritten non-function binding from live_defs.
-        let overwritten_name = if let Stmt::Assign { target, .. } = stmt {
-            binding_name(target).map(str::to_string)
+        let overwritten = if let Stmt::Assign {
+            target,
+            value,
+            span,
+        } = stmt
+        {
+            binding_name(target).map(|name| {
+                (
+                    name.to_string(),
+                    crate::infer::span_of(target),
+                    crate::symbols::is_super_assign_stmt(*span, value),
+                )
+            })
         } else {
             None
         };
         self.walk_stmt(stmt, scope, None);
-        if let Some(name) = overwritten_name
+        if let Some((name, target_span, is_super)) = overwritten
             && self.enclosing_formals.is_empty()
             && scope.is_file_frame()
         {
-            self.remove_script_live_def(&name);
+            if !is_super {
+                self.remove_script_live_def(&name);
+                if self.discarding {
+                    self.record_symbol_binding(&name, target_span, None);
+                }
+            }
         }
         if let Some(state) = self.script_entrypoint.as_mut()
             && state.opaque_source_seen
@@ -1445,6 +1492,7 @@ impl Checker {
         };
 
         let saved = self.save_file_state(true);
+        self.symbol_record_sourced_file(&sourced);
         self.path = sourced.path.clone();
         self.native_path.clone_from(&sourced.native_path);
         self.source.clone_from(&sourced.source);

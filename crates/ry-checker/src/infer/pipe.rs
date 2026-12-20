@@ -235,7 +235,11 @@ impl Checker {
             Expr::Block { body, .. } => {
                 let mut inner = scope.function_execution_scope();
                 inner.insert(".", lhs_t);
-                self.infer_block_expr(body, &mut inner)
+                self.symbol_push_frame();
+                self.symbol_mark_shadowed(".");
+                let result = self.infer_block_expr(body, &mut inner);
+                self.symbol_pop_frame();
+                result
             }
             // Bare magrittr pronoun: `x %>% .` returns the LHS value
             // itself (the `.` refers to the LHS). This is distinct from

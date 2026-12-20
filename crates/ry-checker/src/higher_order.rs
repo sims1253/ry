@@ -903,11 +903,26 @@ impl Checker {
             .then(|| self.purrr_formula_rhs(cb, scope))
             .flatten()
             .map(|rhs| vec![Stmt::Expr(rhs.clone())]);
-        let (params, body, mut fn_scope) = if let Expr::Function { params, body, .. } = cb {
+        let mut pushed_symbol_frame = false;
+        let mut prev_discarding_for_cb: Option<bool> = None;
+        let (params, body, mut fn_scope) = if let Expr::Function { params, body, span } = cb {
             let mut fn_scope = scope.function_execution_scope();
             for (i, p) in params.iter().enumerate() {
                 let t = elem_types.get(i).cloned().unwrap_or(RType::unknown());
                 fn_scope.insert(p.name.clone(), t);
+            }
+            if self.capturing_symbols() {
+                if self.symbol_mark_fn_walked(*span) {
+                    self.symbol_push_frame();
+                    pushed_symbol_frame = true;
+                    for p in params {
+                        self.record_symbol_param(&p.name, p.span);
+                    }
+                } else {
+                    // Already walked for symbol capture (e.g. during argument
+                    // evaluation): suppress duplicate symbol recording here.
+                    prev_discarding_for_cb = Some(std::mem::replace(&mut self.discarding, true));
+                }
             }
             (params.as_slice(), body.as_slice(), fn_scope)
         } else if let Some(body) = &formula_body {
@@ -924,6 +939,13 @@ impl Checker {
                 arg_types,
                 &argument_match,
             );
+            if self.capturing_symbols() {
+                self.symbol_push_frame();
+                pushed_symbol_frame = true;
+                for name in ["...", ".x", ".y", "."] {
+                    self.symbol_mark_shadowed(name);
+                }
+            }
             (&[][..], body.as_slice(), fn_scope)
         } else {
             return None;
@@ -937,6 +959,12 @@ impl Checker {
         self.walk_body_returns(body, &mut fn_scope, &mut returns, 0);
         if frame_tainted {
             self.installer_tainted_frames -= 1;
+        }
+        if let Some(prev) = prev_discarding_for_cb {
+            self.discarding = prev;
+        }
+        if pushed_symbol_frame {
+            self.symbol_pop_frame();
         }
         self.executed_attachments = saved_executed_attachments;
         Some(known_join(returns))

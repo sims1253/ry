@@ -213,7 +213,7 @@ impl Checker {
     /// user wrote rather than one a rewrite synthesized. Spacing and name
     /// quotes do not count: `` `f` ``, `"f"` and `pkg :: f` spell their
     /// bare forms.
-    fn written_as(&self, span: Span, name: &str) -> bool {
+    pub(crate) fn written_as(&self, span: Span, name: &str) -> bool {
         fn spelling(text: &str) -> impl Iterator<Item = char> + '_ {
             text.chars()
                 .filter(|c| !c.is_whitespace() && !matches!(c, '`' | '"' | '\''))

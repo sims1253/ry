@@ -13,22 +13,16 @@ batch, such as `manual-audit` or `P2`.
 
 | Ledger | `ry` | Packages | Diagnostics | TP / FP / Unc | Reconciliation |
 | :-- | :-- | :-- | ---: | :-- | :-- |
-| [`tidyverse-0.7.1.json`](tidyverse-0.7.1.json) | 0.9 dev | 33 | 78 | 46 / 32 / 0 | hermetic (strict CI gate) |
-| [`posit-0.9.0.json`](posit-0.9.0.json) | 0.9 dev | 62 | 146 | 101 / 45 / 0 | hermetic (strict CI gate) |
+| [`tidyverse-0.7.1.json`](tidyverse-0.7.1.json) | 0.9 dev | 33 | 93 | 54 / 39 / 0 | hermetic (strict CI gate) |
+| [`posit-0.9.0.json`](posit-0.9.0.json) | 0.9 dev | 62 | 163 | 108 / 55 / 0 | hermetic (strict CI gate) |
 
 The `0.7.1` in the tidyverse ledger's filename is historical. The `ry` column
-gives the version that produced its diagnostics. The
-[pre-governance measurement](pre-governance-measurement.md) records the 0.9
-audit's starting point.
+gives the version that produced its diagnostics.
 
 ## Instruction counts
 
 The [instruction baseline](instructions-baseline.json) records the fixed performance
 sample. See the [measurement guide](instructions.md) for local runs and CI deltas.
-The [statement-branch journal](scope-journal.md) records the production design
-and its allocation measurements.
-The [scope storage experiments](scope-journal-experiment.md) record journal
-tradeoffs and persistent-map measurements for issue #130.
 
 ## OOPSLA'20 contract-failure audit
 
@@ -37,13 +31,6 @@ tradeoffs and persistent-map measurements for issue #130.
 classes from Turcotte et al. (OOPSLA 2020) — matrix/vector, scalar/vector,
 `NULL`, `tbl_df`/`data.frame`, `factor`/`character`, and `integer`/`double` —
 and records the coercion/inheritance rules guiding #818 and #1018.
-
-## Parser invariant evidence
-
-[`parser-option-audit-0.9.md`](parser-option-audit-0.9.md) records the complete
-parser-option audit of `?`, `.ok()?`, and `None` propagation. Its executable R1
-and R6 gates live in `crates/ry-checker/tests/invariants.rs` and cover all
-checker fixtures plus a deterministic sample of the vendored ecosystem sources.
 
 ## Readable message ledger
 

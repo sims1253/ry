@@ -6,14 +6,12 @@
 //! reads from the constants defined here, so adding a member in only one
 //! representation is a drift the coherence test catches.
 //!
-//! Three check kinds are permitted:
+//! Two check kinds are permitted:
 //!
 //! - [`CheckKind::TypeshedAgreement`] — every item must exist in the embedded
 //!   typeshed (base, rlang, …): a function stub, an ambient function, or an
 //!   S3-generic global. Adding an item to the list without a matching
 //!   typeshed entry fails the test.
-//! - [`CheckKind::SiblingEquality`] — the list must equal another
-//!   representation of the same data within the codebase.
 //! - [`CheckKind::ROracle`] — the list must match R's own behaviour, verified
 //!   by running `Rscript --vanilla`. Adding an item R does not recognise as
 //!   part of the asserted group fails the test.
@@ -23,8 +21,6 @@
 pub enum CheckKind {
     /// Every item exists in the embedded typeshed (base, rlang, …).
     TypeshedAgreement,
-    /// The list equals another representation of the same data.
-    SiblingEquality,
     /// The list matches R's own behaviour, verified by running Rscript.
     ROracle,
 }

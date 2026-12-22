@@ -25,7 +25,7 @@ impl JsonRpcProcess {
     }
 
     /// Attach to a spawned child whose stdin and stdout were piped.
-    pub fn from_child(mut child: Child) -> io::Result<Self> {
+    fn from_child(mut child: Child) -> io::Result<Self> {
         let Some(writer) = child.stdin.take() else {
             kill_and_wait(&mut child);
             return Err(io::Error::new(
@@ -94,7 +94,7 @@ impl JsonRpcProcess {
         self.writer.flush()
     }
 
-    pub fn receive(&mut self) -> io::Result<Value> {
+    fn receive(&mut self) -> io::Result<Value> {
         decode_blocking(&mut self.reader)
     }
 
@@ -269,7 +269,7 @@ impl JsonRpcClient {
     }
 
     /// The next message, waiting as long as it takes.
-    pub fn receive(&mut self) -> io::Result<Value> {
+    fn receive(&mut self) -> io::Result<Value> {
         self.incoming
             .recv()
             .unwrap_or_else(|_| Err(server_output_closed()))

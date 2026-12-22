@@ -179,16 +179,6 @@ mod tests {
         let unicode = FixtureProject::from_fixture("unicode").unwrap();
         let source = fs::read_to_string(unicode.path("R/non_ascii.R")).unwrap();
         assert!(source.contains('é') && source.contains('😀') && source.contains("e\u{301}"));
-
-        let roots = FixtureProject::from_fixture("multi-root").unwrap();
-        for root in ["root-a", "root-b"] {
-            assert!(roots.path(root).join("ry.toml").is_file());
-            assert!(roots.path(root).join("stubs/local.json").is_file());
-        }
-        assert_ne!(
-            fs::read(roots.path("root-a/ry.toml")).unwrap(),
-            fs::read(roots.path("root-b/ry.toml")).unwrap()
-        );
     }
 
     #[test]

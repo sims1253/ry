@@ -286,13 +286,6 @@ impl RType {
         self
     }
 
-    /// A length-one value whose only element is a proven `NA` or `NaN`.
-    pub fn is_scalar_na(&self) -> bool {
-        matches!(self.length, Length::One | Length::Known(1))
-            && self.value_facts.all_values_known
-            && self.value_facts.prior_na
-    }
-
     pub fn coercion_new_na(&self) -> NewNaProvenance {
         if let Some(members) = &self.members {
             let mut facts = members.iter().map(RType::coercion_new_na);

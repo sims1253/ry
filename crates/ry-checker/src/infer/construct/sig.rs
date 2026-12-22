@@ -62,19 +62,12 @@ impl Checker {
                     drop_controls,
                 }) = &sig.return_mode
                 {
-                    // Legacy vendored `range` (length "2" with empty fallback,
-                    // before r-typeshed 0.7.0 adds explicit `drop_controls`)
-                    // treats `finite` as a drop control; `min`/`max` (length
-                    // "1") treat `finite = ...` as ordinary data.
-                    let legacy_finite =
-                        drop_controls.is_empty() && empty.is_some() && c.length == "2";
-                    let data =
-                        input_mode_data(sig, params, drop_controls, legacy_finite, args, arg_types);
+                    let data = input_mode_data(sig, params, drop_controls, args, arg_types);
                     input_modes = input_mode_result(
                         modes,
                         *empty,
                         &data,
-                        input_mode_may_drop(sig, drop_controls, legacy_finite, args),
+                        input_mode_may_drop(sig, drop_controls, args),
                     )
                     .unwrap_or_default();
                     match input_modes.as_slice() {
@@ -203,10 +196,8 @@ impl Checker {
 /// not literal `FALSE`, able to drop elements from the input). `na.rm` is a
 /// formal of every dots-led Summary member; `finite` is a formal of
 /// `range.default` (handled via `...` on the `range` generic).
-fn is_input_mode_drop_control(name: &str, drop_controls: &[String], legacy_finite: bool) -> bool {
-    name == "na.rm"
-        || (legacy_finite && name == "finite")
-        || drop_controls.iter().any(|control| control == name)
+fn is_input_mode_drop_control(name: &str, drop_controls: &[String]) -> bool {
+    name == "na.rm" || drop_controls.iter().any(|control| control == name)
 }
 
 /// The data arguments an `input_mode` rule reads: those bound to a listed
@@ -217,7 +208,6 @@ fn input_mode_data(
     sig: &FunctionSig,
     params: &[String],
     drop_controls: &[String],
-    legacy_finite: bool,
     args: &[Arg],
     arg_types: &[RType],
 ) -> Vec<RType> {
@@ -243,9 +233,10 @@ fn input_mode_data(
             Some(index) => listed(&sig.params[*index].name),
             None => {
                 listed("...")
-                    && arg.name.as_deref().is_none_or(|name| {
-                        !is_input_mode_drop_control(name, drop_controls, legacy_finite)
-                    })
+                    && arg
+                        .name
+                        .as_deref()
+                        .is_none_or(|name| !is_input_mode_drop_control(name, drop_controls))
             }
         })
         .map(|((_, ty), _)| ty.clone())
@@ -256,25 +247,17 @@ fn input_mode_data(
 /// may drop every element: anything but an absent or literal `FALSE` value.
 /// Uses R's formal binding (`match_params`) so positional and partial matches
 /// on declared formal controls are recognized alongside `...`-absorbed names.
-fn input_mode_may_drop(
-    sig: &FunctionSig,
-    drop_controls: &[String],
-    legacy_finite: bool,
-    args: &[Arg],
-) -> bool {
+fn input_mode_may_drop(sig: &FunctionSig, drop_controls: &[String], args: &[Arg]) -> bool {
     let bindings = match_params(&sig.params, args);
     args.iter()
         .zip(&bindings.param_for_arg)
         .any(|(arg, formal)| {
             let is_control = match formal {
-                Some(index) => is_input_mode_drop_control(
-                    &sig.params[*index].name,
-                    drop_controls,
-                    legacy_finite,
-                ),
-                None => arg.name.as_deref().is_some_and(|name| {
-                    is_input_mode_drop_control(name, drop_controls, legacy_finite)
-                }),
+                Some(index) => is_input_mode_drop_control(&sig.params[*index].name, drop_controls),
+                None => arg
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| is_input_mode_drop_control(name, drop_controls)),
             };
             is_control && !matches!(arg.value, Expr::Logical(false, _))
         })

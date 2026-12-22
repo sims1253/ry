@@ -30,7 +30,7 @@ pub use native::NATIVE_SOURCE_EXTENSIONS;
 use packages::NamespaceMetadata;
 pub use packages::{
     AttachCall, AttachCallKind, AttachmentSelection, FileAttachedPackages, PackageFacts, TriBool,
-    attached_package_name, attaching, is_attach_call_name, parse_attach_call,
+    attaching, parse_attach_call,
 };
 
 use ry_core::FFI_PRIMITIVES;
@@ -291,26 +291,8 @@ pub fn resolve_grouped_with_overlays(
 }
 
 /// Resolve one group's files (see [`resolve_grouped`]) against the
-/// directory its key designates.
-pub fn resolve_group(
-    key: Option<&Path>,
-    files: Vec<&SourceFile>,
-    config: &ry_config::Config,
-    user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
-    fallback_root: &Path,
-) -> Result<WorkspaceContext, ResolveError> {
-    resolve_group_with_overlays(
-        key,
-        files,
-        config,
-        user_stubs,
-        fallback_root,
-        &MetadataOverlays::new(),
-    )
-}
-
-/// Like [`resolve_group`], overlaying unsaved metadata buffers (`DESCRIPTION`,
-/// `NAMESPACE`) on top of disk reads.
+/// directory its key designates, overlaying unsaved metadata buffers
+/// (`DESCRIPTION`, `NAMESPACE`) on top of disk reads.
 pub fn resolve_group_with_overlays(
     key: Option<&Path>,
     files: Vec<&SourceFile>,
@@ -354,15 +336,6 @@ pub struct PackageCollate {
     pub root: PathBuf,
     /// `R/`-relative file paths (normalized with `/`) in collation order.
     pub files: Vec<String>,
-}
-
-impl PackageCollate {
-    /// Reorder `paths` so package `R/` files follow `Collate:` order.
-    /// `R/` files omitted from `Collate:` follow in C-locale alphabetical
-    /// order, and non-`R/` files follow sorted by path string.
-    pub fn order_paths(&self, paths: &mut [String]) {
-        order_package_paths(&self.root, Some(self), paths);
-    }
 }
 
 /// Reorder `paths` for a package rooted at `root`: `R/` files listed in

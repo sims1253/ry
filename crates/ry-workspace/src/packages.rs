@@ -673,24 +673,6 @@ pub fn parse_attach_call<'a>(
     })
 }
 
-/// Whether `library()` / `require()` may run with `character.only = TRUE`.
-pub fn character_only_may_be_true(args: &[ry_core::ast::Arg]) -> bool {
-    parse_attach_call("library", args, |_| true)
-        .is_some_and(|call| call.character_only != TriBool::False)
-}
-
-/// The literal package name a `library()` / `require()` call attaches, if any.
-/// Uses `library()` formals; callers that know the callee name should use
-/// [`parse_attach_call`] so `require(p = "stats")` resolves unambiguously.
-pub fn attached_package_name(args: &[ry_core::ast::Arg]) -> Option<&str> {
-    parse_attach_call("library", args, |_| true).and_then(|call| call.package)
-}
-
-/// Whether `name` is an unqualified or `base::`-qualified `library`/`require`.
-pub fn is_attach_call_name(name: &str) -> bool {
-    AttachCallKind::from_call_name(name).is_some()
-}
-
 fn call_head_name(expr: &Expr) -> Option<&str> {
     match expr {
         Expr::Ident { name, .. } | Expr::String(name, _) => Some(name.as_str()),
@@ -772,7 +754,6 @@ pub fn stmts_attached_packages(
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn walk_unconditional_expr(
         expr: &Expr,
         user_stubs: &BTreeMap<String, Typeshed>,
@@ -970,45 +951,6 @@ fn is_unconditional_attach_wrapper(name: &str) -> bool {
             | "invisible"
             | "base::invisible"
     )
-}
-
-/// Find packages unconditionally attached at top level when `file` is sourced
-/// (excluding function bodies and conditional/loop branches, while unwrapping
-/// blocks and transparent diagnostic wrappers such as
-/// `suppressPackageStartupMessages(library(pkg))`).
-pub fn top_level_attached_packages(file: &SourceFile) -> BTreeSet<String> {
-    fn collect_expr(expr: &Expr, packages: &mut BTreeSet<String>) {
-        match expr {
-            Expr::Block { body, .. } => collect_stmts(body, packages),
-            Expr::Call { func, args, .. } => {
-                let Some(name) = call_head_name(func) else {
-                    return;
-                };
-                if let Some(call) = parse_attach_call(name, args, |_| true) {
-                    if let Some(package) = call.package {
-                        packages.insert(package.to_string());
-                    }
-                } else if is_unconditional_attach_wrapper(name) {
-                    for arg in args {
-                        collect_expr(&arg.value, packages);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    fn collect_stmts(stmts: &[Stmt], packages: &mut BTreeSet<String>) {
-        for stmt in stmts {
-            let expr = match stmt {
-                Stmt::Expr(expr) | Stmt::Assign { value: expr, .. } => expr,
-                _ => continue,
-            };
-            collect_expr(expr, packages);
-        }
-    }
-    let mut packages = BTreeSet::new();
-    collect_stmts(&file.stmts, &mut packages);
-    packages
 }
 
 fn static_name(expr: &Expr) -> Option<String> {
@@ -1271,34 +1213,6 @@ my_library(dplyr)
         assert_eq!(
             metadata.imported_packages,
             HashSet::from(["lubridate".to_string(), "dplyr".to_string()])
-        );
-    }
-
-    #[test]
-    fn top_level_attached_packages_unwraps_diagnostic_wrappers_only() {
-        let mut parser = ry_core::RParser::new().unwrap();
-        let file = parser
-            .parse(
-                "helper-setup.R",
-                "library(dplyr)
-suppressPackageStartupMessages(library(rlang))
-base::suppressWarnings(suppressMessages({ require(tibble) }))
-invisible(library(stringr))
-if (FALSE) library(tidyr)
-tryCatch(library(purrr), error = function(e) NULL)
-quote(library(vctrs))
-f <- function() library(lubridate)
-",
-            )
-            .unwrap();
-        assert_eq!(
-            top_level_attached_packages(&file),
-            BTreeSet::from([
-                "dplyr".to_string(),
-                "rlang".to_string(),
-                "stringr".to_string(),
-                "tibble".to_string(),
-            ])
         );
     }
 

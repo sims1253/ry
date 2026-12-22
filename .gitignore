@@ -1,9 +1,6 @@
 /target
 **/*.rs.bk
 
-# Logo concepts are kept local, not tracked
-/assets/logo-concept-*
-
 # Local tool caches
 /.claude/
 .pytest_cache/
@@ -14,14 +11,6 @@
 # Ecosystem regression harness caches and message-bearing reports
 /ecosystem/.cache/
 /ecosystem/reports/*.full.txt
-
-# rmarkdown render byproduct (README.md is the tracked output)
-/README.html
-
-# Local scratch from agent sessions (not project docs)
-/comms.md
-/plan-forward-report.html
-/time
 
 # Python bytecode from the ecosystem harness
 __pycache__/

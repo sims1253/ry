@@ -105,8 +105,26 @@ opt-in rule enables it without preview mode (for example
 `warn = ["RY003", "RY113"]`), and `select` replaces the default set, preview
 rules included.
 
-A preview rule is promoted to stable after the criteria in the
-[rule evidence record](corpus/rule-evidence-0.9.md#preview-promotion).
+### Preview promotion
+
+A rule enters preview with `status: RuleStatus::Preview` in
+`crates/ry-checker/src/rules.rs`, a `preview` verdict in
+`crates/ry-checker/tests/rule_evidence.rs`, and a worked example whose
+`ry.toml` sets `preview = true`. It moves to stable (`keep`) when all of
+these hold:
+
+- Three consecutive ecosystem runs of both corpus manifests
+  (`ecosystem/run.sh`) in preview mode show zero confirmed false positives
+  for the rule. `run.sh` has no preview mode yet; the first rule to enter
+  preview adds one.
+- `crates/ry-checker/tests/probes.rs` has its positive probe and a quiet
+  negative control, and both pass.
+- An oracle fixture under `crates/ry-checker/testdata/oracle/` confirms the R
+  claim.
+
+The promotion PR changes the status, the verdict, and the example, and
+records the ledger runs it relied on. A rule whose runs keep finding false
+positives is narrowed, made `default-off`, or retired.
 
 A capture function such as `enquo()` silences RY109 only when it resolves
 through an attached package or a `NAMESPACE` import. Without `library(rlang)`,

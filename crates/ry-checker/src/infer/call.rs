@@ -1605,7 +1605,6 @@ impl Checker {
     /// inferred `fn_sig` resolves to the signature's return type (this is
     /// what makes `c <- make_counter(); v <- c()` work). Qualified calls
     /// bypass local bindings: `pkg::f()` selects `f` from `pkg`.
-    #[allow(clippy::too_many_arguments)]
     fn infer_lexical_callable_call(
         &mut self,
         name: &str,

@@ -327,9 +327,6 @@ with definition and type evidence. A resolved read has no blocker.
 `unbound_name`, `untracked_lookup`, or `conflicting_observations`. A reason
 with no recorded provenance has `blocker: null`.
 
-See the [blocker regression panel](corpus/reference-blockers.md) for preserved
-legacy facts and the primary-reason breakdown on selected real sources.
-
 ## Schema version 1
 
 The top-level JSON object contains:

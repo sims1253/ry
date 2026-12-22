@@ -42,7 +42,7 @@ Before starting any release:
    `git clean -fdX` is not a substitute. It keeps untracked files that are
    not ignored, so it can pass where a tracked-only build fails.
 
-3. **Ledger reconciled:** `python3 ecosystem/check-ledger.py docs/corpus/posit-0.9.0.json docs/corpus/tidyverse-0.7.1.json`
+3. **Ledger reconciled:** `python3 ecosystem/check-ledger.py docs/corpus/posit-0.9.0.json docs/corpus/tidyverse-0.7.1.json docs/corpus/parse-differential.json`
    reports agreement.
 
 4. **Typeshed vendored from a tag:** the `commit:` in

@@ -222,7 +222,6 @@ impl Checker {
     /// class". Returns `Some(class)` when the write targets a declared slot of
     /// a proven class via built-in `@<-`, so the caller can retain the exact
     /// S4 instance class on `x`.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn check_s4_slot_write(
         &mut self,
         base: &Expr,

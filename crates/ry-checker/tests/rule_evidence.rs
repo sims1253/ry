@@ -18,9 +18,9 @@
 //!    families, each mutation has a parse-clean assertion, a deterministic
 //!    before/after diagnostic inventory, and a negative control.
 //!
-//! 3. **Verdict enforcement** -- every rule has an evidence-backed verdict in
-//!    `docs/corpus/rule-evidence-0.9.md`. Tests verify the table is complete
-//!    and that code-level verdicts (default-off) match the registry.
+//! 3. **Verdict enforcement** -- every rule has an evidence-backed verdict.
+//!    Tests verify the table is complete and that code-level verdicts
+//!    (default-off) match the registry.
 
 use std::collections::BTreeSet;
 
@@ -179,8 +179,7 @@ const R7_NA_RULES: &[&str] = &[
 ];
 
 /// Run R7 over all applicable rule families and report the classification.
-/// No assertion on zero divergences: this is report mode. The published
-/// report lives in `docs/corpus/rule-evidence-0.9.md`.
+/// No assertion on zero divergences: this is report mode.
 #[test]
 fn r7_literal_lift_report_over_rule_families() {
     let mut total = 0usize;
@@ -350,9 +349,6 @@ fn ry032_standing_case_parameter_is_not_literal_only_actionable() {
 // Deliverable 3: Verdict enforcement
 // =======================================================================
 
-// Evidence rationale for each verdict lives in
-// `docs/corpus/rule-evidence-0.9.md`; only the enforced fields are
-// kept here.
 struct Verdict {
     code: &'static str,
     verdict: &'static str,

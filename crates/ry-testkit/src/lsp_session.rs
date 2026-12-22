@@ -33,7 +33,7 @@ pub struct QuiescedDiagnostics {
 /// one (unparseable or non-positive) prints a warning before falling
 /// back to the default, so a mistyped override is observable. The read
 /// is cached for the process lifetime.
-pub fn rpc_receive_timeout() -> std::time::Duration {
+fn rpc_receive_timeout() -> std::time::Duration {
     /// The fallback when `RY_TESTKIT_RPC_TIMEOUT_SECS` is unset or
     /// invalid; named so the three fallback paths (and the warnings
     /// beside them) cannot drift apart if the default ever changes.
@@ -73,9 +73,10 @@ pub fn rpc_receive_timeout() -> std::time::Duration {
 /// Unlike `JsonRpcClient::receive_until`, this router retains messages
 /// interleaved before the sought response/publication. Every routed wait
 /// (response, publication, or server-initiated request) is bounded by
-/// [`rpc_receive_timeout`]; the quiesce drain additionally enforces its
-/// own fixed idle/hard deadline, a deliberate settle bound rather than
-/// a starvation budget. Crate-specific tests
+/// `rpc_receive_timeout` (30s by default; override with
+/// `RY_TESTKIT_RPC_TIMEOUT_SECS=<positive integer>`); the quiesce drain
+/// additionally enforces its own fixed idle/hard deadline, a deliberate
+/// settle bound rather than a starvation budget. Crate-specific tests
 /// own the server launcher so this testkit never depends on a production LSP.
 pub struct LspSession {
     client: JsonRpcClient,
@@ -175,16 +176,6 @@ impl LspSession {
 
     pub fn request(&mut self, method: &str, params: Value) -> io::Result<Value> {
         let id = self.client.request(method, params)?;
-        self.response(method, id)
-    }
-
-    /// Send a request whose method takes NO params and await its
-    /// response. Distinct from [`Self::request`] with `Value::Null`: this
-    /// omits the `params` field entirely, the JSON-RPC absent form.
-    /// Non-matching messages received while awaiting the response are
-    /// retained, so publications are not lost across the rendezvous.
-    pub fn request_without_params(&mut self, method: &str) -> io::Result<Value> {
-        let id = self.client.request_without_params(method)?;
         self.response(method, id)
     }
 

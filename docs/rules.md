@@ -126,6 +126,8 @@ The promotion PR changes the status, the verdict, and the example, and
 records the ledger runs it relied on. A rule whose runs keep finding false
 positives is narrowed, made `default-off`, or retired.
 
+### Rule notes
+
 A capture function such as `enquo()` silences RY109 only when it resolves
 through an attached package or a `NAMESPACE` import. Without `library(rlang)`,
 `import(rlang)`, or `importFrom(rlang, enquo)`, a bare `enquo(x)` does not count, and a project function of
@@ -133,7 +135,7 @@ the same name never counts. `{{ x }}` always counts.
 
 RY032 reports only operands ry knows are vectors. Its former
 parameter-pattern heuristic is the opt-in rule RY130 (#973): 1 of 75 such
-warnings was a real bug (1 of 48 in the 0.9 rule-evidence record, 0 of 27 in
+warnings was a real bug (1 of 48 in the 0.9 corpus audit, 0 of 27 in
 an easystats probe). See
 [scalar guards](scalar-guards.md) for its package, assertion, and alias/loop
 flow behavior, and for the distinction

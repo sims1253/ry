@@ -73,9 +73,10 @@ fn rpc_receive_timeout() -> std::time::Duration {
 /// Unlike `JsonRpcClient::receive_until`, this router retains messages
 /// interleaved before the sought response/publication. Every routed wait
 /// (response, publication, or server-initiated request) is bounded by
-/// [`rpc_receive_timeout`]; the quiesce drain additionally enforces its
-/// own fixed idle/hard deadline, a deliberate settle bound rather than
-/// a starvation budget. Crate-specific tests
+/// `rpc_receive_timeout` (30s by default; override with
+/// `RY_TESTKIT_RPC_TIMEOUT_SECS=<positive integer>`); the quiesce drain
+/// additionally enforces its own fixed idle/hard deadline, a deliberate
+/// settle bound rather than a starvation budget. Crate-specific tests
 /// own the server launcher so this testkit never depends on a production LSP.
 pub struct LspSession {
     client: JsonRpcClient,

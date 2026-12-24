@@ -312,3 +312,62 @@ impl Checker {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn escaped_slot_scope() -> Scope {
+        let mut scope = Scope::default();
+        scope.insert(r"`@\x3c-`", RType::unknown());
+        // Sticky evidence remains after removal, independently of a source AST.
+        scope.bindings.clear();
+        assert!(scope.uncertainty.escaped_slot_names);
+        scope
+    }
+
+    #[test]
+    fn escaped_slot_flag_survives_loop_path_joins_without_bindings() {
+        let mut paths = None;
+        join_path(&mut paths, &Scope::default());
+        join_path(&mut paths, &escaped_slot_scope());
+        join_path(&mut paths, &Scope::default());
+        let joined = paths.unwrap();
+        assert!(joined.uncertainty.escaped_slot_names);
+        assert!(joined.bindings.is_empty());
+    }
+
+    #[test]
+    fn escaped_slot_flag_survives_loop_body_break_and_next_exits() {
+        for (body_flag, break_flag, next_flag) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let mut checker = Checker::new("slot-loop-state.R");
+            let mut scope = Scope::default();
+            let inner = if body_flag {
+                escaped_slot_scope()
+            } else {
+                Scope::default()
+            };
+            checker.loop_frames.push(LoopExitFrame {
+                // In the body case, a separate unmarked break is the selected
+                // exit. The inner flag must survive even when its state is not.
+                breaks: (body_flag || break_flag).then(|| {
+                    Box::new(if break_flag {
+                        escaped_slot_scope()
+                    } else {
+                        Scope::default()
+                    })
+                }),
+                nexts: next_flag.then(|| Box::new(escaped_slot_scope())),
+            });
+            checker.finish_loop(&mut scope, inner, body_flag || break_flag, true);
+            assert!(scope.uncertainty.escaped_slot_names);
+            assert!(scope.bindings.is_empty());
+            assert!(!checker.fn_table.has_escaped_slot_names);
+            assert!(checker.has_explicit_operator_mask("@<-", "`@<-`", &scope));
+        }
+    }
+}

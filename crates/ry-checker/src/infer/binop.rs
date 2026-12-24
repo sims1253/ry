@@ -1064,3 +1064,76 @@ pub(super) fn collect_condition_assignment_names(expr: &Expr, names: &mut HashSe
         },
     );
 }
+
+/// Pins the traversal shape of [`collect_condition_assignment_names`]
+/// to the hand-rolled recursion it replaced: short-circuit `&&`/`||`
+/// operands are walked like base did, including `{ ... }` value blocks
+/// whose statements bind in the current environment.
+#[cfg(test)]
+mod collect_condition_assignment_names_tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    /// Collects the names bound in the RHS operand of a `flag && ...`
+    /// expression -- the position `merge_condition_assignments` scans.
+    fn collected(operand_src: &str) -> HashSet<String> {
+        let src = format!("flag && {operand_src}\n");
+        let file = crate::tests::parse_file("cond_assign_test.R", &src);
+        let [Stmt::Expr(Expr::BinOp { rhs, .. })] = file.stmts.as_slice() else {
+            panic!("test source must be a single `flag && ...` expression");
+        };
+        let mut names = HashSet::new();
+        collect_condition_assignment_names(rhs, &mut names);
+        names
+    }
+
+    fn assert_exact(operand_src: &str, expected: &[&str]) {
+        let found = collected(operand_src);
+        let expected: HashSet<String> = expected.iter().map(|name| name.to_string()).collect();
+        assert_eq!(found, expected, "names from operand `{operand_src}`");
+    }
+
+    /// Assignments nested in an `&&`/`||` operand's value block bind in
+    /// the current environment: both the identifier target `total` and
+    /// the expression-position `delta` inside its value.
+    #[test]
+    fn records_assignments_inside_condition_value_blocks() {
+        assert_exact(
+            "({ total <- total + (delta <- f()); total })",
+            &["total", "delta"],
+        );
+    }
+
+    /// A non-identifier statement target (`d$k <- ...`) binds nothing
+    /// itself, but its value still can: `y` must be recorded. A
+    /// wildcard `Stmt(_) => Skip` callback arm pruned the whole
+    /// statement -- the review blocker this pins.
+    #[test]
+    fn records_value_assignments_behind_complex_statement_targets() {
+        assert_exact("{ d$k <- (y <- 1); TRUE }", &["y"]);
+    }
+
+    /// A bare expression statement inside a condition value block can
+    /// itself carry an expression-position assignment.
+    #[test]
+    fn records_bare_expression_assignments_inside_condition_blocks() {
+        assert_exact("{ (z <- 2); TRUE }", &["z"]);
+    }
+
+    /// The left operand of expression-position `<-`/`<<-` is walked
+    /// (base recursed into it unconditionally), so a complex target
+    /// like `m[i <- compute()]` still records `i`.
+    #[test]
+    fn walks_expression_position_assignment_lhs() {
+        assert_exact("(m[i <- compute()] <- v)", &["i"]);
+    }
+
+    /// Negative controls: calls and index arguments are walked, while
+    /// control statements inside value blocks stay pruned.
+    #[test]
+    fn prunes_control_statements_but_not_call_arguments() {
+        assert_exact("g(a <- 1)", &["a"]);
+        assert_exact("m[b <- 1]", &["b"]);
+        assert_exact("{ for (q in 1:3) { w <- 1 }; TRUE }", &[]);
+    }
+}

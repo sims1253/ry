@@ -700,3 +700,1138 @@ fn is_excluded_package_directory(package_root: &Path, path: &Path) -> bool {
     matches!(components.as_slice(), ["revdep"] | ["src"])
         || matches!(components.as_slice(), ["tests", "testthat", "_snaps"])
 }
+
+/// Pins the recording conditions of [`collect_dynamic_bindings_stmts`].
+/// The environment argument's *presence* is what records, never its
+/// value: any `envir`/`env`/`assign.env` expression, or an unnamed
+/// positional argument in the environment slot (third for
+/// `assign`/`makeActiveBinding`, fourth for `delayedAssign`), makes the
+/// target explicit. Bare `assign` records only via the `fn_depth == 0`
+/// arm; bare `makeActiveBinding`/`delayedAssign` never do.
+#[cfg(test)]
+mod shared_tests {
+    use super::*;
+
+    /// Runner-code names under testthat's documented contract: both
+    /// test-file spellings plus the helper/setup/teardown prefixes. A
+    /// name merely starting with the letters "test" does not qualify.
+    #[test]
+    fn testthat_code_names_follow_the_documented_prefixes() {
+        for name in [
+            "test-that.R",
+            "test_placeholder.r",
+            "helper-values.R",
+            "helper.R",
+            "setup.R",
+            "setup-db.R",
+            "teardown.R",
+            "teardown-cache.r",
+        ] {
+            assert!(is_testthat_code_name(name), "{name}");
+        }
+        for name in [
+            "testing.R",
+            "testthat.R",
+            "test.R",
+            "data.R",
+            "snapshot.txt",
+        ] {
+            assert!(!is_testthat_code_name(name), "{name}");
+        }
+    }
+
+    /// Runner classification accepts only the conventional `.R`/`.r`
+    /// spellings, so historical S-dialect extensions never classify as
+    /// runner code — including directly under `tests/`, where nothing
+    /// executes them (fixtures are skipped unless
+    /// `check_test_fixtures` is enabled).
+    #[test]
+    fn runner_classification_requires_r_extension() {
+        for name in ["test-x.R", "helper.r", "setup.R"] {
+            assert!(is_r_source_name(name), "{name}");
+        }
+        for name in ["test-x.S", "test-x.s", "test-x.q", "test-x.txt"] {
+            assert!(!is_r_source_name(name), "{name}");
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("DESCRIPTION"), "Package: example\n").unwrap();
+        for (relative, fixture) in [
+            ("tests/testthat.R", false),
+            ("tests/foo.R", false),
+            ("tests/foo.r", false),
+            ("tests/foo.S", true),
+            ("tests/foo.s", true),
+            ("tests/foo.q", true),
+        ] {
+            assert_eq!(is_test_fixture(&root.join(relative)), fixture, "{relative}");
+        }
+    }
+
+    /// testthat sources `tests/testthat/` runner files into the namespace
+    /// clone, so `import(pkg)` names resolve there; the classification must
+    /// be exactly the executable-code half of [`is_test_fixture`]'s
+    /// three-segment arm. Everything else — `tests/` root scripts (run by
+    /// `R CMD check` in the global environment after `library(package)`),
+    /// fixture names, deeper paths, historical extensions — stays out.
+    #[test]
+    fn testthat_runner_files_are_exactly_the_executable_testthat_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("DESCRIPTION"), "Package: example\n").unwrap();
+        for relative in [
+            "tests/testthat/test-package.R",
+            "tests/testthat/test_package.r",
+            "tests/testthat/helper-values.R",
+            "tests/testthat/setup-db.R",
+            "tests/testthat/teardown.R",
+        ] {
+            assert!(is_testthat_runner_file(Path::new(relative)), "{relative}");
+            assert!(!is_test_fixture(&root.join(relative)), "{relative}");
+        }
+        for relative in [
+            "R/package.R",
+            "tests/testthat.R",
+            "tests/manual.R",
+            "tests/testthat/data.R",
+            "tests/testthat/testing.R",
+            "tests/testthat/test-legacy.S",
+            "tests/testthat/fixtures/input.R",
+            "tests/testthat/_snaps/output.R",
+            "vignettes/preprint.R",
+        ] {
+            assert!(!is_testthat_runner_file(Path::new(relative)), "{relative}");
+        }
+    }
+
+    /// End-to-end pin of the `import(pkg)` extension: a wholesale import's
+    /// package lands on the search path ry models for `R/` sources and for
+    /// testthat runner files, but not for `tests/` root scripts or fixture
+    /// files — those run where the imports environment is not on the
+    /// parent chain. The runner file's own `library()` attachments still
+    /// apply on top.
+    #[test]
+    fn wholesale_imports_reach_r_sources_and_testthat_runner_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("DESCRIPTION"), "Package: example\n").unwrap();
+        std::fs::write(root.join("NAMESPACE"), "import(rlang)\nexport(run)\n").unwrap();
+        for directory in ["R", "tests", "tests/testthat"] {
+            std::fs::create_dir_all(root.join(directory)).unwrap();
+        }
+        std::fs::write(root.join("R/run.R"), "").unwrap();
+        std::fs::write(root.join("tests/testthat.R"), "").unwrap();
+        std::fs::write(root.join("tests/testthat/test-run.R"), "").unwrap();
+        std::fs::write(root.join("tests/testthat/data.R"), "").unwrap();
+
+        let mut parser = ry_core::RParser::new().unwrap();
+        let files: Vec<SourceFile> = [
+            "R/run.R",
+            "tests/testthat.R",
+            "tests/testthat/test-run.R",
+            "tests/testthat/data.R",
+        ]
+        .iter()
+        .map(|relative| {
+            let path = root.join(relative);
+            let source = std::fs::read_to_string(&path).unwrap();
+            let path = path.to_string_lossy().to_string();
+            parser.parse(&path, &source).unwrap()
+        })
+        .collect();
+        let context = resolve_workspace_context(
+            root,
+            &ry_config::Config::default(),
+            files.iter().collect(),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+
+        let attached_for = |relative: &str| {
+            let path = root.join(relative);
+            context
+                .bare_bindings
+                .get(&path.to_string_lossy().to_string())
+                .unwrap_or_else(|| panic!("no bindings recorded for {relative}"))
+        };
+        assert!(
+            attached_for("R/run.R").contains("rlang"),
+            "R/ sources see import(rlang) names"
+        );
+        assert!(
+            attached_for("tests/testthat/test-run.R").contains("rlang"),
+            "testthat runner files execute in the namespace clone"
+        );
+        assert!(
+            !attached_for("tests/testthat.R").contains("rlang"),
+            "tests/ root scripts run in the global environment after library()"
+        );
+        assert!(
+            !attached_for("tests/testthat/data.R").contains("rlang"),
+            "fixture files are not sourced into the namespace clone"
+        );
+    }
+
+    /// The shared exclude third of `is_file_eligible_with_limits`:
+    /// matching is rooted at the configuration/workspace root and uses
+    /// forward slashes, so indexing and publication cannot give the same
+    /// patterns different exclude semantics.
+    #[test]
+    fn shared_policy_excludes_are_rooted_and_separator_independent() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("vendor").join("influence.R");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x <- 1\n").unwrap();
+        let config = ry_config::Config {
+            exclude: vec!["vendor/**".into()],
+            ..Default::default()
+        };
+        let limits = DiscoveryLimits::from_config(&config);
+        let excludes = ry_config::Excludes::from_config(&config);
+        let eligible = |path: &Path| {
+            is_file_eligible_with_limits(
+                path,
+                dir.path(),
+                Some(dir.path()),
+                &excludes,
+                &limits,
+                None,
+            )
+        };
+        assert!(!eligible(&file));
+        assert!(eligible(&dir.path().join("keep.R")));
+    }
+
+    /// The shared caps half of `is_file_eligible_with_limits`: the
+    /// size boundary is inclusive and the depth bound keeps files whose
+    /// parent is exactly at `max_depth` — the same boundaries
+    /// `discover_recursive` applies to the bytes and descent levels on
+    /// disk, so buffer-text admission cannot disagree with the closed
+    /// index by a byte or a level.
+    #[test]
+    fn shared_limits_match_the_walkers_boundaries() {
+        let limits = DiscoveryLimits {
+            max_files: 100,
+            max_file_bytes: 10,
+            max_depth: 1,
+            reports_enabled: false,
+        };
+        let excludes = ry_config::Excludes::from_config(&ry_config::Config::default());
+        let root = Path::new("/root");
+        let eligible = |path: &Path, len: Option<u64>| {
+            is_file_eligible_with_limits(path, root, Some(root), &excludes, &limits, len)
+        };
+        assert!(eligible(&root.join("at.R"), Some(10)));
+        assert!(!eligible(&root.join("over.R"), Some(11)));
+        assert!(eligible(&root.join("a").join("deep.R"), None));
+        assert!(!eligible(&root.join("a").join("b").join("deeper.R"), None));
+    }
+
+    /// Depth is a path property relative to the given root, not a walk
+    /// property: nested roots see fewer components, and paths outside the
+    /// root carry no depth to judge.
+    #[test]
+    fn depth_counts_directory_components_relative_to_the_root() {
+        assert!(is_within_depth(
+            Path::new("/root/a/b/file.R"),
+            Path::new("/root/a"),
+            1
+        ));
+        assert!(!is_within_depth(
+            Path::new("/root/a/b/file.R"),
+            Path::new("/root/a"),
+            0
+        ));
+        assert!(is_within_depth(
+            Path::new("/elsewhere/file.R"),
+            Path::new("/root"),
+            0
+        ));
+    }
+
+    /// Exclude matching reads the workspace entry name, not a
+    /// canonicalized symlink target: an explicit exclude for `linked.R`
+    /// excludes that entry regardless of where it points.
+    #[cfg(unix)]
+    #[test]
+    fn shared_policy_matches_a_symlink_entry_name_not_its_target() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("real.R");
+        let link = dir.path().join("linked.R");
+        std::fs::write(&target, "x <- 1\n").unwrap();
+        symlink(&target, &link).unwrap();
+        let config = ry_config::Config {
+            exclude: vec!["linked.R".into()],
+            ..Default::default()
+        };
+        let limits = DiscoveryLimits::from_config(&config);
+        let excludes = ry_config::Excludes::from_config(&config);
+        let eligible = |path: &Path| {
+            is_file_eligible_with_limits(
+                path,
+                dir.path(),
+                Some(dir.path()),
+                &excludes,
+                &limits,
+                None,
+            )
+        };
+
+        assert!(!eligible(&link));
+        assert!(eligible(&target));
+    }
+
+    #[test]
+    fn discovery_skips_target_and_hidden_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("keep.R"),
+            "x <- 1
+",
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.path().join("target")).unwrap();
+        std::fs::write(
+            dir.path().join("target/skip.R"),
+            "y <- 2
+",
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.path().join(".hidden")).unwrap();
+        std::fs::write(
+            dir.path().join(".hidden/secret.R"),
+            "z <- 3
+",
+        )
+        .unwrap();
+
+        let result = discover_r_files(dir.path(), None, &ry_config::Config::default(), false);
+        let names: Vec<String> = result
+            .files
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert!(names.contains(&"keep.R".to_string()));
+        assert!(!names.contains(&"skip.R".to_string()), "target/ skipped");
+        assert!(!names.contains(&"secret.R".to_string()), "hidden/ skipped");
+    }
+
+    #[test]
+    fn discovery_max_files_cap_is_configurable_and_visible() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..5 {
+            std::fs::write(
+                dir.path().join(format!("file_{i}.R")),
+                "x <- 1
+",
+            )
+            .unwrap();
+        }
+        let config = ry_config::Config {
+            index: ry_config::IndexConfig {
+                max_files: 2,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let result = discover_r_files(dir.path(), None, &config, false);
+        assert_eq!(result.files.len(), 2, "only 2 files under cap");
+        assert!(result.truncated.max_files_hit, "max-files cap reported");
+    }
+
+    #[test]
+    fn discovery_max_file_bytes_cap_omits_oversized_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("small.R"),
+            "x <- 1
+",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("big.R"),
+            "y <- 2
+",
+        )
+        .unwrap();
+        // Set the big file's size via metadata — write a larger payload.
+        std::fs::write(dir.path().join("big.R"), "y ".repeat(100)).unwrap();
+        let config = ry_config::Config {
+            index: ry_config::IndexConfig {
+                max_file_bytes: 10,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let result = discover_r_files(dir.path(), None, &config, false);
+        let names: Vec<String> = result
+            .files
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert!(names.contains(&"small.R".to_string()));
+        assert!(
+            !names.contains(&"big.R".to_string()),
+            "oversized file omitted"
+        );
+        assert!(
+            result
+                .truncated
+                .oversized_files
+                .iter()
+                .any(|(p, _)| { p.file_name().unwrap() == "big.R" }),
+            "oversized file reported in truncation"
+        );
+    }
+
+    #[test]
+    fn discovery_max_depth_cap_prunes_deep_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        // Create a chain: a/b/c/deep.R
+        let deep = dir.path().join("a/b/c/deep.R");
+        std::fs::create_dir_all(deep.parent().unwrap()).unwrap();
+        std::fs::write(
+            &deep, "x <- 1
+",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("shallow.R"),
+            "y <- 2
+",
+        )
+        .unwrap();
+
+        let config = ry_config::Config {
+            index: ry_config::IndexConfig {
+                max_depth: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let result = discover_r_files(dir.path(), None, &config, false);
+        let names: Vec<String> = result
+            .files
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            names.contains(&"shallow.R".to_string()),
+            "shallow file found"
+        );
+        assert!(!names.contains(&"deep.R".to_string()), "deep file pruned");
+        assert!(
+            !result.truncated.depth_pruned_dirs.is_empty(),
+            "depth cap reported"
+        );
+    }
+
+    #[test]
+    fn discovery_includes_all_r_source_extensions() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        // One stem per extension: `source.R` and `source.r` are the same
+        // file on case-insensitive filesystems (macOS, Windows).
+        let name = |extension: &str| {
+            let case = if extension.chars().all(|c| c.is_ascii_uppercase()) {
+                "upper"
+            } else {
+                "lower"
+            };
+            format!("{case}_{}.{extension}", extension.to_ascii_lowercase())
+        };
+        for extension in ["R", "r", "S", "s", "q"] {
+            std::fs::write(root.join(name(extension)), "value <- 1L\n").unwrap();
+        }
+        std::fs::write(root.join("source.txt"), "not R\n").unwrap();
+
+        let mut paths = discover_r_files(root, None, &ry_config::Config::default(), false).files;
+        paths.sort();
+
+        let mut expected = ["R", "r", "S", "s", "q"]
+            .map(|extension| root.join(name(extension)))
+            .into_iter()
+            .collect::<Vec<_>>();
+        expected.sort();
+        assert_eq!(paths, expected);
+    }
+
+    #[test]
+    fn report_extensions_ignore_case_and_disabled_reports_are_explained() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let names = ["a.Rmd", "b.RMD", "c.qmd", "d.QMD", "e.Qmd"];
+        for name in names {
+            std::fs::write(root.join(name), "```{r}\nx <- 1L\n```\n").unwrap();
+        }
+        let expected: Vec<_> = names.map(|name| root.join(name)).into();
+
+        let disabled = discover_r_files(root, None, &ry_config::Config::default(), false);
+        assert!(disabled.files.is_empty());
+        let skipped: Vec<_> = disabled
+            .skipped
+            .entries
+            .iter()
+            .map(|(path, reason)| {
+                assert_eq!(*reason, "reports.enabled = false");
+                path.clone()
+            })
+            .collect();
+        assert_eq!(skipped, expected);
+
+        let mut config = ry_config::Config::default();
+        config.reports.enabled = true;
+        assert_eq!(discover_r_files(root, None, &config, false).files, expected);
+
+        let globs: Vec<_> = source_extension_globs().collect();
+        assert!(globs.contains(&"[Rr][Mm][Dd]".to_owned()), "{globs:?}");
+    }
+
+    #[test]
+    fn package_scan_skips_test_fixtures_but_keeps_executable_test_code() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("DESCRIPTION"), "Package: example\n").unwrap();
+        for directory in [
+            "R",
+            "tests/testthat",
+            "tests/testthat/fixtures",
+            "tests/testthat/_snaps",
+            "tests/manual",
+            "revdep/other/R",
+            "src/ratfor",
+        ] {
+            std::fs::create_dir_all(root.join(directory)).unwrap();
+        }
+        for file in [
+            "R/package.R",
+            "tests/testthat.R",
+            "tests/testthat/test-package.R",
+            "tests/testthat/helper-package.R",
+            "tests/testthat/setup-package.R",
+            "tests/testthat/teardown-package.R",
+            "tests/testthat/fixtures/input.R",
+            "tests/testthat/data.R",
+            // Fixtures under the documented contract: a "test" prefix
+            // lookalike, a runner spelling in a historical extension,
+            // and a historical extension directly under tests/.
+            "tests/testthat/testing.R",
+            "tests/testthat/test-legacy.S",
+            "tests/legacy.S",
+            "tests/testthat/_snaps/output.R",
+            "tests/manual/example.R",
+            "revdep/other/R/other.R",
+            "src/ratfor/program.r",
+        ] {
+            std::fs::write(root.join(file), "").unwrap();
+        }
+
+        let paths = discover_r_files(root, None, &ry_config::Config::default(), false).files;
+
+        assert_eq!(
+            paths,
+            vec![
+                root.join("R/package.R"),
+                root.join("tests/testthat/helper-package.R"),
+                root.join("tests/testthat/setup-package.R"),
+                root.join("tests/testthat/teardown-package.R"),
+                root.join("tests/testthat/test-package.R"),
+                root.join("tests/testthat.R"),
+            ]
+        );
+    }
+
+    #[test]
+    fn package_scan_can_opt_into_test_fixtures() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("DESCRIPTION"), "Package: example\n").unwrap();
+        std::fs::create_dir_all(root.join("tests/testthat/fixtures")).unwrap();
+        let fixture = root.join("tests/testthat/fixtures/input.R");
+        std::fs::write(&fixture, "missing_name\n").unwrap();
+
+        let paths = discover_r_files(root, None, &ry_config::Config::default(), true).files;
+
+        assert_eq!(paths, vec![fixture]);
+    }
+
+    #[test]
+    fn package_scan_keeps_inst_sources() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("DESCRIPTION"), "Package: example\n").unwrap();
+        std::fs::create_dir_all(root.join("inst/resources")).unwrap();
+        let installed = root.join("inst/resources/activate.R");
+        std::fs::write(&installed, "missing_name\n").unwrap();
+
+        let paths = discover_r_files(root, None, &ry_config::Config::default(), false).files;
+
+        assert_eq!(paths, vec![installed]);
+    }
+
+    #[test]
+    fn package_scan_skips_vendored_renv_bootstrap() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("DESCRIPTION"), "Package: example\n").unwrap();
+        std::fs::create_dir_all(root.join("R")).unwrap();
+        std::fs::create_dir_all(root.join("renv")).unwrap();
+        let source = root.join("R/package.R");
+        std::fs::write(&source, "value <- 1L\n").unwrap();
+        std::fs::write(root.join("renv/activate.R"), "bootstrap_missing\n").unwrap();
+
+        let paths = discover_r_files(root, None, &ry_config::Config::default(), false).files;
+
+        assert_eq!(paths, vec![source]);
+    }
+
+    #[test]
+    fn explicitly_selected_file_is_not_package_excluded() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("DESCRIPTION"), "Package: example\n").unwrap();
+        std::fs::create_dir(root.join("src")).unwrap();
+        let file = root.join("src/ratfor.r");
+        std::fs::write(&file, "").unwrap();
+
+        let paths = discover_r_files(&file, None, &ry_config::Config::default(), false).files;
+
+        assert_eq!(paths, vec![file]);
+    }
+
+    #[test]
+    fn explicitly_selected_q_file_is_collected() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("source.q");
+        std::fs::write(&file, "value <- 1L\n").unwrap();
+
+        let paths = discover_r_files(&file, None, &ry_config::Config::default(), false).files;
+
+        assert_eq!(paths, vec![file]);
+    }
+
+    #[test]
+    fn package_scan_honors_rbuildignore_except_r_and_tests() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("DESCRIPTION"), "Package: example\n").unwrap();
+        std::fs::write(root.join(".Rbuildignore"), "^ignored\\.R$\n^R/\n^tests/\n").unwrap();
+        std::fs::create_dir_all(root.join("R")).unwrap();
+        std::fs::create_dir_all(root.join("tests/testthat")).unwrap();
+        for file in [
+            "ignored.R",
+            "kept.R",
+            "R/package.R",
+            "tests/testthat/test-package.R",
+        ] {
+            std::fs::write(root.join(file), "").unwrap();
+        }
+
+        let mut paths = discover_r_files(root, None, &ry_config::Config::default(), false).files;
+        paths.sort();
+        assert_eq!(
+            paths,
+            vec![
+                root.join("R/package.R"),
+                root.join("kept.R"),
+                root.join("tests/testthat/test-package.R"),
+            ]
+        );
+    }
+
+    #[test]
+    fn build_ignored_includes_are_narrow_and_explained() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("DESCRIPTION"), "Package: example\n").unwrap();
+        std::fs::write(root.join(".Rbuildignore"), "^vignettes$\n").unwrap();
+        for relative in [
+            "R/main.R",
+            "vignettes/keep.R",
+            "vignettes/drop.R",
+            "vignettes/nested/helper.R",
+            "vignettes/nested/other.R",
+            "vignettes/.hidden/keep.R",
+        ] {
+            let path = root.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x <- 1L\n").unwrap();
+        }
+        let baseline = discover_r_files(root, Some(root), &ry_config::Config::default(), false);
+        assert_eq!(baseline.files, vec![root.join("R/main.R")]);
+        assert!(
+            baseline
+                .skipped
+                .entries
+                .contains(&(root.join("vignettes"), ".Rbuildignore"))
+        );
+        let config = ry_config::Config {
+            include_build_ignored: vec![
+                "vignettes/keep.R".into(),
+                "vignettes/nested/*.R".into(),
+                "vignettes/.hidden/keep.R".into(),
+            ],
+            exclude: vec!["vignettes/nested/other.R".into()],
+            ..Default::default()
+        };
+        let selected = discover_r_files(root, Some(root), &config, false);
+        assert_eq!(
+            selected.files,
+            vec![
+                root.join("R/main.R"),
+                root.join("vignettes/keep.R"),
+                root.join("vignettes/nested/helper.R")
+            ]
+        );
+        assert!(
+            selected
+                .skipped
+                .entries
+                .contains(&(root.join("vignettes/drop.R"), ".Rbuildignore"))
+        );
+        assert!(
+            selected
+                .skipped
+                .entries
+                .contains(&(root.join("vignettes/nested/other.R"), "ry.toml exclude"))
+        );
+    }
+
+    #[test]
+    fn include_does_not_clear_ignored_ancestor_at_a_nested_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("DESCRIPTION"), "Package: outer\n").unwrap();
+        std::fs::write(root.join(".Rbuildignore"), "^examples$\n").unwrap();
+        let nested = root.join("examples/package");
+        std::fs::create_dir_all(nested.join("R")).unwrap();
+        std::fs::write(nested.join("DESCRIPTION"), "Package: inner\n").unwrap();
+        std::fs::write(nested.join("R/keep.R"), "x <- 1L\n").unwrap();
+        std::fs::write(nested.join("R/drop.R"), "x <- 1L\n").unwrap();
+        let config = ry_config::Config {
+            include_build_ignored: vec!["examples/package/R/keep.R".into()],
+            ..Default::default()
+        };
+        let result = discover_r_files(root, Some(root), &config, false);
+        assert_eq!(result.files, vec![nested.join("R/keep.R")]);
+    }
+
+    #[test]
+    fn skipped_path_report_is_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [".a", ".b", ".c"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        let mut config = ry_config::Config::default();
+        config.index.max_files = 1;
+        let result = discover_r_files(dir.path(), None, &config, false);
+        assert_eq!(result.skipped.entries.len(), 1);
+        assert_eq!(result.skipped.omitted, 2);
+    }
+
+    #[test]
+    fn rbuildignore_trailing_dollar_respects_escape_parity() {
+        assert!(rbuildignore_pattern("^file$").unwrap().matches("file"));
+        assert!(!rbuildignore_pattern("^file$").unwrap().matches("filex"));
+        assert!(rbuildignore_pattern(r"^file\$").unwrap().matches("file$"));
+        assert!(rbuildignore_pattern(r"^file\\$").unwrap().matches(r"file\"));
+        assert!(
+            !rbuildignore_pattern(r"^file\\$")
+                .unwrap()
+                .matches(r"file\x")
+        );
+    }
+
+    /// A nonexistent root is a discovery failure, not an empty file set:
+    /// the failed `read_dir` is recorded so `ry check` can fail the run
+    /// instead of reporting a clean, empty check.
+    #[test]
+    fn missing_root_is_a_read_error_not_an_empty_discovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("nonexistent.R");
+        let result = discover_r_files(&missing, None, &ry_config::Config::default(), false);
+        assert!(result.files.is_empty());
+        assert_eq!(result.read_errors.len(), 1, "{:?}", result.read_errors);
+        assert_eq!(result.read_errors[0].0, missing);
+        assert!(!result.read_errors[0].1.is_empty());
+    }
+
+    /// An existing but empty (or fully excluded) tree is intentional:
+    /// `files` is empty and no read error is recorded, so the caller can
+    /// keep its success-with-note behavior for genuinely empty inputs.
+    #[test]
+    fn readable_empty_tree_records_no_read_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = discover_r_files(dir.path(), None, &ry_config::Config::default(), false);
+        assert!(result.files.is_empty());
+        assert!(result.read_errors.is_empty());
+    }
+
+    /// A directory that exists but cannot be listed is reported as a read
+    /// error rather than silently contributing nothing. Root (or an
+    /// exotic filesystem) lists mode-0 directories anyway; without a
+    /// real read failure there is no error path to pin.
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_directory_is_reported_as_a_read_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("secret.R"), "x <- 1\n").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_dir(&locked).is_ok() {
+            return;
+        }
+
+        let result = discover_r_files(dir.path(), None, &ry_config::Config::default(), false);
+        assert!(result.files.is_empty());
+        assert_eq!(result.read_errors.len(), 1, "{:?}", result.read_errors);
+        assert_eq!(result.read_errors[0].0, locked);
+    }
+
+    /// The single-file verdict agrees with the walk on every path in a
+    /// mixed tree: directory-shape excludes, file-shape excludes,
+    /// buildignore pruning with include rescue (including across a nested
+    /// package boundary), pruned directory names, depth and size caps, and
+    /// testthat runner classification. The count gate is not a path
+    /// property, so the oracle walk runs with `max-files` far above the
+    /// tree size and the verdict is compared against walk membership
+    /// alone.
+    #[test]
+    fn single_file_verdict_agrees_with_the_walk_on_every_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("DESCRIPTION"), "Package: example\n").unwrap();
+        std::fs::write(root.join(".Rbuildignore"), "^vignettes$\n^examples$\n").unwrap();
+        std::fs::create_dir_all(root.join("examples/pkg")).unwrap();
+        std::fs::write(root.join("examples/pkg/DESCRIPTION"), "Package: inner\n").unwrap();
+        let config = ry_config::Config {
+            exclude: vec!["vendor".into(), "gen/**".into(), "skip.R".into()],
+            include_build_ignored: vec!["vignettes/keep.R".into(), "examples/pkg/R/k.R".into()],
+            index: ry_config::IndexConfig {
+                max_files: 1_000_000,
+                max_file_bytes: 64,
+                max_depth: 3,
+            },
+            ..Default::default()
+        };
+        // (relative path, whether the walk discovers it).
+        let mut cases = vec![
+            ("keep.R", true),
+            ("skip.R", false),
+            ("big.R", false),
+            ("main.R", true),
+            ("notes.txt", false),
+            ("vendor/defs.R", false),
+            ("vendor/nested/deep.R", false),
+            ("gen/out.R", false),
+            ("vignettes/drop.R", false),
+            ("vignettes/keep.R", true),
+            ("examples/pkg/R/k.R", true),
+            ("examples/pkg/R/drop.R", false),
+            ("a/shallow.R", true),
+            ("a/b/mid.R", true),
+            ("a/b/c/deep.R", true),
+            ("a/b/c/d/deeper.R", false),
+            (".hidden/secret.R", false),
+            ("target/skip.R", false),
+            ("tests/testthat.R", true),
+            ("tests/testthat/test-x.R", true),
+            ("tests/testthat/data.R", false),
+            ("tests/testthat/_snaps/snap.R", false),
+            ("tests/manual/m.R", false),
+            ("revdep/other/R/x.R", false),
+            ("renv/activate.R", false),
+        ];
+        for (relative, _) in &cases {
+            let path = root.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let contents = if *relative == "big.R" {
+                "z <- 2\n".repeat(30)
+            } else {
+                "x <- 1\n".to_string()
+            };
+            std::fs::write(&path, contents).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(root.join("keep.R"), root.join("link.R")).unwrap();
+            cases.push(("link.R", false));
+        }
+        assert!(
+            std::fs::metadata(root.join("big.R")).unwrap().len() > 64,
+            "big.R must exceed the size cap"
+        );
+        let members: std::collections::HashSet<PathBuf> =
+            discover_r_files(root, Some(root), &config, false)
+                .files
+                .into_iter()
+                .collect();
+        let excludes = ry_config::Excludes::from_config(&config);
+        let limits = DiscoveryLimits::from_config(&config);
+        for (relative, expected) in &cases {
+            let path = root.join(relative);
+            assert_eq!(
+                members.contains(&path),
+                *expected,
+                "walk oracle disagrees with the case table for {relative}"
+            );
+            assert_eq!(
+                is_single_file_walk_admitted(
+                    &path,
+                    root,
+                    Some(root),
+                    &excludes,
+                    &config.include_build_ignored,
+                    &limits,
+                    false,
+                ),
+                *expected,
+                "verdict disagrees with the walk for {relative}"
+            );
+        }
+    }
+
+    /// A directory named like an R source (`pkg.R/`) passes the
+    /// extension, symlink, and size checks — directory entries are
+    /// small — but the walk descends directories and never lands one
+    /// in its file set, so the verdict must refuse the directory
+    /// spelling while still admitting the real sources inside it
+    ///.
+    #[test]
+    fn single_file_verdict_refuses_directory_named_like_a_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let directory = root.join("pkg.R");
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(directory.join("inside.R"), "x <- 1\n").unwrap();
+        let config = ry_config::Config::default();
+        let excludes = ry_config::Excludes::from_config(&config);
+        let limits = DiscoveryLimits::from_config(&config);
+        assert!(
+            !is_single_file_walk_admitted(
+                &directory,
+                root,
+                Some(root),
+                &excludes,
+                &config.include_build_ignored,
+                &limits,
+                false,
+            ),
+            "a directory named pkg.R must be refused exactly like the walk refuses it"
+        );
+        // Walk parity: the directory's own spelling never enters the
+        // file set; only the regular file inside it is discovered.
+        let walk = discover_r_files(root, Some(root), &config, false);
+        assert!(
+            !walk.files.contains(&directory),
+            "the walk never lands the directory spelling: {:?}",
+            walk.files
+        );
+        assert!(
+            walk.files.contains(&directory.join("inside.R")),
+            "the regular file inside the directory stays discoverable: {:?}",
+            walk.files
+        );
+        assert!(
+            is_single_file_walk_admitted(
+                &directory.join("inside.R"),
+                root,
+                Some(root),
+                &excludes,
+                &config.include_build_ignored,
+                &limits,
+                false,
+            ),
+            "the verdict keeps admitting the regular file inside"
+        );
+    }
+
+    /// `renv/` is pruned only inside a package: without a
+    /// DESCRIPTION above the walk root the walker keeps it — including a
+    /// nested package below it — and the verdict must agree. The retired
+    /// per-file check resolved the *nearest* package instead, so it pruned
+    /// `renv/` as soon as anything nested held a DESCRIPTION.
+    #[test]
+    fn single_file_verdict_keeps_renv_without_a_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for relative in ["renv/keep.R", "renv/pkg/R/k.R", "plain.R"] {
+            let path = root.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "x <- 1\n").unwrap();
+        }
+        std::fs::write(root.join("renv/pkg/DESCRIPTION"), "Package: inner\n").unwrap();
+        let config = ry_config::Config::default();
+        let members: std::collections::HashSet<PathBuf> =
+            discover_r_files(root, Some(root), &config, false)
+                .files
+                .into_iter()
+                .collect();
+        assert_eq!(
+            members.len(),
+            3,
+            "the walk keeps renv/ without a package: {members:?}"
+        );
+        let excludes = ry_config::Excludes::from_config(&config);
+        let limits = DiscoveryLimits::from_config(&config);
+        for relative in ["renv/keep.R", "renv/pkg/R/k.R", "plain.R"] {
+            let path = root.join(relative);
+            assert!(
+                is_single_file_walk_admitted(
+                    &path,
+                    root,
+                    Some(root),
+                    &excludes,
+                    &config.include_build_ignored,
+                    &limits,
+                    false,
+                ),
+                "verdict must keep {relative} like the walk does"
+            );
+        }
+    }
+
+    #[test]
+    fn rv_pruning_matches_walk_and_verdict_without_breaking_explicit_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let config = ry_config::Config::default();
+        let excludes = ry_config::Excludes::from_config(&config);
+        let limits = DiscoveryLimits::from_config(&config);
+
+        for relative in [
+            "analysis.R",
+            "rv/scripts/activate.R",
+            "rv/library/4.5/x86_64-pc-linux-gnu/pkg/R/pkg.R",
+        ] {
+            let path = root.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "x <- 1\n").unwrap();
+        }
+
+        // Without DESCRIPTION or rproject.toml/rv.lock, `rv/` is kept.
+        assert_eq!(
+            discover_r_files(root, Some(root), &config, false)
+                .files
+                .len(),
+            3
+        );
+        assert!(is_single_file_walk_admitted(
+            &root.join("rv/scripts/activate.R"),
+            root,
+            Some(root),
+            &excludes,
+            &config.include_build_ignored,
+            &limits,
+            false,
+        ));
+
+        // With `rproject.toml`, `rv/` is pruned by both the walk and the verdict,
+        // while an explicit file path still succeeds.
+        std::fs::write(root.join("rproject.toml"), "[project]\nname = \"demo\"\n").unwrap();
+        assert_eq!(
+            discover_r_files(root, Some(root), &config, false).files,
+            vec![root.join("analysis.R")]
+        );
+        assert!(!is_single_file_walk_admitted(
+            &root.join("rv/scripts/activate.R"),
+            root,
+            Some(root),
+            &excludes,
+            &config.include_build_ignored,
+            &limits,
+            false,
+        ));
+        let explicit = root.join("rv/scripts/activate.R");
+        assert_eq!(
+            discover_r_files(&explicit, Some(root), &config, false).files,
+            vec![explicit]
+        );
+
+        // Inside an R package (`DESCRIPTION` only), `rv/` is pruned too.
+        std::fs::remove_file(root.join("rproject.toml")).unwrap();
+        std::fs::write(root.join("DESCRIPTION"), "Package: demo\n").unwrap();
+        assert_eq!(
+            discover_r_files(root, Some(root), &config, false).files,
+            vec![root.join("analysis.R")]
+        );
+        assert!(!is_single_file_walk_admitted(
+            &root.join("rv/scripts/activate.R"),
+            root,
+            Some(root),
+            &excludes,
+            &config.include_build_ignored,
+            &limits,
+            false,
+        ));
+    }
+}
+
+/// Parity between [`is_single_file_walk_admitted`] and
+/// [`discover_r_files`] for symlinked directories and walk-root
+/// containment: the verdict must refuse exactly the spellings the
+/// walk never emits.
+#[cfg(test)]
+#[cfg(unix)]
+mod single_file_verdict_parity_tests {
+    use super::*;
+
+    #[test]
+    fn symlinked_ancestors_and_outside_paths_match_the_walk() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("real")).unwrap();
+        std::fs::write(root.join("real").join("x.R"), "x <- 1L\n").unwrap();
+        std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+
+        let config = ry_config::Config::default();
+        let excludes = ry_config::Excludes::from_config(&config);
+        let limits = DiscoveryLimits::from_config(&config);
+        let admit = |path: &std::path::Path| {
+            is_single_file_walk_admitted(path, root, Some(root), &excludes, &[], &limits, true)
+        };
+
+        let real = root.join("real").join("x.R");
+        let through_link = root.join("link").join("x.R");
+        assert!(admit(&real), "the real spelling is walk-admitted");
+        assert!(
+            !admit(&through_link),
+            "the through-link spelling is never emitted by the walk"
+        );
+
+        let walk = discover_r_files(root, Some(root), &config, true);
+        assert!(
+            walk.files.contains(&real),
+            "the walk indexes the real spelling: {:?}",
+            walk.files
+        );
+        assert!(
+            !walk.files.iter().any(|f| f == &through_link),
+            "the walk never emits the through-link spelling: {:?}",
+            walk.files
+        );
+
+        // Walk-root containment: no walk rooted at `real/` reaches
+        // outside it.
+        let outside = root.join("y.R");
+        std::fs::write(&outside, "y <- 1L\n").unwrap();
+        assert!(
+            !is_single_file_walk_admitted(
+                &outside,
+                &root.join("real"),
+                Some(root),
+                &excludes,
+                &[],
+                &limits,
+                true
+            ),
+            "paths outside the walk root are undiscoverable"
+        );
+    }
+}

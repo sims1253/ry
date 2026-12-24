@@ -136,3 +136,25 @@ impl Scope {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn expr(src: &str) -> Expr {
+        let file = ry_core::RParser::new().unwrap().parse("a.R", src).unwrap();
+        let Some(Stmt::Expr(expr)) = file.stmts.into_iter().next() else {
+            panic!("expected an expression");
+        };
+        expr
+    }
+
+    #[test]
+    fn an_alias_that_reads_its_own_name_is_not_recorded() {
+        let mut scope = Scope::default();
+        scope.set_condition_alias("ok", &expr("is.na(x) && identical(y, ok)"));
+        assert!(scope.condition_alias("ok").is_none());
+        scope.set_condition_alias("has_x", &expr("!is.null(x)"));
+        assert!(scope.condition_alias("has_x").is_some());
+    }
+}

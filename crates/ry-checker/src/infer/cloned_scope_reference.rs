@@ -562,7 +562,7 @@ impl Checker {
 
     /// Copy only the type facts produced by `apply_narrowing` from a branch
     /// known to be the sole route to the continuation. Assignments continue
-    /// to use `merge_branch_bindings`; this avoids changing its established
+    /// to use `merge_branch_bindings_with_shadow`; this avoids changing its established
     /// branch-merge and lazy-default semantics.
     fn copy_continuation_narrowing(
         &self,

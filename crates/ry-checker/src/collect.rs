@@ -845,3 +845,430 @@ fn string_literal(expr: &Expr) -> Option<&str> {
         _ => None,
     }
 }
+
+/// Pins the traversal policies of the collection walkers at the
+/// behavior level: which subtrees each analysis enters, and which leaf
+/// positions their enclosing construct classifies. The
+/// `first_parameter_use` family stays hand-rolled; its pins document the
+/// evaluation-order and branch semantics that keep it off the shared
+/// walker.
+#[cfg(test)]
+mod collect_walker_tests {
+    use super::*;
+
+    fn parse_stmts(src: &str) -> Vec<Stmt> {
+        crate::tests::parse_file("collect_walker_test.R", src).stmts
+    }
+
+    fn parameter_uses(src: &str, parameter: &str) -> ParameterUses {
+        let mut uses = ParameterUses::default();
+        for statement in &parse_stmts(src) {
+            collect_parameter_uses_in_stmt(
+                statement,
+                parameter,
+                &BTreeMap::new(),
+                &mut uses,
+                false,
+            );
+        }
+        uses
+    }
+
+    fn first_use(src: &str, parameter: &str) -> Option<FirstParameterUse> {
+        parse_stmts(src).iter().find_map(|statement| {
+            first_parameter_use_in_stmt(statement, parameter, None, &[], &BTreeMap::new())
+        })
+    }
+
+    fn collect(src: &str) -> Checker {
+        let file = crate::tests::parse_file("collect_walker_test.R", src);
+        let mut checker = Checker::new("collect_walker_test.R");
+        checker.collect_file_fns(&file);
+        checker
+    }
+
+    #[test]
+    fn identity_lookup_shares_live_entries_and_keeps_replaced_literals() {
+        let src = "setMethod(\"show\", \"Person\", function(object) object)\n\
+                   f <- function(x) 1L\n\
+                   f <- function(y) 2L\n";
+        let checker = collect(src);
+        let functions = &checker.fn_table.functions;
+        let method = &functions["__s4__show__Person"];
+        assert_eq!(functions.get(&method.id()).unwrap().params, method.params);
+        let Stmt::Assign {
+            value: Expr::Function { span, .. },
+            ..
+        } = &parse_stmts(src)[1]
+        else {
+            panic!("expected a function assignment");
+        };
+        let replaced = FunctionId::new("collect_walker_test.R", *span);
+        assert!(!functions.is_live(&replaced));
+        assert_eq!(functions.get(&replaced).unwrap().params[0].name, "x");
+        assert_eq!(functions["f"].params[0].name, "y");
+    }
+
+    #[test]
+    fn unannotated_collection_does_not_build_helper_effect_summaries() {
+        let statements = parse_stmts("f <- function() { g <<- 1L }");
+        let mut checker = Checker::new("lazy-effect.R");
+        checker.collect_fns(&statements);
+        let function = &checker.fn_table.functions["f"];
+        assert!(function.outward_writes.get().is_none());
+        assert!(function.outward_writes().names.contains("g"));
+        assert!(function.outward_writes.get().is_some());
+    }
+
+    #[test]
+    fn capture_actuals_follow_specific_formals() {
+        for call in [
+            "delayedAssign('held', p)",
+            "base::delayedAssign(value=p, x='held')",
+            "base:::delayedAssign(val=p, x='held')",
+            "base::substitute(env=list(), expr=p)",
+            "substitute(en=list(), ex=p)",
+            "rlang::enquos(p, .named=FALSE)",
+            "rlang::enquos(tag=p, .named=FALSE)",
+            "rlang::enquo(p, ...)",
+            "rlang::enquo(..., p)",
+            "rlang::enquo(ar=p, ...)",
+            "rlang::enquo(arg=p, ...)",
+            r"rlang::enquo(`\x61rg`=p)",
+            "delayedAssign(x='held', value=p, ...)",
+        ] {
+            let checker = collect(&format!("f <- function(p) {call}"));
+            let param = &checker.fn_table.functions["f"].params[0];
+            assert!(param.quoting && param.defused, "{call}: {param:?}");
+            assert_eq!(
+                parameter_uses(call, "p"),
+                ParameterUses {
+                    defused: true,
+                    normal: false
+                },
+                "{call}"
+            );
+            assert_eq!(
+                first_use(call, "p"),
+                Some(FirstParameterUse::Defused),
+                "{call}"
+            );
+        }
+        for call in [
+            "delayedAssign(p, 1L)",
+            "delayedAssign('held', p, ...)",
+            "delayedAssign('held', val=p, ...)",
+            "base::delayedAssign('held', 1L, eval.env=p)",
+            r"base::delayedAssign('held', 1L, `\x65val.env`=p)",
+            "base::delayedAssign('held', 1L, assign.env=p)",
+            "base::delayedAssign('held', 1L, p)",
+            "substitute(expr=foo, env=p)",
+            "base::substitute(en=p, ex=foo)",
+            "substitute(e=p)",
+            "substitute(expr=p, expr=p)",
+            "rlang::enquos(.named=p)",
+            "rlang::enquos(.ignore_empty=p)",
+            "base::substitute(expr=p, env=p)",
+            "base::substitute(env=p, expr=p)",
+        ] {
+            let checker = collect(&format!("f <- function(p) {call}"));
+            let param = &checker.fn_table.functions["f"].params[0];
+            assert!(!param.quoting && !param.defused, "{call}: {param:?}");
+            assert!(parameter_uses(call, "p").normal, "{call}");
+            assert_eq!(
+                first_use(call, "p"),
+                Some(FirstParameterUse::Normal),
+                "{call}"
+            );
+        }
+    }
+
+    /// A closure has its own formals: a same-named formal shadows the
+    /// parameter, so uses in that body belong to the inner scope and
+    /// count for neither flag. A nested function that does NOT re-declare
+    /// the name still reads the enclosing formal.
+    #[test]
+    fn parameter_uses_skip_shadowing_closures_only() {
+        assert_eq!(
+            parameter_uses("function(p) p", "p"),
+            ParameterUses {
+                defused: false,
+                normal: false
+            }
+        );
+        assert_eq!(
+            parameter_uses("function(q) p", "p"),
+            ParameterUses {
+                defused: false,
+                normal: true
+            }
+        );
+        assert_eq!(
+            parameter_uses("function(q) { function(p) p; 0 }", "p"),
+            ParameterUses {
+                defused: false,
+                normal: false
+            }
+        );
+        assert_eq!(
+            parameter_uses("function(q) { function(r) p; 0 }", "p"),
+            ParameterUses {
+                defused: false,
+                normal: true
+            }
+        );
+    }
+
+    /// R never evaluates the left-hand side of a plain `name <- value`
+    /// binding, so re-binding the parameter is not a use. A complex
+    /// target's substructure IS evaluated (`arr[p] <- v` computes `arr`
+    /// and `p`), so the subscript counts.
+    #[test]
+    fn parameter_uses_rebinding_is_not_a_use_complex_targets_are() {
+        assert_eq!(
+            parameter_uses("p <- 1", "p"),
+            ParameterUses {
+                defused: false,
+                normal: false
+            }
+        );
+        assert_eq!(
+            parameter_uses("arr[p] <- 1", "p"),
+            ParameterUses {
+                defused: false,
+                normal: true
+            }
+        );
+    }
+
+    /// A `for` loop that re-binds the parameter name counts as an
+    /// ordinary use, and so does reading it in the iterator; both keep
+    /// the parameter out of defused-only treatment.
+    #[test]
+    fn parameter_uses_for_loop_binding_and_iterator_are_normal() {
+        assert_eq!(
+            parameter_uses("for (p in xs) 0", "p"),
+            ParameterUses {
+                defused: false,
+                normal: true
+            }
+        );
+        assert_eq!(
+            parameter_uses("for (i in p) 0", "p"),
+            ParameterUses {
+                defused: false,
+                normal: true
+            }
+        );
+    }
+
+    /// Direct symbol arguments are classified by their call: a defusing
+    /// call records a defused use (and not a normal one), `missing(p)`
+    /// records neither because it only inspects whether a promise was
+    /// supplied, an ordinary call records a normal use, and a non-symbol
+    /// argument (`substitute(p + 1)`) is walked normally.
+    #[test]
+    fn parameter_uses_defusing_and_missing_classify_direct_arguments() {
+        assert_eq!(
+            parameter_uses("substitute(p)", "p"),
+            ParameterUses {
+                defused: true,
+                normal: false
+            }
+        );
+        assert_eq!(
+            parameter_uses("missing(p)", "p"),
+            ParameterUses {
+                defused: false,
+                normal: false
+            }
+        );
+        assert_eq!(
+            parameter_uses("print(p)", "p"),
+            ParameterUses {
+                defused: false,
+                normal: true
+            }
+        );
+        assert_eq!(
+            parameter_uses("substitute(p + 1)", "p"),
+            ParameterUses {
+                defused: false,
+                normal: true
+            }
+        );
+    }
+
+    #[test]
+    fn first_parameter_use_skips_missing_probes() {
+        assert_eq!(first_use("missing(p)", "p"), None);
+        assert_eq!(
+            first_use("if (missing(p)) stop(); substitute(p)", "p"),
+            Some(FirstParameterUse::Defused)
+        );
+        assert_eq!(
+            first_use("if (missing(p)) stop(); print(p)", "p"),
+            Some(FirstParameterUse::Normal)
+        );
+        assert_eq!(
+            first_use("missing(p + 1)", "p"),
+            Some(FirstParameterUse::Normal)
+        );
+    }
+
+    /// `$` field subscripts and control-flow tests stay in the walk: the
+    /// field is a synthesized identifier node in the visited tree, and
+    /// an `if`/`while` condition reads the promise like any other
+    /// expression position.
+    #[test]
+    fn parameter_uses_walk_dollar_fields_and_control_tests() {
+        assert!(parameter_uses("x$p", "p").normal);
+        assert!(parameter_uses("if (p) 1", "p").normal);
+        assert!(parameter_uses("while (p) 1", "p").normal);
+    }
+
+    /// R evaluates the right-hand side before the target substructure of
+    /// a complex assignment (R-lang, "Complex assignments"), so
+    /// `arr[p] <- substitute(p)` reports the value side's Defused even
+    /// though the target appears first in the source. A walker that
+    /// descends target-first would answer Normal here.
+    #[test]
+    fn first_use_prefers_the_value_side_of_complex_assignments() {
+        assert_eq!(
+            first_use("arr[p] <- substitute(p)", "p"),
+            Some(FirstParameterUse::Defused)
+        );
+    }
+
+    /// `conservative_branch_use` walks both branches past their first
+    /// hits: a Normal use in either branch dominates a Defused use in
+    /// the other, because the analysis cannot know which branch runs. An
+    /// early-exit walker would stop at the then-branch's Defused.
+    #[test]
+    fn first_use_normal_dominates_across_branches() {
+        assert_eq!(
+            first_use("if (c) substitute(p) else print(p)", "p"),
+            Some(FirstParameterUse::Normal)
+        );
+        assert_eq!(
+            first_use("if (c) substitute(p) else bquote(p)", "p"),
+            Some(FirstParameterUse::Defused)
+        );
+        // A missing else branch contributes nothing, so a Defused
+        // then-branch stands.
+        assert_eq!(
+            first_use("if (c) substitute(p)", "p"),
+            Some(FirstParameterUse::Defused)
+        );
+    }
+
+    /// A `for` loop's variable re-binding is checked strictly between
+    /// the iterator walk and the body walk: the iterator's use wins over
+    /// the re-binding, and the re-binding (a Normal use) wins over a
+    /// defusing use inside the body.
+    #[test]
+    fn first_use_orders_iterator_rebinding_body() {
+        assert_eq!(
+            first_use("for (i in p) substitute(p)", "p"),
+            Some(FirstParameterUse::Normal)
+        );
+        assert_eq!(
+            first_use("for (p in i) substitute(p)", "p"),
+            Some(FirstParameterUse::Normal)
+        );
+    }
+
+    /// A bare `{{ p }}` embrace (rlang-style pronoun forwarding, as in
+    /// `mean({{ var }})`) is the first use and is defused.
+    /// Function-definition statements never contribute a use at all,
+    /// shadowing or not — unlike the `collect_parameter_uses` policy,
+    /// which enters a non-shadowing body.
+    #[test]
+    fn first_use_embraced_symbol_is_defused_function_defs_never_count() {
+        assert_eq!(
+            first_use("mean({ { p } })", "p"),
+            Some(FirstParameterUse::Defused)
+        );
+        assert_eq!(first_use("function(q) p", "p"), None);
+    }
+
+    /// The declared-globals scan covers every position R evaluates:
+    /// `if` conditions, `for` iterators, and nested function bodies all
+    /// contribute call sites, so the per-file call-site index sees calls
+    /// that the statement-level definition traversal skips.
+    #[test]
+    fn declared_globals_records_calls_in_tests_and_fn_bodies() {
+        let checker = collect("if (cond_fn()) branch_fn()");
+        assert!(checker.fn_table.call_sites.contains_key("cond_fn"));
+        assert!(checker.fn_table.call_sites.contains_key("branch_fn"));
+        let checker = collect("for (i in iter_fn()) body_fn()");
+        assert!(checker.fn_table.call_sites.contains_key("iter_fn"));
+        assert!(checker.fn_table.call_sites.contains_key("body_fn"));
+        let checker = collect("h <- function() inner_fn()");
+        assert!(checker.fn_table.call_sites.contains_key("inner_fn"));
+    }
+
+    /// `globalVariables(...)` strings and namespace-targeted
+    /// `assign(..., envir = asNamespace(...))` declare known variables;
+    /// an `assign` into any other environment does not.
+    #[test]
+    fn declared_globals_declare_only_namespace_targets() {
+        let checker = collect("globalVariables(c(\"gv_one\", \"gv_two\"))");
+        assert!(checker.fn_table.known_vars.contains("gv_one"));
+        assert!(checker.fn_table.known_vars.contains("gv_two"));
+        let checker = collect("assign(\"ns_var\", 1, envir = asNamespace(\"pkg\"))");
+        assert!(checker.fn_table.known_vars.contains("ns_var"));
+        let checker = collect("assign(\"global_var\", 1, envir = globalenv())");
+        assert!(!checker.fn_table.known_vars.contains("global_var"));
+    }
+
+    /// Function definitions are collected wherever a binding statement
+    /// can appear — `if` branches (taken or not, and `else` branches)
+    /// and `for`/`while` bodies — while a definition in expression
+    /// position has no binding statement and records nothing: neither a
+    /// bare definition statement nor a function literal passed as an
+    /// argument.
+    #[test]
+    fn fn_definitions_collected_from_branch_and_loop_bodies() {
+        let checker = collect("if (c) { taken <- function() 1 } else { skipped <- function() 2 }");
+        assert!(checker.fn_table.functions.binds("taken"));
+        assert!(checker.fn_table.functions.binds("skipped"));
+        let checker = collect("for (i in xs) { loop_fn <- function() 1 }");
+        assert!(checker.fn_table.functions.binds("loop_fn"));
+        let checker = collect("while (c) { while_fn <- function() 1 }");
+        assert!(checker.fn_table.functions.binds("while_fn"));
+        let checker = collect("function() 1");
+        assert!(checker.fn_table.functions.names().next().is_none());
+        let checker = collect("out <- lapply(xs, function() 1)");
+        assert!(!checker.fn_table.functions.binds("out"));
+        // The callback skips Expr nodes, so a block-valued condition's
+        // statements are never visited and contribute no definitions.
+        // (`control_tests: false` only spares the walker those visits;
+        // the callback's skip is the load-bearing rule, and this pin
+        // fails if it is relaxed.)
+        let checker = collect("if ({ fn_in_cond <- function() 1 }) 1");
+        assert!(!checker.fn_table.functions.binds("fn_in_cond"));
+    }
+
+    /// Nested definitions record under the mangled `<outer>$<inner>`
+    /// name at every nesting level, including inside `if` within a
+    /// function body; a literal in expression position (an `lapply`
+    /// argument) has no binding and records no mangled entry.
+    #[test]
+    fn nested_definitions_are_mangled_per_level() {
+        let checker = collect(
+            "outer <- function() {
+  inner <- function() { deepest <- function() 1; 2 }
+  3
+}",
+        );
+        assert!(checker.fn_table.functions.binds("outer"));
+        assert!(checker.fn_table.functions.binds("outer$inner"));
+        assert!(checker.fn_table.functions.binds("outer$inner$deepest"));
+        let checker = collect("f <- function() { if (c) { branched <- function() 1 } }");
+        assert!(checker.fn_table.functions.binds("f$branched"));
+        let checker = collect("f <- function() lapply(xs, function(q) q)");
+        assert_eq!(checker.fn_table.functions.len(), 1);
+        assert!(checker.fn_table.functions.binds("f"));
+    }
+}

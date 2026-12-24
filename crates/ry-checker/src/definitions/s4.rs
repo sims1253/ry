@@ -587,3 +587,25 @@ fn dispatch_classes(
     });
     Some(classes.collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn class_chain_visits_each_class_once_on_a_containment_cycle() {
+        let mut inventory = S4Inventory::default();
+        for (name, parent) in [("A", "B"), ("B", "A")] {
+            inventory.note_class_definition(Some(name));
+            inventory.declare_class(
+                name,
+                S4Class {
+                    contains: vec![parent.into()],
+                    ..S4Class::default()
+                },
+            );
+        }
+        let chain = inventory.class_chain("A").expect("proven chain");
+        assert_eq!(chain.classes.len(), 2);
+    }
+}

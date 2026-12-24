@@ -619,8 +619,10 @@ impl PackageSpec {
     fn load(&self) -> &Typeshed {
         self.cache.get_or_init(|| {
             let json = inflate_embedded(self.blob, self.name);
-            parse_typeshed(&json, Path::new(self.name))
-                .expect("embedded package typeshed must parse")
+            let mut stub = parse_typeshed(&json, Path::new(self.name))
+                .expect("embedded package typeshed must parse");
+            stub.freeze_immutable();
+            stub
         })
     }
 }
@@ -1093,21 +1095,18 @@ struct GlobalsIndex {
 
 #[derive(Debug, Default)]
 struct TypeshedIndexCache {
+    /// Set only on process-cached embedded stubs behind `&'static` or shared
+    /// static `Arc` handles that cannot be mutated. Clones reset this to
+    /// `false` and clear cached indexes so callers can mutate public fields on
+    /// owned or cloned `Typeshed` values without reading stale answers.
+    frozen: bool,
     standard: OnceLock<Arc<standard_packages::FxHashMap<String, StandardSymbolFlags>>>,
     globals: OnceLock<Arc<GlobalsIndex>>,
 }
 
 impl Clone for TypeshedIndexCache {
     fn clone(&self) -> Self {
-        let standard = OnceLock::new();
-        if let Some(index) = self.standard.get() {
-            let _ = standard.set(Arc::clone(index));
-        }
-        let globals = OnceLock::new();
-        if let Some(index) = self.globals.get() {
-            let _ = globals.set(Arc::clone(index));
-        }
-        Self { standard, globals }
+        Self::default()
     }
 }
 
@@ -1170,6 +1169,10 @@ pub struct Typeshed {
 }
 
 impl Typeshed {
+    fn freeze_immutable(&mut self) {
+        self.indexes.frozen = true;
+    }
+
     fn uses_builtin_standard_tables(&self) -> bool {
         matches!(self.package.as_deref(), None | Some("base"))
     }
@@ -1202,45 +1205,99 @@ impl Typeshed {
         })
     }
 
-    /// O(1) membership check in `self.globals.ambient`.
+    /// O(1) membership check in `self.globals.ambient` for process-cached
+    /// stubs, falling back to a direct read on mutable/cloned instances.
     #[inline]
     pub fn has_ambient(&self, name: &str) -> bool {
-        !self.globals.ambient.is_empty() && self.globals_index().ambient.contains(name)
+        if self.globals.ambient.is_empty() {
+            return false;
+        }
+        if self.indexes.frozen {
+            self.globals_index().ambient.contains(name)
+        } else {
+            self.globals.ambient.iter().any(|item| item == name)
+        }
     }
 
-    /// O(1) membership check in `self.globals.ambient_functions`.
+    /// O(1) membership check in `self.globals.ambient_functions` for
+    /// process-cached stubs, falling back to a direct read on mutable/cloned
+    /// instances.
     #[inline]
     pub fn has_ambient_function(&self, name: &str) -> bool {
-        !self.globals.ambient_functions.is_empty()
-            && self.globals_index().ambient_functions.contains(name)
+        if self.globals.ambient_functions.is_empty() {
+            return false;
+        }
+        if self.indexes.frozen {
+            self.globals_index().ambient_functions.contains(name)
+        } else {
+            self.globals
+                .ambient_functions
+                .iter()
+                .any(|item| item == name)
+        }
     }
 
-    /// O(1) membership check in `self.globals.s3_generics`.
+    /// O(1) membership check in `self.globals.s3_generics` for process-cached
+    /// stubs, falling back to a direct read on mutable/cloned instances.
     #[inline]
     pub fn has_s3_generic(&self, name: &str) -> bool {
-        !self.globals.s3_generics.is_empty() && self.globals_index().s3_generics.contains(name)
+        if self.globals.s3_generics.is_empty() {
+            return false;
+        }
+        if self.indexes.frozen {
+            self.globals_index().s3_generics.contains(name)
+        } else {
+            self.globals.s3_generics.iter().any(|item| item == name)
+        }
     }
 
-    /// O(1) membership check in `self.globals.s3_split_denylist`.
+    /// O(1) membership check in `self.globals.s3_split_denylist` for
+    /// process-cached stubs, falling back to a direct read on mutable/cloned
+    /// instances.
     #[inline]
     pub fn has_s3_split_denylist(&self, name: &str) -> bool {
-        !self.globals.s3_split_denylist.is_empty()
-            && self.globals_index().s3_split_denylist.contains(name)
+        if self.globals.s3_split_denylist.is_empty() {
+            return false;
+        }
+        if self.indexes.frozen {
+            self.globals_index().s3_split_denylist.contains(name)
+        } else {
+            self.globals
+                .s3_split_denylist
+                .iter()
+                .any(|item| item == name)
+        }
     }
 
-    /// O(1) check whether `self.functions` defines `name` with `schema_effect.is_some()`.
+    /// O(1) check whether `self.functions` defines `name` with
+    /// `schema_effect.is_some()` on process-cached stubs, falling back to a
+    /// direct lookup on mutable/cloned instances.
     #[inline]
     pub fn has_schema_effect_fn(&self, name: &str) -> bool {
-        self.globals_index().schema_effect_fns.contains(name)
+        if self.indexes.frozen {
+            self.globals_index().schema_effect_fns.contains(name)
+        } else {
+            self.functions
+                .get(name)
+                .is_some_and(|sig| sig.schema_effect.is_some())
+        }
     }
 
     /// Whether any function in this stub declares `schema_effect`.
     #[inline]
     pub fn has_any_schema_effect(&self) -> bool {
-        !self.globals_index().schema_effect_fns.is_empty()
+        if self.indexes.frozen {
+            !self.globals_index().schema_effect_fns.is_empty()
+        } else {
+            self.functions
+                .values()
+                .any(|sig| sig.schema_effect.is_some())
+        }
     }
 
-    /// O(1) membership bitmask for `symbol` across all seven standard packages.
+    /// O(1) membership bitmask for `symbol` across all seven standard packages
+    /// on process-cached stubs, falling back to live `standard_packages` reads
+    /// on mutable/cloned instances.
     #[inline]
     pub fn standard_symbol_flags(&self, symbol: &str) -> StandardSymbolFlags {
         if self.standard_packages.is_empty() {
@@ -1248,6 +1305,13 @@ impl Typeshed {
                 return standard_packages::builtin_symbol_flags(symbol);
             }
             return StandardSymbolFlags::EMPTY;
+        }
+        if !self.indexes.frozen {
+            return standard_packages::symbol_flags_from_map(
+                &self.standard_packages,
+                self.uses_builtin_standard_tables(),
+                symbol,
+            );
         }
         let index = self.indexes.standard.get_or_init(|| {
             Arc::new(standard_packages::build_custom_index(
@@ -1475,10 +1539,10 @@ fn base_cache() -> &'static Arc<Typeshed> {
     // The embedded JSON always parses. A failure is a build-time data bug,
     // so panicking on first access is acceptable.
     CACHE.get_or_init(|| {
-        Arc::new(
-            load_base()
-                .unwrap_or_else(|error| panic!("embedded base typeshed must parse: {error}")),
-        )
+        let mut base = load_base()
+            .unwrap_or_else(|error| panic!("embedded base typeshed must parse: {error}"));
+        base.freeze_immutable();
+        Arc::new(base)
     })
 }
 
@@ -4049,5 +4113,46 @@ mod tests {
         assert!(embedded_eval_packages_for("c").is_empty());
         assert!(embedded_eval_packages_for("print").is_empty());
         assert!(embedded_captures_promise_packages_for("c").is_empty());
+    }
+
+    #[test]
+    fn cloned_or_mutated_typeshed_never_reads_stale_indexes() {
+        // Warm cached indexes on the process-cached base stub first.
+        let cached = load_base_cached().expect("base");
+        assert!(!cached.has_ambient("__ry_test_ambient__"));
+        assert!(!cached.has_schema_effect_fn("__ry_test_schema__"));
+
+        // Clone and mutate public fields both before and after querying.
+        let mut cloned = cached.clone();
+        assert!(!cloned.has_ambient("__ry_test_ambient__"));
+        cloned.globals.ambient.push("__ry_test_ambient__".into());
+        assert!(cloned.has_ambient("__ry_test_ambient__"));
+
+        cloned
+            .globals
+            .s3_generics
+            .push("__ry_test_generic__".into());
+        assert!(cloned.has_s3_generic("__ry_test_generic__"));
+
+        assert!(!cloned.has_schema_effect_fn("__ry_test_schema__"));
+        let mut sig = cloned.functions.values().next().expect("sig").clone();
+        sig.schema_effect = Some(SchemaEffect::Preserve);
+        cloned.functions.insert("__ry_test_schema__".into(), sig);
+        assert!(cloned.has_schema_effect_fn("__ry_test_schema__"));
+
+        let mut custom_stats = PackageNamespaceInventory::default();
+        custom_stats.exports.insert("__ry_test_export__".into());
+        cloned
+            .standard_packages
+            .insert("stats".into(), custom_stats);
+        assert!(cloned.standard_package_has_export("stats", "__ry_test_export__"));
+        assert!(!cloned.standard_package_has_export("stats", "__ry_test_export_2__"));
+        cloned
+            .standard_packages
+            .get_mut("stats")
+            .unwrap()
+            .exports
+            .insert("__ry_test_export_2__".into());
+        assert!(cloned.standard_package_has_export("stats", "__ry_test_export_2__"));
     }
 }

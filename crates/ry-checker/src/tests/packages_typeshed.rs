@@ -2519,3 +2519,161 @@ fn multi_file_project_incremental_and_workspace_agree_on_selective_attachment() 
         "workspace check must report RY010 on misspelled_name with closed include.only: {diags:?}"
     );
 }
+
+#[test]
+fn excluded_package_datasets_still_report_ry010() {
+    // `library(ggplot2, include.only = "ggplot")` must not expose `diamonds`.
+    let include_only_src = concat!(
+        "library(ggplot2, include.only = \"ggplot\")\n",
+        "x <- diamonds\n",
+    );
+    let diags = check(include_only_src);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`diamonds`")),
+        "excluded dataset `diamonds` must trigger RY010 under include.only: {diags:?}"
+    );
+
+    // `library(ggplot2, exclude = "diamonds")` must also hide `diamonds`.
+    let exclude_src = concat!(
+        "library(ggplot2, exclude = \"diamonds\")\n",
+        "x <- diamonds\n",
+    );
+    let exclude_diags = check(exclude_src);
+    assert!(
+        exclude_diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`diamonds`")),
+        "excluded dataset `diamonds` must trigger RY010 under exclude: {exclude_diags:?}"
+    );
+
+    // Namespace `import(ggplot2, except = "diamonds")` must also hide `diamonds`.
+    let mut checker = Checker::new("R/use.R");
+    let mut ns_imports = BTreeMap::new();
+    ns_imports.insert(
+        "ggplot2".to_string(),
+        std::collections::BTreeSet::from(["diamonds".to_string()]),
+    );
+    checker.set_package_facts(ry_workspace::PackageFacts {
+        source_package: Some("demo".to_string()),
+        namespace_imports: Some(ns_imports),
+        base_before_search_path: true,
+        ..Default::default()
+    });
+    checker.set_loaded(HashSet::from(["ggplot2".to_string()]));
+    checker.set_bare_loaded(HashSet::from(["ggplot2".to_string()]));
+    let parsed = parse_file("R/use.R", "f <- function() diamonds\n");
+    let ns_diags = checker.check(&parsed);
+    assert!(
+        ns_diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`diamonds`")),
+        "namespace import(ggplot2, except = \"diamonds\") must trigger RY010: {ns_diags:?}"
+    );
+}
+
+#[test]
+fn known_package_override_keeps_fixed_fallback_precedence() {
+    let load_stub = |filename: &str, json: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(filename), json).unwrap();
+        Arc::new(ry_typeshed::load_stub_dir(dir.path()).unwrap())
+    };
+
+    // 1. Injected bindings: an unattached `Rcpp` override precedes `S7` in
+    //    `available_package_names()` order even though embedded `Rcpp` declares
+    //    no `injects`.
+    let rcpp_inject_stubs = load_stub(
+        "Rcpp.json",
+        r#"{
+            "schema_version": "2",
+            "package": "Rcpp",
+            "version": "1.0.0",
+            "functions": {
+                "new_class": {
+                    "params": ["name", "constructor"],
+                    "injects": [
+                        { "into": ["constructor"], "names": ["custom_name"] }
+                    ],
+                    "return": { "mode": "opaque", "length": "unknown" }
+                }
+            }
+        }"#,
+    );
+    let mut checker = Checker::new("override_inject.R");
+    checker.set_user_stubs(rcpp_inject_stubs);
+    let parsed = parse_file(
+        "override_inject.R",
+        "new_class(\"Foo\", constructor = function() custom_name)\n",
+    );
+    let diags = checker.check(&parsed);
+    assert!(
+        !diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`custom_name`")),
+        "Rcpp override must precede S7 for injected bindings: {diags:?}"
+    );
+
+    // 2. S3 methods: an unprioritized `Rcpp` override defining `print.crate`
+    //    precedes embedded `carrier` in `available_package_names()` order.
+    let rcpp_s3_stubs = load_stub(
+        "Rcpp.json",
+        r#"{
+            "schema_version": "2",
+            "package": "Rcpp",
+            "version": "1.0.0",
+            "functions": {},
+            "s3_methods": [
+                {
+                    "generic": "print",
+                    "class": "crate",
+                    "params": ["x", "..."],
+                    "return": { "mode": "integer", "length": "scalar" }
+                }
+            ]
+        }"#,
+    );
+    let mut checker = Checker::new("override_s3.R");
+    checker.set_user_stubs(rcpp_s3_stubs);
+    let parsed = parse_file(
+        "override_s3.R",
+        "x <- structure(1L, class = \"crate\")\ny <- print(x) + \"bad\"\n",
+    );
+    let s3_diags = checker.check(&parsed);
+    assert!(
+        s3_diags.iter().any(|d| d.code == "RY040"),
+        "Rcpp S3 override returning integer must precede carrier and flag + \"bad\" with RY040: {s3_diags:?}"
+    );
+
+    // 3. Inherited eval metadata: an unattached `dplyr` override declaring
+    //    `unnest` with `eval` precedes embedded `tidyr`.
+    let dplyr_eval_stubs = load_stub(
+        "dplyr.json",
+        r#"{
+            "schema_version": "2",
+            "package": "dplyr",
+            "version": "1.0.0",
+            "functions": {
+                "unnest": {
+                    "params": ["data", "custom_col"],
+                    "eval": { "custom_col": "tidy_select" },
+                    "return": { "mode": "opaque", "length": "unknown" }
+                }
+            }
+        }"#,
+    );
+    let mut checker = Checker::new("override_eval.R");
+    checker.set_user_stubs(dplyr_eval_stubs);
+    let parsed = parse_file(
+        "override_eval.R",
+        "unnest.my_tbl <- function(data, custom_col) data\nunnest.my_tbl(data.frame(a = 1), custom_col = bare_col)\n",
+    );
+    let eval_diags = checker.check(&parsed);
+    assert!(
+        !eval_diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`bare_col`")),
+        "dplyr override for unnest must precede tidyr for inherited eval metadata: {eval_diags:?}"
+    );
+}

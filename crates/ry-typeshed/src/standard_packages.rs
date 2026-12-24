@@ -190,6 +190,38 @@ pub(crate) fn builtin_symbol_flags(symbol: &str) -> StandardSymbolFlags {
         .unwrap_or(StandardSymbolFlags::EMPTY)
 }
 
+pub(crate) fn symbol_flags_from_map(
+    standard_packages: &BTreeMap<String, PackageNamespaceInventory>,
+    use_builtin_fallback: bool,
+    symbol: &str,
+) -> StandardSymbolFlags {
+    let builtin = if use_builtin_fallback {
+        builtin_symbol_flags(symbol)
+    } else {
+        StandardSymbolFlags::EMPTY
+    };
+    let mut flags = StandardSymbolFlags::EMPTY;
+    for (idx, &pkg) in STANDARD_PACKAGES.iter().enumerate() {
+        let bit = 1u8 << idx;
+        if let Some(inv) = standard_packages.get(pkg) {
+            if inv.exports.contains(symbol) {
+                flags.exports |= bit;
+            }
+            if inv.lazydata.contains(symbol) {
+                flags.lazydata |= bit;
+            }
+            if inv.internals.contains(symbol) {
+                flags.internals |= bit;
+            }
+        } else if use_builtin_fallback {
+            flags.exports |= builtin.exports & bit;
+            flags.lazydata |= builtin.lazydata & bit;
+            flags.internals |= builtin.internals & bit;
+        }
+    }
+    flags
+}
+
 pub(crate) fn build_custom_index(
     standard_packages: &BTreeMap<String, PackageNamespaceInventory>,
     use_builtin_fallback: bool,

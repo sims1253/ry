@@ -312,32 +312,23 @@ impl Checker {
             if !bare {
                 return None;
             }
-            let candidates = ry_typeshed::packages_with_injects().iter().copied().chain(
-                self.user_stubs
-                    .keys()
-                    .map(String::as_str)
-                    .filter(|pkg| *pkg != "base" && !ry_typeshed::package_has_injects(pkg)),
-            );
-            for package in candidates {
+            self.find_in_available_packages(ry_typeshed::packages_with_injects(), |package| {
                 if !self.package_may_inject(package) {
-                    continue;
+                    return None;
                 }
-                if let Some(sig) = self
+                let sig = self
                     .package_typeshed(package)
                     .and_then(|typeshed| typeshed.functions.get(lookup_name))
-                    .filter(|signature| !signature.injects.is_empty())
-                {
-                    return Some(if self.user_stubs.contains_key(package) {
-                        crate::resolve::StubSig::Owned(Box::new(sig.clone()))
-                    } else {
-                        let static_sig = ry_typeshed::load_package(package)
-                            .and_then(|t| t.functions.get(lookup_name))
-                            .expect("embedded package sig");
-                        crate::resolve::StubSig::Static(static_sig)
-                    });
-                }
-            }
-            None
+                    .filter(|signature| !signature.injects.is_empty())?;
+                Some(if self.user_stubs.contains_key(package) {
+                    crate::resolve::StubSig::Owned(Box::new(sig.clone()))
+                } else {
+                    let static_sig = ry_typeshed::load_package(package)
+                        .and_then(|t| t.functions.get(lookup_name))
+                        .expect("embedded package sig");
+                    crate::resolve::StubSig::Static(static_sig)
+                })
+            })
         })?;
         if signature.injects.is_empty() {
             return None;

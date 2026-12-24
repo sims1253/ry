@@ -564,6 +564,17 @@ impl Checker {
         }
     }
 
+    /// Whether `package` belongs to the post-base fallback rung for `name`:
+    /// it did not already run ahead of `base`, is not excluded by a
+    /// namespace-only `import(pkg, except = ...)` directive, and its
+    /// attachment selection may attach `name`.
+    #[inline]
+    fn package_in_fallback_rung(&self, package: &str, name: &str, lookup: StubLookup) -> bool {
+        !self.package_masks_base(package, name, lookup)
+            && !self.excluded_namespace_import(package, name)
+            && self.package_may_attach_name(package, name, lookup)
+    }
+
     /// Borrow a signature from `package` as a zero-clone `'static` [`StubSig`]
     /// when served from an embedded stub, falling back to `Owned` only for
     /// user-override stubs.
@@ -620,10 +631,9 @@ impl Checker {
         lookup: StubLookup,
     ) -> impl Iterator<Item = (&'s Typeshed, SchemaProvider, Option<&'s str>)> + use<'s, 'n> {
         let search = self.search_path_slice(lookup);
-        let may_attach = move |package: &&str| self.package_may_attach_name(package, name, lookup);
         let masks_base = move |package: &&str| self.package_masks_base(package, name, lookup);
-        let excluded_namespace_only =
-            move |package: &&str| self.excluded_namespace_import(package, name);
+        let fallback_rung =
+            move |package: &&str| self.package_in_fallback_rung(package, name, lookup);
         let stub = |package: &'s str| {
             self.package_typeshed(package)
                 .map(move |typeshed| (typeshed, SchemaProvider::Package, Some(package)))
@@ -644,11 +654,7 @@ impl Checker {
                 search
                     .iter()
                     .map(String::as_str)
-                    .filter(move |package| {
-                        !masks_base(package)
-                            && !excluded_namespace_only(package)
-                            && may_attach(package)
-                    })
+                    .filter(fallback_rung)
                     .filter_map(stub),
             )
             .chain(base_in_r_search_path.then_some((
@@ -803,9 +809,7 @@ impl Checker {
             for pkg in search {
                 let pkg = pkg.as_str();
                 if self.package_may_have_schema_effect(pkg)
-                    && !self.package_masks_base(pkg, name, StubLookup::Schema)
-                    && !self.excluded_namespace_import(pkg, name)
-                    && self.package_may_attach_name(pkg, name, StubLookup::Schema)
+                    && self.package_in_fallback_rung(pkg, name, StubLookup::Schema)
                     && let Some((sig, _)) = self.package_sig_fast(pkg, name)
                     && has_schema_semantics(&sig)
                 {
@@ -919,7 +923,7 @@ impl Checker {
         for pkg in search {
             let pkg = pkg.as_str();
             if self.package_may_have_datasets(pkg)
-                && !self.package_masks_base(pkg, name, StubLookup::Ordinary)
+                && self.package_in_fallback_rung(pkg, name, StubLookup::Ordinary)
                 && let Some(val) = self
                     .package_typeshed(pkg)
                     .and_then(|typeshed| typeshed.datasets.get(name))
@@ -928,7 +932,7 @@ impl Checker {
             }
         }
         if let (Some(val), Some(p)) = (base_val, placement)
-            && p.visible
+            && p.in_r_search_path
         {
             return Some(json_rtype_to_rtype(val));
         }
@@ -987,9 +991,7 @@ impl Checker {
         }
         for pkg in search {
             let pkg = pkg.as_str();
-            if !self.package_masks_base(pkg, name, StubLookup::Ordinary)
-                && !self.excluded_namespace_import(pkg, name)
-                && self.package_may_attach_name(pkg, name, StubLookup::Ordinary)
+            if self.package_in_fallback_rung(pkg, name, StubLookup::Ordinary)
                 && let Some(sig) = self
                     .package_typeshed(pkg)
                     .and_then(|typeshed| typeshed.functions.get(name))
@@ -1056,9 +1058,7 @@ impl Checker {
         }
         for pkg in search {
             let pkg = pkg.as_str();
-            if !self.package_masks_base(pkg, name, StubLookup::Ordinary)
-                && !self.excluded_namespace_import(pkg, name)
-                && self.package_may_attach_name(pkg, name, StubLookup::Ordinary)
+            if self.package_in_fallback_rung(pkg, name, StubLookup::Ordinary)
                 && let Some((sig, owner)) = self.package_sig_fast(pkg, name)
             {
                 return Some((sig, Some(owner)));
@@ -1122,9 +1122,7 @@ impl Checker {
         }
         for pkg in search {
             let pkg = pkg.as_str();
-            if !self.package_masks_base(pkg, name, StubLookup::Ordinary)
-                && !self.excluded_namespace_import(pkg, name)
-                && self.package_may_attach_name(pkg, name, StubLookup::Ordinary)
+            if self.package_in_fallback_rung(pkg, name, StubLookup::Ordinary)
                 && let Some(sig) = self
                     .package_typeshed(pkg)
                     .and_then(|typeshed| typeshed.functions.get(name))
@@ -1136,6 +1134,79 @@ impl Checker {
             && p.in_r_search_path
         {
             return Some((sig, None));
+        }
+        None
+    }
+
+    /// Visit `embedded_candidates` (which must be sorted in `known_packages()`
+    /// byte order) merged with `self.user_stubs` in exact
+    /// [`Self::available_package_names`] order: all eligible known packages
+    /// (embedded candidates plus known-package user overrides) in sorted order
+    /// first, followed by unknown user-stub packages in sorted order.
+    ///
+    /// When `self.user_stubs` is empty, iterates `embedded_candidates` directly
+    /// with zero allocation or extra checks.
+    pub(crate) fn find_in_available_packages<T>(
+        &self,
+        embedded_candidates: &[&'static str],
+        mut f: impl FnMut(&str) -> Option<T>,
+    ) -> Option<T> {
+        if self.user_stubs.is_empty() {
+            for &pkg in embedded_candidates {
+                if let Some(found) = f(pkg) {
+                    return Some(found);
+                }
+            }
+            return None;
+        }
+        let mut emb_idx = 0;
+        let mut known_overrides = self
+            .user_stubs
+            .keys()
+            .map(String::as_str)
+            .filter(|pkg| *pkg != "base" && ry_typeshed::is_known_package(pkg))
+            .peekable();
+        while emb_idx < embedded_candidates.len() || known_overrides.peek().is_some() {
+            let next_pkg = match (
+                embedded_candidates.get(emb_idx).copied(),
+                known_overrides.peek().copied(),
+            ) {
+                (Some(e), Some(u)) => match e.cmp(u) {
+                    std::cmp::Ordering::Less => {
+                        emb_idx += 1;
+                        e
+                    }
+                    std::cmp::Ordering::Greater => {
+                        known_overrides.next();
+                        u
+                    }
+                    std::cmp::Ordering::Equal => {
+                        emb_idx += 1;
+                        known_overrides.next();
+                        e
+                    }
+                },
+                (Some(e), None) => {
+                    emb_idx += 1;
+                    e
+                }
+                (None, Some(u)) => {
+                    known_overrides.next();
+                    u
+                }
+                (None, None) => unreachable!(),
+            };
+            if let Some(found) = f(next_pkg) {
+                return Some(found);
+            }
+        }
+        for pkg in self.user_stubs.keys().map(String::as_str) {
+            if pkg != "base"
+                && !ry_typeshed::is_known_package(pkg)
+                && let Some(found) = f(pkg)
+            {
+                return Some(found);
+            }
         }
         None
     }
@@ -1183,36 +1254,19 @@ impl Checker {
                 return Some(sig);
             }
         }
-        // Then scan remaining embedded candidates and user stubs in fixed
-        // `available_package_names()` order: embedded candidates first (sorted),
-        // then non-known user stubs (sorted).
+        // Then scan remaining embedded candidates and user stubs in exact
+        // `available_package_names()` order: known packages in sorted order
+        // (merging known-package overrides), then unknown user stubs.
         let is_prioritized =
             |pkg: &str| self.bare_loaded.contains(pkg) && !self.attachment_pending(pkg);
-        for &pkg in embedded_candidates {
+        self.find_in_available_packages(embedded_candidates, |pkg| {
             if is_prioritized(pkg) {
-                continue;
+                return None;
             }
-            if let Some((sig, _)) = self.package_sig_fast(pkg, generic)
-                && !sig.eval.is_empty()
-            {
-                return Some(sig);
-            }
-        }
-        for (pkg, stub) in self.user_stubs.iter() {
-            let pkg = pkg.as_str();
-            if pkg == "base"
-                || is_prioritized(pkg)
-                || embedded_candidates.binary_search(&pkg).is_ok()
-            {
-                continue;
-            }
-            if let Some(sig) = stub.functions.get(generic)
-                && !sig.eval.is_empty()
-            {
-                return Some(StubSig::Owned(Box::new(sig.clone())));
-            }
-        }
-        None
+            self.package_sig_fast(pkg, generic)
+                .map(|(sig, _)| sig)
+                .filter(|sig| !sig.eval.is_empty())
+        })
     }
 
     // Whether any package (base, loaded, or explicitly qualified)

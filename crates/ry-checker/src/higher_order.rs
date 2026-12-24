@@ -1084,27 +1084,12 @@ impl Checker {
         }
         let is_prioritized =
             |pkg: &str| self.bare_loaded.contains(pkg) && !self.attachment_pending(pkg);
-        for &pkg in ry_typeshed::packages_with_s3_methods() {
-            if !is_prioritized(pkg)
-                && self.package_may_declare_s3(pkg)
-                && let Some(found) = lookup_pkg(pkg)
-            {
-                return Some(found);
+        self.find_in_available_packages(ry_typeshed::packages_with_s3_methods(), |pkg| {
+            if is_prioritized(pkg) || !self.package_may_declare_s3(pkg) {
+                return None;
             }
-        }
-        for (pkg, stub) in self.user_stubs.iter() {
-            let pkg = pkg.as_str();
-            if pkg != "base"
-                && !is_prioritized(pkg)
-                && !ry_typeshed::package_has_s3_methods(pkg)
-                && let Some(sig) = stub.s3_methods.get(&key)
-            {
-                return Some(S3MethodSource::Stub(crate::resolve::StubSig::Owned(
-                    Box::new(sig.clone()),
-                )));
-            }
-        }
-        None
+            lookup_pkg(pkg)
+        })
     }
 
     /// A project method's return: a specific method (`abs.foo` called

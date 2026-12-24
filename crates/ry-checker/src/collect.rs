@@ -33,8 +33,9 @@ pub(crate) use writes::{
 
 impl Checker {
     pub(crate) fn collect_fns(&mut self, stmts: &[Stmt]) {
-        // Collection adds methods; recompute the screens on next use.
+        // Collection adds methods and functions; clear fn-table-derived caches.
         self.method_screens = std::sync::OnceLock::new();
+        self.clear_fn_table_caches();
         self.file_box_masks_return = crate::box_imports::stmts_may_attach_name(stmts, "return");
         // Project refinement has no single source file; carry escaped local
         // names and formals through the collected table as well as emission.

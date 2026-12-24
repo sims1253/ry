@@ -525,9 +525,6 @@ pub struct Checker {
     /// Monotonic counter incremented whenever search path, imports, stubs, or
     /// selections change, used to validate `fn_diverges_cache`.
     pub(crate) search_path_epoch: u64,
-    /// True when `self.typeshed` is the process-cached embedded base database
-    /// (allowing zero-clone `'static` `StubSig` borrows).
-    pub(crate) typeshed_is_embedded_base: bool,
     /// Per-package export selections on this file's search path. Absent
     /// entries mean `AttachmentSelection::All`.
     pub(crate) bare_selections: Arc<HashMap<String, ry_workspace::AttachmentSelection>>,
@@ -727,6 +724,9 @@ struct FnDivergesCache {
     fn_table_ptr: usize,
     search_path_epoch: u64,
     namespace: Option<String>,
+    /// True when eager top-level attachments exist and the current check runs
+    /// eagerly (before those attachments mask `base`).
+    eager_attachments_pending: bool,
     /// Functions whose reachable call subgraph has no cycle; safe to reuse
     /// regardless of the caller's `visited` set.
     acyclic: FxMap<usize, bool>,
@@ -736,14 +736,28 @@ struct FnDivergesCache {
 }
 
 impl FnDivergesCache {
-    fn sync(&mut self, fn_table_ptr: usize, search_path_epoch: u64, namespace: Option<&str>) {
+    fn clear(&mut self) {
+        self.fn_table_ptr = 0;
+        self.acyclic.clear();
+        self.root.clear();
+    }
+
+    fn sync(
+        &mut self,
+        fn_table_ptr: usize,
+        search_path_epoch: u64,
+        namespace: Option<&str>,
+        eager_attachments_pending: bool,
+    ) {
         if self.fn_table_ptr != fn_table_ptr
             || self.search_path_epoch != search_path_epoch
             || self.namespace.as_deref() != namespace
+            || self.eager_attachments_pending != eager_attachments_pending
         {
             self.fn_table_ptr = fn_table_ptr;
             self.search_path_epoch = search_path_epoch;
             self.namespace = namespace.map(str::to_owned);
+            self.eager_attachments_pending = eager_attachments_pending;
             self.acyclic.clear();
             self.root.clear();
         }
@@ -843,7 +857,7 @@ impl Checker {
         // previous file must not answer for this one.
         self.leading_dot_chains.clear();
         self.fn_table = Arc::new(FnTable::default());
-        self.fn_rebind_cache.clear();
+        self.clear_fn_table_caches();
         self.return_slots = Arc::new(ReturnSlots::default());
         self.vacuous_guards.clear();
         self.vacuous_helpers.clear();
@@ -953,7 +967,6 @@ impl Checker {
             loaded_has_schema_semantics_package: false,
             bare_has_format_template_package: false,
             search_path_epoch: 0,
-            typeshed_is_embedded_base: true,
             bare_selections: Arc::new(HashMap::new()),
             attach_order: Vec::new(),
             eager_attachments: HashSet::new(),
@@ -1219,15 +1232,33 @@ impl Checker {
         seed: &HashMap<String, CallerVisibleSignature>,
         scope: &HashSet<String>,
     ) {
+        if seed.is_empty() {
+            return;
+        }
         let table = Arc::make_mut(&mut self.fn_table);
-        for (name, function) in table.functions.live_iter_mut() {
+        for (name, signature) in seed {
             if scope.contains(name) {
                 continue;
             }
-            if let Some(signature) = seed.get(name) {
+            if let Some(function) = table.functions.live_mut(name) {
                 function.seed_caller_visible_signature(signature);
             }
         }
+    }
+
+    /// Clear all `FnTable`-derived caches after an in-place or wholesale
+    /// `fn_table` mutation (such as `record_fn`, `remove_script_live_def`, or
+    /// table resets).
+    pub(crate) fn clear_fn_table_caches(&mut self) {
+        self.fn_rebind_cache.clear();
+        self.fn_diverges_cache.borrow_mut().clear();
+    }
+
+    /// Whether `self.typeshed` still aliases the immutable process-cached
+    /// embedded base database (enabling zero-clone `'static` `StubSig` borrows).
+    #[inline]
+    pub(crate) fn typeshed_is_embedded_base(&self) -> bool {
+        ry_typeshed::is_embedded_base_arc(&self.typeshed)
     }
 
     // Pass 3: emit diagnostics for this file using the refined tables.
@@ -1747,16 +1778,11 @@ impl Checker {
     /// the embedded package wholesale; `base` replaces the embedded base
     /// database for every lookup made by this checker.
     pub fn set_user_stubs(&mut self, stubs: Arc<BTreeMap<String, Typeshed>>) {
-        match stubs.get("base") {
-            Some(custom_base) => {
-                self.typeshed = Arc::new(custom_base.clone());
-                self.typeshed_is_embedded_base = false;
-            }
-            None => {
-                self.typeshed = embedded_base();
-                self.typeshed_is_embedded_base = true;
-            }
-        }
+        self.typeshed = stubs
+            .get("base")
+            .cloned()
+            .map(Arc::new)
+            .unwrap_or_else(embedded_base);
         self.user_stubs_have_network_call = stubs
             .values()
             .any(|stub| stub.functions.values().any(|sig| sig.network_call));

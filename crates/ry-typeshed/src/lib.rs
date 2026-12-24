@@ -1567,6 +1567,15 @@ pub fn load_base_arc() -> Result<Arc<Typeshed>, TypeshedError> {
     Ok(Arc::clone(base_cache()))
 }
 
+/// Whether `typeshed` points to the immutable process-cached embedded base
+/// database (allowing zero-clone `'static` borrows of its entries). Because
+/// this compares `Arc` identity directly, `Arc::make_mut` on a caller's copy
+/// immediately returns `false`.
+#[inline]
+pub fn is_embedded_base_arc(typeshed: &Arc<Typeshed>) -> bool {
+    Arc::ptr_eq(typeshed, base_cache())
+}
+
 /// Load a non-base package's typeshed. Returns `None` for an unknown
 /// package name (the checker treats that as "no signatures available",
 /// i.e. opaque). The known packages are those in `PACKAGE_SPECS`; each

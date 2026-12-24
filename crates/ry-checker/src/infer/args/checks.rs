@@ -1,4 +1,9 @@
 use super::*;
+
+/// Single shared recursion cutoff for interprocedural force propagation.
+/// The depth-0 -> depth-1 result reuse in `user_fn_force_summary` relies on
+/// every cutoff check using this one definition.
+const MAX_FORCE_PROPAGATION_DEPTH: usize = 4;
 use crate::infer::callee::BaseEnvProof;
 
 impl Checker {
@@ -474,7 +479,6 @@ impl Checker {
     /// `(depth = 0 | depth = 1) x (return_masked = false | true)` for
     /// caller-visible signature comparison (#1025, #1084).
     pub(crate) fn user_fn_force_summary(&self, function: &UserFn) -> Vec<u8> {
-        const MAX_FORCE_PROPAGATION_DEPTH: usize = 4;
         let scope = Scope::default();
         let default_writes = if function.source_params.iter().any(|p| p.default.is_some()) {
             crate::collect::default_local_writes(&function.source_params)
@@ -609,34 +613,6 @@ impl Checker {
         scope: &Scope,
         visited: &mut FxSet<(*const Stmt, String)>,
     ) -> bool {
-        self.user_fn_must_force_formal_tracked(
-            function,
-            formal_name,
-            return_masked,
-            lexical_local,
-            depth,
-            scope,
-            visited,
-            None,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn user_fn_must_force_formal_tracked(
-        &self,
-        function: &UserFn,
-        formal_name: &str,
-        return_masked: bool,
-        lexical_local: bool,
-        depth: usize,
-        scope: &Scope,
-        visited: &mut FxSet<(*const Stmt, String)>,
-        max_depth_seen: Option<&std::cell::Cell<usize>>,
-    ) -> bool {
-        const MAX_FORCE_PROPAGATION_DEPTH: usize = 4;
-        if let Some(tracker) = max_depth_seen {
-            tracker.set(tracker.get().max(depth));
-        }
         if depth > MAX_FORCE_PROPAGATION_DEPTH {
             return false;
         }
@@ -657,7 +633,7 @@ impl Checker {
             &enclosing_bindings,
             has_installer,
             visited,
-            max_depth_seen,
+            None,
         )
     }
 
@@ -675,7 +651,6 @@ impl Checker {
         visited: &mut FxSet<(*const Stmt, String)>,
         max_depth_seen: Option<&std::cell::Cell<usize>>,
     ) -> bool {
-        const MAX_FORCE_PROPAGATION_DEPTH: usize = 4;
         if let Some(tracker) = max_depth_seen {
             tracker.set(tracker.get().max(depth));
         }
@@ -987,6 +962,12 @@ impl Checker {
         let matched = match_arguments(&names, call_args);
         let callee_return_masked =
             self.return_may_be_masked_for(callee_fn.source_package.as_deref());
+        // Lazily compute callee-invariant default writes and enclosing-frame
+        // bindings at most once per recursive callee, only if a parameter
+        // actually reaches the recursive check below the depth cutoff.
+        let mut callee_ctx: Option<(crate::collect::WriteSet, crate::collect::WriteSet, bool)> =
+            None;
+        let next_depth = depth + 1;
         for (param_index, param) in callee_fn.params.iter().enumerate() {
             if param.name == "..."
                 || param.quoting
@@ -1010,14 +991,35 @@ impl Checker {
             if directly_required {
                 return true;
             }
+            if let Some(tracker) = max_depth_seen {
+                tracker.set(tracker.get().max(next_depth));
+            }
+            if next_depth > MAX_FORCE_PROPAGATION_DEPTH {
+                continue;
+            }
+            let (default_writes, enclosing_bindings, has_installer) = callee_ctx
+                .get_or_insert_with(|| {
+                    let defaults = if callee_fn.source_params.iter().any(|p| p.default.is_some()) {
+                        crate::collect::default_local_writes(&callee_fn.source_params)
+                    } else {
+                        crate::collect::WriteSet::default()
+                    };
+                    let (enclosing, installer) = self.enclosing_frame_bindings(callee_fn);
+                    (defaults, enclosing, installer)
+                });
+            if default_writes.may_write(semantic_argument_name(&param.name)) {
+                continue;
+            }
             let mut visited_guard = visited.borrow_mut();
-            if self.user_fn_must_force_formal_tracked(
+            if self.user_fn_must_force_formal_with_ctx(
                 callee_fn,
                 &param.name,
                 callee_return_masked,
                 false,
-                depth + 1,
+                next_depth,
                 scope,
+                enclosing_bindings,
+                *has_installer,
                 &mut visited_guard,
                 max_depth_seen,
             ) {

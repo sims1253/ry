@@ -45,6 +45,7 @@ pub(crate) fn join_path(paths: &mut Option<Box<Scope>>, incoming: &Scope) {
     joined
         .lexical_functions
         .extend(incoming.lexical_functions.iter().cloned());
+    joined.quoted_lexical_keys |= incoming.quoted_lexical_keys;
     joined
         .lexical_definitions
         .retain(|name, definition| incoming.lexical_definition(name) == Some(*definition));

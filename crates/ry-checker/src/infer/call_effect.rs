@@ -304,8 +304,8 @@ impl Checker {
     fn trusted_external_call(&self, name: &str, args: &[Arg], scope: &Scope) -> bool {
         let callee = if bare_name(name) == "I" {
             self.resolves_to_base_lenient(name, scope)
-        } else if let Some((package, member, op)) = crate::resolve::split_qualified_op(name)
-            && op == crate::resolve::QualifierOp::DoubleColon
+        } else if let Some((package, member)) = crate::resolve::split_qualified(name)
+            && !crate::semantic_lists::has_triple_colon(name)
         {
             // Only an exported `pkg::fn`; `pkg:::fn` reaches internals.
             !crate::resolve::BASE_DATABASE_PACKAGES.contains(&package)

@@ -437,14 +437,9 @@ fn scan_expr_inner(
                 scan_expr(else_, frames, map, depth);
             }
         }
-        Expr::Ident { .. }
-        | Expr::Logical(_, _)
-        | Expr::Integer(_, _)
-        | Expr::Double(_, _)
-        | Expr::String(_, _)
-        | Expr::Null(_)
-        | Expr::Na(_, _)
-        | Expr::Unknown(_)
-        | Expr::Missing(_) => {}
+        // Identifiers and leaf constants never reach here: `scan_expr`
+        // handles them inline before delegating, so only compound
+        // expressions arrive.
+        _ => {}
     }
 }

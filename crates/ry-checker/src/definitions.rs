@@ -251,10 +251,6 @@ impl Definitions {
         self.live.keys()
     }
 
-    pub(crate) fn live_iter_mut(&mut self) -> impl Iterator<Item = (&String, &mut UserFn)> {
-        self.live.iter_mut().map(|(k, v)| (k, Arc::make_mut(v)))
-    }
-
     pub(crate) fn live_named(&self, raw: &str) -> Option<&UserFn> {
         self.live.get(raw).map(Arc::as_ref)
     }
@@ -345,6 +341,15 @@ impl Definitions {
         if self.live_ids.get(&id).is_some_and(|name| name == raw) {
             self.live_ids.remove(&id);
             self.replaced.insert(id, Arc::clone(&removed));
+        }
+        if is_quoted_name(raw) {
+            let semantic = semantic_argument_name(raw);
+            let still_quoted = (*b"`'\"")
+                .into_iter()
+                .any(|quote| with_quoted(quote, semantic, |q| self.live.contains_key(q)));
+            if !still_quoted {
+                self.quoted_semantic_names.remove(semantic);
+            }
         }
         Some(Arc::unwrap_or_clone(removed))
     }

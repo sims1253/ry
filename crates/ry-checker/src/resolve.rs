@@ -609,7 +609,7 @@ impl Checker {
     /// rung wins.
     #[inline]
     fn base_sig_ref(&self, member: &str) -> Option<BaseSigRef<'_>> {
-        if self.typeshed_is_embedded_base {
+        if self.typeshed_is_embedded_base() {
             ry_typeshed::load_base_cached()
                 .ok()
                 .and_then(|base| base.functions.get(member))

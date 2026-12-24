@@ -1051,7 +1051,7 @@ impl Checker {
                 return Some(S3MethodSource::Registered);
             }
         }
-        if self.typeshed_is_embedded_base {
+        if self.typeshed_is_embedded_base() {
             if let Ok(base) = ry_typeshed::load_base_cached()
                 && let Some(sig) = base.s3_methods.get(&key)
             {

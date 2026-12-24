@@ -55,12 +55,14 @@ impl Checker {
         let body_ptr = std::sync::Arc::as_ptr(&function.body).cast::<Stmt>() as usize;
         let can_cache =
             self.executed_attachments.is_empty() && self.selective_attached_bindings.is_empty();
+        let eager_attachments_pending = !self.eager_attachments.is_empty() && self.runs_eagerly();
         if can_cache {
             let mut cache = self.fn_diverges_cache.borrow_mut();
             cache.sync(
                 std::sync::Arc::as_ptr(&self.fn_table) as usize,
                 self.search_path_epoch,
                 self.namespace.as_deref(),
+                eager_attachments_pending,
             );
             if let Some(&res) = cache.acyclic.get(&body_ptr) {
                 return res;
@@ -85,6 +87,7 @@ impl Checker {
                 std::sync::Arc::as_ptr(&self.fn_table) as usize,
                 self.search_path_epoch,
                 self.namespace.as_deref(),
+                eager_attachments_pending,
             );
             if !hit_cycle {
                 cache.acyclic.insert(body_ptr, diverges);
@@ -431,12 +434,15 @@ impl Checker {
             let visited_was_empty = visited.is_empty();
             let can_cache =
                 self.executed_attachments.is_empty() && self.selective_attached_bindings.is_empty();
+            let eager_attachments_pending =
+                !self.eager_attachments.is_empty() && self.runs_eagerly();
             if can_cache {
                 let mut cache = self.fn_diverges_cache.borrow_mut();
                 cache.sync(
                     std::sync::Arc::as_ptr(&self.fn_table) as usize,
                     self.search_path_epoch,
                     self.namespace.as_deref(),
+                    eager_attachments_pending,
                 );
                 if let Some(&res) = cache.acyclic.get(&body_ptr) {
                     return res;
@@ -465,6 +471,7 @@ impl Checker {
                     std::sync::Arc::as_ptr(&self.fn_table) as usize,
                     self.search_path_epoch,
                     self.namespace.as_deref(),
+                    eager_attachments_pending,
                 );
                 if !local_hit_cycle {
                     cache.acyclic.insert(body_ptr, diverges);

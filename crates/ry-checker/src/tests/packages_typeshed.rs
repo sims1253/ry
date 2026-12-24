@@ -2690,3 +2690,99 @@ fn resolve_schema_sig_includes_mask_eval_only_packages() {
         "mask-eval-only stub ggplot2::aes must resolve via resolve_schema_sig"
     );
 }
+
+#[test]
+fn fn_diverges_cache_respects_pending_eager_attachment_masking() {
+    // A user stub `maskpkg::stop` does NOT have `no_return: true`, so once
+    // `library(maskpkg)` masks `base::stop` inside a function body (where
+    // top-level eager attachments are active), `fail()` no longer diverges.
+    // Checking `fail()` first at top level before `library(maskpkg)` runs
+    // must not poison the divergence cache for the later function body.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("maskpkg.json"),
+        r#"{
+            "schema_version": "2",
+            "package": "maskpkg",
+            "version": "1.0.0",
+            "functions": {
+                "stop": {
+                    "params": ["..."],
+                    "return": { "mode": "integer", "length": "scalar" }
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let stubs = Arc::new(ry_typeshed::load_stub_dir(dir.path()).unwrap());
+    let src = concat!(
+        "fail <- function() stop(\"boom\")\n",
+        "top_x <- \"a\"\n",
+        "if (is.character(top_x)) fail()\n",
+        "use_in_fn <- function() {\n",
+        "  x <- \"a\"\n",
+        "  if (is.character(x)) fail()\n",
+        "  x + 1L\n",
+        "}\n",
+        "library(maskpkg)\n",
+    );
+    let mut checker = Checker::new("div_cache.R");
+    checker.set_user_stubs(stubs);
+    checker.set_loaded(HashSet::from(["maskpkg".to_string()]));
+    let parsed = parse_file("div_cache.R", src);
+    let diags = checker.check(&parsed);
+    assert!(
+        diags.iter().any(|d| d.code == "RY040"),
+        "inside use_in_fn, library(maskpkg) masks base::stop so fail() does not narrow away character and x + 1L must flag RY040: {diags:?}"
+    );
+}
+
+#[test]
+fn fn_diverges_cache_invalidates_after_script_entrypoint_rebind() {
+    // In script-entrypoint mode, `fn_table` is uniquely owned and mutated in
+    // place via `Arc::make_mut`. Removing `g` must invalidate `f`'s cached
+    // `diverges = true` result so later callers see `f` as non-diverging.
+    let dir = tempfile::tempdir().unwrap();
+    let script_path = dir.path().join("entry.R");
+    let src = concat!(
+        "f <- function() g()\n",
+        "g <- function() stop(\"x\")\n",
+        "first <- function() {\n",
+        "  a <- \"s\"\n",
+        "  if (is.character(a)) f()\n",
+        "  a + 1L\n",
+        "}\n",
+        "g <- 1L\n",
+        "second <- function() {\n",
+        "  b <- \"s\"\n",
+        "  if (is.character(b)) f()\n",
+        "  b + 1L\n",
+        "}\n",
+    );
+    std::fs::write(&script_path, src).unwrap();
+    let path_str = script_path.to_string_lossy().into_owned();
+    let parsed = parse_file(&path_str, src);
+    let mut project = Project::new();
+    project.set_script_entrypoint(Some(crate::ScriptEntrypointOptions::new(
+        dir.path().to_path_buf(),
+    )));
+    project.add_file(path_str, parsed);
+    let diags: Vec<_> = project.check().into_iter().flat_map(|(_, d)| d).collect();
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "RY040" && d.span.start > src.find("second").unwrap()),
+        "after `g <- 1L` overwrites `g`, `f()` no longer diverges so `b + 1L` in `second()` must flag RY040: {diags:?}"
+    );
+}
+
+#[test]
+fn typeshed_is_embedded_base_reflects_arc_make_mut() {
+    let mut checker = Checker::new("base_mut.R");
+    assert!(checker.typeshed_is_embedded_base());
+    let _ = Arc::make_mut(&mut checker.typeshed);
+    assert!(
+        !checker.typeshed_is_embedded_base(),
+        "mutating checker.typeshed via Arc::make_mut must immediately disable static embedded base borrows"
+    );
+}

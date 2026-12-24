@@ -75,7 +75,7 @@ fn stub_ladder_reads_import_then_search_path_order() {
     // see, so base stays first.
     assert_eq!(from_matrix("diag", &checker), Some(false));
     // A script that ran `library(Matrix)` reaches it before base (#933).
-    checker.attach_order = vec!["Matrix".into()];
+    checker.set_attach_order(vec!["Matrix".into()]);
     checker.eager_attachments = HashSet::from(["Matrix".to_string()]);
     checker.executed_attachments =
         HashMap::from([("Matrix".to_string(), ry_workspace::AttachmentSelection::All)]);
@@ -456,7 +456,7 @@ fn attachments_inside_functions_rank_below_top_level_ones() {
 fn eager_package_scans_skip_attachments_that_have_not_run() {
     let mut checker = Checker::new("test.R");
     checker.set_bare_loaded(HashSet::from(["Matrix".into(), "lubridate".into()]));
-    checker.attach_order = vec!["Matrix".into(), "lubridate".into()];
+    checker.set_attach_order(vec!["Matrix".into(), "lubridate".into()]);
     checker.eager_attachments = checker.attach_order.iter().cloned().collect();
     let first = |checker: &Checker| checker.package_scan_order().next().map(str::to_owned);
     checker.executed_attachments = HashMap::from([
@@ -2517,5 +2517,272 @@ fn multi_file_project_incremental_and_workspace_agree_on_selective_attachment() 
             .iter()
             .any(|d| d.code == "RY010" && d.message.contains("`misspelled_name`")),
         "workspace check must report RY010 on misspelled_name with closed include.only: {diags:?}"
+    );
+}
+
+#[test]
+fn excluded_package_datasets_still_report_ry010() {
+    // `library(ggplot2, include.only = "ggplot")` must not expose `diamonds`.
+    let include_only_src = concat!(
+        "library(ggplot2, include.only = \"ggplot\")\n",
+        "x <- diamonds\n",
+    );
+    let diags = check(include_only_src);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`diamonds`")),
+        "excluded dataset `diamonds` must trigger RY010 under include.only: {diags:?}"
+    );
+
+    // `library(ggplot2, exclude = "diamonds")` must also hide `diamonds`.
+    let exclude_src = concat!(
+        "library(ggplot2, exclude = \"diamonds\")\n",
+        "x <- diamonds\n",
+    );
+    let exclude_diags = check(exclude_src);
+    assert!(
+        exclude_diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`diamonds`")),
+        "excluded dataset `diamonds` must trigger RY010 under exclude: {exclude_diags:?}"
+    );
+
+    // Namespace `import(ggplot2, except = "diamonds")` must also hide `diamonds`.
+    let mut checker = Checker::new("R/use.R");
+    let mut ns_imports = BTreeMap::new();
+    ns_imports.insert(
+        "ggplot2".to_string(),
+        std::collections::BTreeSet::from(["diamonds".to_string()]),
+    );
+    checker.set_package_facts(ry_workspace::PackageFacts {
+        source_package: Some("demo".to_string()),
+        namespace_imports: Some(ns_imports),
+        base_before_search_path: true,
+        ..Default::default()
+    });
+    checker.set_loaded(HashSet::from(["ggplot2".to_string()]));
+    checker.set_bare_loaded(HashSet::from(["ggplot2".to_string()]));
+    let parsed = parse_file("R/use.R", "f <- function() diamonds\n");
+    let ns_diags = checker.check(&parsed);
+    assert!(
+        ns_diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`diamonds`")),
+        "namespace import(ggplot2, except = \"diamonds\") must trigger RY010: {ns_diags:?}"
+    );
+}
+
+#[test]
+fn known_package_override_keeps_fixed_fallback_precedence() {
+    let load_stub = |filename: &str, json: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(filename), json).unwrap();
+        Arc::new(ry_typeshed::load_stub_dir(dir.path()).unwrap())
+    };
+
+    // 1. Injected bindings: an unattached `Rcpp` override precedes `S7` in
+    //    `available_package_names()` order even though embedded `Rcpp` declares
+    //    no `injects`.
+    let rcpp_inject_stubs = load_stub(
+        "Rcpp.json",
+        r#"{
+            "schema_version": "2",
+            "package": "Rcpp",
+            "version": "1.0.0",
+            "functions": {
+                "new_class": {
+                    "params": ["name", "constructor"],
+                    "injects": [
+                        { "into": ["constructor"], "names": ["custom_name"] }
+                    ],
+                    "return": { "mode": "opaque", "length": "unknown" }
+                }
+            }
+        }"#,
+    );
+    let mut checker = Checker::new("override_inject.R");
+    checker.set_user_stubs(rcpp_inject_stubs);
+    let parsed = parse_file(
+        "override_inject.R",
+        "new_class(\"Foo\", constructor = function() custom_name)\n",
+    );
+    let diags = checker.check(&parsed);
+    assert!(
+        !diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`custom_name`")),
+        "Rcpp override must precede S7 for injected bindings: {diags:?}"
+    );
+
+    // 2. S3 methods: an unprioritized `Rcpp` override defining `print.crate`
+    //    precedes embedded `carrier` in `available_package_names()` order.
+    let rcpp_s3_stubs = load_stub(
+        "Rcpp.json",
+        r#"{
+            "schema_version": "2",
+            "package": "Rcpp",
+            "version": "1.0.0",
+            "functions": {},
+            "s3_methods": [
+                {
+                    "generic": "print",
+                    "class": "crate",
+                    "params": ["x", "..."],
+                    "return": { "mode": "integer", "length": "scalar" }
+                }
+            ]
+        }"#,
+    );
+    let mut checker = Checker::new("override_s3.R");
+    checker.set_user_stubs(rcpp_s3_stubs);
+    let parsed = parse_file(
+        "override_s3.R",
+        "x <- structure(1L, class = \"crate\")\ny <- print(x) + \"bad\"\n",
+    );
+    let s3_diags = checker.check(&parsed);
+    assert!(
+        s3_diags.iter().any(|d| d.code == "RY040"),
+        "Rcpp S3 override returning integer must precede carrier and flag + \"bad\" with RY040: {s3_diags:?}"
+    );
+
+    // 3. Inherited eval metadata: an unattached `dplyr` override declaring
+    //    `unnest` with `eval` precedes embedded `tidyr`.
+    let dplyr_eval_stubs = load_stub(
+        "dplyr.json",
+        r#"{
+            "schema_version": "2",
+            "package": "dplyr",
+            "version": "1.0.0",
+            "functions": {
+                "unnest": {
+                    "params": ["data", "custom_col"],
+                    "eval": { "custom_col": "tidy_select" },
+                    "return": { "mode": "opaque", "length": "unknown" }
+                }
+            }
+        }"#,
+    );
+    let mut checker = Checker::new("override_eval.R");
+    checker.set_user_stubs(dplyr_eval_stubs);
+    let parsed = parse_file(
+        "override_eval.R",
+        "unnest.my_tbl <- function(data, custom_col) data\nunnest.my_tbl(data.frame(a = 1), custom_col = bare_col)\n",
+    );
+    let eval_diags = checker.check(&parsed);
+    assert!(
+        !eval_diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("`bare_col`")),
+        "dplyr override for unnest must precede tidyr for inherited eval metadata: {eval_diags:?}"
+    );
+}
+
+#[test]
+fn resolve_schema_sig_includes_mask_eval_only_packages() {
+    // ggplot2 has `data_mask` (`aes`) with no `schema_effect`; `resolve_schema_sig`
+    // must still see it rather than skipping the package rung.
+    let mut checker = Checker::new("schema_mask_only.R");
+    checker.set_loaded(HashSet::from(["ggplot2".to_string()]));
+    let resolved = checker.resolve_schema_sig("aes");
+    assert!(
+        resolved.is_some(),
+        "mask-eval-only stub ggplot2::aes must resolve via resolve_schema_sig"
+    );
+}
+
+#[test]
+fn fn_diverges_cache_respects_pending_eager_attachment_masking() {
+    // A user stub `maskpkg::stop` does NOT have `no_return: true`, so once
+    // `library(maskpkg)` masks `base::stop` inside a function body (where
+    // top-level eager attachments are active), `fail()` no longer diverges.
+    // Checking `fail()` first at top level before `library(maskpkg)` runs
+    // must not poison the divergence cache for the later function body.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("maskpkg.json"),
+        r#"{
+            "schema_version": "2",
+            "package": "maskpkg",
+            "version": "1.0.0",
+            "functions": {
+                "stop": {
+                    "params": ["..."],
+                    "return": { "mode": "integer", "length": "scalar" }
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let stubs = Arc::new(ry_typeshed::load_stub_dir(dir.path()).unwrap());
+    let src = concat!(
+        "fail <- function() stop(\"boom\")\n",
+        "top_x <- \"a\"\n",
+        "if (is.character(top_x)) fail()\n",
+        "use_in_fn <- function() {\n",
+        "  x <- \"a\"\n",
+        "  if (is.character(x)) fail()\n",
+        "  x + 1L\n",
+        "}\n",
+        "library(maskpkg)\n",
+    );
+    let mut checker = Checker::new("div_cache.R");
+    checker.set_user_stubs(stubs);
+    checker.set_loaded(HashSet::from(["maskpkg".to_string()]));
+    let parsed = parse_file("div_cache.R", src);
+    let diags = checker.check(&parsed);
+    assert!(
+        diags.iter().any(|d| d.code == "RY040"),
+        "inside use_in_fn, library(maskpkg) masks base::stop so fail() does not narrow away character and x + 1L must flag RY040: {diags:?}"
+    );
+}
+
+#[test]
+fn fn_diverges_cache_invalidates_after_script_entrypoint_rebind() {
+    // In script-entrypoint mode, `fn_table` is uniquely owned and mutated in
+    // place via `Arc::make_mut`. Removing `g` must invalidate `f`'s cached
+    // `diverges = true` result so later callers see `f` as non-diverging.
+    let dir = tempfile::tempdir().unwrap();
+    let script_path = dir.path().join("entry.R");
+    let src = concat!(
+        "f <- function() g()\n",
+        "g <- function() stop(\"x\")\n",
+        "first <- function() {\n",
+        "  a <- \"s\"\n",
+        "  if (is.character(a)) f()\n",
+        "  a + 1L\n",
+        "}\n",
+        "g <- 1L\n",
+        "second <- function() {\n",
+        "  b <- \"s\"\n",
+        "  if (is.character(b)) f()\n",
+        "  b + 1L\n",
+        "}\n",
+    );
+    std::fs::write(&script_path, src).unwrap();
+    let path_str = script_path.to_string_lossy().into_owned();
+    let parsed = parse_file(&path_str, src);
+    let mut project = Project::new();
+    project.set_script_entrypoint(Some(crate::ScriptEntrypointOptions::new(
+        dir.path().to_path_buf(),
+    )));
+    project.add_file(path_str, parsed);
+    let diags: Vec<_> = project.check().into_iter().flat_map(|(_, d)| d).collect();
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "RY040" && d.span.start > src.find("second").unwrap()),
+        "after `g <- 1L` overwrites `g`, `f()` no longer diverges so `b + 1L` in `second()` must flag RY040: {diags:?}"
+    );
+}
+
+#[test]
+fn typeshed_is_embedded_base_reflects_arc_make_mut() {
+    let mut checker = Checker::new("base_mut.R");
+    assert!(checker.typeshed_is_embedded_base());
+    let _ = Arc::make_mut(&mut checker.typeshed);
+    assert!(
+        !checker.typeshed_is_embedded_base(),
+        "mutating checker.typeshed via Arc::make_mut must immediately disable static embedded base borrows"
     );
 }

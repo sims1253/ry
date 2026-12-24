@@ -493,6 +493,93 @@ impl Checker {
     /// an expression-like form, or the trailing expression is a
     /// `return(...)` call (which [`Checker::walk_literal_returns`]
     /// already counted).
+    /// Reuse the refined pass-2 return slot for a top-level function literal
+    /// when pass-2 `infer_definition_return` and pass-3
+    /// `build_function_signature` are guaranteed to produce the identical
+    /// `FunctionSignature`, avoiding a redundant discarding body walk.
+    pub(super) fn try_reuse_pass2_function_value(
+        &self,
+        target: &Expr,
+        params: &[Param],
+        span: Span,
+        scope: &Scope,
+    ) -> Option<RType> {
+        if !self.enclosing_formals.is_empty()
+            || self.closure_depth != 0
+            || !scope.is_file_frame()
+            || self.script_entrypoint.is_some()
+            || self.declarations.has_contracts()
+            || !self.executed_attachments.is_empty()
+            || !self.selective_attached_bindings.is_empty()
+            || scope.uncertainty.effects
+            || scope.uncertainty.literal_values
+            || scope.uncertainty.escaped_slot_names
+            || scope.uncertainty.prior_base_apply_rebinds != 0
+            || scope.search_path_unknown
+            || scope.data_mask_unknown
+            || scope.partial_stub_open
+            || scope.data_mask.is_some()
+            || scope.tidy_injection.is_some()
+            || scope.numbered_dots.is_some()
+            || !scope.function_aliases.is_empty()
+            || !scope.parameter_bindings.is_empty()
+            || !scope.default_parameter_bindings.is_empty()
+            || !scope.lexical_functions.is_empty()
+            || !scope.possible_block_writes.is_empty()
+            || !scope.literal_functions.is_empty()
+            || !scope.box_objects.is_empty()
+            || params.iter().any(|p| p.default.is_some())
+        {
+            return None;
+        }
+        let name = binding_name(target)?;
+        if !self.fn_table.functions.has_single_definition(name) {
+            return None;
+        }
+        let uf = self.fn_table.functions.live_named(name)?;
+        if uf.source_path != self.path || uf.definition_span != span {
+            return None;
+        }
+        if self.runs_as_s3_method(name, &self.path, span) {
+            return None;
+        }
+        let rt = self.return_slots.get(uf.return_slot);
+        // Nested closures can observe `closure_depth = 0` (pass 2) vs `1`
+        // (pass 3), so fall back to `build_function_signature` if the return
+        // may be a function value.
+        if matches!(rt.mode, Mode::Function | Mode::Union) {
+            return None;
+        }
+        // Every binding already in the file scope must match its live pass-2
+        // function entry so pass-3 lexical lookup agrees with pass-2 fn_table
+        // lookup.
+        let scope_matches_pass2 = scope.bindings.iter().all(|(k, v)| {
+            v.mode == Mode::Function
+                && self.fn_table.functions.has_single_definition(k)
+                && self.fn_table.functions.live_named(k).is_some_and(|live| {
+                    scope.lexical_definition(k) == Some(live.definition_span) && {
+                        let slot_rt = self.return_slots.get(live.return_slot);
+                        match &v.fn_sig {
+                            Some(sig) => !slot_rt.mode.is_unknown() && *sig.return_type == slot_rt,
+                            None => slot_rt.mode.is_unknown(),
+                        }
+                    }
+                })
+        });
+        if !scope_matches_pass2 {
+            return None;
+        }
+        let base = RType::scalar(Mode::Function);
+        if rt.mode.is_unknown() {
+            Some(base)
+        } else {
+            Some(base.with_fn_sig(Arc::new(FunctionSignature {
+                params: vec![RType::unknown(); params.len()],
+                return_type: Box::new(rt),
+            })))
+        }
+    }
+
     pub(crate) fn trailing_return_type(
         &mut self,
         body: &[Stmt],
@@ -500,7 +587,13 @@ impl Checker {
         depth: usize,
     ) -> Option<RType> {
         // Recurses once per `else if` arm and per nesting level.
-        ry_core::stack::grow(|| self.trailing_return_type_inner(body, scope, depth))
+        let walk_depth = self.walk_depth;
+        self.walk_depth = walk_depth + 1;
+        let result = ry_core::stack::grow_depth(walk_depth, || {
+            self.trailing_return_type_inner(body, scope, depth)
+        });
+        self.walk_depth = walk_depth;
+        result
     }
 
     fn trailing_return_type_inner(

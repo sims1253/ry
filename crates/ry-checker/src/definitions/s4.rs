@@ -506,7 +506,7 @@ impl Definitions {
             Some((_, Some(function))) => self
                 .live
                 .get(*function)
-                .map_or(S4Selection::Uncertain, S4Selection::Method),
+                .map_or(S4Selection::Uncertain, |f| S4Selection::Method(f.as_ref())),
             _ => S4Selection::Uncertain,
         }
     }
@@ -545,7 +545,7 @@ impl Definitions {
             let Some(parameter) = self
                 .live
                 .get_mut(&function)
-                .and_then(|function| function.params.get_mut(index?))
+                .and_then(|function| std::sync::Arc::make_mut(function).params.get_mut(index?))
             else {
                 continue;
             };

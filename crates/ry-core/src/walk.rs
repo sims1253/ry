@@ -80,124 +80,123 @@ impl Walk {
 /// The callback receives each statement and expression node together
 /// with `fn_depth`, the number of function bodies entered so far (0 at
 /// the top level of the walk; braced blocks do not count).
-pub fn walk_stmts<B>(
-    stmts: &[Stmt],
+pub fn walk_stmts<'a, B>(
+    stmts: &'a [Stmt],
     policy: Walk,
-    mut visit: impl FnMut(AstNode<'_>, usize) -> ControlFlow<B, Descend>,
+    mut visit: impl FnMut(AstNode<'a>, usize) -> ControlFlow<B, Descend>,
 ) -> ControlFlow<B> {
-    for stmt in stmts {
-        stmt_step(stmt, policy, 0, &mut visit)?;
-    }
-    ControlFlow::Continue(())
+    crate::stack::grow(|| {
+        for stmt in stmts {
+            stmt_step(stmt, policy, 0, 1, &mut visit)?;
+        }
+        ControlFlow::Continue(())
+    })
 }
 
 /// Walk one statement (and its subtree). See [`walk_stmts`].
-pub fn walk_stmt<B>(
-    stmt: &Stmt,
+pub fn walk_stmt<'a, B>(
+    stmt: &'a Stmt,
     policy: Walk,
-    mut visit: impl FnMut(AstNode<'_>, usize) -> ControlFlow<B, Descend>,
+    mut visit: impl FnMut(AstNode<'a>, usize) -> ControlFlow<B, Descend>,
 ) -> ControlFlow<B> {
-    stmt_step(stmt, policy, 0, &mut visit)
+    crate::stack::grow(|| stmt_step(stmt, policy, 0, 1, &mut visit))
 }
 
 /// Walk one expression (and its subtree). See [`walk_stmts`].
-pub fn walk_expr<B>(
-    expr: &Expr,
+pub fn walk_expr<'a, B>(
+    expr: &'a Expr,
     policy: Walk,
-    mut visit: impl FnMut(AstNode<'_>, usize) -> ControlFlow<B, Descend>,
+    mut visit: impl FnMut(AstNode<'a>, usize) -> ControlFlow<B, Descend>,
 ) -> ControlFlow<B> {
-    expr_step(expr, policy, 0, &mut visit)
+    crate::stack::grow(|| expr_step(expr, policy, 0, 1, &mut visit))
 }
 
-fn stmt_step<B>(
-    stmt: &Stmt,
+fn stmt_step<'a, B>(
+    stmt: &'a Stmt,
     policy: Walk,
     fn_depth: usize,
-    visit: &mut impl FnMut(AstNode<'_>, usize) -> ControlFlow<B, Descend>,
+    depth: usize,
+    visit: &mut impl FnMut(AstNode<'a>, usize) -> ControlFlow<B, Descend>,
 ) -> ControlFlow<B> {
-    crate::stack::grow(|| stmt_step_inner(stmt, policy, fn_depth, visit))
+    crate::stack::grow_depth(depth, || {
+        stmt_step_inner(stmt, policy, fn_depth, depth, visit)
+    })
 }
 
-fn stmt_step_inner<B>(
-    stmt: &Stmt,
+fn stmt_step_inner<'a, B>(
+    stmt: &'a Stmt,
     policy: Walk,
     fn_depth: usize,
-    visit: &mut impl FnMut(AstNode<'_>, usize) -> ControlFlow<B, Descend>,
+    depth: usize,
+    visit: &mut impl FnMut(AstNode<'a>, usize) -> ControlFlow<B, Descend>,
 ) -> ControlFlow<B> {
     match visit(AstNode::Stmt(stmt), fn_depth) {
         ControlFlow::Break(b) => return ControlFlow::Break(b),
         ControlFlow::Continue(Descend::Skip) => return ControlFlow::Continue(()),
         ControlFlow::Continue(Descend::Into) => {}
     }
+    let next_depth = depth + 1;
     match stmt {
         Stmt::Assign { target, value, .. } => {
             if policy.assign_targets {
-                expr_step(target, policy, fn_depth, visit)?;
+                expr_step(target, policy, fn_depth, next_depth, visit)?;
             }
-            expr_step(value, policy, fn_depth, visit)?;
+            expr_step(value, policy, fn_depth, next_depth, visit)?;
         }
-        Stmt::Expr(expression) => expr_step(expression, policy, fn_depth, visit)?,
+        Stmt::Expr(expression) => expr_step(expression, policy, fn_depth, next_depth, visit)?,
         Stmt::If {
             cond, then, else_, ..
         } => {
             if policy.control_tests {
-                expr_step(cond, policy, fn_depth, visit)?;
+                expr_step(cond, policy, fn_depth, next_depth, visit)?;
             }
             for stmt in then {
-                stmt_step(stmt, policy, fn_depth, visit)?;
+                stmt_step(stmt, policy, fn_depth, next_depth, visit)?;
             }
             if let Some(else_) = else_ {
                 for stmt in else_ {
-                    stmt_step(stmt, policy, fn_depth, visit)?;
+                    stmt_step(stmt, policy, fn_depth, next_depth, visit)?;
                 }
             }
         }
         Stmt::For { iter, body, .. } => {
             if policy.control_tests {
-                expr_step(iter, policy, fn_depth, visit)?;
+                expr_step(iter, policy, fn_depth, next_depth, visit)?;
             }
             for stmt in body {
-                stmt_step(stmt, policy, fn_depth, visit)?;
+                stmt_step(stmt, policy, fn_depth, next_depth, visit)?;
             }
         }
         Stmt::While { cond, body, .. } => {
             if policy.control_tests {
-                expr_step(cond, policy, fn_depth, visit)?;
+                expr_step(cond, policy, fn_depth, next_depth, visit)?;
             }
             for stmt in body {
-                stmt_step(stmt, policy, fn_depth, visit)?;
+                stmt_step(stmt, policy, fn_depth, next_depth, visit)?;
             }
         }
         Stmt::FunctionDef { body, .. } => {
             if policy.fn_bodies {
                 for stmt in body {
-                    stmt_step(stmt, policy, fn_depth + 1, visit)?;
+                    stmt_step(stmt, policy, fn_depth + 1, next_depth, visit)?;
                 }
             }
         }
         Stmt::Return { value, .. } => {
             if let Some(value) = value {
-                expr_step(value, policy, fn_depth, visit)?;
+                expr_step(value, policy, fn_depth, next_depth, visit)?;
             }
         }
     }
     ControlFlow::Continue(())
 }
 
-fn expr_step<B>(
-    expr: &Expr,
+fn expr_step<'a, B>(
+    expr: &'a Expr,
     policy: Walk,
     fn_depth: usize,
-    visit: &mut impl FnMut(AstNode<'_>, usize) -> ControlFlow<B, Descend>,
-) -> ControlFlow<B> {
-    crate::stack::grow(|| expr_step_inner(expr, policy, fn_depth, visit))
-}
-
-fn expr_step_inner<B>(
-    expr: &Expr,
-    policy: Walk,
-    fn_depth: usize,
-    visit: &mut impl FnMut(AstNode<'_>, usize) -> ControlFlow<B, Descend>,
+    depth: usize,
+    visit: &mut impl FnMut(AstNode<'a>, usize) -> ControlFlow<B, Descend>,
 ) -> ControlFlow<B> {
     match visit(AstNode::Expr(expr), fn_depth) {
         ControlFlow::Break(b) => return ControlFlow::Break(b),
@@ -205,51 +204,74 @@ fn expr_step_inner<B>(
         ControlFlow::Continue(Descend::Into) => {}
     }
     match expr {
+        Expr::Logical(_, _)
+        | Expr::Integer(_, _)
+        | Expr::Double(_, _)
+        | Expr::String(_, _)
+        | Expr::Null(_)
+        | Expr::Na(_, _)
+        | Expr::Ident { .. }
+        | Expr::Unknown(_)
+        | Expr::Missing(_) => ControlFlow::Continue(()),
+        _ => crate::stack::grow_depth(depth, || {
+            expr_step_children(expr, policy, fn_depth, depth + 1, visit)
+        }),
+    }
+}
+
+fn expr_step_children<'a, B>(
+    expr: &'a Expr,
+    policy: Walk,
+    fn_depth: usize,
+    next_depth: usize,
+    visit: &mut impl FnMut(AstNode<'a>, usize) -> ControlFlow<B, Descend>,
+) -> ControlFlow<B> {
+    match expr {
         Expr::Call { func, args, .. } => {
-            expr_step(func, policy, fn_depth, visit)?;
+            expr_step(func, policy, fn_depth, next_depth, visit)?;
             for argument in args {
-                expr_step(&argument.value, policy, fn_depth, visit)?;
+                expr_step(&argument.value, policy, fn_depth, next_depth, visit)?;
             }
         }
         Expr::BinOp { op, lhs, rhs, .. } => {
             let assignment = matches!(op, BinOpKind::Assign | BinOpKind::SuperAssign);
             if !assignment || policy.assign_operands {
-                expr_step(lhs, policy, fn_depth, visit)?;
+                expr_step(lhs, policy, fn_depth, next_depth, visit)?;
             }
-            expr_step(rhs, policy, fn_depth, visit)?;
+            expr_step(rhs, policy, fn_depth, next_depth, visit)?;
         }
-        Expr::UnaryOp { expr, .. } => expr_step(expr, policy, fn_depth, visit)?,
+        Expr::UnaryOp { expr, .. } => expr_step(expr, policy, fn_depth, next_depth, visit)?,
         Expr::Index {
             base, kind, args, ..
         } => {
-            expr_step(base, policy, fn_depth, visit)?;
+            expr_step(base, policy, fn_depth, next_depth, visit)?;
             if !matches!(kind, IndexKind::Dollar | IndexKind::Slot) || policy.dollar_args {
                 for argument in args {
-                    expr_step(&argument.value, policy, fn_depth, visit)?;
+                    expr_step(&argument.value, policy, fn_depth, next_depth, visit)?;
                 }
             }
         }
         Expr::Function { body, .. } => {
             if policy.fn_bodies {
                 for stmt in body {
-                    stmt_step(stmt, policy, fn_depth + 1, visit)?;
+                    stmt_step(stmt, policy, fn_depth + 1, next_depth, visit)?;
                 }
             }
         }
         Expr::Block { body, .. } => {
             for stmt in body {
-                stmt_step(stmt, policy, fn_depth, visit)?;
+                stmt_step(stmt, policy, fn_depth, next_depth, visit)?;
             }
         }
         Expr::If {
             cond, then, else_, ..
         } => {
             if policy.control_tests {
-                expr_step(cond, policy, fn_depth, visit)?;
+                expr_step(cond, policy, fn_depth, next_depth, visit)?;
             }
-            expr_step(then, policy, fn_depth, visit)?;
+            expr_step(then, policy, fn_depth, next_depth, visit)?;
             if let Some(else_) = else_ {
-                expr_step(else_, policy, fn_depth, visit)?;
+                expr_step(else_, policy, fn_depth, next_depth, visit)?;
             }
         }
         Expr::Logical(_, _)

@@ -223,6 +223,36 @@ fn parse_import(argument: &Arg) -> Option<Import> {
     })
 }
 
+/// Collect every name that one `box::use(...)` call's arguments may attach
+/// into the current frame, setting `*opaque = true` when any argument uses a
+/// wildcard, unknown selection, or unparseable import spec. Returns early once
+/// an argument is opaque without scanning the remaining arguments: callers
+/// must treat every name as possibly bound while `*opaque` is set.
+pub(crate) fn collect_box_use_attached_names(
+    args: &[Arg],
+    names: &mut FxSet<String>,
+    opaque: &mut bool,
+) {
+    for argument in args {
+        let Some(import) = parse_import(argument) else {
+            *opaque = true;
+            return;
+        };
+        if import.wildcard || import.selection_unknown {
+            *opaque = true;
+            return;
+        }
+        if let Some(object_name) = import.object_name {
+            names.insert(object_name);
+        }
+        if let Some(selections) = import.selection {
+            for selection in selections {
+                names.insert(selection.bound);
+            }
+        }
+    }
+}
+
 /// Whether any `box::use(...)` call in `stmts`'s own frame (not nested
 /// function bodies) may bind `target_name` (by direct attachment, alias,
 /// wildcard `[...]`, or an unparseable/unknown selection).

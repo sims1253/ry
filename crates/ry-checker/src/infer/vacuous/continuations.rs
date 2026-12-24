@@ -44,13 +44,25 @@ pub(crate) fn index_statement_continuations(
     map: &mut std::collections::HashMap<Span, Span>,
     shadows: &mut Vec<(String, Span)>,
 ) {
-    ry_core::stack::grow(|| index_statement_continuations_inner(stmts, map, shadows))
+    ry_core::stack::grow(|| index_statement_continuations_depth(stmts, map, shadows, 1))
+}
+
+fn index_statement_continuations_depth(
+    stmts: &[Stmt],
+    map: &mut std::collections::HashMap<Span, Span>,
+    shadows: &mut Vec<(String, Span)>,
+    depth: usize,
+) {
+    ry_core::stack::grow_depth(depth, || {
+        index_statement_continuations_inner(stmts, map, shadows, depth + 1)
+    })
 }
 
 fn index_statement_continuations_inner(
     stmts: &[Stmt],
     map: &mut std::collections::HashMap<Span, Span>,
     shadows: &mut Vec<(String, Span)>,
+    depth: usize,
 ) {
     for (index, statement) in stmts.iter().enumerate() {
         if index + 1 < stmts.len() {
@@ -67,20 +79,20 @@ fn index_statement_continuations_inner(
             );
         }
         match statement {
-            Stmt::Assign { value, .. } => index_expr_lists(value, map, shadows),
-            Stmt::Expr(expression) => index_expr_lists(expression, map, shadows),
+            Stmt::Assign { value, .. } => index_expr_lists_depth(value, map, shadows, depth),
+            Stmt::Expr(expression) => index_expr_lists_depth(expression, map, shadows, depth),
             Stmt::If { then, else_, .. } => {
-                index_statement_continuations(then, map, shadows);
+                index_statement_continuations_depth(then, map, shadows, depth);
                 if let Some(else_) = else_ {
-                    index_statement_continuations(else_, map, shadows);
+                    index_statement_continuations_depth(else_, map, shadows, depth);
                 }
             }
             Stmt::For { body, .. } | Stmt::While { body, .. } => {
-                index_statement_continuations(body, map, shadows);
+                index_statement_continuations_depth(body, map, shadows, depth);
             }
             Stmt::FunctionDef { params, body, span } => {
                 index_formals(params, *span, shadows);
-                index_statement_continuations(body, map, shadows);
+                index_statement_continuations_depth(body, map, shadows, depth);
             }
             Stmt::Return { .. } => {}
         }
@@ -100,51 +112,66 @@ fn index_formals(params: &[Param], span: Span, shadows: &mut Vec<(String, Span)>
 /// Statement lists nested inside expressions. Each function body gets
 /// its own continuation ranges, so a guard at the end of one function
 /// cannot reach the next definition.
-pub(super) fn index_expr_lists(
+fn index_expr_lists_depth(
     expr: &Expr,
     map: &mut std::collections::HashMap<Span, Span>,
     shadows: &mut Vec<(String, Span)>,
+    depth: usize,
 ) {
-    ry_core::stack::grow(|| index_expr_lists_inner(expr, map, shadows))
+    match expr {
+        Expr::Logical(_, _)
+        | Expr::Integer(_, _)
+        | Expr::Double(_, _)
+        | Expr::String(_, _)
+        | Expr::Null(_)
+        | Expr::Na(_, _)
+        | Expr::Ident { .. }
+        | Expr::Unknown(_)
+        | Expr::Missing(_) => {}
+        _ => ry_core::stack::grow_depth(depth, || {
+            index_expr_lists_inner(expr, map, shadows, depth + 1)
+        }),
+    }
 }
 
 fn index_expr_lists_inner(
     expr: &Expr,
     map: &mut std::collections::HashMap<Span, Span>,
     shadows: &mut Vec<(String, Span)>,
+    depth: usize,
 ) {
     match expr {
         Expr::Function {
             params, body, span, ..
         } => {
             index_formals(params, *span, shadows);
-            index_statement_continuations(body, map, shadows);
+            index_statement_continuations_depth(body, map, shadows, depth);
         }
-        Expr::Block { body, .. } => index_statement_continuations(body, map, shadows),
+        Expr::Block { body, .. } => index_statement_continuations_depth(body, map, shadows, depth),
         Expr::Call { func, args, .. } => {
-            index_expr_lists(func, map, shadows);
+            index_expr_lists_depth(func, map, shadows, depth);
             for argument in args {
-                index_expr_lists(&argument.value, map, shadows);
+                index_expr_lists_depth(&argument.value, map, shadows, depth);
             }
         }
         Expr::BinOp { lhs, rhs, .. } => {
-            index_expr_lists(lhs, map, shadows);
-            index_expr_lists(rhs, map, shadows);
+            index_expr_lists_depth(lhs, map, shadows, depth);
+            index_expr_lists_depth(rhs, map, shadows, depth);
         }
-        Expr::UnaryOp { expr, .. } => index_expr_lists(expr, map, shadows),
+        Expr::UnaryOp { expr, .. } => index_expr_lists_depth(expr, map, shadows, depth),
         Expr::Index { base, args, .. } => {
-            index_expr_lists(base, map, shadows);
+            index_expr_lists_depth(base, map, shadows, depth);
             for argument in args {
-                index_expr_lists(&argument.value, map, shadows);
+                index_expr_lists_depth(&argument.value, map, shadows, depth);
             }
         }
         Expr::If {
             cond, then, else_, ..
         } => {
-            index_expr_lists(cond, map, shadows);
-            index_expr_lists(then, map, shadows);
+            index_expr_lists_depth(cond, map, shadows, depth);
+            index_expr_lists_depth(then, map, shadows, depth);
             if let Some(else_) = else_ {
-                index_expr_lists(else_, map, shadows);
+                index_expr_lists_depth(else_, map, shadows, depth);
             }
         }
         Expr::Logical(_, _)

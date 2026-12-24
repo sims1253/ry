@@ -1,5 +1,6 @@
 pub(crate) mod ops_chooser;
 use super::*;
+use crate::semantic_lists::{has_double_colon, has_triple_colon};
 pub(crate) use args::*;
 pub(crate) use branch::*;
 pub(crate) use callee::ResolvedCallee;
@@ -247,8 +248,13 @@ impl Checker {
     ) -> Option<RType> {
         // Statement and expression walks recurse once per `else if` arm
         // and per nesting level.
-        let result = ry_core::stack::grow(|| self.walk_stmt_inner(s, scope, returns));
-        if !matches!(s, Stmt::Expr(_) | Stmt::Assign { .. } | Stmt::If { .. }) {
+        let depth = self.walk_depth;
+        self.walk_depth = depth + 1;
+        let result = ry_core::stack::grow_depth(depth, || self.walk_stmt_inner(s, scope, returns));
+        self.walk_depth = depth;
+        if !self.tail_unseen_exit_nulls.is_empty()
+            && !matches!(s, Stmt::Expr(_) | Stmt::Assign { .. } | Stmt::If { .. })
+        {
             self.tail_unseen_exit_nulls.clear();
         }
         result
@@ -310,7 +316,27 @@ impl Checker {
                 } else {
                     None
                 };
-                let vt = self.infer(value, scope);
+                let vt = if let Expr::Function { params, body, span } = value
+                    && !self.discarding
+                    && !scope.uncertainty.effects
+                    && self.pipe_argument_types.is_empty()
+                {
+                    if self.dead_fn_sig_spans.contains(span) {
+                        self.tail_unseen_exit_nulls.clear();
+                        self.apply_superassignment_updates(params, body, scope);
+                        RType::scalar(Mode::Function)
+                    } else if let Some(reused) =
+                        self.try_reuse_pass2_function_value(target, params, *span, scope)
+                    {
+                        self.tail_unseen_exit_nulls.clear();
+                        self.apply_superassignment_updates(params, body, scope);
+                        reused
+                    } else {
+                        self.infer(value, scope)
+                    }
+                } else {
+                    self.infer(value, scope)
+                };
                 if let Some(prev) = prev_deferred {
                     self.symbol_set_deferred_fn_span(prev);
                 }
@@ -487,20 +513,17 @@ impl Checker {
             }
             Stmt::Expr(e) => {
                 if let Expr::Call { func, args, .. } = e
-                    && self.destructuring_operator_in_scope()
                     && args.len() == 2
+                    && let Some(op @ ("%<-%" | "%->%")) = ident_name(func)
+                    && self.destructuring_operator_in_scope()
                 {
-                    let op = ident_name(func);
-                    let pattern = match op {
-                        Some("%<-%") => Some((&args[0].value, &args[1].value)),
-                        Some("%->%") => Some((&args[1].value, &args[0].value)),
-                        _ => None,
+                    let (pattern, value) = match op {
+                        "%<-%" => (&args[0].value, &args[1].value),
+                        _ => (&args[1].value, &args[0].value),
                     };
-                    if let Some((pattern, value)) = pattern {
-                        self.infer(value, scope);
-                        bind_destructure_pattern(pattern, scope);
-                        return None;
-                    }
+                    self.infer(value, scope);
+                    bind_destructure_pattern(pattern, scope);
+                    return None;
                 }
                 // Detect `return(...)` / `invisible(...)` calls and collect
                 // the argument type (the function's return type). The
@@ -857,6 +880,22 @@ impl Checker {
         statements: &[Stmt],
         mut walk: impl FnMut(&mut Self, &Stmt, bool),
     ) {
+        if self.walk_depth == 0 {
+            ry_core::stack::grow(|| {
+                self.walk_depth = 1;
+                self.walk_block_with_inner(statements, &mut walk);
+                self.walk_depth = 0;
+            });
+        } else {
+            self.walk_block_with_inner(statements, &mut walk);
+        }
+    }
+
+    fn walk_block_with_inner(
+        &mut self,
+        statements: &[Stmt],
+        walk: &mut impl FnMut(&mut Self, &Stmt, bool),
+    ) {
         if statements.is_empty() {
             self.tail_unseen_exit_nulls.clear();
         }
@@ -963,7 +1002,7 @@ impl Checker {
         };
         let bare = crate::semantic_lists::bare_name(name);
         let exit_head = ((handle_return && bare == "return") || bare == "invisible")
-            && (!name.contains("::") || crate::semantic_lists::is_base_qualified(name));
+            && (!has_double_colon(name) || crate::semantic_lists::is_base_qualified(name));
         if !exit_head {
             return None;
         }
@@ -972,7 +1011,7 @@ impl Checker {
         // binding may also be installed only after the call runs (#996). An
         // explicit non-base `NAMESPACE` import always masks `base::return` in
         // the package's imports environment, so code after it remains reachable.
-        let imported_non_base = !name.contains("::") && self.namespace_may_mask_base(bare);
+        let imported_non_base = !has_double_colon(name) && self.namespace_may_mask_base(bare);
         let masked = self.call_head_binding(name, bare, scope).is_local() || imported_non_base;
         if masked {
             // In expression/block-value position (`y <- { invisible(...) }`),
@@ -1023,7 +1062,11 @@ impl Checker {
     }
 
     pub(crate) fn infer_stmt_value(&mut self, stmt: &Stmt, scope: &mut Scope) -> RType {
-        ry_core::stack::grow(|| self.infer_stmt_value_inner(stmt, scope))
+        let depth = self.walk_depth;
+        self.walk_depth = depth + 1;
+        let result = ry_core::stack::grow_depth(depth, || self.infer_stmt_value_inner(stmt, scope));
+        self.walk_depth = depth;
+        result
     }
 
     fn infer_stmt_value_inner(&mut self, stmt: &Stmt, scope: &mut Scope) -> RType {
@@ -1046,7 +1089,27 @@ impl Checker {
                 } else {
                     None
                 };
-                let vt = self.infer(value, scope);
+                let vt = if let Expr::Function { params, body, span } = value
+                    && !self.discarding
+                    && !scope.uncertainty.effects
+                    && self.pipe_argument_types.is_empty()
+                {
+                    if self.dead_fn_sig_spans.contains(span) {
+                        self.tail_unseen_exit_nulls.clear();
+                        self.apply_superassignment_updates(params, body, scope);
+                        RType::scalar(Mode::Function)
+                    } else if let Some(reused) =
+                        self.try_reuse_pass2_function_value(target, params, *span, scope)
+                    {
+                        self.tail_unseen_exit_nulls.clear();
+                        self.apply_superassignment_updates(params, body, scope);
+                        reused
+                    } else {
+                        self.infer(value, scope)
+                    }
+                } else {
+                    self.infer(value, scope)
+                };
                 let rhs_unseen = std::mem::take(&mut self.tail_unseen_exit_nulls);
                 let slot_receiver_origin = self.resolve_slot_write_receiver_origin(
                     pre_slot_receiver_origin,
@@ -1301,14 +1364,7 @@ impl Checker {
                 {
                     return RType::unknown();
                 }
-                if base_visible
-                    && self
-                        .typeshed
-                        .globals
-                        .ambient_functions
-                        .iter()
-                        .any(|function| function == name)
-                {
+                if base_visible && self.typeshed.has_ambient_function(name) {
                     // Value-position uses of ambient functions are
                     // overwhelmingly legitimate higher-order idioms
                     // (`lapply(x, enc2utf8)`, `do.call(rbind, z)`), so
@@ -1328,14 +1384,7 @@ impl Checker {
                 // Existence-only standard and ambient globals are a
                 // fallback after typed datasets, functions, and project
                 // bindings so inventory overlap cannot erase precision.
-                if base_visible
-                    && self
-                        .typeshed
-                        .globals
-                        .ambient
-                        .iter()
-                        .any(|global| global == name)
-                {
+                if base_visible && self.typeshed.has_ambient(name) {
                     return RType::unknown();
                 }
                 // Namespace-qualified reference (`pkg::name`),
@@ -1347,7 +1396,7 @@ impl Checker {
                 // opaque cross-package references and never emit
                 // RY010. The `contains("::")` test matches both
                 // `::` and `:::`.
-                if name.contains("::") {
+                if has_double_colon(name) {
                     return RType::unknown();
                 }
                 // Special/operator names referenced via backticks
@@ -1423,22 +1472,49 @@ impl Checker {
 
     /// Infer the type of an expression, emitting diagnostics for misuse.
     pub(crate) fn infer(&mut self, e: &Expr, scope: &mut Scope) -> RType {
-        let result = ry_core::stack::grow(|| self.infer_inner(e, scope));
-        if !matches!(
+        if matches!(
             e,
-            Expr::Call { .. }
-                | Expr::Block { .. }
-                | Expr::If { .. }
-                | Expr::BinOp {
-                    op: BinOpKind::Assign
-                        | BinOpKind::SuperAssign
-                        | BinOpKind::PipeForward
-                        | BinOpKind::PipeNative
-                        | BinOpKind::PipeAssign
-                        | BinOpKind::PipeTee,
-                    ..
-                }
+            Expr::Logical(..)
+                | Expr::Integer(..)
+                | Expr::Double(..)
+                | Expr::String(..)
+                | Expr::Null(..)
+                | Expr::Na(..)
         ) {
+            if !self.tail_unseen_exit_nulls.is_empty() {
+                self.tail_unseen_exit_nulls.clear();
+            }
+            if scope.unreachable {
+                return RType::unknown();
+            }
+            if !self.pipe_argument_types.is_empty()
+                && let Some(t) = self.pipe_argument_types.get(&span_of(e))
+            {
+                return t.clone();
+            }
+            return infer_literal_default(e);
+        }
+        let depth = self.walk_depth;
+        self.walk_depth = depth + 1;
+        let result = ry_core::stack::grow_depth(depth, || self.infer_inner(e, scope));
+        self.walk_depth = depth;
+        if !self.tail_unseen_exit_nulls.is_empty()
+            && !matches!(
+                e,
+                Expr::Call { .. }
+                    | Expr::Block { .. }
+                    | Expr::If { .. }
+                    | Expr::BinOp {
+                        op: BinOpKind::Assign
+                            | BinOpKind::SuperAssign
+                            | BinOpKind::PipeForward
+                            | BinOpKind::PipeNative
+                            | BinOpKind::PipeAssign
+                            | BinOpKind::PipeTee,
+                        ..
+                    }
+            )
+        {
             self.tail_unseen_exit_nulls.clear();
         }
         result
@@ -1491,11 +1567,10 @@ impl Checker {
                 result
             }
             Expr::BinOp { op, lhs, rhs, span } => {
-                if !scope.uncertainty.literal_values {
-                    let symbol = op_symbol(*op);
-                    if self.has_explicit_operator_mask(symbol, &format!("`{symbol}`"), scope) {
-                        scope.invalidate_literal_values();
-                    }
+                if !scope.uncertainty.literal_values
+                    && self.has_explicit_operator_mask(op_symbol(*op), op_backticked(*op), scope)
+                {
+                    scope.invalidate_literal_values();
                 }
                 if let Some(result) = self.infer_custom_operator(*op, scope) {
                     return result;
@@ -1729,7 +1804,8 @@ impl Checker {
             }
             Expr::UnaryOp { op, expr, span } => {
                 let symbol = op.symbol();
-                let masked = self.has_explicit_operator_mask(symbol, &format!("`{symbol}`"), scope);
+                let masked =
+                    self.has_explicit_operator_mask(symbol, unary_op_backticked(*op), scope);
                 if !self.resolves_to_base(symbol, scope) || masked {
                     // Unary lookup is executable too. A masked operator may
                     // replace a declared callable before forcing its operand.
@@ -2034,14 +2110,10 @@ impl Checker {
     fn is_aliasable_function(&self, name: &str) -> bool {
         crate::semantic_lists::is_quoting_form(name)
             || is_nse_symbol_fn(name)
-            || self.resolve_typeshed_sig(name).is_some()
-            || (self.base_database_symbol_visible_bare(name, crate::resolve::StubLookup::Ordinary)
+            || self.resolve_typeshed_sig_ref(name).is_some()
+            || (self.typeshed.has_ambient_function(name)
                 && self
-                    .typeshed
-                    .globals
-                    .ambient_functions
-                    .iter()
-                    .any(|function| function == name))
+                    .base_database_symbol_visible_bare(name, crate::resolve::StubLookup::Ordinary))
     }
 
     /// Whether `%<-%`/`%->%` is a destructuring operator here: zeallot's

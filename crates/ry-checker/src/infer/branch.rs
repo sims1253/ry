@@ -781,20 +781,17 @@ impl Checker {
         assigned: &RType,
         scope: &Scope,
     ) -> bool {
-        if assigned.mode.is_unknown()
+        !(assigned.mode.is_unknown()
             || type_may_be_function(assigned)
+            || !self.typeshed.functions.contains_key(name)
             || scope.data_mask.is_some()
             || scope.data_mask_unknown
             || scope.unseen_callee_argument
             || scope.is_parameter(name)
-            || self.resolve_typeshed_value(name).is_some()
             || self.external_bindings.contains(name)
             || self.fn_table.functions.binds(name)
             || self.fn_table.known_vars.contains(name)
-        {
-            return false;
-        }
-        self.typeshed.functions.contains_key(name)
+            || self.resolve_typeshed_value(name).is_some())
     }
 }
 

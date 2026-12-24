@@ -740,7 +740,9 @@ impl Checker {
         // Predicate facts require the same provenance as ordinary calls.
         // A local value/function shadows a bare stub, while a qualified
         // name is resolved only in its explicit package.
-        if !name.contains("::") && scope.get(name).is_some() && scope.function_alias(name).is_none()
+        if !has_double_colon(name)
+            && scope.get(name).is_some()
+            && scope.function_alias(name).is_none()
         {
             return Narrowing::None;
         }
@@ -845,7 +847,7 @@ impl Checker {
     ) {
         if self.package_facts.declared_packages.is_none()
             || self.caught_namespace_probe_depth > 0
-            || !name.contains("::")
+            || !has_double_colon(name)
             || super::call::is_user_infix_name(name)
             || self.qualified_name_bound_locally(name, scope)
         {
@@ -857,7 +859,7 @@ impl Checker {
         let Some((package, _)) = crate::resolve::split_qualified(name) else {
             return;
         };
-        let operator = match name.rsplit_once("::") {
+        let operator = match crate::semantic_lists::rsplit_double_colon(name) {
             Some((pkg_raw, _)) if pkg_raw.ends_with(':') => ":::",
             _ => "::",
         };
@@ -878,7 +880,7 @@ impl Checker {
         scope: &Scope,
     ) {
         if scope.failed_namespaces.is_empty()
-            || !name.contains("::")
+            || !has_double_colon(name)
             || super::call::is_user_infix_name(name)
             || self.qualified_name_bound_locally(name, scope)
         {
@@ -911,7 +913,7 @@ impl Checker {
         // only when the raw package part ends in a third colon, so a
         // quoted package containing `:::` (`` `a:::b`::c ``) still
         // keys the rebound test on `::`.
-        let operator = match name.rsplit_once("::") {
+        let operator = match crate::semantic_lists::rsplit_double_colon(name) {
             Some((pkg_raw, _)) if pkg_raw.ends_with(':') => ":::",
             _ => "::",
         };

@@ -26,6 +26,10 @@ pub(crate) struct UserFn {
     /// Writes outside this function's frame. Shared clones compute the
     /// summary only if an opted-in declaration call needs it.
     pub(crate) outward_writes: Arc<OnceLock<collect::WriteSet>>,
+    /// Cached summary of names bound in this function's own frame (formals,
+    /// body assignments, frame-local `assign`/`delayedAssign`, and `box::use`)
+    /// plus whether the body has a bare `return(...)` call.
+    pub(crate) bound_names: Arc<OnceLock<collect::force_flow::BodyBoundNames>>,
     /// What a call learns from a one-operation body (#646).
     pub(crate) contract: Option<infer::CallContract>,
     /// Whether `return` may be masked in this function's own definition
@@ -94,6 +98,13 @@ impl UserFn {
     pub(crate) fn outward_writes(&self) -> &collect::WriteSet {
         self.outward_writes
             .get_or_init(|| collect::function_outward_writes(&self.source_params, &self.body))
+    }
+
+    #[inline]
+    pub(crate) fn bound_names(&self) -> &collect::force_flow::BodyBoundNames {
+        self.bound_names.get_or_init(|| {
+            collect::force_flow::BodyBoundNames::compute(&self.source_params, &self.body)
+        })
     }
 
     /// Same formal names, order, and requiredness: the facts RY090/RY091

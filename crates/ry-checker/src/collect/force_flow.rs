@@ -42,6 +42,19 @@ fn block_force_flow_impl(
     return_masked: bool,
     call_forces_arg: &dyn Fn(&Expr, &[Arg], &str) -> bool,
 ) -> (bool, bool, bool) {
+    ry_core::stack::grow(|| {
+        block_force_flow_depth(statements, name, relax, return_masked, call_forces_arg, 1)
+    })
+}
+
+fn block_force_flow_depth(
+    statements: &[Stmt],
+    name: &str,
+    relax: bool,
+    return_masked: bool,
+    call_forces_arg: &dyn Fn(&Expr, &[Arg], &str) -> bool,
+    depth: usize,
+) -> (bool, bool, bool) {
     let mut forces = false;
     let mut rebinds = false;
     let mut can_still_force = true;
@@ -50,8 +63,14 @@ fn block_force_flow_impl(
     let mut relax = relax;
 
     for statement in statements {
-        let (statement_forces, statement_falls_through, statement_rebinds) =
-            statement_force_flow(statement, name, relax, return_masked, call_forces_arg);
+        let (statement_forces, statement_falls_through, statement_rebinds) = statement_force_flow(
+            statement,
+            name,
+            relax,
+            return_masked,
+            call_forces_arg,
+            depth,
+        );
         if can_still_force {
             if statement_forces {
                 forces = true;
@@ -124,11 +143,18 @@ fn loop_body_may_bind(
     name: &str,
     return_masked: bool,
     call_forces_arg: &dyn Fn(&Expr, &[Arg], &str) -> bool,
+    depth: usize,
 ) -> bool {
     let mut conditional_bind = false;
     for (index, statement) in body.iter().enumerate() {
-        let (forces, falls_through, strict_rebinds) =
-            statement_force_flow(statement, name, false, return_masked, call_forces_arg);
+        let (forces, falls_through, strict_rebinds) = statement_force_flow(
+            statement,
+            name,
+            false,
+            return_masked,
+            call_forces_arg,
+            depth,
+        );
         if forces {
             return false;
         }
@@ -139,14 +165,20 @@ fn loop_body_may_bind(
             return false;
         }
         let (_, _, relaxed_rebinds) =
-            statement_force_flow(statement, name, true, return_masked, call_forces_arg);
+            statement_force_flow(statement, name, true, return_masked, call_forces_arg, depth);
         if relaxed_rebinds {
             conditional_bind = true;
         }
         if !falls_through {
             for statement in &body[index..] {
-                let (forces, _, rebinds) =
-                    statement_force_flow(statement, name, false, return_masked, call_forces_arg);
+                let (forces, _, rebinds) = statement_force_flow(
+                    statement,
+                    name,
+                    false,
+                    return_masked,
+                    call_forces_arg,
+                    depth,
+                );
                 if forces {
                     return false;
                 }
@@ -344,9 +376,69 @@ fn missing_test(condition: &Expr, name: &str) -> Option<MissingCond> {
     }
 }
 
+/// Precomputed summary of every name a function's formals or body may bind
+/// (via plain assignment, `for`, frame-local `assign`/`delayedAssign`, or
+/// `box::use`), plus whether the body contains any bare `return(...)` call.
+/// Cached on [`UserFn`] so interprocedural force propagation answers
+/// `body_binds_name` in O(1) instead of re-walking the body on every call site.
+#[derive(Debug, Default)]
+pub(crate) struct BodyBoundNames {
+    names: FxSet<String>,
+    opaque: bool,
+    pub(crate) has_bare_return: bool,
+}
+
+impl BodyBoundNames {
+    pub(crate) fn compute(params: &[Param], body: &[Stmt]) -> Self {
+        let mut names = FxSet::default();
+        for param in params {
+            names.insert(semantic_argument_name(&param.name).to_string());
+        }
+        let mut opaque = false;
+        let mut has_bare_return = false;
+        let _ = walk_stmts(body, FRAME_WALK, |node, _| -> ControlFlow<(), Descend> {
+            if !opaque {
+                if let Some((bound, _)) = frame_binding(node) {
+                    match bound {
+                        Some(bound) => {
+                            names.insert(bound.to_string());
+                        }
+                        None => opaque = true,
+                    }
+                } else if let Some(installed) = installs_in_frame(node) {
+                    names.insert(installed.to_string());
+                }
+            }
+            if let AstNode::Expr(expr @ Expr::Call { func, args, .. }) = node {
+                if !has_bare_return && is_bare_return_call(expr) {
+                    has_bare_return = true;
+                }
+                if !opaque && ident_name(func) == Some("box::use") {
+                    crate::box_imports::collect_box_use_attached_names(
+                        args,
+                        &mut names,
+                        &mut opaque,
+                    );
+                }
+            }
+            ControlFlow::Continue(Descend::Into)
+        });
+        Self {
+            names,
+            opaque,
+            has_bare_return,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn binds(&self, target: &str) -> bool {
+        self.opaque || self.names.contains(semantic_argument_name(target))
+    }
+}
+
 /// Whether `params` or `body` may bind `target` in the function's own frame
 /// (including `box::use(...)` attachments inside the body).
-pub(crate) fn body_binds_name(params: &[Param], body: &[Stmt], target: &str) -> bool {
+fn body_binds_name(params: &[Param], body: &[Stmt], target: &str) -> bool {
     let target = semantic_argument_name(target);
     params
         .iter()
@@ -364,6 +456,7 @@ pub(crate) fn body_binds_name(params: &[Param], body: &[Stmt], target: &str) -> 
 pub(crate) fn use_method_dispatch_formal(
     params: &[Param],
     body: &[Stmt],
+    bound_names: &BodyBoundNames,
 ) -> Option<(usize, &'static str)> {
     let [Stmt::Expr(Expr::Call { func, args, .. })] = body else {
         return None;
@@ -375,11 +468,15 @@ pub(crate) fn use_method_dispatch_formal(
     let required_symbol = if bare == "UseMethod" {
         "UseMethod"
     } else if strip_package(bare, "base") == Some("UseMethod") {
-        if bare.contains(":::") { ":::" } else { "::" }
+        if crate::semantic_lists::has_triple_colon(bare) {
+            ":::"
+        } else {
+            "::"
+        }
     } else {
         return None;
     };
-    if body_binds_name(params, body, required_symbol) {
+    if bound_names.binds(required_symbol) {
         return None;
     }
     if args.is_empty() || args.len() > 2 {
@@ -417,9 +514,17 @@ fn statement_force_flow(
     relax: bool,
     return_masked: bool,
     call_forces_arg: &dyn Fn(&Expr, &[Arg], &str) -> bool,
+    depth: usize,
 ) -> (bool, bool, bool) {
-    ry_core::stack::grow(|| {
-        statement_force_flow_inner(statement, name, relax, return_masked, call_forces_arg)
+    ry_core::stack::grow_depth(depth, || {
+        statement_force_flow_inner(
+            statement,
+            name,
+            relax,
+            return_masked,
+            call_forces_arg,
+            depth + 1,
+        )
     })
 }
 
@@ -429,13 +534,21 @@ fn statement_force_flow_inner(
     relax: bool,
     return_masked: bool,
     call_forces_arg: &dyn Fn(&Expr, &[Arg], &str) -> bool,
+    depth: usize,
 ) -> (bool, bool, bool) {
     match statement {
         Stmt::Assign { value, .. } | Stmt::Expr(value) => {
             if let Some(returned) = return_call_value(value, return_masked) {
                 (
                     returned.is_some_and(|value| {
-                        expression_must_force(value, name, relax, return_masked, call_forces_arg)
+                        expression_must_force(
+                            value,
+                            name,
+                            relax,
+                            return_masked,
+                            call_forces_arg,
+                            depth,
+                        )
                     }),
                     false,
                     false,
@@ -445,18 +558,37 @@ fn statement_force_flow_inner(
                 // a masking function may not force its argument, while a
                 // late-bound, conditional, or non-callable binding still lets
                 // `base::return` exit.
-                let forces =
-                    expression_must_force(value, name, relax, return_masked, call_forces_arg);
+                let forces = expression_must_force(
+                    value,
+                    name,
+                    relax,
+                    return_masked,
+                    call_forces_arg,
+                    depth,
+                );
                 (forces, false, !forces && statement_binds(statement, name))
             } else if is_dispatch_call(value) {
                 (
-                    expression_must_force(value, name, relax, return_masked, call_forces_arg),
+                    expression_must_force(
+                        value,
+                        name,
+                        relax,
+                        return_masked,
+                        call_forces_arg,
+                        depth,
+                    ),
                     false,
                     false,
                 )
             } else {
-                let forces =
-                    expression_must_force(value, name, relax, return_masked, call_forces_arg);
+                let forces = expression_must_force(
+                    value,
+                    name,
+                    relax,
+                    return_masked,
+                    call_forces_arg,
+                    depth,
+                );
                 (forces, true, !forces && statement_binds(statement, name))
             }
         }
@@ -464,28 +596,32 @@ fn statement_force_flow_inner(
             cond, then, else_, ..
         } => {
             let (then_forces, then_falls, then_rebinds) =
-                block_force_flow_impl(then, name, relax, return_masked, call_forces_arg);
+                block_force_flow_depth(then, name, relax, return_masked, call_forces_arg, depth);
             let (else_forces, else_falls, else_rebinds) = else_
                 .as_ref()
                 .map(|statements| {
-                    block_force_flow_impl(statements, name, relax, return_masked, call_forces_arg)
+                    block_force_flow_depth(
+                        statements,
+                        name,
+                        relax,
+                        return_masked,
+                        call_forces_arg,
+                        depth,
+                    )
                 })
                 .unwrap_or((false, true, false));
             let then_forces = then_forces
-                || condition_forces_if_true(cond, name, relax, return_masked, call_forces_arg);
-            let forces = expression_must_force(cond, name, relax, return_masked, call_forces_arg)
-                || (then_forces && else_forces);
-            // A missing argument takes the `missing(name)` branch; any
-            // other branch only runs with a supplied argument. A compound
-            // `missing(name) && ...` guard may take its `then` branch
-            // without forcing `name`, so a bind there may supply a later
-            // read. Under `relax`, a condition that never mentions the
-            // name lets either branch run, and one that binds it may give
-            // a later read a value (`if (init) x <- 1; x + 1` with `x`
-            // missing and `init` TRUE), so that read no longer proves the
-            // argument is required. A condition that does mention it
-            // (`if (is.null(x)) x <- 0`) reads the missing argument first.
-            // A literal condition runs only its own branch.
+                || condition_forces_if_true(
+                    cond,
+                    name,
+                    relax,
+                    return_masked,
+                    call_forces_arg,
+                    depth,
+                );
+            let forces =
+                expression_must_force(cond, name, relax, return_masked, call_forces_arg, depth)
+                    || (then_forces && else_forces);
             let branch = missing_test(cond, name);
             let then_no_early_escape = then_forces || then_falls;
             let else_no_early_escape = else_forces || else_falls;
@@ -504,38 +640,32 @@ fn statement_force_flow_inner(
             };
             (forces, falls_through, !forces && rebinds)
         }
-        // A `for` loop always falls through for force-flow purposes: an
-        // empty iterable never runs the body, so a name forced only
-        // inside the body is not guaranteed on any path (and the code
-        // after the loop is always reachable, even when the body
-        // `return`s on its first iteration). Reporting the body's
-        // fall-through as the loop's own could wrongly mark a parameter
-        // required.
         Stmt::For {
             name: binder,
             iter,
             body,
             ..
         } => {
-            let forces = expression_must_force(iter, name, relax, return_masked, call_forces_arg);
+            let forces =
+                expression_must_force(iter, name, relax, return_masked, call_forces_arg, depth);
             // Under `relax`, a body that may bind the name before a later
             // read is like an `if` branch that may run, unless the iterable
             // mentions the name (`seq_along(x)` reads it first).
             let rebinds = semantic_argument_name(binder) == semantic_argument_name(name)
                 || (relax
                     && !may_read_formal(iter, name)
-                    && loop_body_may_bind(body, name, return_masked, call_forces_arg));
+                    && loop_body_may_bind(body, name, return_masked, call_forces_arg, depth));
             (forces, true, !forces && rebinds)
         }
         // `while (FALSE)` never runs its body and always falls through.
         Stmt::While { cond, .. } => (
-            expression_must_force(cond, name, relax, return_masked, call_forces_arg),
+            expression_must_force(cond, name, relax, return_masked, call_forces_arg, depth),
             literal_truth(cond) == Some(false),
             false,
         ),
         Stmt::Return { value, .. } => (
             value.as_ref().is_some_and(|value| {
-                expression_must_force(value, name, relax, return_masked, call_forces_arg)
+                expression_must_force(value, name, relax, return_masked, call_forces_arg, depth)
             }),
             false,
             false,
@@ -551,7 +681,8 @@ fn is_bare_return_call(expression: &Expr) -> bool {
     matches!(
         func.as_ref(),
         Expr::Ident { name, .. }
-            if !name.contains("::") && semantic_argument_name(name) == "return"
+            if !crate::semantic_lists::has_double_colon(name)
+                && semantic_argument_name(name) == "return"
     )
 }
 
@@ -564,8 +695,9 @@ fn return_call_value(expression: &Expr, return_masked: bool) -> Option<Option<&E
     };
     let is_base_return =
         strip_package(name, "base").is_some_and(|bare| semantic_argument_name(bare) == "return");
-    let is_unmasked_return =
-        !return_masked && !name.contains("::") && semantic_argument_name(name) == "return";
+    let is_unmasked_return = !return_masked
+        && !crate::semantic_lists::has_double_colon(name)
+        && semantic_argument_name(name) == "return";
     if !is_base_return && !is_unmasked_return {
         return None;
     }
@@ -581,6 +713,7 @@ fn condition_forces_if_true(
     relax: bool,
     return_masked: bool,
     call_forces_arg: &dyn Fn(&Expr, &[Arg], &str) -> bool,
+    depth: usize,
 ) -> bool {
     match condition {
         Expr::BinOp {
@@ -589,10 +722,24 @@ fn condition_forces_if_true(
             rhs,
             ..
         } => {
-            condition_forces_if_true(lhs, name, relax, return_masked, call_forces_arg)
-                || condition_forces_if_true(rhs, name, relax, return_masked, call_forces_arg)
+            condition_forces_if_true(lhs, name, relax, return_masked, call_forces_arg, depth + 1)
+                || condition_forces_if_true(
+                    rhs,
+                    name,
+                    relax,
+                    return_masked,
+                    call_forces_arg,
+                    depth + 1,
+                )
         }
-        _ => expression_must_force(condition, name, relax, return_masked, call_forces_arg),
+        _ => expression_must_force(
+            condition,
+            name,
+            relax,
+            return_masked,
+            call_forces_arg,
+            depth,
+        ),
     }
 }
 
@@ -603,7 +750,9 @@ pub(crate) fn expression_must_force_with_calls(
     return_masked: bool,
     call_forces_arg: &dyn Fn(&Expr, &[Arg], &str) -> bool,
 ) -> bool {
-    expression_must_force(expression, name, relax, return_masked, call_forces_arg)
+    ry_core::stack::grow(|| {
+        expression_must_force(expression, name, relax, return_masked, call_forces_arg, 1)
+    })
 }
 
 fn expression_must_force(
@@ -612,10 +761,32 @@ fn expression_must_force(
     relax: bool,
     return_masked: bool,
     call_forces_arg: &dyn Fn(&Expr, &[Arg], &str) -> bool,
+    depth: usize,
 ) -> bool {
-    ry_core::stack::grow(|| {
-        expression_must_force_inner(expression, name, relax, return_masked, call_forces_arg)
-    })
+    match expression {
+        Expr::Ident {
+            name: identifier, ..
+        } => identifier == name,
+        Expr::Logical(_, _)
+        | Expr::Integer(_, _)
+        | Expr::Double(_, _)
+        | Expr::String(_, _)
+        | Expr::Null(_)
+        | Expr::Na(_, _)
+        | Expr::Function { .. }
+        | Expr::Missing(_)
+        | Expr::Unknown(_) => false,
+        _ => ry_core::stack::grow_depth(depth, || {
+            expression_must_force_inner(
+                expression,
+                name,
+                relax,
+                return_masked,
+                call_forces_arg,
+                depth + 1,
+            )
+        }),
+    }
 }
 
 fn expression_must_force_inner(
@@ -624,6 +795,7 @@ fn expression_must_force_inner(
     relax: bool,
     return_masked: bool,
     call_forces_arg: &dyn Fn(&Expr, &[Arg], &str) -> bool,
+    depth: usize,
 ) -> bool {
     match expression {
         Expr::Ident {
@@ -638,7 +810,7 @@ fn expression_must_force_inner(
             rhs,
             ..
         } if binding_name(lhs).is_some() => {
-            expression_must_force(rhs, name, relax, return_masked, call_forces_arg)
+            expression_must_force(rhs, name, relax, return_masked, call_forces_arg, depth)
         }
         Expr::BinOp { op, lhs, rhs, .. } => {
             let rhs_always_runs = match op {
@@ -646,26 +818,33 @@ fn expression_must_force_inner(
                 BinOpKind::OrOr => missing_test(lhs, name) == Some(MissingCond::AlwaysFalse),
                 _ => true,
             };
-            expression_must_force(lhs, name, relax, return_masked, call_forces_arg)
+            expression_must_force(lhs, name, relax, return_masked, call_forces_arg, depth)
                 || (rhs_always_runs
-                    && expression_must_force(rhs, name, relax, return_masked, call_forces_arg))
+                    && expression_must_force(
+                        rhs,
+                        name,
+                        relax,
+                        return_masked,
+                        call_forces_arg,
+                        depth,
+                    ))
         }
         Expr::UnaryOp { expr, .. } => {
-            expression_must_force(expr, name, relax, return_masked, call_forces_arg)
+            expression_must_force(expr, name, relax, return_masked, call_forces_arg, depth)
         }
         // `x$tt` and `x@tt` name a member; `tt` is never evaluated.
         Expr::Index {
             base,
             kind: IndexKind::Dollar | IndexKind::Slot,
             ..
-        } => expression_must_force(base, name, relax, return_masked, call_forces_arg),
+        } => expression_must_force(base, name, relax, return_masked, call_forces_arg, depth),
         // A missing formal passed bare to `[` is the empty subscript
         // (`x[i, j]` with `i` missing selects every row); `[[` has no
         // empty subscript and errors instead.
         Expr::Index {
             base, args, kind, ..
         } => {
-            expression_must_force(base, name, relax, return_masked, call_forces_arg)
+            expression_must_force(base, name, relax, return_masked, call_forces_arg, depth)
                 || args.iter().any(|argument| {
                     !(*kind == IndexKind::Single && matches!(argument.value, Expr::Ident { .. }))
                         && expression_must_force(
@@ -674,23 +853,31 @@ fn expression_must_force_inner(
                             relax,
                             return_masked,
                             call_forces_arg,
+                            depth,
                         )
                 })
         }
         Expr::Call { func, args, .. } => {
-            expression_must_force(func, name, relax, return_masked, call_forces_arg)
+            expression_must_force(func, name, relax, return_masked, call_forces_arg, depth)
                 || call_forces_arg(func, args, name)
         }
         Expr::Block { body, .. } => {
-            block_force_flow_impl(body, name, relax, return_masked, call_forces_arg).0
+            block_force_flow_depth(body, name, relax, return_masked, call_forces_arg, depth).0
         }
         Expr::If {
             cond, then, else_, ..
         } => {
-            expression_must_force(cond, name, relax, return_masked, call_forces_arg)
-                || (expression_must_force(then, name, relax, return_masked, call_forces_arg)
+            expression_must_force(cond, name, relax, return_masked, call_forces_arg, depth)
+                || (expression_must_force(then, name, relax, return_masked, call_forces_arg, depth)
                     && else_.as_ref().is_some_and(|else_| {
-                        expression_must_force(else_, name, relax, return_masked, call_forces_arg)
+                        expression_must_force(
+                            else_,
+                            name,
+                            relax,
+                            return_masked,
+                            call_forces_arg,
+                            depth,
+                        )
                     }))
         }
         Expr::Function { .. }

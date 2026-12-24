@@ -181,26 +181,34 @@ pub enum Stmt {
 // Hand-written so an `else if` chain clones on a growable stack.
 impl Clone for Stmt {
     fn clone(&self) -> Self {
+        self.clone_depth(0)
+    }
+}
+
+impl Stmt {
+    fn clone_depth(&self, depth: usize) -> Self {
         match self {
             Stmt::Assign {
                 target,
                 value,
                 span,
             } => Stmt::Assign {
-                target: target.clone(),
-                value: value.clone(),
+                target: target.clone_depth(depth + 1),
+                value: value.clone_depth(depth + 1),
                 span: *span,
             },
-            Stmt::Expr(expression) => Stmt::Expr(expression.clone()),
+            Stmt::Expr(expression) => Stmt::Expr(expression.clone_depth(depth + 1)),
             Stmt::If {
                 cond,
                 then,
                 else_,
                 span,
-            } => crate::stack::grow(|| Stmt::If {
-                cond: cond.clone(),
-                then: then.clone(),
-                else_: else_.clone(),
+            } => crate::stack::grow_depth(depth, || Stmt::If {
+                cond: cond.clone_depth(depth + 1),
+                then: then.iter().map(|s| s.clone_depth(depth + 1)).collect(),
+                else_: else_
+                    .as_ref()
+                    .map(|stmts| stmts.iter().map(|s| s.clone_depth(depth + 1)).collect()),
                 span: *span,
             }),
             Stmt::For {
@@ -212,22 +220,29 @@ impl Clone for Stmt {
             } => Stmt::For {
                 name: name.clone(),
                 name_span: *name_span,
-                iter: iter.clone(),
-                body: body.clone(),
+                iter: iter.clone_depth(depth + 1),
+                body: body.iter().map(|s| s.clone_depth(depth + 1)).collect(),
                 span: *span,
             },
             Stmt::While { cond, body, span } => Stmt::While {
-                cond: cond.clone(),
-                body: body.clone(),
+                cond: cond.clone_depth(depth + 1),
+                body: body.iter().map(|s| s.clone_depth(depth + 1)).collect(),
                 span: *span,
             },
             Stmt::FunctionDef { params, body, span } => Stmt::FunctionDef {
-                params: params.clone(),
-                body: body.clone(),
+                params: params
+                    .iter()
+                    .map(|p| Param {
+                        name: p.name.clone(),
+                        default: p.default.as_ref().map(|e| e.clone_depth(depth + 1)),
+                        span: p.span,
+                    })
+                    .collect(),
+                body: body.iter().map(|s| s.clone_depth(depth + 1)).collect(),
                 span: *span,
             },
             Stmt::Return { value, span } => Stmt::Return {
-                value: value.clone(),
+                value: value.as_ref().map(|e| e.clone_depth(depth + 1)),
                 span: *span,
             },
         }
@@ -316,7 +331,7 @@ pub enum Expr {
 // (#842).
 impl Clone for Expr {
     fn clone(&self) -> Self {
-        crate::stack::grow(|| self.clone_inner())
+        self.clone_depth(0)
     }
 }
 
@@ -449,7 +464,7 @@ fn take_child_expressions(e: &mut Expr, out: &mut Vec<Expr>) {
 }
 
 impl Expr {
-    fn clone_inner(&self) -> Expr {
+    fn clone_depth(&self, depth: usize) -> Expr {
         match self {
             Expr::Logical(value, span) => Expr::Logical(*value, *span),
             Expr::Integer(value, span) => Expr::Integer(*value, *span),
@@ -457,24 +472,39 @@ impl Expr {
             Expr::String(value, span) => Expr::String(value.clone(), *span),
             Expr::Null(span) => Expr::Null(*span),
             Expr::Na(value, span) => Expr::Na(value.clone(), *span),
-            Expr::Call { func, args, span } => Expr::Call {
-                func: func.clone(),
-                args: args.clone(),
-                span: *span,
-            },
             Expr::Ident { name, span } => Expr::Ident {
                 name: name.clone(),
                 span: *span,
             },
+            Expr::Missing(span) => Expr::Missing(*span),
+            Expr::Unknown(span) => Expr::Unknown(*span),
+            _ => crate::stack::grow_depth(depth, || self.clone_compound(depth + 1)),
+        }
+    }
+
+    fn clone_compound(&self, next_depth: usize) -> Expr {
+        match self {
+            Expr::Call { func, args, span } => Expr::Call {
+                func: Box::new(func.clone_depth(next_depth)),
+                args: args
+                    .iter()
+                    .map(|arg| Arg {
+                        name: arg.name.clone(),
+                        value: arg.value.clone_depth(next_depth),
+                        span: arg.span,
+                    })
+                    .collect(),
+                span: *span,
+            },
             Expr::BinOp { op, lhs, rhs, span } => Expr::BinOp {
                 op: *op,
-                lhs: lhs.clone(),
-                rhs: rhs.clone(),
+                lhs: Box::new(lhs.clone_depth(next_depth)),
+                rhs: Box::new(rhs.clone_depth(next_depth)),
                 span: *span,
             },
             Expr::UnaryOp { op, expr, span } => Expr::UnaryOp {
                 op: *op,
-                expr: expr.clone(),
+                expr: Box::new(expr.clone_depth(next_depth)),
                 span: *span,
             },
             Expr::Index {
@@ -483,18 +513,32 @@ impl Expr {
                 args,
                 span,
             } => Expr::Index {
-                base: base.clone(),
+                base: Box::new(base.clone_depth(next_depth)),
                 kind: *kind,
-                args: args.clone(),
+                args: args
+                    .iter()
+                    .map(|arg| Arg {
+                        name: arg.name.clone(),
+                        value: arg.value.clone_depth(next_depth),
+                        span: arg.span,
+                    })
+                    .collect(),
                 span: *span,
             },
             Expr::Function { params, body, span } => Expr::Function {
-                params: params.clone(),
-                body: body.clone(),
+                params: params
+                    .iter()
+                    .map(|p| Param {
+                        name: p.name.clone(),
+                        default: p.default.as_ref().map(|e| e.clone_depth(next_depth)),
+                        span: p.span,
+                    })
+                    .collect(),
+                body: body.iter().map(|s| s.clone_depth(next_depth)).collect(),
                 span: *span,
             },
             Expr::Block { body, span } => Expr::Block {
-                body: body.clone(),
+                body: body.iter().map(|s| s.clone_depth(next_depth)).collect(),
                 span: *span,
             },
             Expr::If {
@@ -503,13 +547,20 @@ impl Expr {
                 else_,
                 span,
             } => Expr::If {
-                cond: cond.clone(),
-                then: then.clone(),
-                else_: else_.clone(),
+                cond: Box::new(cond.clone_depth(next_depth)),
+                then: Box::new(then.clone_depth(next_depth)),
+                else_: else_.as_ref().map(|e| Box::new(e.clone_depth(next_depth))),
                 span: *span,
             },
-            Expr::Missing(span) => Expr::Missing(*span),
-            Expr::Unknown(span) => Expr::Unknown(*span),
+            Expr::Logical(..)
+            | Expr::Integer(..)
+            | Expr::Double(..)
+            | Expr::String(..)
+            | Expr::Null(..)
+            | Expr::Na(..)
+            | Expr::Ident { .. }
+            | Expr::Missing(..)
+            | Expr::Unknown(..) => unreachable!(),
         }
     }
 }

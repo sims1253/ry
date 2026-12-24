@@ -65,7 +65,7 @@ impl Checker {
         // call, never an inert user helper or `message()`.
         let keeps_bindings = !(scope.uncertainty.dynamic_bindings
             && scope.uncertainty.unseen_rebinds)
-            && self.call_proves_no_rebind(func, args, scope);
+            && Self::call_proves_no_rebind_for_effect(func, &effect);
         let kind = self.base_value_kind(func, args, scope);
         // Classify dynamic binding effects (`assign`, `rm`, `list2env`, etc.)
         // BEFORE evaluating arguments, then apply strictly AFTER so reads like
@@ -419,7 +419,7 @@ impl Checker {
                 let binding_may_be_function = scope
                     .get(semantic_name)
                     .is_some_and(|ty| ty.fn_sig.is_some() || ty.mode.may_be_function());
-                !semantic_name.contains("::")
+                !has_double_colon(semantic_name)
                     && !scope.data_mask_unknown
                     && !scope.is_parameter(semantic_name)
                     && scope.lexical_definition(semantic_name).is_none()
@@ -547,7 +547,7 @@ impl Checker {
         // callable. Bare names wait until after lexical callable lookup below,
         // because a local function or function-valued formal may legitimately
         // shadow an attached package constant.
-        if name.contains("::")
+        if has_double_colon(&name)
             && let Some(value_type) = self.resolve_typeshed_value(&name)
         {
             let result = self.emit_not_callable(&name, value_type.mode, span);
@@ -780,7 +780,7 @@ impl Checker {
         }
 
         if name == semantic_name
-            && !semantic_name.contains("::")
+            && !has_double_colon(&semantic_name)
             && scope.data_mask.is_none()
             && !scope.is_lexical_parameter(&lookup_name)
             && !self.fn_table.may_install_bindings
@@ -917,7 +917,7 @@ impl Checker {
         // through the `::` / `:::` operator. If those operators may be
         // shadowed in scope, neither base constructors nor package stubs
         // describe the result (#924).
-        if semantic_name.contains("::")
+        if has_double_colon(&semantic_name)
             && self.literal_bindings_may_be_shadowed(
                 ["::", "`::`", ":::", "`:::`"],
                 &HashSet::new(),
@@ -934,12 +934,11 @@ impl Checker {
         // function-mode call lookup skips the dataset binding in favor
         // of any such outward function. An uncertain outward state
         // (open search path, unenumerable data mask) silences too.
-        if call.head.lexical_binding.is_none()
+        if matches!(
+            call.head.function_evidence,
+            CallHeadFunctionEvidence::Diagnose
+        ) && call.head.lexical_binding.is_none()
             && let Some(value_type) = self.resolve_typeshed_value(&name)
-            && matches!(
-                call.head.function_evidence,
-                CallHeadFunctionEvidence::Diagnose
-            )
         {
             return self.emit_symbol_not_callable(&name, value_type.mode, span);
         }
@@ -1028,14 +1027,7 @@ impl Checker {
         // unknown or empty class, fall through (we can't say anything).
         // The prefix-stripped `lookup_name` is used so `base::print(x)`
         // dispatches as `print`.
-        if self
-            .typeshed
-            .globals
-            .s3_generics
-            .iter()
-            .any(|generic| generic == &lookup_name)
-            || s3_group_generic(&lookup_name).is_some()
-        {
+        if self.typeshed.has_s3_generic(&lookup_name) || s3_group_generic(&lookup_name).is_some() {
             if let Some(rt) = self.try_s3_dispatch(&lookup_name, &call.arg_types, span) {
                 return rt;
             }
@@ -1088,7 +1080,7 @@ impl Checker {
             // A callee without a computed return yet has no known way to
             // return, so this path contributes nothing to merges. A
             // qualified call may name another package's same-named function.
-            if !name.contains("::") && self.uncomputed_returns.contains(&function.return_slot) {
+            if !has_double_colon(&name) && self.uncomputed_returns.contains(&function.return_slot) {
                 scope.unreachable = true;
             }
             return result;
@@ -1312,11 +1304,7 @@ impl Checker {
             }
             name
         };
-        self.typeshed
-            .globals
-            .ambient_functions
-            .iter()
-            .any(|function| function == bare)
+        self.typeshed.has_ambient_function(bare)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1555,11 +1543,11 @@ impl Checker {
         args: &[Arg],
         scope: &mut Scope,
     ) {
-        resolution.locally_shadows_stub = !name.contains("::")
+        resolution.locally_shadows_stub = !has_double_colon(name)
             && scope.get(name).is_some()
             && scope.function_alias(name).is_none();
         if !resolution.locally_shadows_stub
-            && (name.contains("::") || resolution.head.user_function().is_none())
+            && (has_double_colon(name) || resolution.head.user_function().is_none())
             && resolution.head.signature().is_some_and(|signature| {
                 scope_effect_populates_current_scope(
                     signature,
@@ -1614,7 +1602,7 @@ impl Checker {
         span: Span,
         head: &CallHead,
     ) -> Option<RType> {
-        if name.contains("::") {
+        if has_double_colon(name) {
             return None;
         }
         // In script-entrypoint mode, live top-level definitions are grounded
@@ -1881,12 +1869,7 @@ fn triple_bang_splice_operand(arg: &Arg) -> Option<&Expr> {
 }
 
 fn write_set_rebind_mask(writes: &crate::collect::WriteSet) -> u8 {
-    if writes.opaque {
-        return crate::scope::REBIND_OPAQUE;
-    }
-    writes.names.iter().fold(0u8, |mask, name| {
-        mask | crate::scope::base_apply_rebind_bit(name)
-    })
+    writes.rebind_mask()
 }
 
 fn env_member_target_rebind_bit(target: &Expr) -> u8 {
@@ -1930,16 +1913,15 @@ fn direct_body_outward_rebind(params: &[Param], body: &[Stmt], fn_table: &FnTabl
             mask |= env_member_target_rebind_bit(lhs);
         }
         if let AstNode::Expr(Expr::Call { func, args, .. }) = node {
-            let mut call_writes = crate::collect::WriteSet::default();
-            crate::collect::collect_callable_binding_write(func, args, &mut call_writes);
-            if call_writes.names.is_empty()
-                && !call_writes.opaque
-                && crate::collect::node_installs_bindings(AstNode::Expr(func))
-            {
-                mask |= crate::scope::REBIND_OPAQUE;
+            if crate::collect::node_installs_bindings(AstNode::Expr(func)) {
+                let mut call_writes = crate::collect::WriteSet::default();
+                crate::collect::collect_callable_binding_write(func, args, &mut call_writes);
+                if call_writes.names.is_empty() && !call_writes.opaque {
+                    mask |= crate::scope::REBIND_OPAQUE;
+                }
             }
-            if let Some(name) = callee_name(func) {
-                let bare = crate::semantic_lists::bare_name(&name);
+            if let Some(name) = callee_name_str(func) {
+                let bare = crate::semantic_lists::bare_name(name);
                 if fn_table.functions.live_named(bare).is_some() {
                     callees.insert(bare.to_string());
                 }
@@ -1970,16 +1952,18 @@ fn direct_body_outward_rebind(params: &[Param], body: &[Stmt], fn_table: &FnTabl
     }
 }
 
+/// Borrowed form of [`callee_name`] avoiding a `String` clone on hot paths.
+pub(crate) fn callee_name_str(func: &Expr) -> Option<&str> {
+    match func {
+        Expr::Ident { name, .. } | Expr::String(name, _) => Some(name.as_str()),
+        _ => None,
+    }
+}
+
 /// The callee of a direct call, spelled as an identifier or a string
 /// literal head (R permits `"fn"(...)`). Indirect callees have no name.
 pub(crate) fn callee_name(func: &Expr) -> Option<String> {
-    match func {
-        // R permits a string literal as a call head, e.g. `"[<-"(...)`.
-        // Treat it exactly like the corresponding identifier so it takes
-        // the normal user-function, typeshed, S3, and higher-order paths.
-        Expr::Ident { name, .. } | Expr::String(name, _) => Some(name.clone()),
-        _ => None,
-    }
+    callee_name_str(func).map(str::to_owned)
 }
 
 fn scope_effect_populates_current_scope(

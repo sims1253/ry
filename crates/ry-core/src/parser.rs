@@ -5,8 +5,10 @@
 
 use crate::ast::*;
 use crate::span::Span;
+use std::num::NonZeroU16;
+use std::sync::OnceLock;
 use thiserror::Error;
-use tree_sitter::{Node, Parser, Tree};
+use tree_sitter::{Language, Node, Parser, Tree, TreeCursor};
 
 mod lexical;
 mod lower;
@@ -16,6 +18,206 @@ mod syntax;
 use lexical::*;
 pub use strings::*;
 use syntax::*;
+
+/// Compact classification of `tree-sitter-r` node kinds, indexed directly by
+/// `node.kind_id()` so every aliased symbol ID for the same kind string
+/// (such as `arguments` across `()`, `[]`, and `[[]]`) maps to one `u8`
+/// discriminant without calling `node.kind()` (`strlen` + UTF-8 check).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NodeKind {
+    Other = 0,
+    Program,
+    BracedExpression,
+    ParenthesizedExpression,
+    FunctionDefinition,
+    IfStatement,
+    ForStatement,
+    WhileStatement,
+    RepeatStatement,
+    BinaryOperator,
+    UnaryOperator,
+    ExtractOperator,
+    NamespaceOperator,
+    Call,
+    Subset,
+    Subset2,
+    Arguments,
+    Argument,
+    Parameters,
+    Parameter,
+    Comma,
+    Identifier,
+    Dots,
+    DotDotI,
+    TrueKw,
+    FalseKw,
+    NullKw,
+    Integer,
+    Float,
+    Nan,
+    Inf,
+    Complex,
+    StringLit,
+    Na,
+    EscapeSequence,
+    BreakKw,
+    NextKw,
+    Comment,
+    Special,
+    AnonLBracket2,
+    AnonPipe,
+}
+
+/// Cached `tree-sitter-r` kind table and field IDs, initialized once per
+/// process so CST walks dispatch on `u8` [`NodeKind`] jump tables and `u16`
+/// field IDs instead of calling `node.kind()` and `child_by_field_name`.
+pub(super) struct GrammarIds {
+    kind_table: Box<[NodeKind]>,
+    // Field IDs
+    pub(super) f_open: u16,
+    pub(super) f_close: u16,
+    pub(super) f_body: u16,
+    pub(super) f_alternative: u16,
+    pub(super) f_lhs: u16,
+    pub(super) f_rhs: u16,
+    pub(super) f_operator: u16,
+    pub(super) f_function: u16,
+    pub(super) f_arguments: u16,
+    pub(super) f_parameters: u16,
+    pub(super) f_name: u16,
+    pub(super) f_value: u16,
+    pub(super) f_condition: u16,
+    pub(super) f_consequence: u16,
+    pub(super) f_variable: u16,
+    pub(super) f_sequence: u16,
+    pub(super) f_default: u16,
+    pub(super) f_operand: Option<u16>,
+}
+
+impl GrammarIds {
+    #[inline]
+    pub(super) fn kind(&self, node: Node) -> NodeKind {
+        self.kind_table
+            .get(node.kind_id() as usize)
+            .copied()
+            .unwrap_or(NodeKind::Other)
+    }
+}
+
+pub(super) fn grammar_ids() -> &'static GrammarIds {
+    static IDS: OnceLock<GrammarIds> = OnceLock::new();
+    IDS.get_or_init(|| {
+        let lang: Language = tree_sitter_r::LANGUAGE.into();
+        let count = lang.node_kind_count();
+        let mut kind_table = vec![NodeKind::Other; count];
+        for (id, slot) in kind_table.iter_mut().enumerate() {
+            let Some(name) = lang.node_kind_for_id(id as u16) else {
+                continue;
+            };
+            *slot = match name {
+                "program" => NodeKind::Program,
+                "braced_expression" => NodeKind::BracedExpression,
+                "parenthesized_expression" => NodeKind::ParenthesizedExpression,
+                "function_definition" => NodeKind::FunctionDefinition,
+                "if_statement" => NodeKind::IfStatement,
+                "for_statement" => NodeKind::ForStatement,
+                "while_statement" => NodeKind::WhileStatement,
+                "repeat_statement" => NodeKind::RepeatStatement,
+                "binary_operator" => NodeKind::BinaryOperator,
+                "unary_operator" => NodeKind::UnaryOperator,
+                "extract_operator" => NodeKind::ExtractOperator,
+                "namespace_operator" => NodeKind::NamespaceOperator,
+                "call" => NodeKind::Call,
+                "subset" => NodeKind::Subset,
+                "subset2" => NodeKind::Subset2,
+                "arguments" => NodeKind::Arguments,
+                "argument" => NodeKind::Argument,
+                "parameters" => NodeKind::Parameters,
+                "parameter" => NodeKind::Parameter,
+                "comma" => NodeKind::Comma,
+                "identifier" => NodeKind::Identifier,
+                "dots" => NodeKind::Dots,
+                "dot_dot_i" => NodeKind::DotDotI,
+                "true" => NodeKind::TrueKw,
+                "false" => NodeKind::FalseKw,
+                "null" => NodeKind::NullKw,
+                "integer" => NodeKind::Integer,
+                "float" => NodeKind::Float,
+                "nan" => NodeKind::Nan,
+                "inf" => NodeKind::Inf,
+                "complex" => NodeKind::Complex,
+                "string" => NodeKind::StringLit,
+                "na" => NodeKind::Na,
+                "escape_sequence" => NodeKind::EscapeSequence,
+                "break" => NodeKind::BreakKw,
+                "next" => NodeKind::NextKw,
+                "comment" => NodeKind::Comment,
+                "special" => NodeKind::Special,
+                "[[" => NodeKind::AnonLBracket2,
+                "|>" => NodeKind::AnonPipe,
+                _ => NodeKind::Other,
+            };
+        }
+        let field = |name: &str| -> u16 {
+            lang.field_id_for_name(name)
+                .map(NonZeroU16::get)
+                .unwrap_or_else(|| panic!("missing tree-sitter-r field `{name}`"))
+        };
+        GrammarIds {
+            kind_table: kind_table.into_boxed_slice(),
+            f_open: field("open"),
+            f_close: field("close"),
+            f_body: field("body"),
+            f_alternative: field("alternative"),
+            f_lhs: field("lhs"),
+            f_rhs: field("rhs"),
+            f_operator: field("operator"),
+            f_function: field("function"),
+            f_arguments: field("arguments"),
+            f_parameters: field("parameters"),
+            f_name: field("name"),
+            f_value: field("value"),
+            f_condition: field("condition"),
+            f_consequence: field("consequence"),
+            f_variable: field("variable"),
+            f_sequence: field("sequence"),
+            f_default: field("default"),
+            f_operand: lang.field_id_for_name("operand").map(NonZeroU16::get),
+        }
+    })
+}
+
+/// Reusable pool of tree-sitter `TreeCursor`s so recursive lowering reuses a
+/// handful of C cursors across the whole file instead of allocating and
+/// freeing a cursor at every call, block, and argument list.
+pub(super) struct CursorPool<'t> {
+    cursors: Vec<TreeCursor<'t>>,
+}
+
+impl<'t> CursorPool<'t> {
+    pub(super) fn new() -> Self {
+        Self {
+            cursors: Vec::with_capacity(8),
+        }
+    }
+
+    #[inline]
+    pub(super) fn take(&mut self, node: Node<'t>) -> TreeCursor<'t> {
+        match self.cursors.pop() {
+            Some(mut cursor) => {
+                cursor.reset(node);
+                cursor
+            }
+            None => node.walk(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn put(&mut self, cursor: TreeCursor<'t>) {
+        self.cursors.push(cursor);
+    }
+}
 
 #[derive(Debug, Error)]
 pub enum ParseError {
@@ -70,32 +272,53 @@ impl RParser {
         old_tree: Option<&Tree>,
     ) -> Result<(SourceFile, Tree), ParseError> {
         let tree = self.parse_tree(src, old_tree)?;
-        let root = tree.root_node();
-        // Check nesting before recursive lowering (and eventual AST drop).
-        let lexical = collect_lexical(root, src)?;
-        let tree = tree.clone(); // Clone for return value; root borrows the original.
-        let mut stmts = Vec::new();
-        let mut cursor = root.walk();
-        for child in root.named_children(&mut cursor) {
-            if child.kind() == "braced_expression" {
-                let mut inner_cursor = child.walk();
-                for inner in child.named_children(&mut inner_cursor) {
-                    if let Some(stmt) = self.lower_stmt(inner, src) {
-                        stmts.push(stmt);
+        let (lexical, syntax_violations, stmts, parse_errors) = {
+            let root = tree.root_node();
+            let ids = grammar_ids();
+            // Check nesting before recursive lowering (and eventual AST drop),
+            // collecting lexical facts and syntax violations in one CST pass.
+            let (lexical, syntax_violations) = collect_lexical_and_syntax(root, src, ids)?;
+            let mut stmts = Vec::new();
+            let mut cursors = CursorPool::new();
+            crate::stack::grow(|| {
+                let mut cursor = cursors.take(root);
+                if cursor.goto_first_child() {
+                    loop {
+                        let child = cursor.node();
+                        if child.is_named() {
+                            if ids.kind(child) == NodeKind::BracedExpression {
+                                let mut inner_cursor = cursors.take(child);
+                                if inner_cursor.goto_first_child() {
+                                    loop {
+                                        let inner = inner_cursor.node();
+                                        if inner.is_named()
+                                            && let Some(stmt) =
+                                                self.lower_stmt(inner, src, ids, &mut cursors, 1)
+                                        {
+                                            stmts.push(stmt);
+                                        }
+                                        if !inner_cursor.goto_next_sibling() {
+                                            break;
+                                        }
+                                    }
+                                }
+                                cursors.put(inner_cursor);
+                            } else if let Some(stmt) =
+                                self.lower_stmt(child, src, ids, &mut cursors, 1)
+                            {
+                                stmts.push(stmt);
+                            }
+                        }
+                        if !cursor.goto_next_sibling() {
+                            break;
+                        }
                     }
                 }
-                continue;
-            }
-            if let Some(stmt) = self.lower_stmt(child, src) {
-                stmts.push(stmt);
-            }
-        }
-        let parse_errors = collect_parse_errors(root);
-        // Pipe-shape validation is skipped on recovered trees: the ERROR /
-        // MISSING regions already emit RY000, and node shapes inside a
-        // recovered tree cannot be trusted to reflect what R's parser
-        // would have seen.
-        let syntax_violations = collect_syntax_violations(root, src);
+                cursors.put(cursor);
+            });
+            let parse_errors = collect_parse_errors(root);
+            (lexical, syntax_violations, stmts, parse_errors)
+        };
         Ok((
             SourceFile {
                 path: path.to_string(),
@@ -163,12 +386,19 @@ impl RParser {
     }
 }
 
+#[inline]
+fn text_slice<'a>(n: Node, src: &'a str) -> Option<&'a str> {
+    src.get(n.byte_range())
+}
+
+#[inline]
 fn text(n: Node, src: &str) -> Option<String> {
-    n.utf8_text(src.as_bytes()).ok().map(String::from)
+    text_slice(n, src).map(String::from)
 }
 
 /// A node's span without a `&self` receiver (the free-function twin of
 /// [`RParser::span`], for the lexical collection walks).
+#[inline]
 fn self_span(node: tree_sitter::Node) -> Span {
     let position = node.start_position();
     Span::new(
@@ -179,26 +409,26 @@ fn self_span(node: tree_sitter::Node) -> Span {
     )
 }
 
-/// `text` for an optional node, mapping `None` to `None`.
-fn text_opt(n: Option<Node>, src: &str) -> Option<String> {
-    n.and_then(|n| text(n, src))
-}
-
 /// Find the namespace operator token (`::` or `:::`) among a
 /// `namespace_operator` node's anonymous children. Returns `None` if
 /// neither token is present (malformed input).
-fn namespace_op(n: Node, src: &str) -> Option<&'static str> {
-    let mut cursor = n.walk();
-    for child in n.children(&mut cursor) {
-        if child.is_named() {
-            continue;
-        }
-        if let Ok(t) = child.utf8_text(src.as_bytes()) {
-            if t == ":::" {
-                return Some(":::");
+fn namespace_op<'t>(n: Node<'t>, src: &str, scratch: &mut TreeCursor<'t>) -> Option<&'static str> {
+    scratch.reset(n);
+    if scratch.goto_first_child() {
+        loop {
+            let child = scratch.node();
+            if !child.is_named()
+                && let Some(t) = text_slice(child, src)
+            {
+                if t == ":::" {
+                    return Some(":::");
+                }
+                if t == "::" {
+                    return Some("::");
+                }
             }
-            if t == "::" {
-                return Some("::");
+            if !scratch.goto_next_sibling() {
+                break;
             }
         }
     }
@@ -1168,6 +1398,65 @@ mod tests {
                 "duplicate parse-error span: {:?}",
                 s
             );
+        }
+    }
+
+    #[test]
+    fn grammar_ids_cover_every_tree_sitter_r_symbol_kind() {
+        let lang: Language = tree_sitter_r::LANGUAGE.into();
+        let ids = grammar_ids();
+        for (name, expected_kind) in [
+            ("program", NodeKind::Program),
+            ("braced_expression", NodeKind::BracedExpression),
+            (
+                "parenthesized_expression",
+                NodeKind::ParenthesizedExpression,
+            ),
+            ("function_definition", NodeKind::FunctionDefinition),
+            ("if_statement", NodeKind::IfStatement),
+            ("for_statement", NodeKind::ForStatement),
+            ("while_statement", NodeKind::WhileStatement),
+            ("repeat_statement", NodeKind::RepeatStatement),
+            ("binary_operator", NodeKind::BinaryOperator),
+            ("unary_operator", NodeKind::UnaryOperator),
+            ("extract_operator", NodeKind::ExtractOperator),
+            ("namespace_operator", NodeKind::NamespaceOperator),
+            ("call", NodeKind::Call),
+            ("subset", NodeKind::Subset),
+            ("subset2", NodeKind::Subset2),
+            ("arguments", NodeKind::Arguments),
+            ("argument", NodeKind::Argument),
+            ("parameters", NodeKind::Parameters),
+            ("parameter", NodeKind::Parameter),
+            ("comma", NodeKind::Comma),
+            ("identifier", NodeKind::Identifier),
+            ("dots", NodeKind::Dots),
+            ("dot_dot_i", NodeKind::DotDotI),
+            ("true", NodeKind::TrueKw),
+            ("false", NodeKind::FalseKw),
+            ("null", NodeKind::NullKw),
+            ("integer", NodeKind::Integer),
+            ("float", NodeKind::Float),
+            ("nan", NodeKind::Nan),
+            ("inf", NodeKind::Inf),
+            ("complex", NodeKind::Complex),
+            ("string", NodeKind::StringLit),
+            ("na", NodeKind::Na),
+            ("escape_sequence", NodeKind::EscapeSequence),
+            ("break", NodeKind::BreakKw),
+            ("next", NodeKind::NextKw),
+            ("comment", NodeKind::Comment),
+            ("special", NodeKind::Special),
+            ("[[", NodeKind::AnonLBracket2),
+            ("|>", NodeKind::AnonPipe),
+        ] {
+            let matching: Vec<usize> = (0..lang.node_kind_count())
+                .filter(|&id| lang.node_kind_for_id(id as u16) == Some(name))
+                .collect();
+            assert!(!matching.is_empty(), "missing kind `{name}`");
+            for id in matching {
+                assert_eq!(ids.kind_table[id], expected_kind, "{name} (id={id})");
+            }
         }
     }
 }

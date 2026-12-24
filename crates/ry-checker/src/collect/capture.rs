@@ -2,29 +2,268 @@
 
 use super::*;
 
+/// Precomputed mention summary over a statement slice or default expressions,
+/// answering [`MentionSummary::mentions`] in O(1) for identifier hits without
+/// re-walking the AST for every formal parameter.
+#[derive(Default)]
+struct MentionSummary<'a> {
+    semantic_idents: FxSet<&'a str>,
+    strings: Vec<&'a str>,
+    has_wildcard_mention: bool,
+    mentions_dots: bool,
+}
+
+impl<'a> MentionSummary<'a> {
+    fn scan_stmts(body: &'a [Stmt]) -> Self {
+        let mut summary = Self::default();
+        let _ = walk_stmts(body, Walk::ALL, |node, _| -> ControlFlow<(), Descend> {
+            summary.visit_node(node);
+            ControlFlow::Continue(Descend::Into)
+        });
+        summary
+    }
+
+    fn scan_expr(&mut self, expr: &'a Expr) {
+        let _ = walk_expr(expr, Walk::ALL, |node, _| -> ControlFlow<(), Descend> {
+            self.visit_node(node);
+            ControlFlow::Continue(Descend::Into)
+        });
+    }
+
+    fn visit_node(&mut self, node: AstNode<'a>) {
+        match node {
+            AstNode::Expr(Expr::Ident { name, .. }) => {
+                let sem = semantic_argument_name(name);
+                self.semantic_idents.insert(sem);
+                if sem == "..."
+                    || bare_name(sem) == "...elt"
+                    || is_dot_dot_number(sem)
+                    || sem.contains('\\')
+                {
+                    self.mentions_dots = true;
+                }
+                if FRAME_REFLECTION.contains(&bare_name(sem)) {
+                    self.has_wildcard_mention = true;
+                }
+            }
+            AstNode::Expr(Expr::String(text, _)) => {
+                let text = text.as_str();
+                if FRAME_REFLECTION.contains(&text) {
+                    self.has_wildcard_mention = true;
+                }
+                if text == "..." || interpolation_mentions_dots(text) {
+                    self.mentions_dots = true;
+                }
+                if !text.is_empty() {
+                    self.strings.push(text);
+                }
+            }
+            AstNode::Expr(Expr::Unknown(_)) => {
+                self.has_wildcard_mention = true;
+            }
+            AstNode::Expr(Expr::Function { params, .. })
+            | AstNode::Stmt(Stmt::FunctionDef { params, .. }) => {
+                for formal in params {
+                    let sem = semantic_argument_name(&formal.name);
+                    self.semantic_idents.insert(sem);
+                    if sem == "..." {
+                        self.mentions_dots = true;
+                    }
+                    if let Some(default) = &formal.default {
+                        self.scan_expr(default);
+                    }
+                }
+            }
+            AstNode::Stmt(Stmt::For { name, .. }) => {
+                let sem = semantic_argument_name(name);
+                self.semantic_idents.insert(sem);
+                if sem == "..." {
+                    self.mentions_dots = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn mentions(&self, parameter: &str) -> bool {
+        if self.has_wildcard_mention {
+            return true;
+        }
+        if parameter == "..." {
+            return self.mentions_dots;
+        }
+        self.semantic_idents.contains(parameter)
+            || self
+                .strings
+                .iter()
+                .any(|text| mentions_word(text, parameter))
+    }
+}
+
+/// Single-pass summary of a function body and its formal defaults, shared
+/// across all formal parameter analyses in `record_fn` to eliminate O(P * |body|)
+/// and O(P^2 * |body|) repeated AST walks.
+pub(super) struct BodyParamScan<'a> {
+    frame_idents: FxSet<&'a str>,
+    all_raw_idents_or_for: FxSet<&'a str>,
+    defaults_raw_idents_or_for: FxSet<&'a str>,
+    body_mentions: MentionSummary<'a>,
+    defaults_mentions: MentionSummary<'a>,
+    has_any_default: bool,
+    has_captures_all_arguments: bool,
+    has_dispatch_call: bool,
+    has_frame_bquote: bool,
+    has_frame_embrace: bool,
+    has_frame_promise_capture_call: bool,
+    pub(super) has_any_defuse_call: bool,
+}
+
+impl<'a> BodyParamScan<'a> {
+    pub(super) fn scan(
+        body: &'a [Stmt],
+        params: &'a [Param],
+        stubs: &BTreeMap<String, Typeshed>,
+    ) -> Self {
+        let mut scan = Self {
+            frame_idents: FxSet::default(),
+            all_raw_idents_or_for: FxSet::default(),
+            defaults_raw_idents_or_for: FxSet::default(),
+            body_mentions: MentionSummary::default(),
+            defaults_mentions: MentionSummary::default(),
+            has_any_default: false,
+            has_captures_all_arguments: false,
+            has_dispatch_call: false,
+            has_frame_bquote: false,
+            has_frame_embrace: false,
+            has_frame_promise_capture_call: false,
+            has_any_defuse_call: false,
+        };
+        let _ = walk_stmts(
+            body,
+            Walk::ALL,
+            |node, fn_depth| -> ControlFlow<(), Descend> {
+                scan.body_mentions.visit_node(node);
+                match node {
+                    AstNode::Expr(Expr::Ident { name, .. }) => {
+                        scan.all_raw_idents_or_for.insert(name.as_str());
+                        if fn_depth == 0 {
+                            scan.frame_idents.insert(name.as_str());
+                        }
+                    }
+                    AstNode::Stmt(Stmt::For { name, .. }) => {
+                        scan.all_raw_idents_or_for.insert(name.as_str());
+                    }
+                    AstNode::Expr(expr @ Expr::Call { func, .. }) => {
+                        let bare = ident_name(func).map(bare_name);
+                        let is_match_call = matches!(bare, Some("match.call"));
+                        let is_sys_call = matches!(bare, Some("sys.call"));
+                        let captures_promise = callee_may_capture_promise(func, stubs);
+                        if is_match_call || captures_promise {
+                            scan.has_any_defuse_call = true;
+                        }
+                        if fn_depth == 0 {
+                            if is_match_call || is_sys_call {
+                                scan.has_captures_all_arguments = true;
+                            }
+                            if matches!(bare, Some("bquote")) {
+                                scan.has_frame_bquote = true;
+                            }
+                            if is_dispatch_call(expr) {
+                                scan.has_dispatch_call = true;
+                            }
+                            if captures_promise {
+                                scan.has_frame_promise_capture_call = true;
+                            }
+                        }
+                    }
+                    AstNode::Expr(Expr::Block {
+                        body: block_body, ..
+                    }) if fn_depth == 0
+                        && !scan.has_frame_embrace
+                        && embraced_symbol(block_body).is_some() =>
+                    {
+                        scan.has_frame_embrace = true;
+                    }
+                    _ => {}
+                }
+                ControlFlow::Continue(Descend::Into)
+            },
+        );
+        for formal in params {
+            let Some(default) = &formal.default else {
+                continue;
+            };
+            scan.has_any_default = true;
+            let _ = walk_expr(default, Walk::ALL, |node, _| -> ControlFlow<(), Descend> {
+                scan.defaults_mentions.visit_node(node);
+                match node {
+                    AstNode::Expr(Expr::Ident { name, .. }) => {
+                        scan.defaults_raw_idents_or_for.insert(name.as_str());
+                    }
+                    AstNode::Stmt(Stmt::For { name, .. }) => {
+                        scan.defaults_raw_idents_or_for.insert(name.as_str());
+                    }
+                    _ => {}
+                }
+                ControlFlow::Continue(Descend::Into)
+            });
+        }
+        scan
+    }
+
+    #[inline]
+    pub(super) fn has_frame_ident(&self, name: &str) -> bool {
+        self.frame_idents.contains(name)
+    }
+
+    #[inline]
+    pub(super) fn has_any_raw_ident(&self, name: &str) -> bool {
+        self.all_raw_idents_or_for.contains(name)
+    }
+
+    #[inline]
+    pub(super) fn has_frame_defuse_construct(&self) -> bool {
+        self.has_frame_promise_capture_call
+            || self.has_captures_all_arguments
+            || self.has_frame_bquote
+            || self.has_frame_embrace
+    }
+}
+
 pub(super) fn parameter_is_quoted(
     body: &[Stmt],
     params: &[Param],
     parameter: &str,
     stubs: &BTreeMap<String, Typeshed>,
+    scan: &BodyParamScan<'_>,
 ) -> bool {
+    if scan.has_captures_all_arguments {
+        return true;
+    }
+    if !(scan.has_frame_promise_capture_call || scan.has_frame_bquote)
+        || !scan.has_frame_ident(parameter)
+        || !params.iter().any(|formal| formal.name == parameter)
+    {
+        return false;
+    }
     let quotes = |statement: &Stmt| stmt_any(statement, &|e| quotes_parameter(e, parameter, stubs));
     let captures_promise = |statement: &Stmt| {
         stmt_any(statement, &|e| {
             captures_promise_parameter(e, parameter, stubs)
         })
     };
-    body.iter()
-        .any(|statement| stmt_any(statement, &captures_all_arguments))
-        || (params.iter().any(|formal| formal.name == parameter)
-            && (body.iter().any(quotes)
-                || (parameter == "..." && body.iter().any(captures_promise)))
-            // Promise-capture helpers only make a promise safe to pass
-            // unevaluated when that promise is not also used normally in
-            // this function.  This preserves eager diagnostics for mixed
-            // bodies such as a capture followed by `print(x)`.
-            && !(body.iter().any(captures_promise)
-                && parameter_has_normal_use(body, parameter, stubs)))
+    let is_quoted = body.iter().any(quotes)
+        || (parameter == "..."
+            && scan.has_frame_promise_capture_call
+            && body.iter().any(captures_promise));
+    is_quoted
+        // Promise-capture helpers only make a promise safe to pass
+        // unevaluated when that promise is not also used normally in
+        // this function.  This preserves eager diagnostics for mixed
+        // bodies such as a capture followed by `print(x)`.
+        && !(scan.has_frame_promise_capture_call
+            && body.iter().any(captures_promise)
+            && parameter_has_normal_use(body, parameter, stubs))
 }
 
 /// Whether the body and defaults use `parameter` only through `missing()`
@@ -37,24 +276,29 @@ pub(super) fn parameter_only_probed(
     params: &[Param],
     parameter: &str,
     stubs: &BTreeMap<String, Typeshed>,
+    scan: &BodyParamScan<'_>,
 ) -> bool {
     // Alternate spellings (backticks, escapes) are not compared reliably.
     // `UseMethod()` and `standardGeneric()` force the dispatch argument.
-    if parameter == "..."
-        || parameter.contains(['`', '\\'])
-        || body
-            .iter()
-            .any(|statement| stmt_any(statement, &is_dispatch_call))
-    {
+    if parameter == "..." || parameter.contains(['`', '\\']) || scan.has_dispatch_call {
         return false;
     }
-    let defaults: Vec<Stmt> = params
-        .iter()
-        .filter_map(|formal| formal.default.clone().map(Stmt::Expr))
-        .collect();
     let mut uses = ParameterUses::default();
-    for statement in body.iter().chain(&defaults) {
-        collect_parameter_uses_in_stmt(statement, parameter, stubs, &mut uses);
+    if scan.all_raw_idents_or_for.contains(parameter) {
+        for statement in body {
+            collect_parameter_uses_in_stmt(statement, parameter, stubs, &mut uses, true);
+            if uses.normal {
+                return false;
+            }
+        }
+    }
+    if scan.defaults_raw_idents_or_for.contains(parameter) {
+        for default in params.iter().filter_map(|formal| formal.default.as_ref()) {
+            collect_parameter_uses_in_expr(default, parameter, stubs, &mut uses, true);
+            if uses.normal {
+                return false;
+            }
+        }
     }
     !uses.normal
 }
@@ -70,18 +314,30 @@ pub(super) fn parameter_only_captured_by_defaults(
     params: &[Param],
     parameter: &str,
     stubs: &BTreeMap<String, Typeshed>,
+    scan: &BodyParamScan<'_>,
 ) -> bool {
+    if !scan.has_any_default
+        || !scan.defaults_raw_idents_or_for.contains(parameter)
+        || scan.body_mentions.mentions(parameter)
+    {
+        return false;
+    }
     let mut uses = ParameterUses::default();
     for default in params
         .iter()
-        .filter(|formal| formal.name != parameter && stmts_mention(body, &formal.name))
-        .filter_map(|formal| formal.default.clone())
+        .filter(|formal| {
+            formal.default.is_some()
+                && formal.name != parameter
+                && scan.body_mentions.mentions(&formal.name)
+        })
+        .filter_map(|formal| formal.default.as_ref())
     {
-        collect_parameter_uses_in_stmt(&Stmt::Expr(default), parameter, stubs, &mut uses);
+        collect_parameter_uses_in_expr(default, parameter, stubs, &mut uses, true);
+        if uses.normal {
+            return false;
+        }
     }
-    uses.defused
-        && !stmts_mention(body, parameter)
-        && parameter_only_probed(body, params, parameter, stubs)
+    uses.defused && !uses.normal && parameter_only_probed(body, params, parameter, stubs, scan)
 }
 
 /// Whether no evaluation of the function can force `parameter`'s promise:
@@ -90,26 +346,23 @@ pub(super) fn parameter_only_captured_by_defaults(
 /// nothing in it can reach the frame reflectively. Purely syntactic, so a
 /// formal that is forwarded, captured, tested with `missing()`, or forced
 /// only on some paths is not unforced.
-pub(super) fn parameter_is_unforced(body: &[Stmt], params: &[Param], parameter: &str) -> bool {
+pub(super) fn parameter_is_unforced(parameter: &str, scan: &BodyParamScan<'_>) -> bool {
     // Alternate spellings (backticks, escapes) are not compared reliably.
     // `...` qualifies too: `..1` and `...elt()` count as mentions.
     if parameter.contains(['`', '\\']) {
         return false;
     }
-    !params
-        .iter()
-        .filter_map(|formal| formal.default.as_ref())
-        .any(|default| expr_mentions(default, parameter))
-        && !stmts_mention(body, parameter)
+    !scan.defaults_mentions.mentions(parameter) && !scan.body_mentions.mentions(parameter)
 }
 
 /// Formals that `preamble` may force: those it mentions (see
 /// [`parameter_is_unforced`]), plus those a forced formal's default mentions.
 pub(crate) fn formals_read_by<'a>(preamble: &[Stmt], params: &'a [Param]) -> Vec<&'a str> {
+    let summary = MentionSummary::scan_stmts(preamble);
     let mut read: Vec<&str> = params
         .iter()
         .map(|formal| formal.name.as_str())
-        .filter(|name| stmts_mention(preamble, name))
+        .filter(|name| summary.mentions(name))
         .collect();
     let mut next = 0;
     while let Some(&name) = read.get(next) {
@@ -128,17 +381,6 @@ pub(crate) fn formals_read_by<'a>(preamble: &[Stmt], params: &'a [Param]) -> Vec
         }
     }
     read
-}
-
-/// Whether `body` may read `parameter`: by name, in a string, or through
-/// frame reflection (see [`parameter_is_unforced`]).
-fn stmts_mention(body: &[Stmt], parameter: &str) -> bool {
-    body.iter().any(|statement| {
-        walk_stmt(statement, Walk::ALL, |node, _| {
-            mention_step(node, parameter)
-        })
-        .is_break()
-    })
 }
 
 pub(super) fn expr_mentions(expression: &Expr, parameter: &str) -> bool {
@@ -196,6 +438,9 @@ fn mention_step(node: AstNode<'_>, parameter: &str) -> ControlFlow<(), Descend> 
 /// `{{...}}` included) may read dots: a `...` or `..1`-style spelling
 /// between braces.
 fn interpolation_mentions_dots(text: &str) -> bool {
+    if !text.contains('{') || !text.contains('.') {
+        return false;
+    }
     let mut depth = 0usize;
     let mut span = String::new();
     for c in text.chars() {
@@ -282,16 +527,6 @@ fn expr_any(expression: &Expr, pred: &impl Fn(&Expr) -> bool) -> bool {
     .is_break()
 }
 
-/// Leaf predicate for `stmt_any`: the call reflects its complete call
-/// site, so every formal of the enclosing function is captured.
-fn captures_all_arguments(expression: &Expr) -> bool {
-    matches!(
-        expression,
-        Expr::Call { func, .. }
-            if matches!(ident_name(func).map(bare_name), Some("match.call" | "sys.call"))
-    )
-}
-
 /// Leaf predicate for `stmt_any`: the call quotes `parameter` directly
 /// (`substitute(x)`, a promise-capture helper) or unquotes it inside a
 /// `bquote(...)` template.
@@ -303,10 +538,11 @@ fn quotes_parameter(
     let Expr::Call { func, args, .. } = expression else {
         return false;
     };
-    captured_arguments(func, args, stubs)
-        .iter()
-        .zip(args)
-        .any(|(capture, arg)| *capture && is_parameter(&arg.value, parameter))
+    (args.iter().any(|arg| is_parameter(&arg.value, parameter))
+        && captured_arguments(func, args, stubs)
+            .iter()
+            .zip(args)
+            .any(|(capture, arg)| *capture && is_parameter(&arg.value, parameter)))
         || (matches!(ident_name(func).map(bare_name), Some("bquote"))
             && args
                 .iter()
@@ -323,10 +559,11 @@ fn captures_promise_parameter(
     let Expr::Call { func, args, .. } = expression else {
         return false;
     };
-    captured_arguments(func, args, stubs)
-        .iter()
-        .zip(args)
-        .any(|(capture, arg)| *capture && is_parameter(&arg.value, parameter))
+    args.iter().any(|arg| is_parameter(&arg.value, parameter))
+        && captured_arguments(func, args, stubs)
+            .iter()
+            .zip(args)
+            .any(|(capture, arg)| *capture && is_parameter(&arg.value, parameter))
 }
 
 /// Whether any use of `parameter` in `body` reads it as an ordinary value,
@@ -338,9 +575,44 @@ fn parameter_has_normal_use(
 ) -> bool {
     let mut uses = ParameterUses::default();
     for statement in body {
-        collect_parameter_uses_in_stmt(statement, parameter, stubs, &mut uses);
+        collect_parameter_uses_in_stmt(statement, parameter, stubs, &mut uses, true);
+        if uses.normal {
+            return true;
+        }
     }
     uses.normal
+}
+
+/// Cheap O(1) check whether `function` names any stub carrying
+/// `EvalMode::CapturesPromise`, without matching arguments, allocating, or
+/// inflating unrelated embedded stubs.
+fn callee_may_capture_promise(function: &Expr, stubs: &BTreeMap<String, Typeshed>) -> bool {
+    let Some(name) = ident_name(function) else {
+        return false;
+    };
+    let captures = |signature: &FunctionSig| {
+        signature
+            .eval
+            .values()
+            .any(|mode| *mode == EvalMode::CapturesPromise)
+    };
+    if let Some((package, bare)) = crate::semantic_lists::rsplit_double_colon(name) {
+        let package = package.trim_end_matches(':');
+        if let Some(user_stub) = stubs.get(package) {
+            return user_stub.functions.get(bare).is_some_and(captures);
+        }
+        ry_typeshed::embedded_captures_promise_packages_for(bare).contains(&package)
+    } else if stubs.is_empty() {
+        !ry_typeshed::embedded_captures_promise_packages_for(name).is_empty()
+    } else {
+        ry_typeshed::embedded_captures_promise_packages_for(name)
+            .iter()
+            .any(|package| !stubs.contains_key(*package))
+            || stubs
+                .values()
+                .filter_map(|db| db.functions.get(name))
+                .any(captures)
+    }
 }
 
 /// Classify actuals using only the capturing formals of stub signatures.
@@ -362,37 +634,55 @@ pub(crate) fn captured_arguments(
             .any(|mode| *mode == EvalMode::CapturesPromise)
     };
     let mut signatures = Vec::new();
-    if let Some((package, name)) = name.rsplit_once("::") {
+    if let Some((package, bare)) = crate::semantic_lists::rsplit_double_colon(name) {
         let package = package.trim_end_matches(':');
-        let typeshed = if package == "base" {
-            stubs
-                .get("base")
-                .or_else(|| ry_typeshed::load_base_cached().ok())
+        let typeshed = if let Some(user_stub) = stubs.get(package) {
+            Some(user_stub)
+        } else if ry_typeshed::embedded_captures_promise_packages_for(bare).contains(&package) {
+            if package == "base" {
+                ry_typeshed::load_base_cached().ok()
+            } else {
+                ry_typeshed::load_package(package)
+            }
         } else {
-            ry_typeshed::package_stub(stubs, package)
+            None
         };
         signatures.extend(
             typeshed
-                .and_then(|db| db.functions.get(name))
+                .and_then(|db| db.functions.get(bare))
                 .filter(captures),
         );
     } else if stubs.is_empty() {
-        // Without user stubs, the index is the answer; skip the merge buffer.
-        let Some(entries) = promise_capture_index().get(name) else {
+        let packages = ry_typeshed::embedded_captures_promise_packages_for(name);
+        if packages.is_empty() {
             return Vec::new();
-        };
+        }
         let mut captured = vec![false; args.len()];
-        for (_, signature) in entries {
-            capture_signature_arguments(signature, args, &mut captured);
+        for &package in packages {
+            let typeshed = if package == "base" {
+                ry_typeshed::load_base_cached().ok()
+            } else {
+                ry_typeshed::load_package(package)
+            };
+            if let Some(signature) = typeshed.and_then(|db| db.functions.get(name)) {
+                capture_signature_arguments(signature, args, &mut captured);
+            }
         }
         return captured;
     } else {
-        let embedded = promise_capture_index().get(name).into_iter().flatten();
-        signatures.extend(
-            embedded
-                .filter(|(package, _)| !stubs.contains_key(*package))
-                .map(|(_, signature)| *signature),
-        );
+        for &package in ry_typeshed::embedded_captures_promise_packages_for(name) {
+            if stubs.contains_key(package) {
+                continue;
+            }
+            let typeshed = if package == "base" {
+                ry_typeshed::load_base_cached().ok()
+            } else {
+                ry_typeshed::load_package(package)
+            };
+            if let Some(signature) = typeshed.and_then(|db| db.functions.get(name)) {
+                signatures.push(signature);
+            }
+        }
         signatures.extend(
             stubs
                 .values()
@@ -527,6 +817,7 @@ fn capture_signature_arguments(signature: &FunctionSig, args: &[Arg], captured: 
 /// Sparse one-time inventory: only signatures with capture metadata allocate
 /// an entry. Multiple packages with the same bare name retain their union;
 /// each signature keeps its package so a user stub can replace it.
+#[cfg(test)]
 pub(super) fn promise_capture_index() -> &'static CaptureIndex {
     static INDEX: std::sync::OnceLock<CaptureIndex> = std::sync::OnceLock::new();
     INDEX.get_or_init(|| {
@@ -548,13 +839,7 @@ pub(super) fn promise_capture_index() -> &'static CaptureIndex {
         if let Ok(base) = ry_typeshed::load_base_cached() {
             add("base", base);
         }
-        for package in ry_typeshed::known_packages() {
-            // Skip stubs that cannot contribute: the prefilter keeps
-            // embedded packages that declare no promise capture from
-            // being parsed at all (they load lazily per package).
-            if !ry_typeshed::package_has_captures_promise(package) {
-                continue;
-            }
+        for &package in ry_typeshed::packages_with_captures_promise() {
             if let Some(typeshed) = ry_typeshed::load_package(package) {
                 add(package, typeshed);
             }
@@ -563,6 +848,7 @@ pub(super) fn promise_capture_index() -> &'static CaptureIndex {
     })
 }
 
+#[cfg(test)]
 type CaptureIndex = std::collections::HashMap<String, Vec<(&'static str, &'static FunctionSig)>>;
 
 /// Whether a `.(parameter)` unquote anywhere inside the expression —

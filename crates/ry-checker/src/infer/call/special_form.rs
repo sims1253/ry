@@ -300,8 +300,8 @@ impl Checker {
     ) -> Option<RType> {
         // The caller only reaches here for an unmasked head: cli's own
         // `new_class(class_name, ...)` must not be checked against S7's.
-        let bare = !name.contains("::");
-        let resolved = self.resolve_typeshed_sig(name);
+        let bare = !has_double_colon(name);
+        let resolved = self.resolve_typeshed_sig_fast(name).map(|(sig, _)| sig);
         // A signature found only by scanning unattached packages is a guess
         // at the callee: it may inject names, but it does not prove the
         // call's arity (`Person := new_class()` without S7 attached).
@@ -312,20 +312,23 @@ impl Checker {
             if !bare {
                 return None;
             }
-            self.available_package_names()
-                .into_iter()
-                .find_map(|package| {
-                    // Cheap prefilter: an embedded stub that declares no
-                    // `injects` cannot match, and skipping it avoids
-                    // parsing the package on this scan.
-                    if !self.package_may_inject(package) {
-                        return None;
-                    }
-                    self.package_typeshed(package)
-                        .and_then(|typeshed| typeshed.functions.get(lookup_name))
-                        .filter(|signature| !signature.injects.is_empty())
-                        .cloned()
+            self.find_in_available_packages(ry_typeshed::packages_with_injects(), |package| {
+                if !self.package_may_inject(package) {
+                    return None;
+                }
+                let sig = self
+                    .package_typeshed(package)
+                    .and_then(|typeshed| typeshed.functions.get(lookup_name))
+                    .filter(|signature| !signature.injects.is_empty())?;
+                Some(if self.user_stubs.contains_key(package) {
+                    crate::resolve::StubSig::Owned(Box::new(sig.clone()))
+                } else {
+                    let static_sig = ry_typeshed::load_package(package)
+                        .and_then(|t| t.functions.get(lookup_name))
+                        .expect("embedded package sig");
+                    crate::resolve::StubSig::Static(static_sig)
                 })
+            })
         })?;
         if signature.injects.is_empty() {
             return None;
@@ -566,12 +569,12 @@ impl Checker {
         // or non-base-imported `library`/`require` (or shadowed `::` on a
         // qualified call) is an ordinary call instead.
         let unmasked = !head_binding.is_local()
-            && (semantic_name.contains("::")
+            && (has_double_colon(semantic_name)
                 || !self
                     .imported_from
                     .get(semantic_name)
                     .is_some_and(|pkg| pkg != "base"))
-            && !(semantic_name.contains("::")
+            && !(has_double_colon(semantic_name)
                 && self.literal_bindings_may_be_shadowed(
                     ["::", "`::`", ":::", "`:::`"],
                     &HashSet::new(),
@@ -730,7 +733,7 @@ impl Checker {
                     && matches!(
                         &argument.value,
                         Expr::Ident { name, span }
-                            if !name.contains("::")
+                            if !has_double_colon(name)
                                 && argument.span.end == span.end
                                 && self.source.get(span.start..span.end) == Some(name.as_str())
                     )
@@ -836,13 +839,13 @@ impl Checker {
         scope: &mut Scope,
     ) -> Option<RType> {
         let bare = semantic_argument_name(crate::semantic_lists::bare_name(semantic_name));
-        let base_query = if semantic_name.contains("::") {
+        let base_query = if has_double_colon(semantic_name) {
             semantic_name
         } else {
             bare
         };
         if bare != "assign"
-            || (semantic_name.contains("::")
+            || (has_double_colon(semantic_name)
                 && self.literal_bindings_may_be_shadowed(
                     ["::", "`::`", ":::", "`:::`"],
                     &HashSet::new(),
@@ -1049,6 +1052,7 @@ impl Checker {
                         package.clone(),
                         selection.clone(),
                     );
+                    self.refresh_search_paths();
                     if !self.in_dead_arm {
                         self.executed_attachments.insert(package, selection);
                     }

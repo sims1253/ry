@@ -3,37 +3,59 @@
 use super::*;
 
 impl RParser {
-    pub(super) fn lower_stmt(&self, n: Node, src: &str) -> Option<Stmt> {
+    pub(super) fn lower_stmt<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Option<Stmt> {
         // Lowering recurses once per `else if` arm and per nesting level.
-        crate::stack::grow(|| self.lower_stmt_inner(n, src))
+        crate::stack::grow_depth(depth, || self.lower_stmt_inner(n, src, ids, cursors, depth))
     }
 
-    fn lower_stmt_inner(&self, n: Node, src: &str) -> Option<Stmt> {
-        match n.kind() {
-            "binary_operator" => {
-                if let Some(b) = self.try_lower_assign(n, src) {
+    fn lower_stmt_inner<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Option<Stmt> {
+        match ids.kind(n) {
+            NodeKind::BinaryOperator => {
+                if let Some(b) = self.try_lower_assign(n, src, ids, cursors, depth) {
                     return Some(b);
                 }
-                Some(Stmt::Expr(self.lower_binary(n, src)?))
+                Some(Stmt::Expr(self.lower_binary(n, src, ids, cursors, depth)?))
             }
-            "call" => Some(Stmt::Expr(self.lower_call(n, src)?)),
+            NodeKind::Call => Some(Stmt::Expr(self.lower_call(n, src, ids, cursors, depth)?)),
             // These control-flow keywords have no dedicated compact-AST
             // statement variants. Preserve them as identifiers so checker
             // flow analyses can recognize their terminating effect.
-            "break" | "next" => Some(Stmt::Expr(Expr::Ident {
-                name: n.kind().to_string(),
+            NodeKind::BreakKw => Some(Stmt::Expr(Expr::Ident {
+                name: "break".to_string(),
                 span: self.span(n),
             })),
-            "identifier" => Some(Stmt::Expr(Expr::Ident {
+            NodeKind::NextKw => Some(Stmt::Expr(Expr::Ident {
+                name: "next".to_string(),
+                span: self.span(n),
+            })),
+            NodeKind::Identifier => Some(Stmt::Expr(Expr::Ident {
                 name: text(n, src)?,
                 span: self.span(n),
             })),
-            "if_statement" => self.lower_if(n, src),
-            "for_statement" => self.lower_for(n, src),
-            "while_statement" => Some(self.lower_while(n, src)),
-            "repeat_statement" => Some(self.lower_repeat(n, src)),
-            "braced_expression" => Some(self.lower_braced_as_stmt(n, src)),
-            "function_definition" => self.lower_function_def_as_stmt(n, src),
+            NodeKind::IfStatement => self.lower_if(n, src, ids, cursors, depth),
+            NodeKind::ForStatement => self.lower_for(n, src, ids, cursors, depth),
+            NodeKind::WhileStatement => Some(self.lower_while(n, src, ids, cursors, depth)),
+            NodeKind::RepeatStatement => Some(self.lower_repeat(n, src, ids, cursors, depth)),
+            NodeKind::BracedExpression => {
+                Some(self.lower_braced_as_stmt(n, src, ids, cursors, depth))
+            }
+            NodeKind::FunctionDefinition => {
+                self.lower_function_def_as_stmt(n, src, ids, cursors, depth)
+            }
             _ => {
                 // Fallback: any expression node (string, integer, float,
                 // na, null, true, false, subset, etc.) appearing in
@@ -41,7 +63,7 @@ impl RParser {
                 // statement. Without this, function-body trailing
                 // expressions like `function() "hello"` would be silently
                 // dropped, breaking return-type inference.
-                if let Some(e) = self.lower_expr(n, src) {
+                if let Some(e) = self.lower_expr(n, src, ids, cursors, depth + 1) {
                     Some(Stmt::Expr(e))
                 } else {
                     tracing::trace!(kind = n.kind(), "unhandled top-level stmt");
@@ -51,32 +73,46 @@ impl RParser {
         }
     }
 
-    fn try_lower_assign(&self, n: Node, src: &str) -> Option<Stmt> {
-        let op_node = n.child_by_field_name("operator")?;
-        let op_text = text(op_node, src)?;
+    fn try_lower_assign<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Option<Stmt> {
+        let op_node = n.child_by_field_id(ids.f_operator)?;
+        let op_text = text_slice(op_node, src)?;
         // tree-sitter-r emits the super-assignment operator as the token
         // `<<-`, not `<<`. Matching `<<` silently fails for every
         // super-assignment and lets it fall through to `lower_binary`,
         // which mis-lowers it.
-        if !matches!(op_text.as_str(), "<-" | "<<-" | "=" | "->" | "->>" | ":=") {
+        if !matches!(op_text, "<-" | "<<-" | "=" | "->" | "->>" | ":=") {
             return None;
         }
-        let lhs = n.child_by_field_name("lhs")?;
-        let rhs = n.child_by_field_name("rhs")?;
-        if op_text == ":=" && lhs.kind() != "identifier" {
+        let lhs = n.child_by_field_id(ids.f_lhs)?;
+        let rhs = n.child_by_field_id(ids.f_rhs)?;
+        if op_text == ":=" && ids.kind(lhs) != NodeKind::Identifier {
             return None;
         }
-        let (target, value) = if matches!(op_text.as_str(), "->" | "->>") {
-            (self.lower_expr(rhs, src)?, self.lower_expr(lhs, src)?)
+        let next_depth = depth + 1;
+        let (target, value) = if matches!(op_text, "->" | "->>") {
+            (
+                self.lower_expr(rhs, src, ids, cursors, next_depth)?,
+                self.lower_expr(lhs, src, ids, cursors, next_depth)?,
+            )
         } else {
-            (self.lower_expr(lhs, src)?, self.lower_expr(rhs, src)?)
+            (
+                self.lower_expr(lhs, src, ids, cursors, next_depth)?,
+                self.lower_expr(rhs, src, ids, cursors, next_depth)?,
+            )
         };
         // Super-assignment (`<<-` or `->>`) must be recorded so the checker
         // (and AST consumers) can distinguish it from plain assignment.
         // The statement form `x <<- v` lowers to `Stmt::Assign` carrying
         // the marker on the inner `Expr::BinOp` (mirroring how the rest of
         // the AST represents assignment-as-expression).
-        let value = if matches!(op_text.as_str(), "<<-" | "->>") {
+        let value = if matches!(op_text, "<<-" | "->>") {
             // Re-wrap the RHS so the SuperAssign marker survives in a form
             // downstream code already understands.
             let span = self.span(n);
@@ -96,13 +132,27 @@ impl RParser {
         })
     }
 
-    fn lower_if(&self, n: Node, src: &str) -> Option<Stmt> {
-        let cond = self.lower_expr(n.child_by_field_name("condition")?, src)?;
-        let consequence = n.child_by_field_name("consequence")?;
-        let then = self.lower_block(consequence, src);
+    fn lower_if<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Option<Stmt> {
+        let next_depth = depth + 1;
+        let cond = self.lower_expr(
+            n.child_by_field_id(ids.f_condition)?,
+            src,
+            ids,
+            cursors,
+            next_depth,
+        )?;
+        let consequence = n.child_by_field_id(ids.f_consequence)?;
+        let then = self.lower_block(consequence, src, ids, cursors, next_depth);
         let else_ = n
-            .child_by_field_name("alternative")
-            .map(|alt| self.lower_block(alt, src));
+            .child_by_field_id(ids.f_alternative)
+            .map(|alt| self.lower_block(alt, src, ids, cursors, next_depth));
         Some(Stmt::If {
             cond,
             then,
@@ -122,13 +172,27 @@ impl RParser {
     /// diagnostics in this path. Users who need full diagnostics should
     /// use the statement form. The type inference is correct regardless
     /// (the branch type is the last expression's type).
-    fn lower_if_expr(&self, n: Node, src: &str) -> Option<Expr> {
-        let cond = self.lower_expr(n.child_by_field_name("condition")?, src)?;
-        let consequence = n.child_by_field_name("consequence")?;
-        let then = self.lower_expr(consequence, src)?;
+    fn lower_if_expr<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Option<Expr> {
+        let next_depth = depth + 1;
+        let cond = self.lower_expr(
+            n.child_by_field_id(ids.f_condition)?,
+            src,
+            ids,
+            cursors,
+            next_depth,
+        )?;
+        let consequence = n.child_by_field_id(ids.f_consequence)?;
+        let then = self.lower_expr(consequence, src, ids, cursors, next_depth)?;
         let else_ = n
-            .child_by_field_name("alternative")
-            .and_then(|alt| self.lower_expr(alt, src))
+            .child_by_field_id(ids.f_alternative)
+            .and_then(|alt| self.lower_expr(alt, src, ids, cursors, next_depth))
             .map(Box::new);
         Some(Expr::If {
             cond: Box::new(cond),
@@ -138,11 +202,31 @@ impl RParser {
         })
     }
 
-    fn lower_for(&self, n: Node, src: &str) -> Option<Stmt> {
-        let variable = n.child_by_field_name("variable")?;
+    fn lower_for<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Option<Stmt> {
+        let next_depth = depth + 1;
+        let variable = n.child_by_field_id(ids.f_variable)?;
         let name = text(variable, src)?;
-        let iter = self.lower_expr(n.child_by_field_name("sequence")?, src)?;
-        let body = self.lower_block(n.child_by_field_name("body")?, src);
+        let iter = self.lower_expr(
+            n.child_by_field_id(ids.f_sequence)?,
+            src,
+            ids,
+            cursors,
+            next_depth,
+        )?;
+        let body = self.lower_block(
+            n.child_by_field_id(ids.f_body)?,
+            src,
+            ids,
+            cursors,
+            next_depth,
+        );
         Some(Stmt::For {
             name,
             name_span: self.span(variable),
@@ -152,10 +236,30 @@ impl RParser {
         })
     }
 
-    fn lower_while(&self, n: Node, src: &str) -> Stmt {
-        let body = self.lower_block(n.child_by_field_name("body").unwrap_or(n), src);
+    fn lower_while<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Stmt {
+        let next_depth = depth + 1;
+        let body = self.lower_block(
+            n.child_by_field_id(ids.f_body).unwrap_or(n),
+            src,
+            ids,
+            cursors,
+            next_depth,
+        );
         let cond = self
-            .lower_expr(n.child_by_field_name("condition").unwrap_or(n), src)
+            .lower_expr(
+                n.child_by_field_id(ids.f_condition).unwrap_or(n),
+                src,
+                ids,
+                cursors,
+                next_depth,
+            )
             .unwrap_or(Expr::Unknown(self.span(n)));
         Stmt::While {
             cond,
@@ -164,8 +268,21 @@ impl RParser {
         }
     }
 
-    fn lower_repeat(&self, n: Node, src: &str) -> Stmt {
-        let body = self.lower_block(n.child_by_field_name("body").unwrap_or(n), src);
+    fn lower_repeat<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Stmt {
+        let body = self.lower_block(
+            n.child_by_field_id(ids.f_body).unwrap_or(n),
+            src,
+            ids,
+            cursors,
+            depth + 1,
+        );
         Stmt::While {
             cond: Expr::Logical(true, self.span(n)),
             body,
@@ -177,31 +294,74 @@ impl RParser {
     ///
     /// A block carries every represented child; malformed children remain
     /// owned by `SourceFile::parse_errors`.
-    fn lower_braced_as_stmt(&self, n: Node, src: &str) -> Stmt {
+    fn lower_braced_as_stmt<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Stmt {
         Stmt::Expr(Expr::Block {
-            body: self.lower_block(n, src),
+            body: self.lower_block(n, src, ids, cursors, depth + 1),
             span: self.span(n),
         })
     }
 
-    fn lower_block(&self, n: Node, src: &str) -> Vec<Stmt> {
+    fn lower_block<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Vec<Stmt> {
         let mut out = Vec::new();
-        if n.kind() == "braced_expression" {
-            let mut cur = n.walk();
-            for ch in n.named_children(&mut cur) {
-                if let Some(s) = self.lower_stmt(ch, src) {
-                    out.push(s);
+        if ids.kind(n) == NodeKind::BracedExpression {
+            let mut cursor = cursors.take(n);
+            if cursor.goto_first_child() {
+                loop {
+                    let ch = cursor.node();
+                    if ch.is_named()
+                        && let Some(s) = self.lower_stmt(ch, src, ids, cursors, depth)
+                    {
+                        out.push(s);
+                    }
+                    if !cursor.goto_next_sibling() {
+                        break;
+                    }
                 }
             }
-        } else if let Some(s) = self.lower_stmt(n, src) {
+            cursors.put(cursor);
+        } else if let Some(s) = self.lower_stmt(n, src, ids, cursors, depth) {
             out.push(s);
         }
         out
     }
 
-    fn lower_function_def_as_stmt(&self, n: Node, src: &str) -> Option<Stmt> {
-        let params = self.lower_params(n.child_by_field_name("parameters")?, src);
-        let body = self.lower_block(n.child_by_field_name("body")?, src);
+    fn lower_function_def_as_stmt<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Option<Stmt> {
+        let next_depth = depth + 1;
+        let params = self.lower_params(
+            n.child_by_field_id(ids.f_parameters)?,
+            src,
+            ids,
+            cursors,
+            next_depth,
+        );
+        let body = self.lower_block(
+            n.child_by_field_id(ids.f_body)?,
+            src,
+            ids,
+            cursors,
+            next_depth,
+        );
         Some(Stmt::FunctionDef {
             params,
             body,
@@ -209,44 +369,63 @@ impl RParser {
         })
     }
 
-    fn lower_params(&self, n: Node, src: &str) -> Vec<Param> {
+    fn lower_params<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Vec<Param> {
         let mut out = Vec::new();
-        let mut cur = n.walk();
-        for ch in n.named_children(&mut cur) {
-            if ch.kind() == "parameter" {
-                let name = text(ch.child_by_field_name("name").unwrap_or(ch), src)
-                    .unwrap_or_else(|| "?".into());
-                let default = ch
-                    .child_by_field_name("default")
-                    .and_then(|n| self.lower_expr(n, src));
-                out.push(Param {
-                    name,
-                    default,
-                    span: self.span(ch),
-                });
+        let mut cursor = cursors.take(n);
+        if cursor.goto_first_child() {
+            loop {
+                let ch = cursor.node();
+                if ch.is_named() && ids.kind(ch) == NodeKind::Parameter {
+                    let name = text(ch.child_by_field_id(ids.f_name).unwrap_or(ch), src)
+                        .unwrap_or_else(|| "?".into());
+                    let default = ch
+                        .child_by_field_id(ids.f_default)
+                        .and_then(|node| self.lower_expr(node, src, ids, cursors, depth));
+                    out.push(Param {
+                        name,
+                        default,
+                        span: self.span(ch),
+                    });
+                }
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
             }
         }
+        cursors.put(cursor);
         out
     }
 
-    fn lower_expr(&self, n: Node, src: &str) -> Option<Expr> {
-        crate::stack::grow(|| self.lower_expr_inner(n, src))
-    }
-
-    fn lower_expr_inner(&self, n: Node, src: &str) -> Option<Expr> {
-        match n.kind() {
-            // Comments have their own SourceFile metadata for suppressions and
-            // tooling. They are not expressions in the executable AST.
-            "comment" => None,
-            "true" => Some(Expr::Logical(true, self.span(n))),
-            "false" => Some(Expr::Logical(false, self.span(n))),
-            "null" => Some(Expr::Null(self.span(n))),
-            "identifier" | "dots" | "dot_dot_i" => Some(Expr::Ident {
+    fn lower_expr<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Option<Expr> {
+        let kind = ids.kind(n);
+        // Fast leaf dispatch without touching `stack::grow`.
+        match kind {
+            NodeKind::Identifier | NodeKind::Dots | NodeKind::DotDotI => Some(Expr::Ident {
                 name: text(n, src)?,
                 span: self.span(n),
             }),
-            "integer" => {
-                let raw = text(n, src)?;
+            // Comments have their own SourceFile metadata for suppressions and
+            // tooling. They are not expressions in the executable AST.
+            NodeKind::Comment => None,
+            NodeKind::TrueKw => Some(Expr::Logical(true, self.span(n))),
+            NodeKind::FalseKw => Some(Expr::Logical(false, self.span(n))),
+            NodeKind::NullKw => Some(Expr::Null(self.span(n))),
+            NodeKind::Integer => {
+                let raw = text_slice(n, src)?;
                 let stripped = raw.trim_end_matches('L').trim_end_matches('l');
                 let span = self.span(n);
                 // L requests R's 32-bit integer storage. Fractional and
@@ -271,10 +450,10 @@ impl RParser {
                     None => Some(Expr::Unknown(span)),
                 }
             }
-            "float" | "nan" | "inf" => {
-                let raw = text(n, src)?;
+            NodeKind::Float | NodeKind::Nan | NodeKind::Inf => {
+                let raw = text_slice(n, src)?;
                 let span = self.span(n);
-                let parsed = match raw.as_str() {
+                let parsed = match raw {
                     "Inf" | "inf" => f64::INFINITY,
                     "-Inf" | "-inf" => f64::NEG_INFINITY,
                     "NaN" | "nan" => f64::NAN,
@@ -288,14 +467,13 @@ impl RParser {
                 };
                 Some(Expr::Double(parsed, span))
             }
-            "complex" => Some(Expr::Unknown(self.span(n))),
-            "string" => {
-                let raw = text(n, src)?;
-                Some(Expr::String(unquote_r_string(&raw), self.span(n)))
+            NodeKind::StringLit => {
+                let raw = text_slice(n, src)?;
+                Some(Expr::String(unquote_r_string(raw), self.span(n)))
             }
-            "na" => {
-                let raw = text(n, src)?;
-                let t = match raw.as_str() {
+            NodeKind::Na => {
+                let raw = text_slice(n, src)?;
+                let t = match raw {
                     "NA" => crate::types::RType::scalar(crate::types::Mode::Logical),
                     "NA_integer_" => crate::types::RType::scalar(crate::types::Mode::Integer),
                     "NA_real_" => crate::types::RType::scalar(crate::types::Mode::Double),
@@ -305,28 +483,55 @@ impl RParser {
                 };
                 Some(Expr::Na(t, self.span(n)))
             }
-            "call" => self.lower_call(n, src),
-            "binary_operator" => self.lower_binary(n, src),
-            "extract_operator" => self.lower_extract(n, src),
-            "namespace_operator" => self.lower_namespace(n, src),
-            "unary_operator" => self.lower_unary(n, src),
-            "subset" => self.lower_index(n, src, IndexKind::Single),
-            "subset2" => self.lower_index(n, src, IndexKind::Double),
-            "function_definition" => self.lower_function_literal(n, src),
-            "parenthesized_expression" => {
-                let mut cur = n.walk();
-                if let Some(ch) = n
-                    .named_children(&mut cur)
-                    .find(|child| child.kind() != "comment")
-                {
-                    return self.lower_expr(ch, src);
-                }
-                None
+            NodeKind::Complex => Some(Expr::Unknown(self.span(n))),
+            _ => crate::stack::grow_depth(depth, || {
+                self.lower_compound_expr(n, kind, src, ids, cursors, depth)
+            }),
+        }
+    }
+
+    fn lower_compound_expr<'t>(
+        &self,
+        n: Node<'t>,
+        kind: NodeKind,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Option<Expr> {
+        match kind {
+            NodeKind::Call => self.lower_call(n, src, ids, cursors, depth),
+            NodeKind::BinaryOperator => self.lower_binary(n, src, ids, cursors, depth),
+            NodeKind::ExtractOperator => self.lower_extract(n, src, ids, cursors, depth),
+            NodeKind::NamespaceOperator => self.lower_namespace(n, src, ids, cursors),
+            NodeKind::UnaryOperator => self.lower_unary(n, src, ids, cursors, depth),
+            NodeKind::Subset => self.lower_index(n, src, ids, cursors, depth, IndexKind::Single),
+            NodeKind::Subset2 => self.lower_index(n, src, ids, cursors, depth, IndexKind::Double),
+            NodeKind::FunctionDefinition => {
+                self.lower_function_literal(n, src, ids, cursors, depth)
             }
-            "braced_expression" => {
-                let body = self.lower_block(n, src);
+            NodeKind::ParenthesizedExpression => {
+                let mut cursor = cursors.take(n);
+                let mut found = None;
+                if cursor.goto_first_child() {
+                    loop {
+                        let ch = cursor.node();
+                        if ch.is_named() && ids.kind(ch) != NodeKind::Comment {
+                            found = Some(ch);
+                            break;
+                        }
+                        if !cursor.goto_next_sibling() {
+                            break;
+                        }
+                    }
+                }
+                cursors.put(cursor);
+                found.and_then(|ch| self.lower_expr(ch, src, ids, cursors, depth + 1))
+            }
+            NodeKind::BracedExpression => {
+                let body = self.lower_block(n, src, ids, cursors, depth + 1);
                 let span = self.span(n);
-                if text(n, src).is_some_and(|source| {
+                if text_slice(n, src).is_some_and(|source| {
                     let source = source.trim();
                     source.starts_with("{{") && source.ends_with("}}")
                 }) {
@@ -337,7 +542,7 @@ impl RParser {
                 }
                 Some(Expr::Block { body, span })
             }
-            "if_statement" => self.lower_if_expr(n, src),
+            NodeKind::IfStatement => self.lower_if_expr(n, src, ids, cursors, depth),
             _ => {
                 tracing::trace!(kind = n.kind(), "unhandled expr");
                 Some(Expr::Unknown(self.span(n)))
@@ -345,9 +550,29 @@ impl RParser {
         }
     }
 
-    fn lower_call(&self, n: Node, src: &str) -> Option<Expr> {
-        let func = self.lower_expr(n.child_by_field_name("function")?, src)?;
-        let args = self.lower_arguments(n.child_by_field_name("arguments"), src);
+    fn lower_call<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Option<Expr> {
+        let next_depth = depth + 1;
+        let func = self.lower_expr(
+            n.child_by_field_id(ids.f_function)?,
+            src,
+            ids,
+            cursors,
+            next_depth,
+        )?;
+        let args = self.lower_arguments(
+            n.child_by_field_id(ids.f_arguments),
+            src,
+            ids,
+            cursors,
+            next_depth,
+        );
         Some(Expr::Call {
             func: Box::new(func),
             args,
@@ -355,11 +580,32 @@ impl RParser {
         })
     }
 
-    fn lower_index(&self, n: Node, src: &str, kind: IndexKind) -> Option<Expr> {
+    fn lower_index<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+        kind: IndexKind,
+    ) -> Option<Expr> {
+        let next_depth = depth + 1;
         // subset/subset2 share the same shape as call: `function` + `arguments`.
-        let base = self.lower_expr(n.child_by_field_name("function")?, src)?;
+        let base = self.lower_expr(
+            n.child_by_field_id(ids.f_function)?,
+            src,
+            ids,
+            cursors,
+            next_depth,
+        )?;
         let span = self.span(n);
-        let args = self.lower_arguments(n.child_by_field_name("arguments"), src);
+        let args = self.lower_arguments(
+            n.child_by_field_id(ids.f_arguments),
+            src,
+            ids,
+            cursors,
+            next_depth,
+        );
         Some(Expr::Index {
             base: Box::new(base),
             kind,
@@ -368,7 +614,14 @@ impl RParser {
         })
     }
 
-    fn lower_arguments(&self, maybe: Option<Node>, src: &str) -> Vec<Arg> {
+    fn lower_arguments<'t>(
+        &self,
+        maybe: Option<Node<'t>>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Vec<Arg> {
         let Some(args_node) = maybe else {
             return Vec::new();
         };
@@ -384,50 +637,80 @@ impl RParser {
         let mut out = Vec::new();
         let mut pending = None;
         let mut saw_comma = false;
-        let mut cursor = args_node.walk();
+        let mut cursor = cursors.take(args_node);
         // Commas are named children too. Walking argument nodes alone drops
         // omitted slots and shifts every later positional binding.
-        for child in args_node.named_children(&mut cursor) {
-            match child.kind() {
-                "argument" => pending = Some(self.lower_arg(child, src)),
-                "comma" => {
-                    out.push(pending.take().unwrap_or_else(|| missing(child)));
-                    saw_comma = true;
+        if cursor.goto_first_child() {
+            loop {
+                let child = cursor.node();
+                if child.is_named() {
+                    match ids.kind(child) {
+                        NodeKind::Argument => {
+                            pending = Some(self.lower_arg(child, src, ids, cursors, depth));
+                        }
+                        NodeKind::Comma => {
+                            out.push(pending.take().unwrap_or_else(|| missing(child)));
+                            saw_comma = true;
+                        }
+                        NodeKind::Comment => {}
+                        _ => {
+                            let span = self.span(child);
+                            pending = Some(Arg {
+                                name: None,
+                                value: Expr::Unknown(span),
+                                span,
+                            });
+                        }
+                    }
                 }
-                "comment" => {}
-                _ => {
-                    let span = self.span(child);
-                    pending = Some(Arg {
-                        name: None,
-                        value: Expr::Unknown(span),
-                        span,
-                    });
+                if !cursor.goto_next_sibling() {
+                    break;
                 }
             }
         }
+        cursors.put(cursor);
         if let Some(argument) = pending {
             out.push(argument);
         } else if saw_comma {
             out.push(missing(
-                args_node.child_by_field_name("close").unwrap_or(args_node),
+                args_node
+                    .child_by_field_id(ids.f_close)
+                    .unwrap_or(args_node),
             ));
         }
         out
     }
 
-    fn lower_arg(&self, n: Node, src: &str) -> Arg {
+    fn lower_arg<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Arg {
         let span = self.span(n);
         let name = n
-            .child_by_field_name("name")
-            .and_then(|node| text(node, src).map(decode_name_token));
-        let value = match n.child_by_field_name("value") {
-            Some(node) => self.lower_expr(node, src).unwrap_or(Expr::Unknown(span)),
+            .child_by_field_id(ids.f_name)
+            .and_then(|node| text_slice(node, src).map(decode_name_token));
+        let value = match n.child_by_field_id(ids.f_value) {
+            Some(node) => self
+                .lower_expr(node, src, ids, cursors, depth)
+                .unwrap_or(Expr::Unknown(span)),
             None => Expr::Missing(span),
         };
         Arg { name, value, span }
     }
 
-    fn lower_binary(&self, n: Node, src: &str) -> Option<Expr> {
+    fn lower_binary<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Option<Expr> {
+        let next_depth = depth + 1;
         // Peel the left spine iteratively: a left-associative chain
         // (`1 + 1 + ... + 1`, `x |> f() |> g()`) is as deep as it is long
         // in the CST, and lowering must not recurse once per operator
@@ -435,25 +718,31 @@ impl RParser {
         // real nesting keeps the syntax depth limit.
         // Fast path: most binary nodes are not part of a chain, and the
         // iterative fold below needs a heap-allocated spine.
-        let root_op = n.child_by_field_name("operator")?;
-        let root_op_text = root_op.utf8_text(src.as_bytes()).ok()?;
-        let root_lhs = n.child_by_field_name("lhs")?;
-        if root_lhs.kind() != "binary_operator" {
-            let lhs = self.lower_expr(root_lhs, src)?;
-            let rhs = self.lower_expr(n.child_by_field_name("rhs")?, src)?;
+        let root_op = n.child_by_field_id(ids.f_operator)?;
+        let root_op_text = text_slice(root_op, src)?;
+        let root_lhs = n.child_by_field_id(ids.f_lhs)?;
+        if ids.kind(root_lhs) != NodeKind::BinaryOperator {
+            let lhs = self.lower_expr(root_lhs, src, ids, cursors, next_depth)?;
+            let rhs = self.lower_expr(
+                n.child_by_field_id(ids.f_rhs)?,
+                src,
+                ids,
+                cursors,
+                next_depth,
+            )?;
             return binary_expression(root_op_text, lhs, rhs, self.span(n), self.span(root_op));
         }
         let mut spine = Vec::new();
         let mut current = n;
         loop {
-            let op_node = current.child_by_field_name("operator")?;
-            let op_text = op_node.utf8_text(src.as_bytes()).ok()?;
+            let op_node = current.child_by_field_id(ids.f_operator)?;
+            let op_text = text_slice(op_node, src)?;
             spine.push((current, op_text, self.span(op_node)));
-            match current.child_by_field_name("lhs") {
+            match current.child_by_field_id(ids.f_lhs) {
                 // The grammar nests a left-associative chain through the
                 // `lhs` field only; a `binary_operator` on the right is
                 // syntax-bounded and safely lowered recursively.
-                Some(lhs) if lhs.kind() == "binary_operator" => current = lhs,
+                Some(lhs) if ids.kind(lhs) == NodeKind::BinaryOperator => current = lhs,
                 _ => break,
             }
         }
@@ -462,25 +751,45 @@ impl RParser {
         // spine. A right-associative operator such as `^` nests through its
         // right operand, so it never forms a left spine and is lowered by
         // the recursive call above instead of folded here.
-        let mut expr = self.lower_expr(current.child_by_field_name("lhs")?, src)?;
+        let mut expr = self.lower_expr(
+            current.child_by_field_id(ids.f_lhs)?,
+            src,
+            ids,
+            cursors,
+            next_depth,
+        )?;
         for (node, op, op_span) in spine.into_iter().rev() {
-            let rhs = self.lower_expr(node.child_by_field_name("rhs")?, src)?;
+            let rhs = self.lower_expr(
+                node.child_by_field_id(ids.f_rhs)?,
+                src,
+                ids,
+                cursors,
+                next_depth,
+            )?;
             expr = binary_expression(op, expr, rhs, self.span(node), op_span)?;
         }
         Some(expr)
     }
 
-    fn lower_unary(&self, n: Node, src: &str) -> Option<Expr> {
-        let op_node = n.child_by_field_name("operator")?;
-        let op_text = text(op_node, src)?;
+    fn lower_unary<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Option<Expr> {
+        let op_node = n.child_by_field_id(ids.f_operator)?;
+        let op_text = text_slice(op_node, src)?;
         // unary_operator in this grammar has fields `operator` + `operand`
         // OR `rhs` depending on version; try both.
-        let expr_node = n
-            .child_by_field_name("operand")
-            .or_else(|| n.child_by_field_name("rhs"))?;
-        let expr = self.lower_expr(expr_node, src)?;
+        let expr_node = ids
+            .f_operand
+            .and_then(|id| n.child_by_field_id(id))
+            .or_else(|| n.child_by_field_id(ids.f_rhs))?;
+        let expr = self.lower_expr(expr_node, src, ids, cursors, depth + 1)?;
         let span = self.span(n);
-        let op = match op_text.as_str() {
+        let op = match op_text {
             "-" => UnaryOpKind::Neg,
             // `+` over a numeric literal is that literal: same value and
             // type, and a classless literal never dispatches `Ops`. Folding
@@ -513,17 +822,32 @@ impl RParser {
         })
     }
 
-    fn lower_extract(&self, n: Node, src: &str) -> Option<Expr> {
+    fn lower_extract<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Option<Expr> {
         // Both `$` and `@` are extract_operator nodes, but their runtime
         // semantics differ. Preserve the operator for inference and walks.
-        let base = self.lower_expr(n.child_by_field_name("lhs")?, src)?;
-        let rhs = n.child_by_field_name("rhs")?;
+        let base = self.lower_expr(
+            n.child_by_field_id(ids.f_lhs)?,
+            src,
+            ids,
+            cursors,
+            depth + 1,
+        )?;
+        let rhs = n.child_by_field_id(ids.f_rhs)?;
         let rhs_span = self.span(rhs);
-        let name = text(rhs, src).map(decode_name_token).unwrap_or_default();
+        let name = text_slice(rhs, src)
+            .map(decode_name_token)
+            .unwrap_or_default();
         let span = self.span(n);
         Some(Expr::Index {
             base: Box::new(base),
-            kind: match text(n.child_by_field_name("operator")?, src)?.as_str() {
+            kind: match text_slice(n.child_by_field_id(ids.f_operator)?, src)? {
                 "@" => IndexKind::Slot,
                 _ => IndexKind::Dollar,
             },
@@ -555,50 +879,79 @@ impl RParser {
     /// Both `::` (exported) and `:::` (internal/unexported) are
     /// preserved. Quoted namespace components carry their semantic R names;
     /// the span retains their original source spelling.
-    fn lower_namespace(&self, n: Node, src: &str) -> Option<Expr> {
+    fn lower_namespace<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+    ) -> Option<Expr> {
         let span = self.span(n);
-        let lhs = match n.child_by_field_name("lhs") {
+        let lhs = match n.child_by_field_id(ids.f_lhs) {
             Some(lhs) => lhs,
             None => {
                 tracing::trace!("namespace_operator without lhs");
                 return Some(Expr::Unknown(span));
             }
         };
-        let pkg = match text(lhs, src) {
-            Some(t) => t,
+        let pkg = match text_slice(lhs, src) {
+            Some(t) => decode_name_token(t),
             None => return Some(Expr::Unknown(span)),
         };
-        let pkg = decode_name_token(pkg);
-        let rhs = match n.child_by_field_name("rhs") {
+        let rhs = match n.child_by_field_id(ids.f_rhs) {
             Some(rhs) => rhs,
             None => {
                 tracing::trace!("namespace_operator without rhs");
                 return Some(Expr::Unknown(span));
             }
         };
-        let raw = match text(rhs, src) {
-            Some(t) => t,
+        let name = match text_slice(rhs, src) {
+            // Decode each syntactically quoted component exactly once. In
+            // particular, a string whose *value* resembles raw-string syntax is
+            // still that literal value, not a second string to unquote.
+            Some(t) => decode_name_token(t),
             None => return Some(Expr::Unknown(span)),
         };
-        // Decode each syntactically quoted component exactly once. In
-        // particular, a string whose *value* resembles raw-string syntax is
-        // still that literal value, not a second string to unquote.
-        let name = decode_name_token(raw);
         // Detect the operator (`::` vs `:::`) by scanning the node's
         // anonymous children. We preserve it so the checker can tell
         // exported (`::`) from internal (`:::`) references if needed,
         // while the span retains the original source spelling.
-        let op = namespace_op(n, src).unwrap_or("::");
-        let full_name = format!("{}{}{}", pkg, op, name);
+        let mut cursor = cursors.take(n);
+        let op = namespace_op(n, src, &mut cursor).unwrap_or("::");
+        cursors.put(cursor);
+        let mut full_name = String::with_capacity(pkg.len() + op.len() + name.len());
+        full_name.push_str(&pkg);
+        full_name.push_str(op);
+        full_name.push_str(&name);
         Some(Expr::Ident {
             name: full_name,
             span,
         })
     }
 
-    fn lower_function_literal(&self, n: Node, src: &str) -> Option<Expr> {
-        let params = self.lower_params(n.child_by_field_name("parameters")?, src);
-        let body = self.lower_block(n.child_by_field_name("body")?, src);
+    fn lower_function_literal<'t>(
+        &self,
+        n: Node<'t>,
+        src: &str,
+        ids: &GrammarIds,
+        cursors: &mut CursorPool<'t>,
+        depth: usize,
+    ) -> Option<Expr> {
+        let next_depth = depth + 1;
+        let params = self.lower_params(
+            n.child_by_field_id(ids.f_parameters)?,
+            src,
+            ids,
+            cursors,
+            next_depth,
+        );
+        let body = self.lower_block(
+            n.child_by_field_id(ids.f_body)?,
+            src,
+            ids,
+            cursors,
+            next_depth,
+        );
         Some(Expr::Function {
             params,
             body,
@@ -693,15 +1046,15 @@ fn binary_expression(
     })
 }
 
-fn decode_name_token(raw: String) -> String {
+fn decode_name_token(raw: &str) -> String {
     let is_raw_string = raw
         .strip_prefix(['r', 'R'])
         .is_some_and(|rest| rest.starts_with(['"', '\'']));
     if is_raw_string || (raw.len() >= 2 && (raw.starts_with('"') || raw.starts_with('\''))) {
-        unquote_r_string(&raw)
+        unquote_r_string(raw)
     } else if raw.starts_with('`') && raw.ends_with('`') && raw.len() >= 2 {
-        decode_r_quoted_name(&raw).unwrap_or(raw)
+        decode_r_quoted_name(raw).unwrap_or_else(|| raw.to_string())
     } else {
-        raw
+        raw.to_string()
     }
 }

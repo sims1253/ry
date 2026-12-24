@@ -26,14 +26,12 @@ impl FunctionLookupFrame {
         if infer::semantic_argument_name(name) == name && possible(name) {
             return true;
         }
-        let mut quoted = String::with_capacity(name.len() + 2);
-        ['`', '"', '\''].into_iter().any(|quote| {
-            quoted.clear();
-            quoted.push(quote);
-            quoted.push_str(name);
-            quoted.push(quote);
-            possible(&quoted)
-        })
+        if !self.bindings.has_quoted_names() {
+            return false;
+        }
+        (*b"`\"'")
+            .into_iter()
+            .any(|quote| infer::with_quoted(quote, name, possible))
     }
 }
 
@@ -266,6 +264,11 @@ pub struct Scope {
     /// Exact source identity for a directly bound nested function. A name
     /// alone cannot select among same-spelled functions in different frames.
     pub(crate) lexical_definitions: PersistentMap<String, Span>,
+    /// Conservative flag set whenever any quoted key is recorded into
+    /// `lexical_functions` or `lexical_definitions`. When false alongside
+    /// `!bindings.has_quoted_names()`, alternate-spelling checks need not
+    /// probe quoted keys.
+    pub(crate) quoted_lexical_keys: bool,
     /// Names a block whose evaluating verb is unproven (`local()`,
     /// `test_that()`) may have written into this frame. Such a binding is
     /// only possible, so a call head of that name keeps its stub (#722).
@@ -483,6 +486,7 @@ impl Scope {
         self.keep_box_calls_after_writes();
         self.lexical_functions.clear();
         self.lexical_definitions.clear();
+        self.quoted_lexical_keys = false;
         if let Some(provenance) = self.reference_provenance.as_mut() {
             provenance.invalidate_all();
         }
@@ -539,16 +543,21 @@ impl Scope {
         // `` `x` <- 1 `` as `` `x` ``. R binds all of them as `x`, so look
         // `name` up plain and backticked. When both are bound, ry cannot tell
         // which assignment came last, so the value is unknown.
-        let backticked = format!("`{name}`");
-        let mut spellings = [name, backticked.as_str()]
-            .into_iter()
-            .filter_map(|spelling| frame.env.get(spelling));
-        let ty = spellings.next()?;
-        Some(if frame.env_unknown || spellings.next().is_some() {
-            RType::unknown()
-        } else {
-            ty.clone()
-        })
+        let plain = frame.env.get(name);
+        let backticked = frame
+            .env
+            .has_quoted_names()
+            .then(|| infer::with_quoted(b'`', name, |q| frame.env.get(q)))
+            .flatten();
+        match (plain, backticked) {
+            (None, None) => None,
+            (Some(_), Some(_)) => Some(RType::unknown()),
+            (Some(ty), None) | (None, Some(ty)) => Some(if frame.env_unknown {
+                RType::unknown()
+            } else {
+                ty.clone()
+            }),
+        }
     }
 
     pub(crate) fn invalidate_ops_environment(&mut self) {
@@ -895,6 +904,9 @@ impl Scope {
         definition: Span,
     ) {
         let name = name.into();
+        if infer::is_quoted_name(&name) {
+            self.quoted_lexical_keys = true;
+        }
         self.journal_lexical_definition(&name);
         self.lexical_definitions.insert(name, definition);
     }
@@ -903,8 +915,17 @@ impl Scope {
     /// definition is no longer common to every reachable path.
     pub(crate) fn mark_lexical_callable(&mut self, name: impl Into<String>) {
         let name = name.into();
+        if infer::is_quoted_name(&name) {
+            self.quoted_lexical_keys = true;
+        }
         self.journal_marker(&name, scope_journal::MarkerKind::Lexical);
         self.lexical_functions.insert(name);
+    }
+
+    /// Whether this scope may contain any quoted binding or lexical function key.
+    #[inline]
+    pub(crate) fn has_quoted_bindings(&self) -> bool {
+        self.bindings.has_quoted_names() || self.quoted_lexical_keys
     }
 
     pub(crate) fn is_lexical_function(&self, name: &str) -> bool {
@@ -1000,12 +1021,14 @@ pub struct ScopeRecord {
 }
 
 /// A scope's bindings. The map is persistent, and the number of escaped
-/// (`\`) names is kept up to date, so the escaped-spelling guards need not
-/// scan every name on each assignment (issue #697).
+/// (`\`) and quoted (`` ` ``, `'`, `"`) names is kept up to date, so the
+/// escaped- and alternate-spelling guards need not scan or format names on
+/// each lookup (issue #697).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Bindings {
     map: PersistentMap<String, RType>,
     escaped_names: usize,
+    quoted_names: usize,
 }
 
 impl std::ops::Deref for Bindings {
@@ -1019,17 +1042,28 @@ impl std::ops::Deref for Bindings {
 impl Bindings {
     pub fn insert(&mut self, name: String, ty: RType) -> Option<RType> {
         let escaped = name.contains('\\');
+        let quoted = infer::is_quoted_name(&name);
         let previous = self.map.insert(name, ty);
-        if escaped && previous.is_none() {
-            self.escaped_names += 1;
+        if previous.is_none() {
+            if escaped {
+                self.escaped_names += 1;
+            }
+            if quoted {
+                self.quoted_names += 1;
+            }
         }
         previous
     }
 
     pub fn remove(&mut self, name: &str) -> Option<RType> {
         let previous = self.map.remove(name);
-        if previous.is_some() && name.contains('\\') {
-            self.escaped_names -= 1;
+        if previous.is_some() {
+            if name.contains('\\') {
+                self.escaped_names -= 1;
+            }
+            if infer::is_quoted_name(name) {
+                self.quoted_names -= 1;
+            }
         }
         previous
     }
@@ -1037,6 +1071,7 @@ impl Bindings {
     pub fn clear(&mut self) {
         self.map.clear();
         self.escaped_names = 0;
+        self.quoted_names = 0;
     }
 
     pub fn get_mut(&mut self, name: &str) -> Option<&mut RType> {
@@ -1047,8 +1082,14 @@ impl Bindings {
         self.map.iter_mut()
     }
 
+    #[inline]
     pub(crate) fn has_escaped_names(&self) -> bool {
         self.escaped_names > 0
+    }
+
+    #[inline]
+    pub(crate) fn has_quoted_names(&self) -> bool {
+        self.quoted_names > 0
     }
 }
 

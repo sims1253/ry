@@ -132,7 +132,8 @@ use ry_typeshed::{
     DefaultCurrentScope, EvalMode, FunctionSig, Globals, HigherOrderResultKind, HigherOrderSpec,
     InjectionMode, JsonLength, JsonMode, JsonRType, ParamSpec, ReturnLengthSpec, ReturnModeSpec,
     ReturnSlot, ReturnSpec, SchemaEffect, ScopeEffect, Typeshed, is_known_package, known_packages,
-    load_base_cached, package_has_injects, package_has_s3_methods, package_stub,
+    load_base_arc, package_has_injects, package_has_s3_methods, package_has_schema_semantics,
+    package_stub,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -509,6 +510,21 @@ pub struct Checker {
     /// deliberately narrower than `loaded`: Project keeps the latter as a
     /// union for dplyr NSE gating, while R's search path is file-local.
     pub(crate) bare_loaded: Arc<HashSet<String>>,
+    /// Precomputed search-path order for `bare_loaded` (most recently attached
+    /// first, then remaining known/user-stub packages in fixed order), so hot
+    /// stub lookups iterate only the attached packages instead of scanning all
+    /// embedded packages with SipHash.
+    pub(crate) bare_search_path: Vec<String>,
+    /// Precomputed search-path order for `loaded` (schema lookup).
+    pub(crate) loaded_search_path: Vec<String>,
+    /// Whether any package in `loaded_search_path` may declare schema semantics
+    /// (`schema_effect`, `data_mask`, or `tidy_select`).
+    pub(crate) loaded_has_schema_semantics_package: bool,
+    /// Whether any package in `bare_loaded` may declare `format_template`.
+    pub(crate) bare_has_format_template_package: bool,
+    /// Monotonic counter incremented whenever search path, imports, stubs, or
+    /// selections change, used to validate `fn_diverges_cache`.
+    pub(crate) search_path_epoch: u64,
     /// Per-package export selections on this file's search path. Absent
     /// entries mean `AttachmentSelection::All`.
     pub(crate) bare_selections: Arc<HashMap<String, ry_workspace::AttachmentSelection>>,
@@ -692,6 +708,60 @@ pub struct Checker {
     /// `source_params`, `body`, and live-set membership, which are immutable
     /// after collection.
     fn_rebind_cache: FnRebindCache,
+    /// Per-`(FnTable, search_path_epoch, namespace)` memo for return-blind
+    /// project function divergence (`infer/divergence.rs`).
+    fn_diverges_cache: std::cell::RefCell<FnDivergesCache>,
+    /// Current recursion depth across `walk_stmt`/`infer`/`infer_stmt_value`/
+    /// `trailing_return_type` for depth-gated `stack::grow_depth`.
+    walk_depth: usize,
+    /// Spans of top-level `f <- function(...)` definitions whose lexical
+    /// binding's `fn_sig` is provably unread during the current pass-3 walk.
+    dead_fn_sig_spans: FxSet<Span>,
+}
+
+#[derive(Default)]
+struct FnDivergesCache {
+    fn_table_ptr: usize,
+    search_path_epoch: u64,
+    namespace: Option<String>,
+    /// True when eager top-level attachments exist and the current check runs
+    /// eagerly (before those attachments mask `base`).
+    eager_attachments_pending: bool,
+    /// Functions whose reachable call subgraph has no cycle; safe to reuse
+    /// regardless of the caller's `visited` set.
+    acyclic: FxMap<usize, bool>,
+    /// Functions checked from an empty `visited` set (including cyclic
+    /// subgraphs); safe to reuse whenever `visited.is_empty()`.
+    root: FxMap<usize, bool>,
+}
+
+impl FnDivergesCache {
+    fn clear(&mut self) {
+        self.fn_table_ptr = 0;
+        self.acyclic.clear();
+        self.root.clear();
+    }
+
+    fn sync(
+        &mut self,
+        fn_table_ptr: usize,
+        search_path_epoch: u64,
+        namespace: Option<&str>,
+        eager_attachments_pending: bool,
+    ) {
+        if self.fn_table_ptr != fn_table_ptr
+            || self.search_path_epoch != search_path_epoch
+            || self.namespace.as_deref() != namespace
+            || self.eager_attachments_pending != eager_attachments_pending
+        {
+            self.fn_table_ptr = fn_table_ptr;
+            self.search_path_epoch = search_path_epoch;
+            self.namespace = namespace.map(str::to_owned);
+            self.eager_attachments_pending = eager_attachments_pending;
+            self.acyclic.clear();
+            self.root.clear();
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -751,7 +821,7 @@ impl Checker {
         // Emit parse errors after the collection/refinement passes (both
         // run with emission suppressed), so RY000s lead the diagnostic
         // vector rather than being wiped or buried by it.
-        let scope = self.emit_diagnostics(file);
+        let scope = self.emit_diagnostics_with_scope(file);
         (std::mem::take(&mut self.diagnostics), scope)
     }
 
@@ -787,7 +857,7 @@ impl Checker {
         // previous file must not answer for this one.
         self.leading_dot_chains.clear();
         self.fn_table = Arc::new(FnTable::default());
-        self.fn_rebind_cache.clear();
+        self.clear_fn_table_caches();
         self.return_slots = Arc::new(ReturnSlots::default());
         self.vacuous_guards.clear();
         self.vacuous_helpers.clear();
@@ -868,6 +938,9 @@ impl Checker {
             guarded_null_names: Vec::new(),
             tail_unseen_exit_nulls: Vec::new(),
             fn_rebind_cache: FnRebindCache::default(),
+            fn_diverges_cache: std::cell::RefCell::new(FnDivergesCache::default()),
+            walk_depth: 0,
+            dead_fn_sig_spans: FxSet::default(),
             script_entrypoint: None,
             shadowed_diverging_call_heads: FxSet::default(),
             assertion_probe_spans: Vec::new(),
@@ -889,6 +962,11 @@ impl Checker {
             loaded: Arc::new(HashSet::new()),
             loaded_selections: Arc::new(HashMap::new()),
             bare_loaded: Arc::new(HashSet::new()),
+            bare_search_path: Vec::new(),
+            loaded_search_path: Vec::new(),
+            loaded_has_schema_semantics_package: false,
+            bare_has_format_template_package: false,
+            search_path_epoch: 0,
             bare_selections: Arc::new(HashMap::new()),
             attach_order: Vec::new(),
             eager_attachments: HashSet::new(),
@@ -1002,6 +1080,7 @@ impl Checker {
         self.bare_selections = Arc::new(selections);
         self.executed_attachments.clear();
         self.selective_attached_bindings.clear();
+        self.refresh_search_paths();
     }
 
     /// The file's in-file attachments in search-path source order (excluding
@@ -1025,48 +1104,46 @@ impl Checker {
         use ry_core::walk::{AstNode, Descend, Walk, walk_stmts};
         use std::ops::ControlFlow;
 
-        let collect = |policy: Walk, attached: &mut Vec<String>| {
-            let _ = walk_stmts(
-                stmts,
-                policy,
-                |node: AstNode<'_>, _: usize| -> ControlFlow<(), Descend> {
-                    if let AstNode::Expr(Expr::Call { func, args, .. }) = node
-                        && let Some(call_name) = binding_name(func)
-                        && let Some(parsed) =
-                            ry_workspace::parse_attach_call(call_name, args, |_| true)
-                    {
-                        for (package, _) in parsed.attached_entries(&self.user_stubs) {
-                            if !attached.iter().any(|seen| seen == package) {
-                                attached.push(package.to_owned());
-                            }
-                        }
-                    }
-                    ControlFlow::Continue(Descend::Into)
-                },
-            );
-        };
         // Source order of the attachments that run as the file is sourced
         // decides the search path. A package attached only inside a function
         // body has no known position, so it ranks oldest (lowest priority
         // among this file's attachments) instead of taking a position from
         // where its function happens to be defined.
+        // Walk the AST once using `fn_depth == 0` to separate eager top-level
+        // attachments from nested ones, and skip `stmts_attached_packages`
+        // completely when the file contains no attachment calls at all.
         let mut eager = Vec::new();
-        collect(
-            Walk {
-                fn_bodies: false,
-                ..Walk::ALL
-            },
-            &mut eager,
-        );
         let mut every = Vec::new();
-        collect(Walk::ALL, &mut every);
-        let file_attached = ry_workspace::packages::stmts_attached_packages(
+        let _ = walk_stmts(
             stmts,
-            &self.user_stubs,
-            &self.package_facts.pre_attached,
+            Walk::ALL,
+            |node: AstNode<'_>, fn_depth: usize| -> ControlFlow<(), Descend> {
+                if let AstNode::Expr(Expr::Call { func, args, .. }) = node
+                    && let Some(call_name) = binding_name(func)
+                    && let Some(parsed) = ry_workspace::parse_attach_call(call_name, args, |_| true)
+                {
+                    for (package, _) in parsed.attached_entries(&self.user_stubs) {
+                        if !every.iter().any(|seen| seen == package) {
+                            every.push(package.to_owned());
+                        }
+                        if fn_depth == 0 && !eager.iter().any(|seen| seen == package) {
+                            eager.push(package.to_owned());
+                        }
+                    }
+                }
+                ControlFlow::Continue(Descend::Into)
+            },
         );
-        let selections: HashMap<String, ry_workspace::AttachmentSelection> =
-            file_attached.selections.into_iter().collect();
+        let selections: HashMap<String, ry_workspace::AttachmentSelection> = if every.is_empty() {
+            HashMap::new()
+        } else {
+            let file_attached = ry_workspace::packages::stmts_attached_packages(
+                stmts,
+                &self.user_stubs,
+                &self.package_facts.pre_attached,
+            );
+            file_attached.selections.into_iter().collect()
+        };
         (every, eager, selections)
     }
 
@@ -1122,7 +1199,11 @@ impl Checker {
         let saved_namespace =
             std::mem::replace(&mut self.namespace, function.source_package.clone());
         let outward_writes = function.outward_writes().clone();
-        let default_local_writes = crate::collect::default_local_writes(&function.source_params);
+        let default_local_writes = if function.source_params.iter().any(|p| p.default.is_some()) {
+            crate::collect::default_local_writes(&function.source_params)
+        } else {
+            crate::collect::WriteSet::default()
+        };
         let (outward_rebind_mask, outward_rebind_callees) =
             self.user_fn_outward_rebind_summary(function);
         let diverges_return_blind = self.user_fn_diverges_return_blind(function);
@@ -1151,26 +1232,147 @@ impl Checker {
         seed: &HashMap<String, CallerVisibleSignature>,
         scope: &HashSet<String>,
     ) {
+        if seed.is_empty() {
+            return;
+        }
         let table = Arc::make_mut(&mut self.fn_table);
-        for (name, function) in table.functions.live_iter_mut() {
+        for (name, signature) in seed {
             if scope.contains(name) {
                 continue;
             }
-            if let Some(signature) = seed.get(name) {
+            if let Some(function) = table.functions.live_mut(name) {
                 function.seed_caller_visible_signature(signature);
             }
         }
     }
 
+    /// Clear all `FnTable`-derived caches after an in-place or wholesale
+    /// `fn_table` mutation (such as `record_fn`, `remove_script_live_def`, or
+    /// table resets).
+    pub(crate) fn clear_fn_table_caches(&mut self) {
+        self.fn_rebind_cache.clear();
+        self.fn_diverges_cache.borrow_mut().clear();
+    }
+
+    /// Whether `self.typeshed` still aliases the immutable process-cached
+    /// embedded base database (enabling zero-clone `'static` `StubSig` borrows).
+    #[inline]
+    pub(crate) fn typeshed_is_embedded_base(&self) -> bool {
+        ry_typeshed::is_embedded_base_arc(&self.typeshed)
+    }
+
     // Pass 3: emit diagnostics for this file using the refined tables.
     // Diagnostics are appended to `self.diagnostics`; clear that vec
-    // first if you want only this file's diagnostics. Returns the final
-    // top-level scope (also returned by `check_with_scope`).
-    pub(crate) fn emit_diagnostics(&mut self, file: &SourceFile) -> Scope {
+    // first if you want only this file's diagnostics.
+    pub(crate) fn emit_diagnostics(&mut self, file: &SourceFile) {
+        let _ = self.emit_diagnostics_inner(file, false);
+    }
+
+    // Pass 3 returning the final top-level scope (used by `check_with_scope`).
+    pub(crate) fn emit_diagnostics_with_scope(&mut self, file: &SourceFile) -> Scope {
+        self.emit_diagnostics_inner(file, true)
+    }
+
+    fn index_dead_fn_sig_spans(&mut self, stmts: &[Stmt]) {
+        use ry_core::walk::{AstNode, Descend, Walk, walk_expr, walk_stmts};
+        use std::ops::ControlFlow;
+
+        let has_top_level_fn = stmts.iter().any(|stmt| {
+            matches!(
+                stmt,
+                Stmt::Assign {
+                    target: Expr::Ident { .. },
+                    value: Expr::Function { .. },
+                    ..
+                }
+            )
+        });
+        if !has_top_level_fn {
+            return;
+        }
+        let policy = Walk {
+            dollar_args: false,
+            ..Walk::ALL
+        };
+        let mut referenced: FxSet<&str> = FxSet::default();
+        fn record_ident<'a>(name: &'a str, referenced: &mut FxSet<&'a str>) {
+            referenced.insert(name);
+            let sem = infer::semantic_argument_name(name);
+            referenced.insert(sem);
+            referenced.insert(semantic_lists::bare_name(sem));
+        }
+        fn visit_node<'a>(
+            node: AstNode<'a>,
+            policy: Walk,
+            referenced: &mut FxSet<&'a str>,
+        ) -> ControlFlow<(), Descend> {
+            match node {
+                AstNode::Stmt(Stmt::Assign {
+                    target: Expr::Ident { .. },
+                    value,
+                    ..
+                }) => {
+                    let _ = walk_expr(value, policy, |child, _| {
+                        visit_node(child, policy, referenced)
+                    });
+                    return ControlFlow::Continue(Descend::Skip);
+                }
+                AstNode::Expr(Expr::Function { params, .. })
+                | AstNode::Stmt(Stmt::FunctionDef { params, .. }) => {
+                    for formal in params {
+                        if let Some(default) = &formal.default {
+                            let _ = walk_expr(default, policy, |child, _| {
+                                visit_node(child, policy, referenced)
+                            });
+                        }
+                    }
+                }
+                AstNode::Expr(Expr::Ident { name, .. }) => {
+                    record_ident(name.as_str(), referenced);
+                }
+                AstNode::Expr(Expr::Call { func, .. }) => {
+                    if let Expr::String(name, _) = func.as_ref() {
+                        record_ident(name.as_str(), referenced);
+                    }
+                }
+                _ => {}
+            }
+            ControlFlow::Continue(Descend::Into)
+        }
+        let _ = walk_stmts(stmts, policy, |node, _| {
+            visit_node(node, policy, &mut referenced)
+        });
+        for stmt in stmts {
+            if let Stmt::Assign {
+                target: Expr::Ident { name, .. },
+                value: Expr::Function { span, .. },
+                ..
+            } = stmt
+            {
+                let sem = infer::semantic_argument_name(name);
+                if !referenced.contains(name.as_str())
+                    && !referenced.contains(sem)
+                    && self.fn_table.functions.binds(sem)
+                {
+                    self.dead_fn_sig_spans.insert(*span);
+                }
+            }
+        }
+    }
+
+    fn emit_diagnostics_inner(&mut self, file: &SourceFile, keep_final_scope: bool) -> Scope {
         self.path = file.path.clone();
         self.native_path.clone_from(&file.native_path);
         self.source.clone_from(&file.source);
         self.declaration_findings.clear();
+        self.dead_fn_sig_spans.clear();
+        if !keep_final_scope
+            && !self.capture_scopes
+            && self.assignment_types.is_none()
+            && self.use_capture.is_none()
+        {
+            self.index_dead_fn_sig_spans(&file.stmts);
+        }
         self.reset_attachments(&file.stmts);
         self.escaped_operator_bindings = self
             .external_bindings
@@ -1450,10 +1652,12 @@ impl Checker {
     pub fn set_loaded(&mut self, loaded: HashSet<String>) {
         self.bare_loaded = Arc::new(loaded.clone());
         self.loaded = Arc::new(loaded);
+        self.refresh_search_paths();
     }
 
     pub(crate) fn set_shared_loaded(&mut self, loaded: Arc<HashSet<String>>) {
         self.loaded = loaded;
+        self.refresh_loaded_search_path();
     }
 
     pub(crate) fn set_shared_loaded_selections(
@@ -1461,10 +1665,85 @@ impl Checker {
         selections: Arc<HashMap<String, ry_workspace::AttachmentSelection>>,
     ) {
         self.loaded_selections = selections;
+        self.search_path_epoch = self.search_path_epoch.wrapping_add(1);
     }
 
     pub(crate) fn set_bare_loaded(&mut self, loaded: HashSet<String>) {
         self.bare_loaded = Arc::new(loaded);
+        self.refresh_bare_search_path();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_attach_order(&mut self, order: Vec<String>) {
+        self.attach_order = order;
+        self.refresh_search_paths();
+    }
+
+    pub(crate) fn refresh_search_paths(&mut self) {
+        self.refresh_bare_search_path();
+        self.refresh_loaded_search_path();
+    }
+
+    pub(crate) fn refresh_bare_search_path(&mut self) {
+        self.bare_search_path = self.compute_search_path(&self.bare_loaded);
+        self.bare_has_format_template_package = self
+            .bare_loaded
+            .iter()
+            .any(|pkg| ry_typeshed::package_has_format_template(pkg));
+        self.search_path_epoch = self.search_path_epoch.wrapping_add(1);
+    }
+
+    pub(crate) fn refresh_loaded_search_path(&mut self) {
+        self.loaded_search_path = self.compute_search_path(&self.loaded);
+        self.loaded_has_schema_semantics_package = self
+            .loaded_search_path
+            .iter()
+            .any(|pkg| self.package_may_have_schema_semantics(pkg));
+        self.search_path_epoch = self.search_path_epoch.wrapping_add(1);
+    }
+
+    pub(crate) fn compute_search_path(&self, attached: &HashSet<String>) -> Vec<String> {
+        if attached.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(attached.len());
+        for package in self.attach_order.iter().rev() {
+            if attached.contains(package) {
+                out.push(package.clone());
+            }
+        }
+        let in_file_len = out.len();
+        let in_file =
+            |package: &str, out: &[String]| out[..in_file_len].iter().any(|seen| seen == package);
+        if attached.len() <= 16 {
+            // Collect matching embedded packages and sort them in byte order,
+            // matching `known_packages()`, then append non-known user stubs in
+            // BTreeMap order without scanning all embedded packages.
+            let mut known: Vec<&str> = Vec::new();
+            let mut custom: Vec<&str> = Vec::new();
+            for package in attached {
+                let pkg = package.as_str();
+                if in_file(pkg, &out) {
+                    continue;
+                }
+                if is_known_package(pkg) {
+                    known.push(pkg);
+                } else if pkg != "base" && self.user_stubs.contains_key(pkg) {
+                    custom.push(pkg);
+                }
+            }
+            known.sort_unstable();
+            custom.sort_unstable();
+            out.extend(known.into_iter().map(str::to_owned));
+            out.extend(custom.into_iter().map(str::to_owned));
+        } else {
+            for package in self.available_package_names() {
+                if attached.contains(package) && !in_file(package, &out) {
+                    out.push(package.to_owned());
+                }
+            }
+        }
+        out
     }
 
     pub(crate) fn set_bare_selections(
@@ -1472,6 +1751,7 @@ impl Checker {
         selections: Arc<HashMap<String, ry_workspace::AttachmentSelection>>,
     ) {
         self.bare_selections = selections;
+        self.search_path_epoch = self.search_path_epoch.wrapping_add(1);
     }
 
     pub(crate) fn set_file_search_paths(&mut self, paths: Arc<HashMap<String, FileSearchPath>>) {
@@ -1512,6 +1792,7 @@ impl Checker {
                 .any(|sig| sig.format_template.is_some())
         });
         self.user_stubs = stubs;
+        self.refresh_search_paths();
     }
 
     pub(crate) fn set_box_modules(&mut self, modules: Arc<box_imports::BoxModules>) {
@@ -1539,6 +1820,10 @@ impl Checker {
     /// embedded data and are always scanned.
     pub(crate) fn package_may_declare_s3(&self, package: &str) -> bool {
         ry_typeshed::has_user_stub(&self.user_stubs, package) || package_has_s3_methods(package)
+    }
+
+    pub(crate) fn package_may_have_schema_semantics(&self, package: &str) -> bool {
+        self.user_stubs.contains_key(package) || package_has_schema_semantics(package)
     }
 
     pub(crate) fn package_is_known(&self, package: &str) -> bool {
@@ -1579,6 +1864,7 @@ impl Checker {
     pub fn set_package_facts(&mut self, facts: ry_workspace::PackageFacts) {
         self.namespace = facts.source_package.clone();
         self.package_facts = facts;
+        self.search_path_epoch = self.search_path_epoch.wrapping_add(1);
     }
 
     fn refresh_escaped_bindings(&mut self) {
@@ -1598,6 +1884,7 @@ impl Checker {
         self.imported_from = imports;
         self.method_screens = std::sync::OnceLock::new();
         self.refresh_escaped_bindings();
+        self.search_path_epoch = self.search_path_epoch.wrapping_add(1);
     }
 
     pub fn set_external_s3_methods(&mut self, methods: HashSet<(String, String)>) {
@@ -1619,10 +1906,7 @@ impl Checker {
 }
 
 fn embedded_base() -> Arc<Typeshed> {
-    static BASE: std::sync::OnceLock<Arc<Typeshed>> = std::sync::OnceLock::new();
-    Arc::clone(
-        BASE.get_or_init(|| Arc::new(load_base_cached().expect("typeshed must load").clone())),
-    )
+    load_base_arc().expect("typeshed must load")
 }
 
 /// Span covering the entire file, used as the top-level scope record's

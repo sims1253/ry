@@ -842,20 +842,71 @@ pub(crate) fn is_cli_message_function(name: &str) -> bool {
     )
 }
 
+/// Fast byte-level check for `::` without constructing a `StrSearcher`.
+#[inline]
+pub(crate) fn has_double_colon(name: &str) -> bool {
+    let mut prev_colon = false;
+    for &b in name.as_bytes() {
+        if b == b':' {
+            if prev_colon {
+                return true;
+            }
+            prev_colon = true;
+        } else {
+            prev_colon = false;
+        }
+    }
+    false
+}
+
+/// Fast byte-level check for `:::` without constructing a `StrSearcher`.
+#[inline]
+pub(crate) fn has_triple_colon(name: &str) -> bool {
+    let mut run = 0u8;
+    for &b in name.as_bytes() {
+        if b == b':' {
+            run += 1;
+            if run == 3 {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
+}
+
+/// Fast byte-level equivalent of `name.rsplit_once("::")`.
+#[inline]
+pub(crate) fn rsplit_double_colon(name: &str) -> Option<(&str, &str)> {
+    let bytes = name.as_bytes();
+    let mut i = bytes.len();
+    while i >= 2 {
+        i -= 1;
+        if bytes[i] == b':' && bytes[i - 1] == b':' {
+            return Some((&name[..i - 1], &name[i + 1..]));
+        }
+    }
+    None
+}
+
 /// Extract the bare function name from a potentially qualified callee,
 /// stripping any `pkg::` or `pkg:::` prefix.
+#[inline]
 pub(crate) fn bare_name(name: &str) -> &str {
-    name.rsplit_once("::").map(|(_, bare)| bare).unwrap_or(name)
+    rsplit_double_colon(name).map_or(name, |(_, bare)| bare)
 }
 
 /// `name` without its `package::` or `package:::` prefix, or `None` when it
 /// is not qualified by exactly that package.
+#[inline]
 pub(crate) fn strip_package<'a>(name: &'a str, package: &str) -> Option<&'a str> {
-    let (prefix, bare) = name.rsplit_once("::")?;
+    let (prefix, bare) = rsplit_double_colon(name)?;
     (prefix.trim_suffix(':') == package).then_some(bare)
 }
 
 /// Whether a `pkg::` or `pkg:::` prefix on `name` denotes the `base` package.
+#[inline]
 pub(crate) fn is_base_qualified(name: &str) -> bool {
     strip_package(name, "base").is_some()
 }

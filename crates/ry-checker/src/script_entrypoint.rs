@@ -959,7 +959,7 @@ impl Checker {
         self.fn_table = Arc::new(FnTable::default());
         self.return_slots = Arc::new(ReturnSlots::default());
         self.known_vars = Arc::new(std::collections::HashSet::new());
-        self.fn_rebind_cache.clear();
+        self.clear_fn_table_caches();
         self.reset_opacity_capture();
         self.rebuild_file_indexes(&file.stmts);
         self.load_hook_frames.clear();
@@ -1168,7 +1168,7 @@ impl Checker {
             let id = FunctionId::new(&self.path, *span);
             let effects = body_script_effects(body);
             let _ = self.record_fn(raw_name.clone(), params, body.clone(), *span);
-            self.fn_rebind_cache.clear();
+            self.clear_fn_table_caches();
             if let Some(state) = self.script_entrypoint.as_mut() {
                 state.live_defs.insert(raw_name.clone(), id);
                 if effects.has_source || effects.has_setwd {
@@ -1241,7 +1241,6 @@ impl Checker {
         if removed_from_state || removed_from_table {
             // Also remove a backtick/plain equivalent if the same semantic
             // spelling was bound earlier.
-            self.fn_rebind_cache.clear();
             let semantic = semantic_argument_name(name);
             if let Some(state) = self.script_entrypoint.as_mut() {
                 state.fn_effects.remove(name);
@@ -1257,6 +1256,7 @@ impl Checker {
                     .functions
                     .remove_live(semantic);
             }
+            self.clear_fn_table_caches();
         }
     }
 
@@ -1372,7 +1372,7 @@ impl Checker {
         }
         table.may_install_bindings = true;
         table.unproven_top_level = true;
-        self.fn_rebind_cache.clear();
+        self.clear_fn_table_caches();
         if let Some(state) = self.script_entrypoint.as_mut() {
             state.fn_effects.clear();
             state.refinement_deps.clear();

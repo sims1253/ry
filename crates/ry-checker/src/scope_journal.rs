@@ -128,6 +128,9 @@ impl BindingState {
         );
         put_persistent(&mut scope.value_origins, name.clone(), self.value_origin);
         marker(&mut scope.lexical_functions, &name, self.lexical);
+        if (self.lexical || self.lexical_definition.is_some()) && infer::is_quoted_name(&name) {
+            scope.quoted_lexical_keys = true;
+        }
         put_persistent(
             &mut scope.lexical_definitions,
             name.clone(),
@@ -163,6 +166,11 @@ impl AssignmentUndo {
             if self.removed_markers & (1 << index) != 0 {
                 set.insert(name.clone());
             }
+        }
+        if ((self.removed_markers & (1 << 6) != 0) || self.lexical_definition.is_some())
+            && infer::is_quoted_name(&name)
+        {
+            scope.quoted_lexical_keys = true;
         }
         put_persistent(
             &mut scope.lexical_definitions,
@@ -641,6 +649,12 @@ impl Scope {
                 Undo::Assignment(name, state) => state.restore(self, name),
                 Undo::Binding(name, state) => state.restore(self, name),
                 Undo::Marker(kind, name, present) => {
+                    if matches!(kind, MarkerKind::Lexical)
+                        && present
+                        && infer::is_quoted_name(&name)
+                    {
+                        self.quoted_lexical_keys = true;
+                    }
                     let set = match kind {
                         MarkerKind::ListOrigin => &mut self.list_origin_bindings,
                         MarkerKind::Lexical => &mut self.lexical_functions,
@@ -655,6 +669,9 @@ impl Scope {
                     }
                 }
                 Undo::LexicalDefinition(name, previous) => {
+                    if previous.is_some() && infer::is_quoted_name(&name) {
+                        self.quoted_lexical_keys = true;
+                    }
                     put_persistent(&mut self.lexical_definitions, name, previous);
                 }
                 Undo::ValueOrigin(name, previous) => {

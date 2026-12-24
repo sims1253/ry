@@ -991,18 +991,18 @@ expression: snapshots
       message: "syntax error: unparseable region (recovered tree may be unreliable)"
       severity: error
       span:
-        column: 2
-        end: 189
-        line: 3
-        start: 156
-    - code: RY000
-      message: "syntax error: unparseable region (recovered tree may be unreliable)"
-      severity: error
-      span:
         column: 15
         end: 170
         line: 3
         start: 169
+    - code: RY000
+      message: "syntax error: unparseable region (recovered tree may be unreliable)"
+      severity: error
+      span:
+        column: 8
+        end: 179
+        line: 4
+        start: 179
     - code: RY000
       message: "syntax error: unparseable region (recovered tree may be unreliable)"
       severity: error

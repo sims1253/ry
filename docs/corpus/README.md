@@ -24,14 +24,6 @@ gives the version that produced its diagnostics.
 The [instruction baseline](instructions-baseline.json) records the fixed performance
 sample. See the [measurement guide](instructions.md) for local runs and CI deltas.
 
-## OOPSLA'20 contract-failure audit
-
-[`oopsla20-contract-audit.md`](oopsla20-contract-audit.md) audits `RY092`,
-`RY090`/`RY091`, `RY061`, and `RY114` against the empirical R contract-failure
-classes from Turcotte et al. (OOPSLA 2020) — matrix/vector, scalar/vector,
-`NULL`, `tbl_df`/`data.frame`, `factor`/`character`, and `integer`/`double` —
-and records the coercion/inheritance rules guiding #818 and #1018.
-
 ## Readable message ledger
 
 [`posit-messages-0.9.json`](posit-messages-0.9.json) records the message and

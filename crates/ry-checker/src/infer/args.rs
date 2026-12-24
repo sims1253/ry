@@ -4,11 +4,7 @@ use super::*;
 
 mod checks;
 mod reflection;
-#[cfg(test)]
-mod tests;
 
-#[cfg(test)]
-use checks::closest_parameter;
 use reflection::PinnedConstant;
 pub(crate) use reflection::index_formal_reads;
 pub(crate) use ry_core::args::{

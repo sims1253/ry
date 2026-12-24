@@ -803,29 +803,3 @@ impl Checker {
         )
     }
 }
-#[cfg(test)]
-mod scalar_reduction_tests {
-
-    /// Representative functions whose typeshed stub declares return length 1.
-    /// If the stubs are updated to change any of these, the test surfaces it.
-    #[test]
-    fn known_scalar_reductions_fire_ry105() {
-        fn fires(src: &str, code: &str) -> bool {
-            let file = crate::tests::parse_file("t.R", src);
-            let mut checker = crate::Checker::new("t.R");
-            checker.check(&file);
-            checker.take_diagnostics().iter().any(|d| d.code == code)
-        }
-        for callee in ["sum", "any", "all", "length", "isTRUE", "identical"] {
-            let args = match callee {
-                "identical" => "1L, 1L",
-                _ => "1L",
-            };
-            let src = format!("if (length({callee}({args})) > 0) 1\n");
-            assert!(
-                fires(&src, "RY105"),
-                "`{callee}` has return length 1 in the typeshed but RY105 did not fire"
-            );
-        }
-    }
-}

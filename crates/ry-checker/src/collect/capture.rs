@@ -814,43 +814,6 @@ fn capture_signature_arguments(signature: &FunctionSig, args: &[Arg], captured: 
     }
 }
 
-/// Sparse one-time inventory: only signatures with capture metadata allocate
-/// an entry. Multiple packages with the same bare name retain their union;
-/// each signature keeps its package so a user stub can replace it.
-#[cfg(test)]
-pub(super) fn promise_capture_index() -> &'static CaptureIndex {
-    static INDEX: std::sync::OnceLock<CaptureIndex> = std::sync::OnceLock::new();
-    INDEX.get_or_init(|| {
-        let mut index = CaptureIndex::new();
-        let mut add = |package: &'static str, typeshed: &'static ry_typeshed::Typeshed| {
-            for (name, signature) in &typeshed.functions {
-                if signature
-                    .eval
-                    .values()
-                    .any(|mode| *mode == EvalMode::CapturesPromise)
-                {
-                    index
-                        .entry(name.clone())
-                        .or_default()
-                        .push((package, signature));
-                }
-            }
-        };
-        if let Ok(base) = ry_typeshed::load_base_cached() {
-            add("base", base);
-        }
-        for &package in ry_typeshed::packages_with_captures_promise() {
-            if let Some(typeshed) = ry_typeshed::load_package(package) {
-                add(package, typeshed);
-            }
-        }
-        index
-    })
-}
-
-#[cfg(test)]
-type CaptureIndex = std::collections::HashMap<String, Vec<(&'static str, &'static FunctionSig)>>;
-
 /// Whether a `.(parameter)` unquote anywhere inside the expression —
 /// including inside braced statement blocks — references `parameter`.
 fn bquote_references_parameter(expression: &Expr, parameter: &str) -> bool {

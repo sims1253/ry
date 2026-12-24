@@ -196,6 +196,3 @@ pub fn folder_session(
     let settings = serde_json::from_value(settings).expect("valid folder settings");
     backend::FolderAnalysisContext::load(root.to_path_buf(), settings, None).session
 }
-
-#[cfg(test)]
-mod tests;

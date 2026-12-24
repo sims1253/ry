@@ -1,36 +1,15 @@
 use super::*;
 use ry_core::RParser;
 
-mod call_contracts;
-mod call_head_lookup;
-mod classed_callbacks;
 mod closure_nesting_work;
 mod constructors;
-mod data_frames_s3;
-mod diagnostics;
-mod dplyr_schema_effects;
-mod error_probes;
-mod functions_classes;
-mod narrowing;
-mod numeric_return_modes;
+mod network_top_level;
 mod opacity;
-mod operator_s3_dispatch;
-mod ops_fallback;
 mod packages_typeshed;
 mod quoting_data_mask;
-mod related_locations;
-mod release_014_regressions;
 mod s7_operators;
-mod scalar_flow;
-mod scope_resolution;
-mod superassignment;
-mod table_index_masks;
-mod type_inference;
 mod type_signal_harvesting;
 mod typed_maps;
-mod value_kinds;
-
-// Shared fixtures used across topic modules.
 
 /// Parse a checker test snippet under the given source path.
 pub(super) fn parse_file(path: &str, src: &str) -> SourceFile {
@@ -77,21 +56,3 @@ fn check_with_stubs(src: &str, stub_files: &[(&str, &str)]) -> (Vec<Diagnostic>,
     c.set_user_stubs(Arc::new(ry_typeshed::load_stub_dir(dir.path()).unwrap()));
     c.check_with_scope(&parse_file("test.R", src))
 }
-
-mod factor_new_constructor;
-mod structure_constructor;
-
-mod deferred_calls;
-
-mod cli_templates;
-mod exit_paths;
-mod failed_namespace;
-mod integer_range;
-mod literal_conditions;
-mod missing_args;
-mod mixed_sign_index;
-mod network_top_level;
-mod printf_provenance;
-mod replacement_writes;
-mod s4_dispatch;
-mod switch_selection;

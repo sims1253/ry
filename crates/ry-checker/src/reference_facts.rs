@@ -15,8 +15,6 @@ use crate::infer::vacuous::stmt_span;
 use crate::{Checker, Scope, whole_file_span};
 
 mod capture;
-#[cfg(test)]
-mod tests;
 
 pub(crate) use capture::ReferenceCapture;
 

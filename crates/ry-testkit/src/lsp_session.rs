@@ -280,14 +280,6 @@ impl LspSession {
         })
     }
 
-    /// Whether a message already read after `mark` satisfies `predicate`,
-    /// without waiting for more.
-    pub fn routed_after(&self, mark: u64, predicate: impl Fn(&Value) -> bool) -> bool {
-        self.pending
-            .iter()
-            .any(|message| message.sequence > mark && predicate(&message.value))
-    }
-
     /// Wait for the target URI's `publishDiagnostics` after `mark`,
     /// then drain every other `publishDiagnostics` that arrives within
     /// `idle_timeout` of the previous message. Returns a `BTreeMap` of

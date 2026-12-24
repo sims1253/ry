@@ -481,8 +481,6 @@ pub struct Checker {
     uncomputed_returns: FxSet<usize>,
     // Optional named dependencies for the next incremental project check.
     refinement_dependencies: Option<HashMap<String, HashSet<String>>>,
-    #[cfg(test)]
-    refinement_counts: HashMap<String, usize>,
     // Statement blocks walked, so tests can bound the work per nesting
     // level (#893).
     #[cfg(test)]
@@ -953,8 +951,6 @@ impl Checker {
             refinement_reads: std::cell::RefCell::new(None),
             uncomputed_returns: FxSet::default(),
             refinement_dependencies: None,
-            #[cfg(test)]
-            refinement_counts: HashMap::new(),
             #[cfg(test)]
             block_walks: 0,
             inferring: Vec::new(),

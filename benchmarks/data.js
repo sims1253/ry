@@ -1,186 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797957484618,
+  "lastUpdate": 1798083686699,
   "repoUrl": "https://github.com/sims1253/ry",
   "entries": {
     "ry performance": [
-      {
-        "commit": {
-          "author": {
-            "email": "dev.scholz@mailbox.org",
-            "name": "Maximilian Scholz",
-            "username": "sims1253"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "4e3b708a6c5961858f668f31b83f02c217dd6db2",
-          "message": "Merge pull request #391 from sims1253/feat/linux-armhf-alpine-targets\n\nfeat(release): add linux-armhf and alpine (musl) release targets",
-          "timestamp": "2026-09-13T18:12:25+02:00",
-          "tree_id": "76824d944ea3b821fc4fab5d85c8f0cbd8dfdf6d",
-          "url": "https://github.com/sims1253/ry/commit/4e3b708a6c5961858f668f31b83f02c217dd6db2"
-        },
-        "date": 1789316234248,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "core/check_branch_scopes/1024",
-            "value": 1076937.8189251968,
-            "range": "1075888.19–1078501.57",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_branch_scopes/128",
-            "value": 385616.52490219194,
-            "range": "385185.28–386146.89",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_if_expression_scopes/one_arm/1024",
-            "value": 3915211.330706234,
-            "range": "3909502.85–3920806.86",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_if_expression_scopes/one_arm/128",
-            "value": 553770.8250807885,
-            "range": "553151.23–554529.63",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_if_expression_scopes/two_arms/1024",
-            "value": 6859513.575856978,
-            "range": "6848747.23–6870708.47",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_if_expression_scopes/two_arms/128",
-            "value": 948395.0449260802,
-            "range": "947440.53–949412.48",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_project_glue",
-            "value": 8738811.741272036,
-            "range": "8642940.19–8873504.64",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/and/1024",
-            "value": 4750374.298955438,
-            "range": "4717543.76–4795537.85",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/and/128",
-            "value": 1027543.248774848,
-            "range": "1026289.36–1028709.53",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/assert/1024",
-            "value": 1784170.6714546892,
-            "range": "1782870.54–1786082.20",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/assert/128",
-            "value": 648285.4789032084,
-            "range": "647750.51–648935.90",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/or/1024",
-            "value": 4744895.444438789,
-            "range": "4738226.58–4751906.95",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_selected_branch_scopes/or/128",
-            "value": 1024059.5814356941,
-            "range": "1022894.72–1025367.40",
-            "unit": "ns"
-          },
-          {
-            "name": "core/check_single_synthetic",
-            "value": 62471063.56666666,
-            "range": "61237508.13–63600778.22",
-            "unit": "ns"
-          },
-          {
-            "name": "core/lsp_edit_sim",
-            "value": 8218270.478959386,
-            "range": "8207454.77–8228472.11",
-            "unit": "ns"
-          },
-          {
-            "name": "core/parse_large",
-            "value": 4400258.827427907,
-            "range": "4392810.27–4409585.73",
-            "unit": "ns"
-          },
-          {
-            "name": "core/warm_edit_dependent",
-            "value": 8194717.287696567,
-            "range": "8181593.72–8210923.64",
-            "unit": "ns"
-          },
-          {
-            "name": "core/warm_edit_leaf",
-            "value": 3175946.2709114356,
-            "range": "3152205.97–3202932.96",
-            "unit": "ns"
-          },
-          {
-            "name": "core/warm_edit_library",
-            "value": 9972425.209330924,
-            "range": "9948375.81–10000132.75",
-            "unit": "ns"
-          },
-          {
-            "name": "core/warm_edit_sparse_callers",
-            "value": 2071962.501842585,
-            "range": "2063438.14–2082088.95",
-            "unit": "ns"
-          },
-          {
-            "name": "cli/executable",
-            "value": 9050056,
-            "unit": "bytes"
-          },
-          {
-            "name": "vscode/javascript",
-            "value": 754996,
-            "unit": "bytes"
-          },
-          {
-            "name": "vscode/vsix-without-server",
-            "value": 214000,
-            "unit": "bytes"
-          },
-          {
-            "name": "zed/wasm",
-            "value": 394760,
-            "unit": "bytes"
-          },
-          {
-            "name": "vscode/activation",
-            "value": 157.27472200000193,
-            "range": "143.39–237.43",
-            "unit": "ms",
-            "extra": "VS Code 1.90.2; median of 5 fresh hosts; samples: 143.3880900000222, 146.3162139999913, 157.27472200000193, 162.75897199998144, 237.4296350000077"
-          },
-          {
-            "name": "vscode/activation-to-first-diagnostic",
-            "value": 507.775290999969,
-            "range": "450.79–639.70",
-            "unit": "ms",
-            "extra": "VS Code 1.90.2; median of 5 fresh hosts; samples: 450.7879060000414, 468.93296000000555, 507.775290999969, 510.9694119999767, 639.699747000006"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -75218,6 +75040,219 @@ window.BENCHMARK_DATA = {
           {
             "name": "server/unrelated-file/p95",
             "value": 181.455515,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "dev.scholz@mailbox.org",
+            "name": "Maximilian Scholz",
+            "username": "sims1253"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f7c829426ed2e9c4fbeee21138e54aaa906f9fa2",
+          "message": "perf: cut checker runtime 4-5x on real packages and up to 13.6x on guarded scopes (#1106)\n\n* perf: cut checker runtime 4-5x on real packages and up to 13.6x on guarded scopes\n\nEliminate repeated typeshed decompression/scanning, redundant AST passes,\nper-node stack-growth probes, and quadratic call-graph re-walks across\nry-typeshed, ry-core, ry-workspace, and ry-checker with zero semantic changes:\n\n- ry-typeshed: build-time StubFlags, eval/captures_promise function tables,\n  binary-searched PACKAGE_SPECS, zero-unsafe FxHasher, 3-byte\n  StandardSymbolFlags bitmask, load_base_arc, zero-alloc serde visitors, and\n  O(1) TypeshedIndexCache.\n- ry-core: depth-gated stack::grow_depth, zero-alloc walk_stmts<'a> borrowing\n  and leaf fast-paths, GrammarIds kind_id/field_id tables, zero-copy\n  text_slice/decode_name_token, and single-pass collect_lexical_and_syntax\n  with CursorPool.\n- ry-workspace: fast-path NAMESPACE parser with exact fallback to RParser,\n  and package_has_attaches prefiltering in packages::attaching.\n- ry-checker: precomputed search paths, Arc<UserFn> and zero-clone StubSig,\n  byte-level name/operator/rebind helpers, early call-head/destructuring\n  ordering, cached BodyBoundNames and shared user_fn_force_summary,\n  single-pass BodyParamScan, cycle-safe fn_diverges_cache, Pass-2 top-level\n  function reuse with dead_fn_sig_spans, and single-pass attachment scan.\n\nMeasured Callgrind instruction counts (RAYON_NUM_THREADS=1):\n- purrr: 3,962.6M -> 998.0M Ir (3.97x)\n- glue:    860.7M -> 179.0M Ir (4.81x)\n\n* fix: restore dataset filters, isolate mutable stub indexes, and tighten fallback scans\n\nAddress PR review findings from Greptile and CodeRabbit:\n\n- ry-checker/resolve.rs: unify the post-base fallback rung predicate in\n  package_in_fallback_rung and restore excluded_namespace_import and\n  package_may_attach_name checks in resolve_typeshed_value (plus matching\n  p.in_r_search_path for base fallback).\n- ry-typeshed: gate TypeshedIndexCache behind a private frozen flag set only\n  on process-cached embedded stubs; reset frozen and clear cached indexes on\n  Clone so callers can mutate public Typeshed fields without reading stale\n  answers.\n- ry-checker: add find_in_available_packages two-way merge of sorted embedded\n  candidates with known-package user_stubs overrides so fallback precedence\n  matches available_package_names() across injects, s3_methods, and inherited\n  eval metadata.\n- ry-workspace/packages.rs: reject trailing/empty commas inside c(...)\n  exclusion lists and require same-line whitespace before directive '(' in\n  parse_namespace_fast so edge cases fall back to RParser.\n\n* refactor: unify stub provenance rungs and align schema-semantics prefilter\n\nAddress all seven OpenCodeReview findings on PR #1106:\n\n- ry-typeshed & ry-checker: move FunctionSig::has_schema_semantics into\n  ry-typeshed and gate package/base schema prefilters on schema_semantics\n  (schema_effect, data_mask, or tidy_select) so mask-eval-only packages\n  (such as ggplot2) are not skipped during resolve_schema_sig.\n- ry-checker/resolve.rs: extract resolve_in_rung_order so all five stub\n  resolvers share one provenance order; replace base_sig_fast with borrowed\n  BaseSigRef so custom base overrides clone at most once on a winning rung;\n  fix the garbled open_stubs doc comment.\n- ry-checker/lib.rs: bump search_path_epoch in set_shared_loaded_selections\n  and deduplicate index_dead_fn_sig_spans into one shared visit_node helper.\n- ry-checker/box_imports.rs: restore stmts_may_attach_name's doc comment and\n  document collect_box_use_attached_names's early return on opaque args.\n\n* fix: harden divergence cache invalidation, quoted-key tracking, and base Arc check\n\nAddress all nine OpenCodeReview findings and harden FnDivergesCache context keys:\n\n- ry-checker/lib.rs, script_entrypoint.rs, collect.rs, infer/divergence.rs:\n  add clear_fn_table_caches() so every in-place or wholesale fn_table mutation\n  (record_fn, remove_script_live_def, degrade_script_source_effect, collect_fns,\n  reset) clears fn_diverges_cache alongside fn_rebind_cache; include\n  eager_attachments_pending in FnDivergesCache::sync so pending top-level\n  attachments cannot poison deferred function-body divergence results.\n- ry-typeshed & ry-checker: replace Checker::typeshed_is_embedded_base bool\n  with ry_typeshed::is_embedded_base_arc(&self.typeshed) (Arc::ptr_eq), so\n  Arc::make_mut on checker.typeshed immediately disables static borrows.\n- ry-checker/infer/loops.rs & scope_journal.rs: propagate quoted_lexical_keys\n  across join_path and journal restores so has_quoted_bindings() never drops\n  alternate-spelling checks after branch merges or rollbacks.\n- ry-checker/infer/call_effect.rs: restore has_triple_colon check in\n  trusted_external_call so mixed pkg:::sub::fn chains stay rejected.\n- ry-checker/definitions.rs & lib.rs: remove eager-cloning live_iter_mut and\n  use per-key live_mut in seed_caller_visible_signatures; prune\n  quoted_semantic_names in remove_live when no quoted spelling remains.\n- ry-checker/infer/args/checks.rs & reflection.rs: hoist a single shared\n  MAX_FORCE_PROPAGATION_DEPTH constant, lazily hoist callee-invariant\n  default_local_writes and enclosing_frame_bindings in\n  project_callee_forces_wanted, and collapse unreachable leaf arms in\n  scan_expr_inner.",
+          "timestamp": "2026-12-24T04:25:26+01:00",
+          "tree_id": "4f0e7bcee02332f02996598683bb55dbc18eb039",
+          "url": "https://github.com/sims1253/ry/commit/f7c829426ed2e9c4fbeee21138e54aaa906f9fa2"
+        },
+        "date": 1798083686517,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "core/check_branch_scopes/1024",
+            "value": 6178619.653899308,
+            "range": "6169888.22–6188131.84",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_branch_scopes/128",
+            "value": 1612976.3487030112,
+            "range": "1609876.58–1617467.91",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_if_expression_scopes/one_arm/1024",
+            "value": 5373227.962076965,
+            "range": "5351572.69–5405952.33",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_if_expression_scopes/one_arm/128",
+            "value": 821190.3237798627,
+            "range": "819982.18–822671.40",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_if_expression_scopes/two_arms/1024",
+            "value": 4636249.93184638,
+            "range": "4621439.09–4660124.64",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_if_expression_scopes/two_arms/128",
+            "value": 714323.3478323926,
+            "range": "712395.16–717219.67",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_project_glue",
+            "value": 14653345.780794779,
+            "range": "14438056.66–14948601.83",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/and/1024",
+            "value": 6935814.3542633355,
+            "range": "6926009.91–6946911.54",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/and/128",
+            "value": 1659205.6299724816,
+            "range": "1644245.69–1685227.06",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/assert/1024",
+            "value": 6860958.111321208,
+            "range": "6847831.53–6875389.72",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/assert/128",
+            "value": 1622332.8182779583,
+            "range": "1620322.21–1624638.01",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/or/1024",
+            "value": 6751394.423970915,
+            "range": "6742187.60–6762761.48",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_selected_branch_scopes/or/128",
+            "value": 1512012.6196681948,
+            "range": "1505884.75–1520087.72",
+            "unit": "ns"
+          },
+          {
+            "name": "core/check_single_synthetic",
+            "value": 170861552,
+            "range": "166973489.89–175150900.30",
+            "unit": "ns"
+          },
+          {
+            "name": "core/lsp_edit_sim",
+            "value": 10914183.979710886,
+            "range": "10870726.07–10962230.81",
+            "unit": "ns"
+          },
+          {
+            "name": "core/parse_large",
+            "value": 5346253.209902441,
+            "range": "5338245.40–5355059.31",
+            "unit": "ns"
+          },
+          {
+            "name": "core/warm_edit_dependent",
+            "value": 10713760.262443557,
+            "range": "10665556.44–10765835.19",
+            "unit": "ns"
+          },
+          {
+            "name": "core/warm_edit_leaf",
+            "value": 1640825.5746393637,
+            "range": "1630206.60–1651670.47",
+            "unit": "ns"
+          },
+          {
+            "name": "core/warm_edit_library",
+            "value": 14234496.72865949,
+            "range": "14118381.44–14354111.34",
+            "unit": "ns"
+          },
+          {
+            "name": "core/warm_edit_sparse_callers",
+            "value": 1354640.6279184169,
+            "range": "1342417.37–1366314.90",
+            "unit": "ns"
+          },
+          {
+            "name": "cli/executable",
+            "value": 13488872,
+            "unit": "bytes"
+          },
+          {
+            "name": "vscode/javascript",
+            "value": 366373,
+            "unit": "bytes"
+          },
+          {
+            "name": "vscode/vsix-without-server",
+            "value": 222335,
+            "unit": "bytes"
+          },
+          {
+            "name": "zed/wasm",
+            "value": 320068,
+            "unit": "bytes"
+          },
+          {
+            "name": "vscode/activation",
+            "value": 107.79951500007883,
+            "range": "85.81–118.05",
+            "unit": "ms",
+            "extra": "VS Code 1.90.2; median of 5 fresh hosts; samples: 85.80961400002707, 107.255707000033, 107.79951500007883, 112.87398300005589, 118.04922299995087"
+          },
+          {
+            "name": "vscode/activation-to-first-diagnostic",
+            "value": 502.2119070000481,
+            "range": "487.41–576.28",
+            "unit": "ms",
+            "extra": "VS Code 1.90.2; median of 5 fresh hosts; samples: 487.4089680000907, 487.564870000002, 502.2119070000481, 570.1718080000719, 576.2761790000368"
+          },
+          {
+            "name": "server/startup-median",
+            "value": 196.575048,
+            "unit": "ms"
+          },
+          {
+            "name": "server/cross-file-caller/median",
+            "value": 182.199653,
+            "unit": "ms"
+          },
+          {
+            "name": "server/cross-file-caller/p95",
+            "value": 182.375174,
+            "unit": "ms"
+          },
+          {
+            "name": "server/local-clean/median",
+            "value": 182.003994,
+            "unit": "ms"
+          },
+          {
+            "name": "server/local-clean/p95",
+            "value": 182.165166,
+            "unit": "ms"
+          },
+          {
+            "name": "server/unrelated-file/median",
+            "value": 182.080916,
+            "unit": "ms"
+          },
+          {
+            "name": "server/unrelated-file/p95",
+            "value": 182.184751,
             "unit": "ms"
           }
         ]

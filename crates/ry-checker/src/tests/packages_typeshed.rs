@@ -2677,3 +2677,16 @@ fn known_package_override_keeps_fixed_fallback_precedence() {
         "dplyr override for unnest must precede tidyr for inherited eval metadata: {eval_diags:?}"
     );
 }
+
+#[test]
+fn resolve_schema_sig_includes_mask_eval_only_packages() {
+    // ggplot2 has `data_mask` (`aes`) with no `schema_effect`; `resolve_schema_sig`
+    // must still see it rather than skipping the package rung.
+    let mut checker = Checker::new("schema_mask_only.R");
+    checker.set_loaded(HashSet::from(["ggplot2".to_string()]));
+    let resolved = checker.resolve_schema_sig("aes");
+    assert!(
+        resolved.is_some(),
+        "mask-eval-only stub ggplot2::aes must resolve via resolve_schema_sig"
+    );
+}

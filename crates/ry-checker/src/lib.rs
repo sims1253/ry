@@ -132,7 +132,7 @@ use ry_typeshed::{
     DefaultCurrentScope, EvalMode, FunctionSig, Globals, HigherOrderResultKind, HigherOrderSpec,
     InjectionMode, JsonLength, JsonMode, JsonRType, ParamSpec, ReturnLengthSpec, ReturnModeSpec,
     ReturnSlot, ReturnSpec, SchemaEffect, ScopeEffect, Typeshed, is_known_package, known_packages,
-    load_base_arc, package_has_injects, package_has_s3_methods, package_has_schema_effect,
+    load_base_arc, package_has_injects, package_has_s3_methods, package_has_schema_semantics,
     package_stub,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -517,8 +517,9 @@ pub struct Checker {
     pub(crate) bare_search_path: Vec<String>,
     /// Precomputed search-path order for `loaded` (schema lookup).
     pub(crate) loaded_search_path: Vec<String>,
-    /// Whether any package in `loaded_search_path` may declare `schema_effect`.
-    pub(crate) loaded_has_schema_effect_package: bool,
+    /// Whether any package in `loaded_search_path` may declare schema semantics
+    /// (`schema_effect`, `data_mask`, or `tidy_select`).
+    pub(crate) loaded_has_schema_semantics_package: bool,
     /// Whether any package in `bare_loaded` may declare `format_template`.
     pub(crate) bare_has_format_template_package: bool,
     /// Monotonic counter incremented whenever search path, imports, stubs, or
@@ -949,7 +950,7 @@ impl Checker {
             bare_loaded: Arc::new(HashSet::new()),
             bare_search_path: Vec::new(),
             loaded_search_path: Vec::new(),
-            loaded_has_schema_effect_package: false,
+            loaded_has_schema_semantics_package: false,
             bare_has_format_template_package: false,
             search_path_epoch: 0,
             typeshed_is_embedded_base: true,
@@ -1269,67 +1270,46 @@ impl Checker {
             referenced.insert(sem);
             referenced.insert(semantic_lists::bare_name(sem));
         }
-        fn scan_expr<'a>(expr: &'a Expr, policy: Walk, referenced: &mut FxSet<&'a str>) {
-            let _ = walk_expr(expr, policy, |node, _| -> ControlFlow<(), Descend> {
-                match node {
-                    AstNode::Stmt(Stmt::Assign {
-                        target: Expr::Ident { .. },
-                        value,
-                        ..
-                    }) => {
-                        scan_expr(value, policy, referenced);
-                        return ControlFlow::Continue(Descend::Skip);
-                    }
-                    AstNode::Expr(Expr::Function { params, .. })
-                    | AstNode::Stmt(Stmt::FunctionDef { params, .. }) => {
-                        for formal in params {
-                            if let Some(default) = &formal.default {
-                                scan_expr(default, policy, referenced);
-                            }
-                        }
-                    }
-                    AstNode::Expr(Expr::Ident { name, .. }) => {
-                        record_ident(name.as_str(), referenced);
-                    }
-                    AstNode::Expr(Expr::Call { func, .. }) => {
-                        if let Expr::String(name, _) = func.as_ref() {
-                            record_ident(name.as_str(), referenced);
-                        }
-                    }
-                    _ => {}
-                }
-                ControlFlow::Continue(Descend::Into)
-            });
-        }
-        let _ = walk_stmts(stmts, policy, |node, _| -> ControlFlow<(), Descend> {
+        fn visit_node<'a>(
+            node: AstNode<'a>,
+            policy: Walk,
+            referenced: &mut FxSet<&'a str>,
+        ) -> ControlFlow<(), Descend> {
             match node {
                 AstNode::Stmt(Stmt::Assign {
                     target: Expr::Ident { .. },
                     value,
                     ..
                 }) => {
-                    scan_expr(value, policy, &mut referenced);
+                    let _ = walk_expr(value, policy, |child, _| {
+                        visit_node(child, policy, referenced)
+                    });
                     return ControlFlow::Continue(Descend::Skip);
                 }
                 AstNode::Expr(Expr::Function { params, .. })
                 | AstNode::Stmt(Stmt::FunctionDef { params, .. }) => {
                     for formal in params {
                         if let Some(default) = &formal.default {
-                            scan_expr(default, policy, &mut referenced);
+                            let _ = walk_expr(default, policy, |child, _| {
+                                visit_node(child, policy, referenced)
+                            });
                         }
                     }
                 }
                 AstNode::Expr(Expr::Ident { name, .. }) => {
-                    record_ident(name.as_str(), &mut referenced);
+                    record_ident(name.as_str(), referenced);
                 }
                 AstNode::Expr(Expr::Call { func, .. }) => {
                     if let Expr::String(name, _) = func.as_ref() {
-                        record_ident(name.as_str(), &mut referenced);
+                        record_ident(name.as_str(), referenced);
                     }
                 }
                 _ => {}
             }
             ControlFlow::Continue(Descend::Into)
+        }
+        let _ = walk_stmts(stmts, policy, |node, _| {
+            visit_node(node, policy, &mut referenced)
         });
         for stmt in stmts {
             if let Stmt::Assign {
@@ -1654,6 +1634,7 @@ impl Checker {
         selections: Arc<HashMap<String, ry_workspace::AttachmentSelection>>,
     ) {
         self.loaded_selections = selections;
+        self.search_path_epoch = self.search_path_epoch.wrapping_add(1);
     }
 
     pub(crate) fn set_bare_loaded(&mut self, loaded: HashSet<String>) {
@@ -1683,10 +1664,10 @@ impl Checker {
 
     pub(crate) fn refresh_loaded_search_path(&mut self) {
         self.loaded_search_path = self.compute_search_path(&self.loaded);
-        self.loaded_has_schema_effect_package = self
+        self.loaded_has_schema_semantics_package = self
             .loaded_search_path
             .iter()
-            .any(|pkg| self.package_may_have_schema_effect(pkg));
+            .any(|pkg| self.package_may_have_schema_semantics(pkg));
         self.search_path_epoch = self.search_path_epoch.wrapping_add(1);
     }
 
@@ -1815,8 +1796,8 @@ impl Checker {
         ry_typeshed::has_user_stub(&self.user_stubs, package) || package_has_s3_methods(package)
     }
 
-    pub(crate) fn package_may_have_schema_effect(&self, package: &str) -> bool {
-        self.user_stubs.contains_key(package) || package_has_schema_effect(package)
+    pub(crate) fn package_may_have_schema_semantics(&self, package: &str) -> bool {
+        self.user_stubs.contains_key(package) || package_has_schema_semantics(package)
     }
 
     pub(crate) fn package_is_known(&self, package: &str) -> bool {

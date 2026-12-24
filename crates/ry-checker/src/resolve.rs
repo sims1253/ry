@@ -603,28 +603,128 @@ impl Checker {
         }
     }
 
-    /// Borrow a signature from `self.typeshed` as a zero-clone `'static`
-    /// [`StubSig`] when using the embedded base database.
+    /// Borrow a signature from `self.typeshed` without cloning, distinguishing
+    /// process-cached `'static` embedded base signatures from custom user-stub
+    /// references so callers clone custom signatures at most once when a base
+    /// rung wins.
     #[inline]
-    fn base_sig_fast(&self, member: &str) -> Option<StubSig> {
+    fn base_sig_ref(&self, member: &str) -> Option<BaseSigRef<'_>> {
         if self.typeshed_is_embedded_base {
             ry_typeshed::load_base_cached()
                 .ok()
                 .and_then(|base| base.functions.get(member))
-                .map(StubSig::Static)
+                .map(BaseSigRef::Static)
         } else {
             self.typeshed
                 .functions
                 .get(member)
-                .map(|sig| StubSig::Owned(Box::new(sig.clone())))
+                .map(BaseSigRef::Borrowed)
         }
     }
 
+    #[inline]
+    fn package_typeshed_for_rung(
+        &self,
+        pkg: &str,
+        member: &str,
+        op: Option<QualifierOp>,
+    ) -> Option<&Typeshed> {
+        match op {
+            Some(op) => self.package_typeshed_owns_qualified(pkg, member, op),
+            None => self.package_typeshed(pkg),
+        }
+    }
+
+    /// Walk R's exact stub provenance order once without allocating an
+    /// intermediate ladder:
+    /// 1. Qualified (`pkg::member` / `pkg:::member`) exact package -> base
+    /// 2. `NAMESPACE` `importFrom` exact package -> base
+    /// 3. Bare search-path packages masking `base`
+    /// 4. Base database when visible outside the trailing R search path
+    /// 5. Bare fallback search-path packages (`package_in_fallback_rung`)
+    /// 6. Base database when visible in the trailing R search path
+    ///
+    /// `probe_base` runs at most once per call and returns a lightweight
+    /// borrowed witness `B`, skipping `standard_symbol_flags` whenever `None`;
+    /// `finish_base` materializes `T` at most once on a winning base rung.
+    #[inline]
+    fn resolve_in_rung_order<'s, 'n, B, T>(
+        &'s self,
+        name: &'n str,
+        lookup: StubLookup,
+        scan_packages: bool,
+        mut from_pkg: impl FnMut(&str, &str, Option<QualifierOp>) -> Option<T>,
+        mut probe_base: impl FnMut(&str) -> Option<B>,
+        finish_base: impl FnOnce(B) -> T,
+    ) -> Option<(T, Option<RungPkg<'s, 'n>>)> {
+        if let Some((pkg, member, op)) = split_qualified_op(name) {
+            if let Some(hit) = from_pkg(pkg, member, Some(op)) {
+                return Some((hit, Some(RungPkg::FromName(pkg))));
+            }
+            if let Some(base_hit) = probe_base(member)
+                && self.base_database_owns_qualified(pkg, member, op)
+            {
+                return Some((finish_base(base_hit), None));
+            }
+            return None;
+        }
+        if let Some(pkg) = self.imported_from.get(name).map(String::as_str) {
+            if let Some(hit) = from_pkg(pkg, name, Some(QualifierOp::DoubleColon)) {
+                return Some((hit, Some(RungPkg::FromSelf(pkg))));
+            }
+            if let Some(base_hit) = probe_base(name)
+                && self.base_database_owns_qualified(pkg, name, QualifierOp::DoubleColon)
+            {
+                return Some((finish_base(base_hit), None));
+            }
+            return None;
+        }
+        let search = self.search_path_slice(lookup);
+        if scan_packages {
+            for pkg in search {
+                let pkg = pkg.as_str();
+                if self.package_masks_base(pkg, name, lookup)
+                    && let Some(hit) = from_pkg(pkg, name, None)
+                {
+                    return Some((hit, Some(RungPkg::FromSelf(pkg))));
+                }
+            }
+        }
+        let base_hit = probe_base(name);
+        let placement = base_hit.as_ref().map(|_| {
+            let flags = self.typeshed.standard_symbol_flags(name);
+            self.base_visibility_from_flags(name, flags, lookup)
+        });
+        if let Some(p) = placement
+            && p.visible
+            && !p.in_r_search_path
+            && let Some(hit) = base_hit
+        {
+            return Some((finish_base(hit), None));
+        }
+        if scan_packages {
+            for pkg in search {
+                let pkg = pkg.as_str();
+                if self.package_in_fallback_rung(pkg, name, lookup)
+                    && let Some(hit) = from_pkg(pkg, name, None)
+                {
+                    return Some((hit, Some(RungPkg::FromSelf(pkg))));
+                }
+            }
+        }
+        if let (Some(hit), Some(p)) = (base_hit, placement)
+            && p.in_r_search_path
+        {
+            return Some((finish_base(hit), None));
+        }
+        None
+    }
+
     /// Attached packages and the base database in R's search-path order.
-    /// base database. Ordinary lookup reads this file's own search path,
-    /// `bare_loaded`. Schema lookup reads `loaded`, the project-wide union,
-    /// so declarative verbs resolve everywhere, like the dplyr NSE gating
-    /// they share inference with.
+    /// Ordinary lookup reads this file's own search path, `bare_loaded`.
+    /// Schema lookup reads `loaded`, the project-wide union, so declarative
+    /// verbs resolve everywhere, like the dplyr NSE gating they share
+    /// inference with.
     fn open_stubs<'s, 'n>(
         &'s self,
         name: &'n str,
@@ -743,88 +843,43 @@ impl Checker {
     }
 
     /// Resolve only signatures that declare checker schema semantics. Unlike
-    /// ordinary call resolution, a same-named base function without an effect
-    /// does not mask an attached package's declarative verb. Skips search-path
-    /// and standard-package lookups completely when no loaded package declares
-    /// `schema_effect` and `name` is not one of the four base schema verbs.
+    /// ordinary call resolution, a same-named base function without schema
+    /// semantics does not mask an attached package's declarative verb. Skips
+    /// search-path and standard-package lookups completely when no loaded
+    /// package declares schema semantics and `name` has none in `base`.
     pub(crate) fn resolve_schema_sig(&self, name: &str) -> Option<(StubSig, SchemaProvider)> {
-        let exact =
-            |pkg: &str, member: &str, op: QualifierOp| -> Option<(StubSig, SchemaProvider)> {
-                if self.package_may_have_schema_effect(pkg)
-                    && self
-                        .package_typeshed_owns_qualified(pkg, member, op)
-                        .is_some()
-                    && let Some((sig, _)) = self.package_sig_fast(pkg, member)
-                    && has_schema_semantics(&sig)
-                {
-                    return Some((sig, SchemaProvider::Package));
-                }
-                if self.typeshed.has_schema_effect_fn(member)
-                    && self.base_database_owns_qualified(pkg, member, op)
-                    && let Some(sig) = self.base_sig_fast(member)
-                    && has_schema_semantics(&sig)
-                {
-                    return Some((sig, SchemaProvider::Base));
-                }
-                None
-            };
-        if let Some((pkg, member, op)) = split_qualified_op(name) {
-            return exact(pkg, member, op);
-        }
-        if let Some(pkg) = self.imported_from.get(name) {
-            return exact(pkg, name, QualifierOp::DoubleColon);
-        }
-        let base_candidate = self.typeshed.has_schema_effect_fn(name);
-        if !self.loaded_has_schema_effect_package && !base_candidate {
+        if !crate::semantic_lists::has_double_colon(name)
+            && !self.imported_from.contains_key(name)
+            && !self.loaded_has_schema_semantics_package
+            && !self.typeshed.has_schema_semantics_fn(name)
+        {
             return None;
         }
-        let search = self.search_path_slice(StubLookup::Schema);
-        if self.loaded_has_schema_effect_package {
-            for pkg in search {
-                let pkg = pkg.as_str();
-                if self.package_may_have_schema_effect(pkg)
-                    && self.package_masks_base(pkg, name, StubLookup::Schema)
-                    && let Some((sig, _)) = self.package_sig_fast(pkg, name)
-                    && has_schema_semantics(&sig)
-                {
-                    return Some((sig, SchemaProvider::Package));
+        self.resolve_in_rung_order(
+            name,
+            StubLookup::Schema,
+            self.loaded_has_schema_semantics_package,
+            |pkg, member, op| {
+                if !self.package_may_have_schema_semantics(pkg) {
+                    return None;
                 }
-            }
-        }
-        let placement = if base_candidate {
-            let flags = self.typeshed.standard_symbol_flags(name);
-            Some(self.base_visibility_from_flags(name, flags, StubLookup::Schema))
-        } else {
-            None
-        };
-        if let Some(placement) = placement
-            && placement.visible
-            && !placement.in_r_search_path
-            && let Some(sig) = self.base_sig_fast(name)
-            && has_schema_semantics(&sig)
-        {
-            return Some((sig, SchemaProvider::Base));
-        }
-        if self.loaded_has_schema_effect_package {
-            for pkg in search {
-                let pkg = pkg.as_str();
-                if self.package_may_have_schema_effect(pkg)
-                    && self.package_in_fallback_rung(pkg, name, StubLookup::Schema)
-                    && let Some((sig, _)) = self.package_sig_fast(pkg, name)
-                    && has_schema_semantics(&sig)
-                {
-                    return Some((sig, SchemaProvider::Package));
+                if let Some(op) = op {
+                    self.package_typeshed_owns_qualified(pkg, member, op)?;
                 }
-            }
-        }
-        if let Some(placement) = placement
-            && placement.in_r_search_path
-            && let Some(sig) = self.base_sig_fast(name)
-            && has_schema_semantics(&sig)
-        {
-            return Some((sig, SchemaProvider::Base));
-        }
-        None
+                let (sig, _) = self.package_sig_fast(pkg, member)?;
+                sig.has_schema_semantics()
+                    .then_some((sig, SchemaProvider::Package))
+            },
+            |member| {
+                self.typeshed
+                    .has_schema_semantics_fn(member)
+                    .then(|| self.base_sig_ref(member))
+                    .flatten()
+                    .filter(|sig| sig.as_ref().has_schema_semantics())
+            },
+            |sig| (sig.into_stub_sig(), SchemaProvider::Base),
+        )
+        .map(|(hit, _)| hit)
     }
 
     /// Resolve a predicate declaration with exact callee provenance. Bare
@@ -876,67 +931,22 @@ impl Checker {
     /// values as well as package datasets; unlike `functions`, these names are
     /// never callable.
     pub(crate) fn resolve_typeshed_value(&self, name: &str) -> Option<RType> {
-        let exact = |pkg: &str, member: &str, op: QualifierOp| -> Option<&JsonRType> {
-            if self.package_may_have_datasets(pkg)
-                && let Some(val) = self
-                    .package_typeshed_owns_qualified(pkg, member, op)
+        self.resolve_in_rung_order(
+            name,
+            StubLookup::Ordinary,
+            true,
+            |pkg, member, op| {
+                if !self.package_may_have_datasets(pkg) {
+                    return None;
+                }
+                self.package_typeshed_for_rung(pkg, member, op)
                     .and_then(|typeshed| typeshed.datasets.get(member))
-            {
-                return Some(val);
-            }
-            if let Some(val) = self.typeshed.datasets.get(member)
-                && self.base_database_owns_qualified(pkg, member, op)
-            {
-                return Some(val);
-            }
-            None
-        };
-        if let Some((pkg, member, op)) = split_qualified_op(name) {
-            return exact(pkg, member, op).map(json_rtype_to_rtype);
-        }
-        if let Some(pkg) = self.imported_from.get(name).map(String::as_str) {
-            return exact(pkg, name, QualifierOp::DoubleColon).map(json_rtype_to_rtype);
-        }
-        let search = self.search_path_slice(StubLookup::Ordinary);
-        for pkg in search {
-            let pkg = pkg.as_str();
-            if self.package_may_have_datasets(pkg)
-                && self.package_masks_base(pkg, name, StubLookup::Ordinary)
-                && let Some(val) = self
-                    .package_typeshed(pkg)
-                    .and_then(|typeshed| typeshed.datasets.get(name))
-            {
-                return Some(json_rtype_to_rtype(val));
-            }
-        }
-        let base_val = self.typeshed.datasets.get(name);
-        let placement = base_val.map(|_| {
-            let flags = self.typeshed.standard_symbol_flags(name);
-            self.base_visibility_from_flags(name, flags, StubLookup::Ordinary)
-        });
-        if let (Some(val), Some(p)) = (base_val, placement)
-            && p.visible
-            && !p.in_r_search_path
-        {
-            return Some(json_rtype_to_rtype(val));
-        }
-        for pkg in search {
-            let pkg = pkg.as_str();
-            if self.package_may_have_datasets(pkg)
-                && self.package_in_fallback_rung(pkg, name, StubLookup::Ordinary)
-                && let Some(val) = self
-                    .package_typeshed(pkg)
-                    .and_then(|typeshed| typeshed.datasets.get(name))
-            {
-                return Some(json_rtype_to_rtype(val));
-            }
-        }
-        if let (Some(val), Some(p)) = (base_val, placement)
-            && p.in_r_search_path
-        {
-            return Some(json_rtype_to_rtype(val));
-        }
-        None
+                    .map(json_rtype_to_rtype)
+            },
+            |member| self.typeshed.datasets.get(member),
+            json_rtype_to_rtype,
+        )
+        .map(|(ty, _)| ty)
     }
 
     /// Resolve a function signature by name in R's provenance order.
@@ -947,64 +957,18 @@ impl Checker {
 
     /// [`Self::resolve_typeshed_sig`] without the clone, for read-only use.
     pub(crate) fn resolve_typeshed_sig_ref<'s>(&'s self, name: &str) -> Option<&'s FunctionSig> {
-        let exact = |pkg: &str, member: &str, op: QualifierOp| {
-            if let Some(sig) = self
-                .package_typeshed_owns_qualified(pkg, member, op)
-                .and_then(|typeshed| typeshed.functions.get(member))
-            {
-                return Some(sig);
-            }
-            if self.base_database_owns_qualified(pkg, member, op)
-                && let Some(sig) = self.typeshed.functions.get(member)
-            {
-                return Some(sig);
-            }
-            None
-        };
-        if let Some((pkg, member, op)) = split_qualified_op(name) {
-            return exact(pkg, member, op);
-        }
-        if let Some(pkg) = self.imported_from.get(name).map(String::as_str) {
-            return exact(pkg, name, QualifierOp::DoubleColon);
-        }
-        let search = self.search_path_slice(StubLookup::Ordinary);
-        for pkg in search {
-            let pkg = pkg.as_str();
-            if self.package_masks_base(pkg, name, StubLookup::Ordinary)
-                && let Some(sig) = self
-                    .package_typeshed(pkg)
-                    .and_then(|typeshed| typeshed.functions.get(name))
-            {
-                return Some(sig);
-            }
-        }
-        let base_sig = self.typeshed.functions.get(name);
-        let placement = base_sig.map(|_| {
-            let flags = self.typeshed.standard_symbol_flags(name);
-            self.base_visibility_from_flags(name, flags, StubLookup::Ordinary)
-        });
-        if let (Some(sig), Some(p)) = (base_sig, placement)
-            && p.visible
-            && !p.in_r_search_path
-        {
-            return Some(sig);
-        }
-        for pkg in search {
-            let pkg = pkg.as_str();
-            if self.package_in_fallback_rung(pkg, name, StubLookup::Ordinary)
-                && let Some(sig) = self
-                    .package_typeshed(pkg)
-                    .and_then(|typeshed| typeshed.functions.get(name))
-            {
-                return Some(sig);
-            }
-        }
-        if let (Some(sig), Some(p)) = (base_sig, placement)
-            && p.in_r_search_path
-        {
-            return Some(sig);
-        }
-        None
+        self.resolve_in_rung_order(
+            name,
+            StubLookup::Ordinary,
+            true,
+            |pkg, member, op| {
+                self.package_typeshed_for_rung(pkg, member, op)
+                    .and_then(|typeshed| typeshed.functions.get(member))
+            },
+            |member| self.typeshed.functions.get(member),
+            |sig| sig,
+        )
+        .map(|(sig, _)| sig)
     }
 
     /// Zero-clone owned/static signature lookup returning both the resolved
@@ -1015,61 +979,21 @@ impl Checker {
         &self,
         name: &str,
     ) -> Option<(StubSig, Option<std::borrow::Cow<'static, str>>)> {
-        let exact = |pkg: &str, member: &str, op: QualifierOp| {
-            if self
-                .package_typeshed_owns_qualified(pkg, member, op)
-                .is_some()
-                && let Some((sig, owner)) = self.package_sig_fast(pkg, member)
-            {
-                return Some((sig, Some(owner)));
-            }
-            if self.base_database_owns_qualified(pkg, member, op)
-                && let Some(sig) = self.base_sig_fast(member)
-            {
-                return Some((sig, None));
-            }
-            None
-        };
-        if let Some((pkg, member, op)) = split_qualified_op(name) {
-            return exact(pkg, member, op);
-        }
-        if let Some(pkg) = self.imported_from.get(name) {
-            return exact(pkg, name, QualifierOp::DoubleColon);
-        }
-        let search = self.search_path_slice(StubLookup::Ordinary);
-        for pkg in search {
-            let pkg = pkg.as_str();
-            if self.package_masks_base(pkg, name, StubLookup::Ordinary)
-                && let Some((sig, owner)) = self.package_sig_fast(pkg, name)
-            {
-                return Some((sig, Some(owner)));
-            }
-        }
-        let base_sig = self.base_sig_fast(name);
-        let placement = base_sig.as_ref().map(|_| {
-            let flags = self.typeshed.standard_symbol_flags(name);
-            self.base_visibility_from_flags(name, flags, StubLookup::Ordinary)
-        });
-        if let (Some(sig), Some(p)) = (&base_sig, placement)
-            && p.visible
-            && !p.in_r_search_path
-        {
-            return Some((sig.clone(), None));
-        }
-        for pkg in search {
-            let pkg = pkg.as_str();
-            if self.package_in_fallback_rung(pkg, name, StubLookup::Ordinary)
-                && let Some((sig, owner)) = self.package_sig_fast(pkg, name)
-            {
-                return Some((sig, Some(owner)));
-            }
-        }
-        if let (Some(sig), Some(p)) = (base_sig, placement)
-            && p.in_r_search_path
-        {
-            return Some((sig, None));
-        }
-        None
+        self.resolve_in_rung_order(
+            name,
+            StubLookup::Ordinary,
+            true,
+            |pkg, member, op| {
+                if let Some(op) = op {
+                    self.package_typeshed_owns_qualified(pkg, member, op)?;
+                }
+                let (sig, owner) = self.package_sig_fast(pkg, member)?;
+                Some((sig, Some(owner)))
+            },
+            |member| self.base_sig_ref(member),
+            |sig| (sig.into_stub_sig(), None),
+        )
+        .map(|(hit, _)| hit)
     }
 
     /// Resolve a function signature together with the package stub that owns
@@ -1078,64 +1002,18 @@ impl Checker {
         &'a self,
         name: &'a str,
     ) -> Option<(&'a FunctionSig, Option<&'a str>)> {
-        let exact = |pkg: &'a str, member: &'a str, op: QualifierOp| {
-            if let Some(sig) = self
-                .package_typeshed_owns_qualified(pkg, member, op)
-                .and_then(|typeshed| typeshed.functions.get(member))
-            {
-                return Some((sig, Some(pkg)));
-            }
-            if self.base_database_owns_qualified(pkg, member, op)
-                && let Some(sig) = self.typeshed.functions.get(member)
-            {
-                return Some((sig, None));
-            }
-            None
-        };
-        if let Some((pkg, member, op)) = split_qualified_op(name) {
-            return exact(pkg, member, op);
-        }
-        if let Some(pkg) = self.imported_from.get(name).map(String::as_str) {
-            return exact(pkg, name, QualifierOp::DoubleColon);
-        }
-        let search = self.search_path_slice(StubLookup::Ordinary);
-        for pkg in search {
-            let pkg = pkg.as_str();
-            if self.package_masks_base(pkg, name, StubLookup::Ordinary)
-                && let Some(sig) = self
-                    .package_typeshed(pkg)
-                    .and_then(|typeshed| typeshed.functions.get(name))
-            {
-                return Some((sig, Some(pkg)));
-            }
-        }
-        let base_sig = self.typeshed.functions.get(name);
-        let placement = base_sig.map(|_| {
-            let flags = self.typeshed.standard_symbol_flags(name);
-            self.base_visibility_from_flags(name, flags, StubLookup::Ordinary)
-        });
-        if let (Some(sig), Some(p)) = (base_sig, placement)
-            && p.visible
-            && !p.in_r_search_path
-        {
-            return Some((sig, None));
-        }
-        for pkg in search {
-            let pkg = pkg.as_str();
-            if self.package_in_fallback_rung(pkg, name, StubLookup::Ordinary)
-                && let Some(sig) = self
-                    .package_typeshed(pkg)
-                    .and_then(|typeshed| typeshed.functions.get(name))
-            {
-                return Some((sig, Some(pkg)));
-            }
-        }
-        if let (Some(sig), Some(p)) = (base_sig, placement)
-            && p.in_r_search_path
-        {
-            return Some((sig, None));
-        }
-        None
+        self.resolve_in_rung_order(
+            name,
+            StubLookup::Ordinary,
+            true,
+            |pkg, member, op| {
+                self.package_typeshed_for_rung(pkg, member, op)
+                    .and_then(|typeshed| typeshed.functions.get(member))
+            },
+            |member| self.typeshed.functions.get(member),
+            |sig| sig,
+        )
+        .map(|(sig, pkg)| (sig, pkg.map(RungPkg::into_str)))
     }
 
     /// Visit `embedded_candidates` (which must be sorted in `known_packages()`
@@ -2005,16 +1883,41 @@ impl Checker {
     }
 }
 
-fn has_schema_semantics(signature: &FunctionSig) -> bool {
-    let has_mask_eval = signature
-        .eval
-        .values()
-        .any(|mode| matches!(mode, EvalMode::DataMask | EvalMode::TidySelect));
-    has_mask_eval
-        || matches!(
-            signature.schema_effect,
-            Some(SchemaEffect::Join | SchemaEffect::Pivot)
-        )
+enum BaseSigRef<'s> {
+    Static(&'static FunctionSig),
+    Borrowed(&'s FunctionSig),
+}
+
+impl BaseSigRef<'_> {
+    #[inline]
+    fn as_ref(&self) -> &FunctionSig {
+        match self {
+            Self::Static(sig) => sig,
+            Self::Borrowed(sig) => sig,
+        }
+    }
+
+    #[inline]
+    fn into_stub_sig(self) -> StubSig {
+        match self {
+            Self::Static(sig) => StubSig::Static(sig),
+            Self::Borrowed(sig) => StubSig::Owned(Box::new(sig.clone())),
+        }
+    }
+}
+
+enum RungPkg<'s, 'n> {
+    FromSelf(&'s str),
+    FromName(&'n str),
+}
+
+impl<'a> RungPkg<'a, 'a> {
+    #[inline]
+    fn into_str(self) -> &'a str {
+        match self {
+            Self::FromSelf(pkg) | Self::FromName(pkg) => pkg,
+        }
+    }
 }
 
 /// Zero-clone handle to a resolved typeshed [`FunctionSig`]: embedded base and

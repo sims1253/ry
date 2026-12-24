@@ -595,7 +595,7 @@ struct StubFlags {
     network_call: bool,
     format_template: bool,
     eval: bool,
-    schema_effect: bool,
+    schema_semantics: bool,
     assertion: bool,
     attaches: bool,
     datasets: bool,
@@ -659,8 +659,8 @@ pub fn packages_with_eval() -> &'static [&'static str] {
     PACKAGES_WITH_EVAL
 }
 
-pub fn packages_with_schema_effect() -> &'static [&'static str] {
-    PACKAGES_WITH_SCHEMA_EFFECT
+pub fn packages_with_schema_semantics() -> &'static [&'static str] {
+    PACKAGES_WITH_SCHEMA_SEMANTICS
 }
 
 pub fn packages_with_assertion() -> &'static [&'static str] {
@@ -1000,6 +1000,22 @@ pub struct FunctionSig {
     pub degraded: DegradedMark,
 }
 
+impl FunctionSig {
+    /// Whether this signature participates in checker schema-verb resolution:
+    /// declares a `DataMask` or `TidySelect` argument evaluation mode, or a
+    /// `Join`/`Pivot` `schema_effect`.
+    #[inline]
+    pub fn has_schema_semantics(&self) -> bool {
+        self.eval
+            .values()
+            .any(|mode| matches!(mode, EvalMode::DataMask | EvalMode::TidySelect))
+            || matches!(
+                self.schema_effect,
+                Some(SchemaEffect::Join | SchemaEffect::Pivot)
+            )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InjectSpec {
@@ -1090,7 +1106,7 @@ struct GlobalsIndex {
     ambient_functions: standard_packages::FxHashSet<String>,
     s3_generics: standard_packages::FxHashSet<String>,
     s3_split_denylist: standard_packages::FxHashSet<String>,
-    schema_effect_fns: standard_packages::FxHashSet<String>,
+    schema_semantics_fns: standard_packages::FxHashSet<String>,
 }
 
 #[derive(Debug, Default)]
@@ -1189,10 +1205,10 @@ impl Typeshed {
                 }
                 set
             };
-            let mut schema_effect_fns = standard_packages::FxHashSet::default();
+            let mut schema_semantics_fns = standard_packages::FxHashSet::default();
             for (name, sig) in &self.functions {
-                if sig.schema_effect.is_some() {
-                    schema_effect_fns.insert(name.clone());
+                if sig.has_schema_semantics() {
+                    schema_semantics_fns.insert(name.clone());
                 }
             }
             Arc::new(GlobalsIndex {
@@ -1200,7 +1216,7 @@ impl Typeshed {
                 ambient_functions: to_set(&self.globals.ambient_functions),
                 s3_generics: to_set(&self.globals.s3_generics),
                 s3_split_denylist: to_set(&self.globals.s3_split_denylist),
-                schema_effect_fns,
+                schema_semantics_fns,
             })
         })
     }
@@ -1270,28 +1286,16 @@ impl Typeshed {
     }
 
     /// O(1) check whether `self.functions` defines `name` with
-    /// `schema_effect.is_some()` on process-cached stubs, falling back to a
-    /// direct lookup on mutable/cloned instances.
+    /// [`FunctionSig::has_schema_semantics`] on process-cached stubs, falling
+    /// back to a direct lookup on mutable/cloned instances.
     #[inline]
-    pub fn has_schema_effect_fn(&self, name: &str) -> bool {
+    pub fn has_schema_semantics_fn(&self, name: &str) -> bool {
         if self.indexes.frozen {
-            self.globals_index().schema_effect_fns.contains(name)
+            self.globals_index().schema_semantics_fns.contains(name)
         } else {
             self.functions
                 .get(name)
-                .is_some_and(|sig| sig.schema_effect.is_some())
-        }
-    }
-
-    /// Whether any function in this stub declares `schema_effect`.
-    #[inline]
-    pub fn has_any_schema_effect(&self) -> bool {
-        if self.indexes.frozen {
-            !self.globals_index().schema_effect_fns.is_empty()
-        } else {
-            self.functions
-                .values()
-                .any(|sig| sig.schema_effect.is_some())
+                .is_some_and(FunctionSig::has_schema_semantics)
         }
     }
 
@@ -1654,10 +1658,11 @@ pub fn package_has_eval(name: &str) -> bool {
     embedded_stub_flags(name).is_some_and(|flags| flags.eval)
 }
 
-/// Whether the embedded stub for `name` mentions a `schema_effect` field.
-/// Same contract as [`package_has_injects`].
-pub fn package_has_schema_effect(name: &str) -> bool {
-    embedded_stub_flags(name).is_some_and(|flags| flags.schema_effect)
+/// Whether the embedded stub for `name` may declare schema semantics
+/// (`schema_effect`, `data_mask`, or `tidy_select`). Same contract as
+/// [`package_has_injects`].
+pub fn package_has_schema_semantics(name: &str) -> bool {
+    embedded_stub_flags(name).is_some_and(|flags| flags.schema_semantics)
 }
 
 /// Whether the embedded stub for `name` mentions an `assertion` field.
@@ -3985,10 +3990,10 @@ mod tests {
                 .any(|sig| sig.format_template.is_some());
             let has_eval = stub.functions.values().any(|sig| !sig.eval.is_empty())
                 || stub.s3_methods.values().any(|sig| !sig.eval.is_empty());
-            let has_schema_effect = stub
+            let has_schema_semantics = stub
                 .functions
                 .values()
-                .any(|sig| sig.schema_effect.is_some());
+                .any(FunctionSig::has_schema_semantics);
             let has_assertion = stub.functions.values().any(|sig| sig.assertion.is_some());
 
             if has_injects {
@@ -4028,10 +4033,10 @@ mod tests {
                 assert!(package_has_eval(spec.name), "{}", spec.name);
                 assert!(packages_with_eval().contains(&spec.name), "{}", spec.name);
             }
-            if has_schema_effect {
-                assert!(package_has_schema_effect(spec.name), "{}", spec.name);
+            if has_schema_semantics {
+                assert!(package_has_schema_semantics(spec.name), "{}", spec.name);
                 assert!(
-                    packages_with_schema_effect().contains(&spec.name),
+                    packages_with_schema_semantics().contains(&spec.name),
                     "{}",
                     spec.name
                 );
@@ -4120,7 +4125,7 @@ mod tests {
         // Warm cached indexes on the process-cached base stub first.
         let cached = load_base_cached().expect("base");
         assert!(!cached.has_ambient("__ry_test_ambient__"));
-        assert!(!cached.has_schema_effect_fn("__ry_test_schema__"));
+        assert!(!cached.has_schema_semantics_fn("__ry_test_schema__"));
 
         // Clone and mutate public fields both before and after querying.
         let mut cloned = cached.clone();
@@ -4134,11 +4139,18 @@ mod tests {
             .push("__ry_test_generic__".into());
         assert!(cloned.has_s3_generic("__ry_test_generic__"));
 
-        assert!(!cloned.has_schema_effect_fn("__ry_test_schema__"));
+        assert!(!cloned.has_schema_semantics_fn("__ry_test_schema__"));
         let mut sig = cloned.functions.values().next().expect("sig").clone();
-        sig.schema_effect = Some(SchemaEffect::Preserve);
+        sig.schema_effect = Some(SchemaEffect::Join);
         cloned.functions.insert("__ry_test_schema__".into(), sig);
-        assert!(cloned.has_schema_effect_fn("__ry_test_schema__"));
+        assert!(cloned.has_schema_semantics_fn("__ry_test_schema__"));
+
+        assert!(!cloned.has_schema_semantics_fn("__ry_test_mask__"));
+        let mut mask_sig = cloned.functions.values().next().expect("sig").clone();
+        mask_sig.schema_effect = None;
+        mask_sig.eval.insert("x".into(), EvalMode::DataMask);
+        cloned.functions.insert("__ry_test_mask__".into(), mask_sig);
+        assert!(cloned.has_schema_semantics_fn("__ry_test_mask__"));
 
         let mut custom_stats = PackageNamespaceInventory::default();
         custom_stats.exports.insert("__ry_test_export__".into());

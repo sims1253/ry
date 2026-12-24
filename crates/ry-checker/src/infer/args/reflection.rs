@@ -37,7 +37,7 @@ pub(super) enum PinnedConstant<'a> {
 /// sibling formals they name.
 pub(crate) fn index_formal_reads(stmts: &[Stmt], map: &mut FxMap<Span, FxSet<String>>) {
     let mut frames: Vec<ReadFrame> = Vec::new();
-    scan_stmts(stmts, &mut frames, map);
+    ry_core::stack::grow(|| scan_stmts(stmts, &mut frames, map, 1));
 }
 
 /// One function on the scan stack: its span (the entry key), its own
@@ -59,6 +59,7 @@ fn scan_function(
     span: Span,
     frames: &mut Vec<ReadFrame>,
     map: &mut FxMap<Span, FxSet<String>>,
+    depth: usize,
 ) {
     frames.push(ReadFrame {
         span,
@@ -75,38 +76,53 @@ fn scan_function(
     // value and is a read.
     for parameter in params {
         if let Some(default) = &parameter.default {
-            scan_expr(default, frames, map);
+            scan_expr(default, frames, map, depth);
         }
     }
-    scan_stmts(body, frames, map);
+    scan_stmts(body, frames, map, depth);
     let frame = frames.pop().expect("scan_function pushed a frame");
     map.insert(frame.span, frame.reads);
 }
 
-fn scan_stmts(stmts: &[Stmt], frames: &mut Vec<ReadFrame>, map: &mut FxMap<Span, FxSet<String>>) {
+fn scan_stmts(
+    stmts: &[Stmt],
+    frames: &mut Vec<ReadFrame>,
+    map: &mut FxMap<Span, FxSet<String>>,
+    depth: usize,
+) {
     for statement in stmts {
-        scan_stmt(statement, frames, map);
+        scan_stmt(statement, frames, map, depth);
     }
 }
 
-fn scan_stmt(stmt: &Stmt, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Span, FxSet<String>>) {
-    ry_core::stack::grow(|| scan_stmt_inner(stmt, frames, map))
+fn scan_stmt(
+    stmt: &Stmt,
+    frames: &mut Vec<ReadFrame>,
+    map: &mut FxMap<Span, FxSet<String>>,
+    depth: usize,
+) {
+    ry_core::stack::grow_depth(depth, || scan_stmt_inner(stmt, frames, map, depth + 1))
 }
 
-fn scan_stmt_inner(stmt: &Stmt, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Span, FxSet<String>>) {
+fn scan_stmt_inner(
+    stmt: &Stmt,
+    frames: &mut Vec<ReadFrame>,
+    map: &mut FxMap<Span, FxSet<String>>,
+    depth: usize,
+) {
     match stmt {
         Stmt::Assign { target, value, .. } => {
-            scan_target(target, frames, map);
-            scan_expr(value, frames, map);
+            scan_target(target, frames, map, depth);
+            scan_expr(value, frames, map, depth);
         }
-        Stmt::Expr(expression) => scan_expr(expression, frames, map),
+        Stmt::Expr(expression) => scan_expr(expression, frames, map, depth),
         Stmt::If {
             cond, then, else_, ..
         } => {
-            scan_expr(cond, frames, map);
-            scan_stmts(then, frames, map);
+            scan_expr(cond, frames, map, depth);
+            scan_stmts(then, frames, map, depth);
             if let Some(else_) = else_ {
-                scan_stmts(else_, frames, map);
+                scan_stmts(else_, frames, map, depth);
             }
         }
         Stmt::For {
@@ -125,28 +141,32 @@ fn scan_stmt_inner(stmt: &Stmt, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Spa
             // so innermost-owner attribution puts body reads of `name`
             // on the loop variable instead. The frame is popped without
             // an entry -- it is a binding, not a function.
-            scan_expr(iter, frames, map);
-            frames.push(ReadFrame {
-                span: *span,
-                formals: [semantic_argument_name(name).to_owned()]
-                    .into_iter()
-                    .collect(),
-                reads: FxSet::default(),
-                loop_binding: true,
-            });
-            scan_stmts(body, frames, map);
-            frames.pop();
+            scan_expr(iter, frames, map, depth);
+            if frames.is_empty() {
+                scan_stmts(body, frames, map, depth);
+            } else {
+                frames.push(ReadFrame {
+                    span: *span,
+                    formals: [semantic_argument_name(name).to_owned()]
+                        .into_iter()
+                        .collect(),
+                    reads: FxSet::default(),
+                    loop_binding: true,
+                });
+                scan_stmts(body, frames, map, depth);
+                frames.pop();
+            }
         }
         Stmt::While { cond, body, .. } => {
-            scan_expr(cond, frames, map);
-            scan_stmts(body, frames, map);
+            scan_expr(cond, frames, map, depth);
+            scan_stmts(body, frames, map, depth);
         }
         Stmt::FunctionDef { params, body, span } => {
-            scan_function(params, body, *span, frames, map);
+            scan_function(params, body, *span, frames, map, depth);
         }
         Stmt::Return { value, .. } => {
             if let Some(value) = value {
-                scan_expr(value, frames, map);
+                scan_expr(value, frames, map, depth);
             }
         }
     }
@@ -156,20 +176,25 @@ fn scan_stmt_inner(stmt: &Stmt, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Spa
 /// promise (the caller's value is replaced without being read), so it
 /// is not a read. Complex targets keep their evaluated parts: `x[p] <- v`
 /// reads `p`, and the root identifier of each index level stays a write.
-fn scan_target(expr: &Expr, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Span, FxSet<String>>) {
+fn scan_target(
+    expr: &Expr,
+    frames: &mut Vec<ReadFrame>,
+    map: &mut FxMap<Span, FxSet<String>>,
+    depth: usize,
+) {
     match expr {
         Expr::Ident { .. } => {}
         Expr::Index {
             base, kind, args, ..
         } => {
-            scan_target(base, frames, map);
+            scan_target(base, frames, map, depth);
             if !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
                 for argument in args {
-                    scan_expr(&argument.value, frames, map);
+                    scan_expr(&argument.value, frames, map, depth);
                 }
             }
         }
-        other => scan_expr(other, frames, map),
+        other => scan_expr(other, frames, map, depth),
     }
 }
 
@@ -324,77 +349,96 @@ fn reflects_own_arguments(func: &Expr, args: &[Arg]) -> bool {
     }
 }
 
-fn scan_expr(expr: &Expr, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Span, FxSet<String>>) {
-    ry_core::stack::grow(|| scan_expr_inner(expr, frames, map))
+fn scan_expr(
+    expr: &Expr,
+    frames: &mut Vec<ReadFrame>,
+    map: &mut FxMap<Span, FxSet<String>>,
+    depth: usize,
+) {
+    match expr {
+        Expr::Logical(_, _)
+        | Expr::Integer(_, _)
+        | Expr::Double(_, _)
+        | Expr::String(_, _)
+        | Expr::Null(_)
+        | Expr::Na(_, _)
+        | Expr::Unknown(_)
+        | Expr::Missing(_) => {}
+        Expr::Ident { name, .. } => {
+            if !frames.is_empty() {
+                let tag = semantic_argument_name(name);
+                if let Some(frame) = frames
+                    .iter_mut()
+                    .rev()
+                    .find(|frame| frame.formals.contains(tag))
+                {
+                    frame.reads.insert(tag.to_owned());
+                }
+            }
+        }
+        _ => ry_core::stack::grow_depth(depth, || scan_expr_inner(expr, frames, map, depth + 1)),
+    }
 }
 
-fn scan_expr_inner(expr: &Expr, frames: &mut Vec<ReadFrame>, map: &mut FxMap<Span, FxSet<String>>) {
+fn scan_expr_inner(
+    expr: &Expr,
+    frames: &mut Vec<ReadFrame>,
+    map: &mut FxMap<Span, FxSet<String>>,
+    depth: usize,
+) {
     match expr {
         Expr::Function {
             params, body, span, ..
-        } => scan_function(params, body, *span, frames, map),
-        Expr::Block { body, .. } => scan_stmts(body, frames, map),
+        } => scan_function(params, body, *span, frames, map, depth),
+        Expr::Block { body, .. } => scan_stmts(body, frames, map, depth),
         Expr::Call { func, args, .. } => {
             // An argument-reflection call (`match.call()`,
             // `environment()`, `mget()`, ...) can forward every argument
             // without naming it, as in `do.call(helper,
             // as.list(match.call())[-1L])`: all the function's formals
             // count as read.
-            if reflects_own_arguments(func, args)
+            if !frames.is_empty()
+                && reflects_own_arguments(func, args)
                 && let Some(ReadFrame { formals, reads, .. }) =
                     frames.iter_mut().rev().find(|frame| !frame.loop_binding)
             {
                 reads.extend(formals.iter().cloned());
             }
-            scan_expr(func, frames, map);
+            scan_expr(func, frames, map, depth);
             // Argument tags are names, not identifier reads; the values
             // are (`missing(p)` arrives as an identifier argument).
             for argument in args {
-                scan_expr(&argument.value, frames, map);
+                scan_expr(&argument.value, frames, map, depth);
             }
         }
         Expr::BinOp { lhs, rhs, .. } => {
-            scan_expr(lhs, frames, map);
-            scan_expr(rhs, frames, map);
+            scan_expr(lhs, frames, map, depth);
+            scan_expr(rhs, frames, map, depth);
         }
-        Expr::UnaryOp { expr, .. } => scan_expr(expr, frames, map),
+        Expr::UnaryOp { expr, .. } => scan_expr(expr, frames, map, depth),
         Expr::Index {
             base, kind, args, ..
         } => {
-            scan_expr(base, frames, map);
+            scan_expr(base, frames, map, depth);
             // `$` and `@` select a literal field or slot name, never a
             // lexical read of a formal sharing that name (#1014).
             if !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
                 for argument in args {
-                    scan_expr(&argument.value, frames, map);
+                    scan_expr(&argument.value, frames, map, depth);
                 }
             }
         }
         Expr::If {
             cond, then, else_, ..
         } => {
-            scan_expr(cond, frames, map);
-            scan_expr(then, frames, map);
+            scan_expr(cond, frames, map, depth);
+            scan_expr(then, frames, map, depth);
             if let Some(else_) = else_ {
-                scan_expr(else_, frames, map);
+                scan_expr(else_, frames, map, depth);
             }
         }
-        // Attribute to the innermost frame owning the name: a nested
-        // function's same-named formal shadows the outer one for its
-        // subtree, and a captured read (no inner formal) still handles
-        // the owning function's caller value -- the conservative,
-        // quiet direction.
-        Expr::Ident { name, .. } => {
-            let tag = semantic_argument_name(name);
-            if let Some(frame) = frames
-                .iter_mut()
-                .rev()
-                .find(|frame| frame.formals.contains(tag))
-            {
-                frame.reads.insert(tag.to_owned());
-            }
-        }
-        Expr::Logical(_, _)
+        Expr::Ident { .. }
+        | Expr::Logical(_, _)
         | Expr::Integer(_, _)
         | Expr::Double(_, _)
         | Expr::String(_, _)

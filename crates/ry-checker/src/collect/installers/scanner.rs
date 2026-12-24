@@ -25,6 +25,8 @@ pub(super) struct InstallerScanner<'a> {
     /// Per-function-scope stack of bare [`is_installer_target_helper`] names
     /// relied upon by target/quote classification inside that scope.
     local_used_helpers: Vec<FxSet<String>>,
+    /// Current recursion depth for depth-gated `stack::grow_depth`.
+    depth: usize,
 }
 
 impl<'a> InstallerScanner<'a> {
@@ -37,6 +39,7 @@ impl<'a> InstallerScanner<'a> {
             mode: ScanMode::TopLevel(inventory),
             local_callable_helpers: Vec::new(),
             local_used_helpers: Vec::new(),
+            depth: 0,
         }
     }
 
@@ -62,6 +65,7 @@ impl<'a> InstallerScanner<'a> {
             },
             local_callable_helpers: Vec::new(),
             local_used_helpers: Vec::new(),
+            depth: 0,
         }
     }
 
@@ -352,18 +356,59 @@ impl<'a> InstallerScanner<'a> {
     }
 
     pub(super) fn scan_stmts(&mut self, stmts: &[Stmt]) {
-        for stmt in stmts {
-            self.scan_stmt(stmt);
+        if self.depth == 0 {
+            ry_core::stack::grow(|| {
+                self.depth = 1;
+                for stmt in stmts {
+                    self.scan_stmt(stmt);
+                }
+                self.depth = 0;
+            });
+        } else {
+            for stmt in stmts {
+                self.scan_stmt(stmt);
+            }
         }
     }
 
     fn scan_stmt(&mut self, stmt: &Stmt) {
-        ry_core::stack::grow(|| self.scan_stmt_inner(stmt));
+        let depth = self.depth;
+        self.depth = depth + 1;
+        ry_core::stack::grow_depth(depth, || self.scan_stmt_inner(stmt));
+        self.depth = depth;
     }
 
     fn scan_stmt_inner(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::Assign { target, value, .. } => {
+                // Fast path: plain single-target assignment avoids allocating a `Vec`.
+                if !matches!(
+                    value,
+                    Expr::BinOp {
+                        op: BinOpKind::Assign,
+                        ..
+                    }
+                ) {
+                    if let Some(name) = binding_name(target) {
+                        self.note_helper_binding(name, Some(value), false);
+                    }
+                    if self.is_top_level()
+                        && let Expr::Function { params, body, .. } = value
+                    {
+                        if let Some(name) = binding_name(target) {
+                            self.scan_named_function(name, params, body);
+                        } else {
+                            self.scan_expr(target);
+                            self.scan_anonymous_function(params, body, false);
+                        }
+                    } else {
+                        if binding_name(target).is_none() {
+                            self.scan_expr(target);
+                        }
+                        self.scan_expr(value);
+                    }
+                    return;
+                }
                 // Handle chained assignments `a <- b <- function(...) ...`.
                 let mut targets = vec![target];
                 let mut rhs = value;
@@ -441,7 +486,26 @@ impl<'a> InstallerScanner<'a> {
     }
 
     fn scan_expr(&mut self, expr: &Expr) {
-        ry_core::stack::grow(|| self.scan_expr_inner(expr));
+        match expr {
+            Expr::Logical(_, _)
+            | Expr::Integer(_, _)
+            | Expr::Double(_, _)
+            | Expr::Null(_)
+            | Expr::Na(_, _)
+            | Expr::Unknown(_)
+            | Expr::Missing(_) => {}
+            Expr::Ident { name, .. } => {
+                if let Some(target) = classify_value_ident(name) {
+                    self.note_target(target);
+                }
+            }
+            _ => {
+                let depth = self.depth;
+                self.depth = depth + 1;
+                ry_core::stack::grow_depth(depth, || self.scan_expr_inner(expr));
+                self.depth = depth;
+            }
+        }
     }
 
     fn scan_expr_inner(&mut self, expr: &Expr) {

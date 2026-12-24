@@ -187,7 +187,9 @@ impl Checker {
             && self.resolves_to_base(name, scope)
         {
             Some(true)
-        } else if name.contains("::") || ry_typeshed::has_user_stub(&self.user_stubs, "base") {
+        } else if crate::semantic_lists::has_double_colon(name)
+            || ry_typeshed::has_user_stub(&self.user_stubs, "base")
+        {
             Some(false)
         } else {
             None
@@ -581,9 +583,9 @@ impl Checker {
             return expr;
         }
         let bare = crate::semantic_lists::bare_name(name);
-        let masked = if name.contains(":::") {
+        let masked = if crate::semantic_lists::has_triple_colon(name) {
             self.literal_bindings_may_be_shadowed([":::", "`:::`"], &HashSet::new(), scope)
-        } else if name.contains("::") {
+        } else if crate::semantic_lists::has_double_colon(name) {
             self.literal_bindings_may_be_shadowed(["::", "`::`"], &HashSet::new(), scope)
         } else {
             let plain = bare.trim_matches('`');
@@ -1049,22 +1051,60 @@ impl Checker {
                 return Some(S3MethodSource::Registered);
             }
         }
-        if let Some(sig) = self.typeshed.s3_methods.get(&key) {
-            return Some(S3MethodSource::Stub(Box::new(sig.clone())));
+        if self.typeshed_is_embedded_base {
+            if let Ok(base) = ry_typeshed::load_base_cached()
+                && let Some(sig) = base.s3_methods.get(&key)
+            {
+                return Some(S3MethodSource::Stub(crate::resolve::StubSig::Static(sig)));
+            }
+        } else if let Some(sig) = self.typeshed.s3_methods.get(&key) {
+            return Some(S3MethodSource::Stub(crate::resolve::StubSig::Owned(
+                Box::new(sig.clone()),
+            )));
         }
-        self.package_scan_order()
-            .find_map(|pkg| {
-                // Cheap prefilter: an embedded stub that ships no S3
-                // methods cannot match, and skipping it avoids parsing
-                // the package on this scan.
-                if !self.package_may_declare_s3(pkg) {
-                    return None;
-                }
-                self.package_typeshed(pkg)
-                    .and_then(|typeshed| typeshed.s3_methods.get(&key))
-                    .cloned()
-            })
-            .map(|sig| S3MethodSource::Stub(Box::new(sig)))
+        let lookup_pkg = |pkg: &str| -> Option<S3MethodSource> {
+            if let Some(user_stub) = self.user_stubs.get(pkg) {
+                user_stub.s3_methods.get(&key).map(|sig| {
+                    S3MethodSource::Stub(crate::resolve::StubSig::Owned(Box::new(sig.clone())))
+                })
+            } else {
+                ry_typeshed::load_package(pkg)
+                    .and_then(|t| t.s3_methods.get(&key))
+                    .map(|sig| S3MethodSource::Stub(crate::resolve::StubSig::Static(sig)))
+            }
+        };
+        for pkg in &self.bare_search_path {
+            let pkg = pkg.as_str();
+            if !self.attachment_pending(pkg)
+                && self.package_may_declare_s3(pkg)
+                && let Some(found) = lookup_pkg(pkg)
+            {
+                return Some(found);
+            }
+        }
+        let is_prioritized =
+            |pkg: &str| self.bare_loaded.contains(pkg) && !self.attachment_pending(pkg);
+        for &pkg in ry_typeshed::packages_with_s3_methods() {
+            if !is_prioritized(pkg)
+                && self.package_may_declare_s3(pkg)
+                && let Some(found) = lookup_pkg(pkg)
+            {
+                return Some(found);
+            }
+        }
+        for (pkg, stub) in self.user_stubs.iter() {
+            let pkg = pkg.as_str();
+            if pkg != "base"
+                && !is_prioritized(pkg)
+                && !ry_typeshed::package_has_s3_methods(pkg)
+                && let Some(sig) = stub.s3_methods.get(&key)
+            {
+                return Some(S3MethodSource::Stub(crate::resolve::StubSig::Owned(
+                    Box::new(sig.clone()),
+                )));
+            }
+        }
+        None
     }
 
     /// A project method's return: a specific method (`abs.foo` called
@@ -1161,8 +1201,7 @@ pub(crate) enum S3MethodSource {
     /// its refined return slot.
     Project(usize),
     /// A stub signature from the base typeshed or a package typeshed.
-    /// Boxed: `FunctionSig` is large, and the ladder usually misses.
-    Stub(Box<FunctionSig>),
+    Stub(crate::resolve::StubSig),
 }
 
 /// The generics dispatch tries for `generic`: itself, then its group.

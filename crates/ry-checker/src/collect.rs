@@ -570,11 +570,14 @@ impl Checker {
         // A forced default may assign a sibling formal, which a later read
         // then sees instead of the missing argument.
         let default_writes = default_local_writes(params);
-        let local_return_masked = body_may_mask_return(params, &body)
+        let bound_names_val = BodyBoundNames::compute(params, &body);
+        let local_return_masked = bound_names_val.binds("return")
             || default_writes.may_write("return")
             || self.namespace_may_mask_return()
             || self.file_box_masks_return;
+        let bound_names = Arc::new(OnceLock::from(bound_names_val));
         let contract = CallContract::derive(params, &body, span, &self.source);
+        let param_scan = BodyParamScan::scan(&body, params, &self.user_stubs);
         // We infer param types from defaults alone; params without a
         // default start as UNKNOWN (callers can refine them later).
         let params: Vec<UserParam> = params
@@ -587,19 +590,22 @@ impl Checker {
                     Some(e) => infer_literal_default(e),
                     None => RType::unknown(),
                 };
-                let required = formal_required(p, &default_writes, &body, local_return_masked);
+                let required = param_scan.has_frame_ident(&p.name)
+                    && formal_required(p, &default_writes, &body, local_return_masked);
                 let required_without_return = if required && !local_return_masked {
                     formal_required(p, &default_writes, &body, true)
                 } else {
                     required
                 };
-                let defused = parameter_is_defused(&body, &p.name, &[], &self.user_stubs)
-                    || parameter_only_captured_by_defaults(
-                        &body,
-                        params,
-                        &p.name,
-                        &self.user_stubs,
-                    );
+                let defused =
+                    parameter_is_defused_with_scan(&body, &p.name, &self.user_stubs, &param_scan)
+                        || parameter_only_captured_by_defaults(
+                            &body,
+                            params,
+                            &p.name,
+                            &self.user_stubs,
+                            &param_scan,
+                        );
                 UserParam {
                     name: p.name.clone(),
                     type_: t,
@@ -608,13 +614,25 @@ impl Checker {
                     defaulted: p.default.is_some(),
                     defused,
                     forcing_defaults: if defused {
-                        self.defaults_forcing_parameter(&body, params, &p.name)
+                        self.defaults_forcing_parameter(&body, params, &p.name, &default_writes)
                     } else {
                         Vec::new()
                     },
-                    quoting: parameter_is_quoted(&body, params, &p.name, &self.user_stubs),
-                    unforced: parameter_is_unforced(&body, params, &p.name),
-                    missing_only: parameter_only_probed(&body, params, &p.name, &self.user_stubs),
+                    quoting: parameter_is_quoted(
+                        &body,
+                        params,
+                        &p.name,
+                        &self.user_stubs,
+                        &param_scan,
+                    ),
+                    unforced: parameter_is_unforced(&p.name, &param_scan),
+                    missing_only: parameter_only_probed(
+                        &body,
+                        params,
+                        &p.name,
+                        &self.user_stubs,
+                        &param_scan,
+                    ),
                     injection: None,
                 }
             })
@@ -635,6 +653,7 @@ impl Checker {
             definition_span: span,
             body,
             outward_writes,
+            bound_names,
             contract,
             local_return_masked,
             return_slot: slot,
@@ -707,7 +726,7 @@ impl Checker {
             .get(&function.source_path)
             .cloned()
             .map(|search_path| {
-                (
+                let prev = (
                     std::mem::replace(&mut self.bare_loaded, search_path.bare_loaded),
                     std::mem::replace(&mut self.bare_selections, search_path.bare_selections),
                     std::mem::replace(&mut self.attach_order, search_path.attach_order),
@@ -725,7 +744,10 @@ impl Checker {
                         search_path.pre_attached_selections,
                     ),
                     std::mem::replace(&mut self.imported_from, search_path.imported_from),
-                )
+                    std::mem::take(&mut self.bare_search_path),
+                );
+                self.refresh_search_paths();
+                prev
             });
         // Spans are per file and this pass walks functions across files, so
         // a span-keyed pipe-chain verdict cannot survive the switch.
@@ -784,6 +806,7 @@ impl Checker {
             pre_attached,
             pre_attached_selections,
             imported_from,
+            bare_search_path,
         )) = previous_search_path
         {
             self.bare_loaded = bare_loaded;
@@ -794,6 +817,12 @@ impl Checker {
             self.package_facts.pre_attached = pre_attached;
             self.package_facts.pre_attached_selections = pre_attached_selections;
             self.imported_from = imported_from;
+            self.bare_search_path = bare_search_path;
+            self.bare_has_format_template_package = self
+                .bare_loaded
+                .iter()
+                .any(|pkg| ry_typeshed::package_has_format_template(pkg));
+            self.refresh_loaded_search_path();
         }
         joined
     }
@@ -837,7 +866,13 @@ mod collect_walker_tests {
     fn parameter_uses(src: &str, parameter: &str) -> ParameterUses {
         let mut uses = ParameterUses::default();
         for statement in &parse_stmts(src) {
-            collect_parameter_uses_in_stmt(statement, parameter, &BTreeMap::new(), &mut uses);
+            collect_parameter_uses_in_stmt(
+                statement,
+                parameter,
+                &BTreeMap::new(),
+                &mut uses,
+                false,
+            );
         }
         uses
     }

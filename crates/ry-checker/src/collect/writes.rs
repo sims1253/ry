@@ -9,6 +9,10 @@ use super::*;
 pub(crate) struct WriteSet {
     pub(crate) names: FxSet<String>,
     pub(crate) opaque: bool,
+    /// Cached bitmask of base list-apply / namespace bindings (`REBIND_*`)
+    /// present in `names`, so rebind queries stay O(1) instead of scanning
+    /// every name in `names`.
+    rebind_mask: u8,
 }
 
 impl WriteSet {
@@ -16,9 +20,24 @@ impl WriteSet {
         self.opaque || self.names.contains(name)
     }
 
+    #[inline]
+    pub(crate) fn rebind_mask(&self) -> u8 {
+        if self.opaque {
+            crate::scope::REBIND_OPAQUE
+        } else {
+            self.rebind_mask
+        }
+    }
+
+    pub(crate) fn insert_owned(&mut self, name: String) {
+        self.rebind_mask |= crate::scope::base_apply_rebind_bit(&name);
+        self.names.insert(name);
+    }
+
     pub(super) fn insert_name(&mut self, name: Option<&str>) {
         match name {
             Some(name) => {
+                self.rebind_mask |= crate::scope::base_apply_rebind_bit(name);
                 self.names.insert(name.to_string());
             }
             None => self.opaque = true,
@@ -26,6 +45,7 @@ impl WriteSet {
     }
 
     pub(crate) fn extend(&mut self, other: WriteSet) {
+        self.rebind_mask |= other.rebind_mask;
         self.names.extend(other.names);
         self.opaque |= other.opaque;
     }
@@ -258,7 +278,7 @@ fn collect_quoted_global_writes(expr: &Expr, writes: &mut WriteSet) {
 fn collect_rm_list(expr: &Expr, writes: &mut WriteSet) {
     match expr {
         Expr::String(name, _) => {
-            writes.names.insert(name.clone());
+            writes.insert_owned(name.clone());
         }
         // Bare `c` can be masked and return a different name; only the
         // namespace-qualified constructor justifies inspecting its literals.

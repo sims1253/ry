@@ -483,13 +483,7 @@ impl Checker {
                                 .package_typeshed(pkg)
                                 .is_some_and(|t| t.functions.contains_key(name))
                     })
-                    || (base_visible
-                        && self
-                            .typeshed
-                            .globals
-                            .ambient_functions
-                            .iter()
-                            .any(|f| f == name));
+                    || (base_visible && self.typeshed.has_ambient_function(name));
                 known.then(|| format!("the function `{name}`"))
             }
             _ => None,

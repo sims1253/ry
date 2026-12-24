@@ -474,39 +474,121 @@ impl Checker {
     /// `(depth = 0 | depth = 1) x (return_masked = false | true)` for
     /// caller-visible signature comparison (#1025, #1084).
     pub(crate) fn user_fn_force_summary(&self, function: &UserFn) -> Vec<u8> {
+        const MAX_FORCE_PROPAGATION_DEPTH: usize = 4;
         let scope = Scope::default();
+        let default_writes = if function.source_params.iter().any(|p| p.default.is_some()) {
+            crate::collect::default_local_writes(&function.source_params)
+        } else {
+            crate::collect::WriteSet::default()
+        };
+        let (enclosing_bindings, has_installer) = self.enclosing_frame_bindings(function);
+        let bound_names = function.bound_names();
+        let needs_return_masked = !function.local_return_masked && bound_names.has_bare_return;
+        let use_method_dispatch_param = crate::collect::force_flow::use_method_dispatch_formal(
+            &function.source_params,
+            &function.body,
+            bound_names,
+        )
+        .and_then(|(index, required_symbol)| {
+            (!has_installer
+                && !enclosing_bindings.may_write(required_symbol)
+                && self.base_symbol_proof(function, required_symbol, false, &scope)
+                    == BaseEnvProof::ProvenBase
+                && !self.source_file_masks_base_symbol(function, required_symbol))
+            .then_some(index)
+        });
         function
             .params
             .iter()
-            .map(|parameter| {
+            .enumerate()
+            .map(|(index, parameter)| {
                 if parameter.name == "..."
                     || parameter.quoting
                     || parameter.defused
                     || parameter.unforced
                     || parameter.missing_only
+                    || default_writes.may_write(semantic_argument_name(&parameter.name))
                 {
                     return 0u8;
                 }
-                let mut bits = 0u8;
-                for (shift, (depth, return_masked)) in
-                    [(0, false), (0, true), (1, false), (1, true)]
-                        .into_iter()
-                        .enumerate()
-                {
-                    let mut visited = FxSet::default();
-                    if self.user_fn_must_force_formal(
+                let mut visited = FxSet::default();
+                let max_depth_false = std::cell::Cell::new(0usize);
+                let d0_false = self.user_fn_must_force_formal_with_ctx(
+                    function,
+                    &parameter.name,
+                    false,
+                    false,
+                    0,
+                    &scope,
+                    &enclosing_bindings,
+                    has_installer,
+                    &mut visited,
+                    Some(&max_depth_false),
+                );
+                let (d0_true, max_depth_true) = if needs_return_masked {
+                    visited.clear();
+                    let max_depth = std::cell::Cell::new(0usize);
+                    let res = self.user_fn_must_force_formal_with_ctx(
                         function,
                         &parameter.name,
-                        return_masked,
+                        true,
                         false,
-                        depth,
+                        0,
                         &scope,
+                        &enclosing_bindings,
+                        has_installer,
                         &mut visited,
-                    ) {
-                        bits |= 1 << shift;
-                    }
-                }
-                bits
+                        Some(&max_depth),
+                    );
+                    (res, max_depth.get())
+                } else {
+                    (d0_false, max_depth_false.get())
+                };
+                let (d1_false, d1_true) = if use_method_dispatch_param == Some(index) {
+                    (true, true)
+                } else {
+                    let d1_f = if max_depth_false.get() < MAX_FORCE_PROPAGATION_DEPTH {
+                        d0_false
+                    } else {
+                        visited.clear();
+                        self.user_fn_must_force_formal_with_ctx(
+                            function,
+                            &parameter.name,
+                            false,
+                            false,
+                            1,
+                            &scope,
+                            &enclosing_bindings,
+                            has_installer,
+                            &mut visited,
+                            None,
+                        )
+                    };
+                    let d1_t = if !needs_return_masked {
+                        d1_f
+                    } else if max_depth_true < MAX_FORCE_PROPAGATION_DEPTH {
+                        d0_true
+                    } else {
+                        visited.clear();
+                        self.user_fn_must_force_formal_with_ctx(
+                            function,
+                            &parameter.name,
+                            true,
+                            false,
+                            1,
+                            &scope,
+                            &enclosing_bindings,
+                            has_installer,
+                            &mut visited,
+                            None,
+                        )
+                    };
+                    (d1_f, d1_t)
+                };
+                (u8::from(d0_false))
+                    | (u8::from(d0_true) << 1)
+                    | (u8::from(d1_false) << 2)
+                    | (u8::from(d1_true) << 3)
             })
             .collect()
     }
@@ -527,7 +609,76 @@ impl Checker {
         scope: &Scope,
         visited: &mut FxSet<(*const Stmt, String)>,
     ) -> bool {
+        self.user_fn_must_force_formal_tracked(
+            function,
+            formal_name,
+            return_masked,
+            lexical_local,
+            depth,
+            scope,
+            visited,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn user_fn_must_force_formal_tracked(
+        &self,
+        function: &UserFn,
+        formal_name: &str,
+        return_masked: bool,
+        lexical_local: bool,
+        depth: usize,
+        scope: &Scope,
+        visited: &mut FxSet<(*const Stmt, String)>,
+        max_depth_seen: Option<&std::cell::Cell<usize>>,
+    ) -> bool {
         const MAX_FORCE_PROPAGATION_DEPTH: usize = 4;
+        if let Some(tracker) = max_depth_seen {
+            tracker.set(tracker.get().max(depth));
+        }
+        if depth > MAX_FORCE_PROPAGATION_DEPTH {
+            return false;
+        }
+        if function.source_params.iter().any(|p| p.default.is_some())
+            && crate::collect::default_local_writes(&function.source_params)
+                .may_write(semantic_argument_name(formal_name))
+        {
+            return false;
+        }
+        let (enclosing_bindings, has_installer) = self.enclosing_frame_bindings(function);
+        self.user_fn_must_force_formal_with_ctx(
+            function,
+            formal_name,
+            return_masked,
+            lexical_local,
+            depth,
+            scope,
+            &enclosing_bindings,
+            has_installer,
+            visited,
+            max_depth_seen,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn user_fn_must_force_formal_with_ctx(
+        &self,
+        function: &UserFn,
+        formal_name: &str,
+        return_masked: bool,
+        lexical_local: bool,
+        depth: usize,
+        scope: &Scope,
+        enclosing_bindings: &crate::collect::WriteSet,
+        has_installer: bool,
+        visited: &mut FxSet<(*const Stmt, String)>,
+        max_depth_seen: Option<&std::cell::Cell<usize>>,
+    ) -> bool {
+        const MAX_FORCE_PROPAGATION_DEPTH: usize = 4;
+        if let Some(tracker) = max_depth_seen {
+            tracker.set(tracker.get().max(depth));
+        }
         if depth > MAX_FORCE_PROPAGATION_DEPTH {
             return false;
         }
@@ -538,14 +689,7 @@ impl Checker {
         if !visited.insert(visit_key.clone()) {
             return false;
         }
-        if crate::collect::default_local_writes(&function.source_params)
-            .may_write(semantic_argument_name(formal_name))
-        {
-            visited.remove(&visit_key);
-            return false;
-        }
         let effective_return_masked = return_masked || function.local_return_masked;
-        let (enclosing_bindings, has_installer) = self.enclosing_frame_bindings(function);
         // Inside a callee called with a promise (depth > 0), `UseMethod("g")`
         // forces the first formal's promise to determine its dispatch class
         // even when `g.default` or `g.NULL` exists. At depth 0 (a direct call
@@ -556,6 +700,7 @@ impl Checker {
                 crate::collect::force_flow::use_method_dispatch_formal(
                     &function.source_params,
                     &function.body,
+                    function.bound_names(),
                 )
             && function.params.get(index).is_some_and(|param| {
                 semantic_argument_name(&param.name) == semantic_argument_name(formal_name)
@@ -581,9 +726,10 @@ impl Checker {
                 lexical_local,
                 depth,
                 scope,
-                &enclosing_bindings,
+                enclosing_bindings,
                 has_installer,
                 &visited_cell,
+                max_depth_seen,
             )
         };
         let result = crate::collect::force_flow::block_must_force_with_calls(
@@ -611,6 +757,7 @@ impl Checker {
         enclosing_bindings: &crate::collect::WriteSet,
         has_installer: bool,
         visited: &std::cell::RefCell<&mut FxSet<(*const Stmt, String)>>,
+        max_depth_seen: Option<&std::cell::Cell<usize>>,
     ) -> bool {
         let Expr::Ident {
             name: raw_callee, ..
@@ -618,6 +765,13 @@ impl Checker {
         else {
             return false;
         };
+        if call_args.is_empty()
+            || call_args
+                .iter()
+                .all(|argument| expr_cannot_force(&argument.value, wanted))
+        {
+            return false;
+        }
         let nested_call_forces = |inner_func: &Expr, inner_args: &[Arg], inner_wanted: &str| {
             self.call_expr_must_force_formal(
                 caller,
@@ -631,11 +785,11 @@ impl Checker {
                 enclosing_bindings,
                 has_installer,
                 visited,
+                max_depth_seen,
             )
         };
         let arg_forces = |expr: &Expr| -> bool {
-            !matches!(expr, Expr::Missing(_) | Expr::Unknown(_))
-                && !matches!(expr, Expr::Ident { name, .. } if semantic_argument_name(name) == "...")
+            !expr_cannot_force(expr, wanted)
                 && crate::collect::force_flow::expression_must_force_with_calls(
                     expr,
                     wanted,
@@ -644,32 +798,36 @@ impl Checker {
                     &nested_call_forces,
                 )
         };
-        if let Some((pkg_raw, bare_raw)) = raw_callee.rsplit_once("::") {
-            let op = if raw_callee.contains(":::") {
+        if let Some((pkg_raw, bare_raw)) = crate::semantic_lists::rsplit_double_colon(raw_callee) {
+            let op = if crate::semantic_lists::has_triple_colon(raw_callee) {
                 ":::"
             } else {
                 "::"
             };
-            if crate::collect::force_flow::body_binds_name(&caller.source_params, &caller.body, op)
-                || has_installer
-                || enclosing_bindings.may_write(op)
-                || (lexical_local && scope.get(op).is_some())
-                || self.base_symbol_proof(caller, op, lexical_local, scope)
-                    != BaseEnvProof::ProvenBase
-                || self.source_file_masks_base_symbol(caller, op)
-            {
-                return false;
-            }
             let pkg = pkg_raw.trim_end_matches(':');
             let bare = semantic_argument_name(bare_raw);
+            let check_op_unmasked = || {
+                !(caller.bound_names().binds(op)
+                    || has_installer
+                    || enclosing_bindings.may_write(op)
+                    || (lexical_local && scope.get(op).is_some())
+                    || self.base_symbol_proof(caller, op, lexical_local, scope)
+                        != BaseEnvProof::ProvenBase
+                    || self.source_file_masks_base_symbol(caller, op))
+            };
             if pkg == "base" {
-                if bare == "UseMethod" {
-                    return use_method_explicit_object_arg(call_args).is_some_and(&arg_forces);
+                let arg_expr = if bare == "UseMethod" {
+                    use_method_explicit_object_arg(call_args)
+                } else {
+                    sole_forced_base_arg(&self.typeshed, bare, call_args)
+                };
+                let Some(arg_expr) = arg_expr else {
+                    return false;
+                };
+                if expr_cannot_force(arg_expr, wanted) || !check_op_unmasked() {
+                    return false;
                 }
-                if let Some(arg_expr) = sole_forced_base_arg(&self.typeshed, bare, call_args) {
-                    return arg_forces(arg_expr);
-                }
-                return false;
+                return arg_forces(arg_expr);
             }
             if caller.source_package.as_deref() == Some(pkg)
                 && let Some(callee_fn) = self.fn_table.functions.select_in(
@@ -680,12 +838,16 @@ impl Checker {
                     Some(pkg),
                 )
             {
+                if !check_op_unmasked() {
+                    return false;
+                }
                 return self.project_callee_forces_wanted(
                     callee_fn,
                     call_args,
                     depth,
                     scope,
                     visited,
+                    max_depth_seen,
                     &arg_forces,
                 );
             }
@@ -694,27 +856,38 @@ impl Checker {
                 .and_then(|stub| stub.functions.get(bare))
                 && let Some(arg_expr) = sole_forced_stub_arg(sig, call_args)
             {
+                if expr_cannot_force(arg_expr, wanted) || !check_op_unmasked() {
+                    return false;
+                }
                 return arg_forces(arg_expr);
             }
             return false;
         }
 
         let bare = semantic_argument_name(raw_callee);
-        if crate::collect::force_flow::body_binds_name(&caller.source_params, &caller.body, bare)
-            || has_installer
-            || enclosing_bindings.may_write(bare)
-            || (lexical_local && scope.get(bare).is_some())
-        {
-            return false;
-        }
         if bare == "UseMethod" {
-            return self.base_symbol_proof(caller, "UseMethod", lexical_local, scope)
-                == BaseEnvProof::ProvenBase
-                && !self.source_file_masks_base_symbol(caller, "UseMethod")
-                && use_method_explicit_object_arg(call_args).is_some_and(&arg_forces);
+            let Some(arg_expr) = use_method_explicit_object_arg(call_args) else {
+                return false;
+            };
+            if expr_cannot_force(arg_expr, wanted)
+                || caller.bound_names().binds("UseMethod")
+                || has_installer
+                || enclosing_bindings.may_write("UseMethod")
+                || (lexical_local && scope.get("UseMethod").is_some())
+                || self.base_symbol_proof(caller, "UseMethod", lexical_local, scope)
+                    != BaseEnvProof::ProvenBase
+                || self.source_file_masks_base_symbol(caller, "UseMethod")
+            {
+                return false;
+            }
+            return arg_forces(arg_expr);
         }
         if self.fn_table.functions.binds(bare) {
-            if self.fn_table.may_install_bindings
+            if caller.bound_names().binds(bare)
+                || has_installer
+                || enclosing_bindings.may_write(bare)
+                || (lexical_local && scope.get(bare).is_some())
+                || self.fn_table.may_install_bindings
                 || self.fn_table.has_escaped_binding_names
                 || self.fn_table.unrecorded_global_literals.contains(bare)
                 || !self.fn_table.functions.has_single_definition(bare)
@@ -740,15 +913,25 @@ impl Checker {
                 depth,
                 scope,
                 visited,
+                max_depth_seen,
                 &arg_forces,
             );
         }
-        if self.base_symbol_proof(caller, bare, lexical_local, scope) != BaseEnvProof::ProvenBase
+        let Some(arg_expr) = sole_forced_base_arg(&self.typeshed, bare, call_args) else {
+            return false;
+        };
+        if expr_cannot_force(arg_expr, wanted)
+            || caller.bound_names().binds(bare)
+            || has_installer
+            || enclosing_bindings.may_write(bare)
+            || (lexical_local && scope.get(bare).is_some())
+            || self.base_symbol_proof(caller, bare, lexical_local, scope)
+                != BaseEnvProof::ProvenBase
             || self.source_file_masks_base_symbol(caller, bare)
         {
             return false;
         }
-        sole_forced_base_arg(&self.typeshed, bare, call_args).is_some_and(arg_forces)
+        arg_forces(arg_expr)
     }
 
     /// Cross-file guard: if `caller` lives in another file whose namespace
@@ -779,6 +962,7 @@ impl Checker {
             })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn project_callee_forces_wanted(
         &self,
         callee_fn: &UserFn,
@@ -786,6 +970,7 @@ impl Checker {
         depth: usize,
         scope: &Scope,
         visited: &std::cell::RefCell<&mut FxSet<(*const Stmt, String)>>,
+        max_depth_seen: Option<&std::cell::Cell<usize>>,
         arg_forces: &dyn Fn(&Expr) -> bool,
     ) -> bool {
         if call_args
@@ -826,7 +1011,7 @@ impl Checker {
                 return true;
             }
             let mut visited_guard = visited.borrow_mut();
-            if self.user_fn_must_force_formal(
+            if self.user_fn_must_force_formal_tracked(
                 callee_fn,
                 &param.name,
                 callee_return_masked,
@@ -834,6 +1019,7 @@ impl Checker {
                 depth + 1,
                 scope,
                 &mut visited_guard,
+                max_depth_seen,
             ) {
                 return true;
             }
@@ -1135,6 +1321,25 @@ fn is_strict_sole_x_base_builtin(name: &str) -> bool {
             | "as.list"
             | "unlist"
     )
+}
+
+/// Fast O(1) syntactic filter for expressions that `expression_must_force`
+/// (and `arg_forces`) can never report as forcing `wanted`.
+#[inline]
+fn expr_cannot_force(expr: &Expr, wanted: &str) -> bool {
+    match expr {
+        Expr::Ident { name, .. } => name != wanted || semantic_argument_name(name) == "...",
+        Expr::Logical(_, _)
+        | Expr::Integer(_, _)
+        | Expr::Double(_, _)
+        | Expr::String(_, _)
+        | Expr::Null(_)
+        | Expr::Na(_, _)
+        | Expr::Function { .. }
+        | Expr::Missing(_)
+        | Expr::Unknown(_) => true,
+        _ => false,
+    }
 }
 
 /// Extract the explicit second (`object`) argument of `UseMethod(generic, object)`.

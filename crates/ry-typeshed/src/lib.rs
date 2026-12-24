@@ -4,16 +4,19 @@
 //! like "arg0" (type mirrors the first positional argument) or "unknown".
 //! The checker resolves these slots when applying a signature.
 
-use serde::de::{Error as _, MapAccess, Visitor};
+use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer, StrDeserializer};
+use serde::de::{MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use thiserror::Error;
 
 mod standard_packages;
-pub use standard_packages::STANDARD_PACKAGES;
+pub use standard_packages::{STANDARD_PACKAGES, StandardSymbolFlags};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -113,18 +116,33 @@ impl<'de> Deserialize<'de> for FunctionProvenance {
     where
         D: Deserializer<'de>,
     {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        match value {
-            serde_json::Value::String(_) => ProvenanceTier::deserialize(value)
-                .map(Self::Tier)
-                .map_err(|error| D::Error::custom(error.to_string())),
-            serde_json::Value::Object(_) => ClaimProvenance::deserialize(value)
-                .map(Self::Claims)
-                .map_err(|error| D::Error::custom(error.to_string())),
-            _ => Err(D::Error::custom(
-                "expected a provenance tier string or claim provenance object",
-            )),
+        struct FunctionProvenanceVisitor;
+
+        impl<'de> Visitor<'de> for FunctionProvenanceVisitor {
+            type Value = FunctionProvenance;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a provenance tier string or claim provenance object")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                ProvenanceTier::deserialize(StrDeserializer::new(value))
+                    .map(FunctionProvenance::Tier)
+            }
+
+            fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                ClaimProvenance::deserialize(MapAccessDeserializer::new(map))
+                    .map(FunctionProvenance::Claims)
+            }
         }
+
+        deserializer.deserialize_any(FunctionProvenanceVisitor)
     }
 }
 
@@ -316,21 +334,35 @@ impl<'de> Deserialize<'de> for InputModeOutcome {
     where
         D: Deserializer<'de>,
     {
+        struct InputModeOutcomeVisitor;
+
+        impl<'de> Visitor<'de> for InputModeOutcomeVisitor {
+            type Value = InputModeOutcome;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an atomic mode string or array of atomic mode strings")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                AtomicMode::deserialize(StrDeserializer::new(value)).map(InputModeOutcome::Single)
+            }
+
+            fn visit_seq<A>(self, seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                Vec::<AtomicMode>::deserialize(SeqAccessDeserializer::new(seq))
+                    .map(InputModeOutcome::Multiple)
+            }
+        }
+
         // Dispatch by JSON shape rather than `#[serde(untagged)]` so an
         // invalid atomic mode name surfaces `unknown variant` instead of an
         // opaque untagged-enum error.
-        let value = serde_json::Value::deserialize(deserializer)?;
-        match value {
-            serde_json::Value::String(_) => AtomicMode::deserialize(value)
-                .map(Self::Single)
-                .map_err(|error| D::Error::custom(error.to_string())),
-            serde_json::Value::Array(_) => Vec::<AtomicMode>::deserialize(value)
-                .map(Self::Multiple)
-                .map_err(|error| D::Error::custom(error.to_string())),
-            _ => Err(D::Error::custom(
-                "expected an atomic mode string or array of atomic mode strings",
-            )),
-        }
+        deserializer.deserialize_any(InputModeOutcomeVisitor)
     }
 }
 
@@ -538,8 +570,8 @@ pub use drift::{DegradedMark, DriftLevel, audited_version, drift_level};
 const BASE_JSON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/base.json.deflate"));
 
 /// One embedded non-base package: its name, its deflated vendored JSON,
-/// a process-wide parse cache for the parsed [`Typeshed`], and a
-/// process-wide cache for the conservative prefilter flags.
+/// a process-wide parse cache for the parsed [`Typeshed`], and its
+/// build-time-computed conservative prefilter flags.
 ///
 /// `OnceLock::new` is `const`, so the spec table below stays a plain
 /// const-initialized static while each package parses lazily on first
@@ -547,13 +579,14 @@ const BASE_JSON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/base.json.def
 struct PackageSpec {
     name: &'static str,
     blob: &'static [u8],
-    cache: std::sync::OnceLock<Typeshed>,
-    flags: std::sync::OnceLock<StubFlags>,
+    cache: OnceLock<Typeshed>,
+    flags: StubFlags,
 }
 
-/// Substring-level facts about a package's stub, used as conservative
-/// prefilters so checker scans can skip packages whose JSON provably
-/// lacks the relevant fields without forcing a parse.
+/// Substring-level facts about a package's stub, computed at build time in
+/// `build.rs` so checker scans can skip packages whose JSON provably lacks
+/// the relevant fields without inflating or parsing them.
+#[derive(Clone, Copy)]
 struct StubFlags {
     injects: bool,
     captures_promise: bool,
@@ -561,15 +594,20 @@ struct StubFlags {
     partial: bool,
     network_call: bool,
     format_template: bool,
+    eval: bool,
+    schema_effect: bool,
+    assertion: bool,
+    attaches: bool,
+    datasets: bool,
 }
 
 impl PackageSpec {
-    const fn new(name: &'static str, blob: &'static [u8]) -> Self {
+    const fn new(name: &'static str, blob: &'static [u8], flags: StubFlags) -> Self {
         Self {
             name,
             blob,
-            cache: std::sync::OnceLock::new(),
-            flags: std::sync::OnceLock::new(),
+            cache: OnceLock::new(),
+            flags,
         }
     }
 
@@ -585,32 +623,69 @@ impl PackageSpec {
                 .expect("embedded package typeshed must parse")
         })
     }
-
-    /// Compute the prefilter flags on first use: one inflate pass, three
-    /// substring checks, then the inflated text is dropped. The flags are
-    /// conservative (a `false` is a guarantee, a `true` may be a false
-    /// alarm that only costs one later parse).
-    fn flags(&self) -> &StubFlags {
-        self.flags.get_or_init(|| {
-            let json = inflate_embedded(self.blob, self.name);
-            StubFlags {
-                injects: json.contains("\"injects\""),
-                captures_promise: json.contains("\"captures_promise\""),
-                s3_methods: json.contains("\"s3_methods\""),
-                partial: json.contains("\"partial\""),
-                network_call: json.contains("\"network_call\""),
-                format_template: json.contains("\"format_template\""),
-            }
-        })
-    }
 }
 
 // build.rs sorts the table by package name, which fixes signature resolution
-// order. Each cache has one static address.
+// order and enables binary search. Each cache has one static address.
 include!(concat!(env!("OUT_DIR"), "/packages.rs"));
+
+#[inline]
+fn find_package_spec(name: &str) -> Option<&'static PackageSpec> {
+    PACKAGE_SPECS
+        .binary_search_by_key(&name, |spec| spec.name)
+        .ok()
+        .map(|index| &PACKAGE_SPECS[index])
+}
 
 pub fn known_packages() -> impl Iterator<Item = &'static str> {
     PACKAGE_SPECS.iter().map(|spec| spec.name)
+}
+
+pub fn packages_with_injects() -> &'static [&'static str] {
+    PACKAGES_WITH_INJECTS
+}
+
+pub fn packages_with_captures_promise() -> &'static [&'static str] {
+    PACKAGES_WITH_CAPTURES_PROMISE
+}
+
+pub fn packages_with_s3_methods() -> &'static [&'static str] {
+    PACKAGES_WITH_S3_METHODS
+}
+
+pub fn packages_with_eval() -> &'static [&'static str] {
+    PACKAGES_WITH_EVAL
+}
+
+pub fn packages_with_schema_effect() -> &'static [&'static str] {
+    PACKAGES_WITH_SCHEMA_EFFECT
+}
+
+pub fn packages_with_assertion() -> &'static [&'static str] {
+    PACKAGES_WITH_ASSERTION
+}
+
+/// Embedded non-base packages whose stub declares a non-empty `eval` map for
+/// `function`, in sorted package-name order. Computed at build time so S3
+/// generic metadata inheritance never inflates unrelated stubs.
+#[inline]
+pub fn embedded_eval_packages_for(function: &str) -> &'static [&'static str] {
+    EMBEDDED_EVAL_FUNCTIONS
+        .binary_search_by_key(&function, |&(name, _)| name)
+        .ok()
+        .map_or(&[], |index| EMBEDDED_EVAL_FUNCTIONS[index].1)
+}
+
+/// Embedded packages (including `"base"`) whose stub declares at least one
+/// `EvalMode::CapturesPromise` parameter for `function`, computed at build
+/// time so callers never inflate unrelated stubs just to check whether a bare
+/// call may capture promises.
+#[inline]
+pub fn embedded_captures_promise_packages_for(function: &str) -> &'static [&'static str] {
+    EMBEDDED_CAPTURES_PROMISE_FUNCTIONS
+        .binary_search_by_key(&function, |&(name, _)| name)
+        .ok()
+        .map_or(&[], |index| EMBEDDED_CAPTURES_PROMISE_FUNCTIONS[index].1)
 }
 
 #[derive(Debug, Error)]
@@ -713,28 +788,45 @@ impl<'de> Deserialize<'de> for ParamSpec {
             default: Option<bool>,
         }
 
-        // `deny_unknown_fields` is load-bearing for stale metadata: the
-        // retired `demand_only` flag (which used to exempt a parameter's
-        // `type` from RY092's provable-incompatibility check) must make
-        // the whole file fail to parse, not be silently dropped while
-        // the type starts enforcing as an ordinary requirement. Stubs are
-        // always JSON, so buffering one value to try the string shape
-        // first preserves the bare-name spelling while letting the
-        // object shape's unknown-field error surface by name -- an
-        // untagged enum would collapse it into an anonymous "did not
-        // match any variant".
-        let value = serde_json::Value::deserialize(deserializer)?;
-        match value {
-            serde_json::Value::String(name) => Ok(Self {
-                name,
-                type_: None,
-                required: false,
-                default: None,
-            }),
-            other => {
-                let spec = ObjectParamSpec::deserialize(other)
-                    .map_err(|error| D::Error::custom(error.to_string()))?;
-                Ok(Self {
+        struct ParamSpecVisitor;
+
+        impl<'de> Visitor<'de> for ParamSpecVisitor {
+            type Value = ParamSpec;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a parameter name string or parameter spec object")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(ParamSpec {
+                    name: value.to_owned(),
+                    type_: None,
+                    required: false,
+                    default: None,
+                })
+            }
+
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(ParamSpec {
+                    name: value,
+                    type_: None,
+                    required: false,
+                    default: None,
+                })
+            }
+
+            fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let spec = ObjectParamSpec::deserialize(MapAccessDeserializer::new(map))?;
+                Ok(ParamSpec {
                     name: spec.name,
                     type_: spec.type_,
                     required: spec.required,
@@ -742,6 +834,13 @@ impl<'de> Deserialize<'de> for ParamSpec {
                 })
             }
         }
+
+        // `deny_unknown_fields` on `ObjectParamSpec` is load-bearing for stale
+        // metadata: the retired `demand_only` flag must fail with the unknown
+        // field name rather than collapsing into an anonymous untagged-enum
+        // error, while dispatching directly via `Visitor` avoids buffering into
+        // `serde_json::Value`.
+        deserializer.deserialize_any(ParamSpecVisitor)
     }
 }
 
@@ -753,13 +852,46 @@ pub enum ReturnSlot {
     ConcatOfArgs,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum ReturnSpec {
     /// A validated return slot whose type depends on call arguments.
     Slot(ReturnSlot),
     /// A concrete type spec.
     Concrete(JsonRType),
+}
+
+impl<'de> Deserialize<'de> for ReturnSpec {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct ReturnSpecVisitor;
+
+        impl<'de> Visitor<'de> for ReturnSpecVisitor {
+            type Value = ReturnSpec;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a return slot string or concrete type object")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                ReturnSlot::deserialize(StrDeserializer::new(value)).map(ReturnSpec::Slot)
+            }
+
+            fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                JsonRType::deserialize(MapAccessDeserializer::new(map)).map(ReturnSpec::Concrete)
+            }
+        }
+
+        deserializer.deserialize_any(ReturnSpecVisitor)
+    }
 }
 
 /// Dynamic dots splice lists; quoting contexts also unquote expressions.
@@ -946,6 +1078,39 @@ pub struct PackageNamespaceInventory {
     pub internals: BTreeSet<String>,
 }
 
+/// Lazily initialized, clone-sharing FxHash indexes over a [`Typeshed`]'s
+/// `globals` lists (`ambient`, `ambient_functions`, `s3_generics`,
+/// `s3_split_denylist`), schema-effect function names, and `standard_packages`
+/// overrides.
+#[derive(Debug)]
+struct GlobalsIndex {
+    ambient: standard_packages::FxHashSet<String>,
+    ambient_functions: standard_packages::FxHashSet<String>,
+    s3_generics: standard_packages::FxHashSet<String>,
+    s3_split_denylist: standard_packages::FxHashSet<String>,
+    schema_effect_fns: standard_packages::FxHashSet<String>,
+}
+
+#[derive(Debug, Default)]
+struct TypeshedIndexCache {
+    standard: OnceLock<Arc<standard_packages::FxHashMap<String, StandardSymbolFlags>>>,
+    globals: OnceLock<Arc<GlobalsIndex>>,
+}
+
+impl Clone for TypeshedIndexCache {
+    fn clone(&self) -> Self {
+        let standard = OnceLock::new();
+        if let Some(index) = self.standard.get() {
+            let _ = standard.set(Arc::clone(index));
+        }
+        let globals = OnceLock::new();
+        if let Some(index) = self.globals.get() {
+            let _ = globals.set(Arc::clone(index));
+        }
+        Self { standard, globals }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Typeshed {
     /// File-format version. Absent in legacy stubs.
@@ -1000,6 +1165,8 @@ pub struct Typeshed {
     /// not a user stub: see [`has_user_stub`].
     #[serde(skip)]
     pub degraded: bool,
+    #[serde(skip)]
+    indexes: TypeshedIndexCache,
 }
 
 impl Typeshed {
@@ -1007,45 +1174,121 @@ impl Typeshed {
         matches!(self.package.as_deref(), None | Some("base"))
     }
 
+    fn globals_index(&self) -> &GlobalsIndex {
+        self.indexes.globals.get_or_init(|| {
+            let to_set = |items: &[String]| {
+                let mut set = standard_packages::FxHashSet::with_capacity_and_hasher(
+                    items.len(),
+                    std::hash::BuildHasherDefault::default(),
+                );
+                for item in items {
+                    set.insert(item.clone());
+                }
+                set
+            };
+            let mut schema_effect_fns = standard_packages::FxHashSet::default();
+            for (name, sig) in &self.functions {
+                if sig.schema_effect.is_some() {
+                    schema_effect_fns.insert(name.clone());
+                }
+            }
+            Arc::new(GlobalsIndex {
+                ambient: to_set(&self.globals.ambient),
+                ambient_functions: to_set(&self.globals.ambient_functions),
+                s3_generics: to_set(&self.globals.s3_generics),
+                s3_split_denylist: to_set(&self.globals.s3_split_denylist),
+                schema_effect_fns,
+            })
+        })
+    }
+
+    /// O(1) membership check in `self.globals.ambient`.
+    #[inline]
+    pub fn has_ambient(&self, name: &str) -> bool {
+        !self.globals.ambient.is_empty() && self.globals_index().ambient.contains(name)
+    }
+
+    /// O(1) membership check in `self.globals.ambient_functions`.
+    #[inline]
+    pub fn has_ambient_function(&self, name: &str) -> bool {
+        !self.globals.ambient_functions.is_empty()
+            && self.globals_index().ambient_functions.contains(name)
+    }
+
+    /// O(1) membership check in `self.globals.s3_generics`.
+    #[inline]
+    pub fn has_s3_generic(&self, name: &str) -> bool {
+        !self.globals.s3_generics.is_empty() && self.globals_index().s3_generics.contains(name)
+    }
+
+    /// O(1) membership check in `self.globals.s3_split_denylist`.
+    #[inline]
+    pub fn has_s3_split_denylist(&self, name: &str) -> bool {
+        !self.globals.s3_split_denylist.is_empty()
+            && self.globals_index().s3_split_denylist.contains(name)
+    }
+
+    /// O(1) check whether `self.functions` defines `name` with `schema_effect.is_some()`.
+    #[inline]
+    pub fn has_schema_effect_fn(&self, name: &str) -> bool {
+        self.globals_index().schema_effect_fns.contains(name)
+    }
+
+    /// Whether any function in this stub declares `schema_effect`.
+    #[inline]
+    pub fn has_any_schema_effect(&self) -> bool {
+        !self.globals_index().schema_effect_fns.is_empty()
+    }
+
+    /// O(1) membership bitmask for `symbol` across all seven standard packages.
+    #[inline]
+    pub fn standard_symbol_flags(&self, symbol: &str) -> StandardSymbolFlags {
+        if self.standard_packages.is_empty() {
+            if self.uses_builtin_standard_tables() {
+                return standard_packages::builtin_symbol_flags(symbol);
+            }
+            return StandardSymbolFlags::EMPTY;
+        }
+        let index = self.indexes.standard.get_or_init(|| {
+            Arc::new(standard_packages::build_custom_index(
+                &self.standard_packages,
+                self.uses_builtin_standard_tables(),
+            ))
+        });
+        index
+            .get(symbol)
+            .copied()
+            .unwrap_or(StandardSymbolFlags::EMPTY)
+    }
+
     /// Whether `package::symbol` is exported (or lazydata) by the standard
     /// package `package` in this base database.
     pub fn standard_package_has_export(&self, package: &str, symbol: &str) -> bool {
-        if let Some(inv) = self.standard_packages.get(package) {
-            return inv.exports.contains(symbol) || inv.lazydata.contains(symbol);
+        if standard_packages::package_bit(package).is_some() {
+            return self.standard_symbol_flags(symbol).has_export(package);
         }
-        if self.uses_builtin_standard_tables() {
-            return standard_packages::builtin_tables(package)
-                .is_some_and(|tables| tables.has_export(symbol));
-        }
-        false
+        self.standard_packages
+            .get(package)
+            .is_some_and(|inv| inv.exports.contains(symbol) || inv.lazydata.contains(symbol))
     }
 
     /// Whether `package:::symbol` exists inside the standard package
     /// `package`'s namespace (exported or internal, excluding lazydata).
     pub fn standard_package_has_namespace_member(&self, package: &str, symbol: &str) -> bool {
-        if let Some(inv) = self.standard_packages.get(package) {
-            return inv.exports.contains(symbol) || inv.internals.contains(symbol);
+        if standard_packages::package_bit(package).is_some() {
+            return self
+                .standard_symbol_flags(symbol)
+                .has_namespace_member(package);
         }
-        if self.uses_builtin_standard_tables() {
-            return standard_packages::builtin_tables(package)
-                .is_some_and(|tables| tables.has_namespace_member(symbol));
-        }
-        false
+        self.standard_packages
+            .get(package)
+            .is_some_and(|inv| inv.exports.contains(symbol) || inv.internals.contains(symbol))
     }
 
     /// Which of the seven standard packages exports (or provides as lazydata)
     /// `symbol`, if any.
     pub fn standard_package_export_owner(&self, symbol: &str) -> Option<&str> {
-        if self.standard_packages.is_empty() {
-            if self.uses_builtin_standard_tables() {
-                return standard_packages::builtin_export_owner(symbol);
-            }
-            return None;
-        }
-        STANDARD_PACKAGES
-            .iter()
-            .copied()
-            .find(|pkg| self.standard_package_has_export(pkg, symbol))
+        self.standard_symbol_flags(symbol).export_owner()
     }
 
     /// All exported and lazydata symbols belonging to standard package
@@ -1133,10 +1376,16 @@ impl<'de> Deserialize<'de> for RawFunctions {
             {
                 let mut entries = BTreeMap::new();
                 while let Some((name, signature)) = map.next_entry::<String, FunctionSig>()? {
-                    if entries.insert(name.clone(), signature).is_some() {
-                        return Err(serde::de::Error::custom(format!(
-                            "duplicate function `{name}`"
-                        )));
+                    match entries.entry(name) {
+                        Entry::Vacant(slot) => {
+                            slot.insert(signature);
+                        }
+                        Entry::Occupied(slot) => {
+                            return Err(serde::de::Error::custom(format!(
+                                "duplicate function `{}`",
+                                slot.key()
+                            )));
+                        }
                     }
                 }
                 Ok(RawFunctions(entries))
@@ -1189,13 +1438,18 @@ fn parse_typeshed(json: &str, path: &Path) -> Result<Typeshed, TypeshedError> {
     }
     let mut s3_methods = BTreeMap::new();
     for m in raw.s3_methods {
-        let key = (m.generic, m.class);
-        if s3_methods.insert(key.clone(), m.signature).is_some() {
-            return Err(TypeshedError::DuplicateMethod {
-                path: path.to_path_buf(),
-                generic: key.0,
-                class: key.1,
-            });
+        match s3_methods.entry((m.generic, m.class)) {
+            Entry::Vacant(slot) => {
+                slot.insert(m.signature);
+            }
+            Entry::Occupied(slot) => {
+                let (generic, class) = slot.key();
+                return Err(TypeshedError::DuplicateMethod {
+                    path: path.to_path_buf(),
+                    generic: generic.clone(),
+                    class: class.clone(),
+                });
+            }
         }
     }
     Ok(Typeshed {
@@ -1212,6 +1466,19 @@ fn parse_typeshed(json: &str, path: &Path) -> Result<Typeshed, TypeshedError> {
         attaches: raw.attaches,
         standard_packages: raw.standard_packages,
         degraded: false,
+        indexes: TypeshedIndexCache::default(),
+    })
+}
+
+fn base_cache() -> &'static Arc<Typeshed> {
+    static CACHE: OnceLock<Arc<Typeshed>> = OnceLock::new();
+    // The embedded JSON always parses. A failure is a build-time data bug,
+    // so panicking on first access is acceptable.
+    CACHE.get_or_init(|| {
+        Arc::new(
+            load_base()
+                .unwrap_or_else(|error| panic!("embedded base typeshed must parse: {error}")),
+        )
     })
 }
 
@@ -1224,12 +1491,12 @@ fn parse_typeshed(json: &str, path: &Path) -> Result<Typeshed, TypeshedError> {
 /// Callers that mutate the typeshed should `.clone()` the returned
 /// reference rather than mutating the cache.
 pub fn load_base_cached() -> Result<&'static Typeshed, TypeshedError> {
-    static CACHE: std::sync::OnceLock<Typeshed> = std::sync::OnceLock::new();
-    // The embedded JSON always parses. A failure is a build-time data bug,
-    // so panicking on first access is acceptable.
-    Ok(CACHE.get_or_init(|| {
-        load_base().unwrap_or_else(|error| panic!("embedded base typeshed must parse: {error}"))
-    }))
+    Ok(base_cache().as_ref())
+}
+
+/// Shared `Arc` handle to the process-cached embedded base typeshed.
+pub fn load_base_arc() -> Result<Arc<Typeshed>, TypeshedError> {
+    Ok(Arc::clone(base_cache()))
 }
 
 /// Load a non-base package's typeshed. Returns `None` for an unknown
@@ -1243,9 +1510,7 @@ pub fn load_base_cached() -> Result<&'static Typeshed, TypeshedError> {
 /// compile-time-embedded and never change), so repeated lookups are
 /// cheap.
 pub fn load_package(name: &str) -> Option<&'static Typeshed> {
-    PACKAGE_SPECS
-        .iter()
-        .find(|spec| spec.name == name)
+    find_package_spec(name)
         // The specs live in a `static`, so the parsed reference is
         // `'static` for the caller.
         .map(PackageSpec::load)
@@ -1272,16 +1537,13 @@ pub fn has_user_stub(user_stubs: &BTreeMap<String, Typeshed>, package: &str) -> 
 /// signatures (unknown packages are still recorded as loaded for NSE
 /// gating, e.g. `forcats`, but contribute no function signatures).
 pub fn is_known_package(name: &str) -> bool {
-    PACKAGE_SPECS.iter().any(|spec| spec.name == name)
+    find_package_spec(name).is_some()
 }
 
 /// Prefilter flags for the embedded stub of `name`, or `None` for an
-/// unknown package. Inflates the stub once per package per process.
-fn embedded_stub_flags(name: &str) -> Option<&'static StubFlags> {
-    PACKAGE_SPECS
-        .iter()
-        .find(|spec| spec.name == name)
-        .map(PackageSpec::flags)
+/// unknown package. Computed at build time with zero runtime inflation.
+fn embedded_stub_flags(name: &str) -> Option<StubFlags> {
+    find_package_spec(name).map(|spec| spec.flags)
 }
 
 /// Conservative prefilter: whether the embedded stub for `name` mentions
@@ -1320,6 +1582,36 @@ pub fn package_has_network_call(name: &str) -> bool {
 /// Same contract as [`package_has_injects`].
 pub fn package_has_format_template(name: &str) -> bool {
     embedded_stub_flags(name).is_some_and(|flags| flags.format_template)
+}
+
+/// Whether the embedded stub for `name` mentions an `eval` field.
+/// Same contract as [`package_has_injects`].
+pub fn package_has_eval(name: &str) -> bool {
+    embedded_stub_flags(name).is_some_and(|flags| flags.eval)
+}
+
+/// Whether the embedded stub for `name` mentions a `schema_effect` field.
+/// Same contract as [`package_has_injects`].
+pub fn package_has_schema_effect(name: &str) -> bool {
+    embedded_stub_flags(name).is_some_and(|flags| flags.schema_effect)
+}
+
+/// Whether the embedded stub for `name` mentions an `assertion` field.
+/// Same contract as [`package_has_injects`].
+pub fn package_has_assertion(name: &str) -> bool {
+    embedded_stub_flags(name).is_some_and(|flags| flags.assertion)
+}
+
+/// Whether the embedded stub for `name` mentions an `attaches` field.
+/// Same contract as [`package_has_injects`].
+pub fn package_has_attaches(name: &str) -> bool {
+    embedded_stub_flags(name).is_some_and(|flags| flags.attaches)
+}
+
+/// Whether the embedded stub for `name` mentions a `datasets` field.
+/// Same contract as [`package_has_injects`].
+pub fn package_has_datasets(name: &str) -> bool {
+    embedded_stub_flags(name).is_some_and(|flags| flags.datasets)
 }
 
 /// Whether the embedded base database declares any `network_call` tag.
@@ -3604,5 +3896,158 @@ mod tests {
         std::fs::write(bad_dir.path().join("badchecks.json"), bad_stub).unwrap();
         let bad_report = validate_stub_dirs(&[bad_dir.path().to_path_buf()]);
         assert_eq!(bad_report.error_count(), 2, "{:?}", bad_report.problems);
+    }
+
+    #[test]
+    fn package_specs_sorted_and_build_time_flags_are_sound() {
+        assert!(
+            PACKAGE_SPECS.windows(2).all(|w| w[0].name < w[1].name),
+            "PACKAGE_SPECS must stay sorted for binary search"
+        );
+        for spec in &PACKAGE_SPECS {
+            assert!(is_known_package(spec.name));
+            let stub = spec.load();
+            let has_injects = stub.functions.values().any(|sig| !sig.injects.is_empty());
+            let has_captures_promise = stub.functions.values().any(|sig| {
+                sig.eval
+                    .values()
+                    .any(|mode| matches!(mode, EvalMode::CapturesPromise))
+            });
+            let has_s3_methods = !stub.s3_methods.is_empty();
+            let has_network_call = stub.functions.values().any(|sig| sig.network_call);
+            let has_format_template = stub
+                .functions
+                .values()
+                .any(|sig| sig.format_template.is_some());
+            let has_eval = stub.functions.values().any(|sig| !sig.eval.is_empty())
+                || stub.s3_methods.values().any(|sig| !sig.eval.is_empty());
+            let has_schema_effect = stub
+                .functions
+                .values()
+                .any(|sig| sig.schema_effect.is_some());
+            let has_assertion = stub.functions.values().any(|sig| sig.assertion.is_some());
+
+            if has_injects {
+                assert!(package_has_injects(spec.name), "{}", spec.name);
+                assert!(
+                    packages_with_injects().contains(&spec.name),
+                    "{}",
+                    spec.name
+                );
+            }
+            if has_captures_promise {
+                assert!(package_has_captures_promise(spec.name), "{}", spec.name);
+                assert!(
+                    packages_with_captures_promise().contains(&spec.name),
+                    "{}",
+                    spec.name
+                );
+            }
+            if has_s3_methods {
+                assert!(package_has_s3_methods(spec.name), "{}", spec.name);
+                assert!(
+                    packages_with_s3_methods().contains(&spec.name),
+                    "{}",
+                    spec.name
+                );
+            }
+            if stub.partial {
+                assert!(spec.flags.partial, "{}", spec.name);
+            }
+            if has_network_call {
+                assert!(package_has_network_call(spec.name), "{}", spec.name);
+            }
+            if has_format_template {
+                assert!(package_has_format_template(spec.name), "{}", spec.name);
+            }
+            if has_eval {
+                assert!(package_has_eval(spec.name), "{}", spec.name);
+                assert!(packages_with_eval().contains(&spec.name), "{}", spec.name);
+            }
+            if has_schema_effect {
+                assert!(package_has_schema_effect(spec.name), "{}", spec.name);
+                assert!(
+                    packages_with_schema_effect().contains(&spec.name),
+                    "{}",
+                    spec.name
+                );
+            }
+            if has_assertion {
+                assert!(package_has_assertion(spec.name), "{}", spec.name);
+                assert!(
+                    packages_with_assertion().contains(&spec.name),
+                    "{}",
+                    spec.name
+                );
+            }
+            if !stub.attaches.is_empty() {
+                assert!(package_has_attaches(spec.name), "{}", spec.name);
+            }
+            if !stub.datasets.is_empty() {
+                assert!(package_has_datasets(spec.name), "{}", spec.name);
+            }
+        }
+        // Verify build-time EMBEDDED_EVAL_FUNCTIONS and
+        // EMBEDDED_CAPTURES_PROMISE_FUNCTIONS match exact serde_json parse.
+        let mut expected_eval: BTreeMap<String, Vec<&'static str>> = BTreeMap::new();
+        let mut expected_capture: BTreeMap<String, Vec<&'static str>> = BTreeMap::new();
+        let base = load_base_cached().expect("base");
+        for (fn_name, sig) in &base.functions {
+            if sig
+                .eval
+                .values()
+                .any(|mode| *mode == EvalMode::CapturesPromise)
+            {
+                expected_capture
+                    .entry(fn_name.clone())
+                    .or_default()
+                    .push("base");
+            }
+        }
+        for spec in &PACKAGE_SPECS {
+            let stub = spec.load();
+            for (fn_name, sig) in &stub.functions {
+                if !sig.eval.is_empty() {
+                    expected_eval
+                        .entry(fn_name.clone())
+                        .or_default()
+                        .push(spec.name);
+                }
+                if sig
+                    .eval
+                    .values()
+                    .any(|mode| *mode == EvalMode::CapturesPromise)
+                {
+                    expected_capture
+                        .entry(fn_name.clone())
+                        .or_default()
+                        .push(spec.name);
+                }
+            }
+        }
+        assert_eq!(EMBEDDED_EVAL_FUNCTIONS.len(), expected_eval.len());
+        for (fn_name, pkgs) in &expected_eval {
+            assert_eq!(
+                embedded_eval_packages_for(fn_name),
+                pkgs.as_slice(),
+                "mismatch for eval function `{fn_name}`"
+            );
+        }
+        assert_eq!(
+            EMBEDDED_CAPTURES_PROMISE_FUNCTIONS.len(),
+            expected_capture.len()
+        );
+        for (fn_name, mut pkgs) in expected_capture {
+            pkgs.sort();
+            pkgs.dedup();
+            assert_eq!(
+                embedded_captures_promise_packages_for(&fn_name),
+                pkgs.as_slice(),
+                "mismatch for captures_promise function `{fn_name}`"
+            );
+        }
+        assert!(embedded_eval_packages_for("c").is_empty());
+        assert!(embedded_eval_packages_for("print").is_empty());
+        assert!(embedded_captures_promise_packages_for("c").is_empty());
     }
 }

@@ -359,7 +359,7 @@ impl Checker {
         if self.opacity.is_none() || scope.failed_namespaces.is_empty() {
             return;
         }
-        let unloaded = name.contains("::")
+        let unloaded = crate::semantic_lists::has_double_colon(name)
             && crate::resolve::split_qualified(name)
                 .is_some_and(|(package, _)| scope.failed_namespaces.contains(package));
         if unloaded && let Some(capture) = self.opacity_capture() {
@@ -429,7 +429,7 @@ impl Checker {
         if self.opacity.is_none() {
             return;
         }
-        if semantic_name.contains("::") {
+        if crate::semantic_lists::has_double_colon(semantic_name) {
             self.note_opaque_call(span, OpacityReason::NoStub, semantic_name);
             return;
         }

@@ -75,7 +75,7 @@ fn stub_ladder_reads_import_then_search_path_order() {
     // see, so base stays first.
     assert_eq!(from_matrix("diag", &checker), Some(false));
     // A script that ran `library(Matrix)` reaches it before base (#933).
-    checker.attach_order = vec!["Matrix".into()];
+    checker.set_attach_order(vec!["Matrix".into()]);
     checker.eager_attachments = HashSet::from(["Matrix".to_string()]);
     checker.executed_attachments =
         HashMap::from([("Matrix".to_string(), ry_workspace::AttachmentSelection::All)]);
@@ -456,7 +456,7 @@ fn attachments_inside_functions_rank_below_top_level_ones() {
 fn eager_package_scans_skip_attachments_that_have_not_run() {
     let mut checker = Checker::new("test.R");
     checker.set_bare_loaded(HashSet::from(["Matrix".into(), "lubridate".into()]));
-    checker.attach_order = vec!["Matrix".into(), "lubridate".into()];
+    checker.set_attach_order(vec!["Matrix".into(), "lubridate".into()]);
     checker.eager_attachments = checker.attach_order.iter().cloned().collect();
     let first = |checker: &Checker| checker.package_scan_order().next().map(str::to_owned);
     checker.executed_attachments = HashMap::from([

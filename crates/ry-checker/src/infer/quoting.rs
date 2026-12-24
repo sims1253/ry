@@ -494,7 +494,7 @@ fn qualified_signature<'a>(
     func: &Expr,
 ) -> Option<&'a ry_typeshed::FunctionSig> {
     let name = ident_name(func)?;
-    let (package, function) = name.rsplit_once("::")?;
+    let (package, function) = crate::semantic_lists::rsplit_double_colon(name)?;
     let package = package.trim_end_matches(':');
     // Bare names may be masked. Do not borrow base metadata for another
     // namespace merely because it shares the base database.
@@ -925,7 +925,7 @@ fn body_defuses_formal(checker: &Checker, body: &[Stmt], wanted: &str) -> bool {
                     }
                     AstNode::Expr(Expr::Call { func, .. })
                         if ident_name(func).is_some_and(|callee| {
-                            !callee.contains("::")
+                            !has_double_colon(callee)
                                 && (checker.fn_table.functions.binds(callee)
                                     || checker.fn_table.known_vars.contains(callee))
                         }) =>
@@ -968,7 +968,7 @@ fn body_defuses_formal(checker: &Checker, body: &[Stmt], wanted: &str) -> bool {
 // later evaluates it. Keep this subset explicit until further helpers have
 // runtime evidence; bquote(), for example, has different escape syntax.
 fn default_capture_mode(name: &str) -> Option<DefaultCapture> {
-    let (package, function) = name.rsplit_once("::")?;
+    let (package, function) = crate::semantic_lists::rsplit_double_colon(name)?;
     match (package.trim_end_matches(':'), function) {
         ("base", "quote" | "substitute" | "expression") => Some(DefaultCapture::Literal),
         ("rlang", "expr") => Some(DefaultCapture::Tidy),

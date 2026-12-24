@@ -3,7 +3,11 @@
 use super::*;
 
 fn helper_divergence_writes(function: &UserFn) -> crate::collect::WriteSet {
-    let mut writes = crate::collect::default_local_writes(&function.source_params);
+    let mut writes = if function.source_params.iter().any(|p| p.default.is_some()) {
+        crate::collect::default_local_writes(&function.source_params)
+    } else {
+        crate::collect::WriteSet::default()
+    };
     for param in &function.params {
         if param.name != "..." {
             writes
@@ -34,18 +38,61 @@ impl Checker {
     /// facts use the return-blind
     /// [`Self::block_diverges_for_continuation`].
     pub(super) fn block_diverges(&self, stmts: &[Stmt]) -> bool {
-        self.block_diverges_with_visited(stmts, &mut HashSet::new(), DivergenceView::Full, None)
+        let mut hit_cycle = false;
+        self.block_diverges_with_visited(
+            stmts,
+            &mut HashSet::new(),
+            DivergenceView::Full,
+            None,
+            &mut hit_cycle,
+        )
     }
 
     pub(crate) fn user_fn_diverges_return_blind(&self, function: &UserFn) -> bool {
+        if function.body.is_empty() {
+            return false;
+        }
+        let body_ptr = std::sync::Arc::as_ptr(&function.body).cast::<Stmt>() as usize;
+        let can_cache =
+            self.executed_attachments.is_empty() && self.selective_attached_bindings.is_empty();
+        if can_cache {
+            let mut cache = self.fn_diverges_cache.borrow_mut();
+            cache.sync(
+                std::sync::Arc::as_ptr(&self.fn_table) as usize,
+                self.search_path_epoch,
+                self.namespace.as_deref(),
+            );
+            if let Some(&res) = cache.acyclic.get(&body_ptr) {
+                return res;
+            }
+            if let Some(&res) = cache.root.get(&body_ptr) {
+                return res;
+            }
+        }
         let mut writes = helper_divergence_writes(function);
         let mut visited = HashSet::new();
-        self.block_diverges_with_visited(
+        let mut hit_cycle = false;
+        let diverges = self.block_diverges_with_visited(
             &function.body,
             &mut visited,
             DivergenceView::ReturnBlind,
             Some(&mut writes),
-        )
+            &mut hit_cycle,
+        );
+        if can_cache {
+            let mut cache = self.fn_diverges_cache.borrow_mut();
+            cache.sync(
+                std::sync::Arc::as_ptr(&self.fn_table) as usize,
+                self.search_path_epoch,
+                self.namespace.as_deref(),
+            );
+            if !hit_cycle {
+                cache.acyclic.insert(body_ptr, diverges);
+            } else {
+                cache.root.insert(body_ptr, diverges);
+            }
+        }
+        diverges
     }
 
     /// Single-expression entry for the [`DivergenceView::Full`] view
@@ -60,11 +107,13 @@ impl Checker {
     /// facts consume; see [`DivergenceView`] for the pinned behavior
     /// this preserves.
     pub(super) fn block_diverges_for_continuation(&self, stmts: &[Stmt]) -> bool {
+        let mut hit_cycle = false;
         self.block_diverges_with_visited(
             stmts,
             &mut HashSet::new(),
             DivergenceView::ReturnBlind,
             None,
+            &mut hit_cycle,
         )
     }
 
@@ -73,10 +122,32 @@ impl Checker {
         stmts: &[Stmt],
         visited: &mut HashSet<String>,
         view: DivergenceView,
+        helper_writes: Option<&mut crate::collect::WriteSet>,
+        hit_cycle: &mut bool,
+    ) -> bool {
+        ry_core::stack::grow(|| {
+            self.block_diverges_depth(stmts, visited, view, helper_writes, 1, hit_cycle)
+        })
+    }
+
+    fn block_diverges_depth(
+        &self,
+        stmts: &[Stmt],
+        visited: &mut HashSet<String>,
+        view: DivergenceView,
         mut helper_writes: Option<&mut crate::collect::WriteSet>,
+        depth: usize,
+        hit_cycle: &mut bool,
     ) -> bool {
         for statement in stmts {
-            if self.stmt_diverges(statement, visited, view, helper_writes.as_deref_mut()) {
+            if self.stmt_diverges_depth(
+                statement,
+                visited,
+                view,
+                helper_writes.as_deref_mut(),
+                depth,
+                hit_cycle,
+            ) {
                 return true;
             }
             if let Some(writes) = helper_writes.as_deref_mut() {
@@ -92,15 +163,30 @@ impl Checker {
         false
     }
 
-    fn stmt_diverges(
+    fn stmt_diverges_depth(
         &self,
         statement: &Stmt,
         visited: &mut HashSet<String>,
         view: DivergenceView,
         helper_writes: Option<&mut crate::collect::WriteSet>,
+        depth: usize,
+        hit_cycle: &mut bool,
     ) -> bool {
         // Recurses once per `else if` arm and per nesting level.
-        ry_core::stack::grow(|| self.stmt_diverges_inner(statement, visited, view, helper_writes))
+        match statement {
+            Stmt::Return { .. } => true,
+            Stmt::For { .. } | Stmt::While { .. } | Stmt::FunctionDef { .. } => false,
+            _ => ry_core::stack::grow_depth(depth, || {
+                self.stmt_diverges_inner(
+                    statement,
+                    visited,
+                    view,
+                    helper_writes,
+                    depth + 1,
+                    hit_cycle,
+                )
+            }),
+        }
     }
 
     fn stmt_diverges_inner(
@@ -109,33 +195,47 @@ impl Checker {
         visited: &mut HashSet<String>,
         view: DivergenceView,
         helper_writes: Option<&mut crate::collect::WriteSet>,
+        depth: usize,
+        hit_cycle: &mut bool,
     ) -> bool {
         match statement {
             Stmt::Return { .. } => true,
             Stmt::Expr(expression)
             | Stmt::Assign {
                 value: expression, ..
-            } => self.expr_diverges_in(expression, visited, view, helper_writes.as_deref()),
+            } => self.expr_diverges_depth(
+                expression,
+                visited,
+                view,
+                helper_writes.as_deref(),
+                depth,
+                hit_cycle,
+            ),
             Stmt::If { then, else_, .. } => {
                 else_.as_ref().is_some_and(|else_| match helper_writes {
                     Some(writes) => {
                         let mut then_writes = writes.clone();
                         let mut else_writes = writes.clone();
-                        self.block_diverges_with_visited(
+                        self.block_diverges_depth(
                             then,
                             visited,
                             view,
                             Some(&mut then_writes),
-                        ) && self.block_diverges_with_visited(
+                            depth,
+                            hit_cycle,
+                        ) && self.block_diverges_depth(
                             else_,
                             visited,
                             view,
                             Some(&mut else_writes),
+                            depth,
+                            hit_cycle,
                         )
                     }
                     None => {
-                        self.block_diverges_with_visited(then, visited, view, None)
-                            && self.block_diverges_with_visited(else_, visited, view, None)
+                        self.block_diverges_depth(then, visited, view, None, depth, hit_cycle)
+                            && self
+                                .block_diverges_depth(else_, visited, view, None, depth, hit_cycle)
                     }
                 })
             }
@@ -149,17 +249,43 @@ impl Checker {
         visited: &mut HashSet<String>,
         view: DivergenceView,
     ) -> bool {
-        self.expr_diverges_in(expression, visited, view, None)
+        let mut hit_cycle = false;
+        ry_core::stack::grow(|| {
+            self.expr_diverges_depth(expression, visited, view, None, 1, &mut hit_cycle)
+        })
     }
 
-    fn expr_diverges_in(
+    fn expr_diverges_depth(
         &self,
         expression: &Expr,
         visited: &mut HashSet<String>,
         view: DivergenceView,
         helper_writes: Option<&crate::collect::WriteSet>,
+        depth: usize,
+        hit_cycle: &mut bool,
     ) -> bool {
-        ry_core::stack::grow(|| self.expr_diverges_inner(expression, visited, view, helper_writes))
+        match expression {
+            Expr::Logical(..)
+            | Expr::Integer(..)
+            | Expr::Double(..)
+            | Expr::String(..)
+            | Expr::Null(..)
+            | Expr::Na(..)
+            | Expr::Ident { .. }
+            | Expr::Function { .. }
+            | Expr::Unknown(_)
+            | Expr::Missing(_) => false,
+            _ => ry_core::stack::grow_depth(depth, || {
+                self.expr_diverges_inner(
+                    expression,
+                    visited,
+                    view,
+                    helper_writes,
+                    depth + 1,
+                    hit_cycle,
+                )
+            }),
+        }
     }
 
     fn expr_diverges_inner(
@@ -168,14 +294,18 @@ impl Checker {
         visited: &mut HashSet<String>,
         view: DivergenceView,
         helper_writes: Option<&crate::collect::WriteSet>,
+        depth: usize,
+        hit_cycle: &mut bool,
     ) -> bool {
         match expression {
-            Expr::Call { func, .. } => self.call_head_diverges(func, visited, view, helper_writes),
+            Expr::Call { func, .. } => {
+                self.call_head_diverges(func, visited, view, helper_writes, hit_cycle)
+            }
             Expr::BinOp {
                 op: BinOpKind::Assign | BinOpKind::SuperAssign,
                 rhs,
                 ..
-            } => self.expr_diverges_in(rhs, visited, view, helper_writes),
+            } => self.expr_diverges_depth(rhs, visited, view, helper_writes, depth, hit_cycle),
             Expr::BinOp {
                 op:
                     op @ (BinOpKind::PipeForward
@@ -198,23 +328,37 @@ impl Checker {
                 {
                     return false;
                 }
-                self.expr_diverges_in(rhs, visited, view, helper_writes)
+                self.expr_diverges_depth(rhs, visited, view, helper_writes, depth, hit_cycle)
                     || (matches!(
                         op,
                         BinOpKind::PipeForward | BinOpKind::PipeTee | BinOpKind::PipeAssign
                     ) && matches!(rhs.as_ref(), Expr::Ident { name, .. } if name != ".")
-                        && self.call_head_diverges(rhs, visited, view, helper_writes))
+                        && self.call_head_diverges(rhs, visited, view, helper_writes, hit_cycle))
             }
             Expr::Block { body, .. } => match helper_writes {
                 Some(writes) => {
                     let mut block_writes = writes.clone();
-                    self.block_diverges_with_visited(body, visited, view, Some(&mut block_writes))
+                    self.block_diverges_depth(
+                        body,
+                        visited,
+                        view,
+                        Some(&mut block_writes),
+                        depth,
+                        hit_cycle,
+                    )
                 }
-                None => self.block_diverges_with_visited(body, visited, view, None),
+                None => self.block_diverges_depth(body, visited, view, None, depth, hit_cycle),
             },
             Expr::If { then, else_, .. } => else_.as_ref().is_some_and(|else_| {
-                self.expr_diverges_in(then, visited, view, helper_writes)
-                    && self.expr_diverges_in(else_, visited, view, helper_writes)
+                self.expr_diverges_depth(then, visited, view, helper_writes, depth, hit_cycle)
+                    && self.expr_diverges_depth(
+                        else_,
+                        visited,
+                        view,
+                        helper_writes,
+                        depth,
+                        hit_cycle,
+                    )
             }),
             _ => false,
         }
@@ -226,6 +370,7 @@ impl Checker {
         visited: &mut HashSet<String>,
         view: DivergenceView,
         helper_writes: Option<&crate::collect::WriteSet>,
+        hit_cycle: &mut bool,
     ) -> bool {
         let Some(parsed) = parse_call_head(func) else {
             return false;
@@ -275,17 +420,58 @@ impl Checker {
             .functions
             .select_in(parsed.callee, self.namespace.as_deref())
         {
-            if !visited.insert(member.to_string()) {
+            if visited.contains(member) {
+                *hit_cycle = true;
                 return false;
             }
+            if function.body.is_empty() {
+                return false;
+            }
+            let body_ptr = std::sync::Arc::as_ptr(&function.body).cast::<Stmt>() as usize;
+            let visited_was_empty = visited.is_empty();
+            let can_cache =
+                self.executed_attachments.is_empty() && self.selective_attached_bindings.is_empty();
+            if can_cache {
+                let mut cache = self.fn_diverges_cache.borrow_mut();
+                cache.sync(
+                    std::sync::Arc::as_ptr(&self.fn_table) as usize,
+                    self.search_path_epoch,
+                    self.namespace.as_deref(),
+                );
+                if let Some(&res) = cache.acyclic.get(&body_ptr) {
+                    return res;
+                }
+                if visited_was_empty && let Some(&res) = cache.root.get(&body_ptr) {
+                    return res;
+                }
+            }
+            visited.insert(member.to_string());
             let mut writes = helper_divergence_writes(function);
+            let mut local_hit_cycle = false;
             let diverges = self.block_diverges_with_visited(
                 &function.body,
                 visited,
                 DivergenceView::ReturnBlind,
                 Some(&mut writes),
+                &mut local_hit_cycle,
             );
             visited.remove(member);
+            if local_hit_cycle {
+                *hit_cycle = true;
+            }
+            if can_cache {
+                let mut cache = self.fn_diverges_cache.borrow_mut();
+                cache.sync(
+                    std::sync::Arc::as_ptr(&self.fn_table) as usize,
+                    self.search_path_epoch,
+                    self.namespace.as_deref(),
+                );
+                if !local_hit_cycle {
+                    cache.acyclic.insert(body_ptr, diverges);
+                } else if visited_was_empty {
+                    cache.root.insert(body_ptr, diverges);
+                }
+            }
             return diverges;
         }
         self.resolve_typeshed_sig_for_head(&parsed)
@@ -326,7 +512,9 @@ impl Checker {
         };
         let is_shadowed = shadows(parsed.raw_name)
             || (decoded != parsed.raw_name && shadows(decoded))
-            || (decoded == parsed.raw_name && shadows(&format!("`{decoded}`")));
+            || (decoded == parsed.raw_name
+                && scope.has_quoted_bindings()
+                && crate::infer::with_quoted(b'`', decoded, shadows));
         if is_shadowed {
             self.shadowed_diverging_call_heads.insert(span_of(func));
         }

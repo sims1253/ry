@@ -102,6 +102,410 @@ pub struct NamespaceMetadata {
     pub s3_method_functions: HashMap<(String, String), String>,
 }
 
+/// Fast-path parser for standard R `NAMESPACE` files consisting solely of
+/// static directive calls (`export`, `import`, `importFrom`, `S3method`,
+/// `useDynLib`, `exportPattern`, `exportClass*`, `exportMethods`,
+/// `importClassesFrom`, `importMethodsFrom`). Returns `None` on any complex
+/// R syntax (`if`, `for`, escapes, backticks, computed expressions, unknown
+/// directives) so the caller falls back to full tree-sitter parsing and
+/// [`namespace_metadata`].
+pub fn parse_namespace_fast(src: &str) -> Option<NamespaceMetadata> {
+    if src.starts_with('\u{feff}') {
+        return None;
+    }
+    let bytes = src.as_bytes();
+    let mut pos = 0usize;
+    let mut metadata = NamespaceMetadata::default();
+    let mut unknown_imports: BTreeSet<String> = BTreeSet::new();
+
+    #[derive(Debug)]
+    enum NsVal<'a> {
+        Name(&'a str),
+        Bool(bool),
+        Null,
+        NameList(Vec<&'a str>),
+    }
+
+    fn is_ident_start(b: u8) -> bool {
+        b.is_ascii_alphabetic() || b == b'.'
+    }
+
+    fn is_ident_cont(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'.' || b == b'_'
+    }
+
+    fn is_reserved_word(s: &str) -> bool {
+        matches!(
+            s,
+            "if" | "else"
+                | "repeat"
+                | "while"
+                | "function"
+                | "for"
+                | "in"
+                | "next"
+                | "break"
+                | "TRUE"
+                | "FALSE"
+                | "NULL"
+                | "Inf"
+                | "NaN"
+                | "NA"
+                | "NA_integer_"
+                | "NA_real_"
+                | "NA_complex_"
+                | "NA_character_"
+                | "..."
+        ) || (s.starts_with("..")
+            && s.len() > 2
+            && s.as_bytes()[2..].iter().all(u8::is_ascii_digit))
+    }
+
+    fn skip_ws_and_comments(bytes: &[u8], pos: &mut usize) {
+        while *pos < bytes.len() {
+            match bytes[*pos] {
+                b' ' | b'\t' | b'\r' | b'\n' => *pos += 1,
+                b'#' => {
+                    while *pos < bytes.len() && bytes[*pos] != b'\n' {
+                        *pos += 1;
+                    }
+                }
+                _ => break,
+            }
+        }
+    }
+
+    fn skip_hspace(bytes: &[u8], pos: &mut usize) {
+        while *pos < bytes.len() && matches!(bytes[*pos], b' ' | b'\t') {
+            *pos += 1;
+        }
+    }
+
+    fn parse_plain_ident<'a>(src: &'a str, pos: &mut usize) -> Option<&'a str> {
+        let bytes = src.as_bytes();
+        let start = *pos;
+        if start >= bytes.len() || !is_ident_start(bytes[start]) {
+            return None;
+        }
+        // `.1` is a numeric literal in R, not an identifier.
+        if bytes[start] == b'.' && bytes.get(start + 1).is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        *pos += 1;
+        while *pos < bytes.len() && is_ident_cont(bytes[*pos]) {
+            *pos += 1;
+        }
+        Some(&src[start..*pos])
+    }
+
+    fn parse_simple_string<'a>(src: &'a str, pos: &mut usize) -> Option<&'a str> {
+        let bytes = src.as_bytes();
+        let quote = *bytes.get(*pos)?;
+        if quote != b'"' && quote != b'\'' {
+            return None;
+        }
+        *pos += 1;
+        let start = *pos;
+        while *pos < bytes.len() {
+            let b = bytes[*pos];
+            if b == b'\\' {
+                return None;
+            }
+            if b == quote {
+                let inner = &src[start..*pos];
+                *pos += 1;
+                return Some(inner);
+            }
+            *pos += 1;
+        }
+        None
+    }
+
+    fn parse_value<'a>(src: &'a str, pos: &mut usize, allow_c_list: bool) -> Option<NsVal<'a>> {
+        let bytes = src.as_bytes();
+        skip_ws_and_comments(bytes, pos);
+        let b = *bytes.get(*pos)?;
+        if b == b'"' || b == b'\'' {
+            let s = parse_simple_string(src, pos)?;
+            // Reject raw string prefixes or trailing operators handled later.
+            return Some(NsVal::Name(s));
+        }
+        // Reject raw string literals r"(...)" / R"(...)".
+        if matches!(b, b'r' | b'R')
+            && bytes
+                .get(*pos + 1)
+                .is_some_and(|&c| c == b'"' || c == b'\'')
+        {
+            return None;
+        }
+        let start = *pos;
+        let ident = parse_plain_ident(src, pos)?;
+        if allow_c_list && ident == "c" {
+            let save = *pos;
+            skip_ws_and_comments(bytes, pos);
+            if bytes.get(*pos) == Some(&b'(') {
+                *pos += 1;
+                let mut items = Vec::new();
+                loop {
+                    skip_ws_and_comments(bytes, pos);
+                    if bytes.get(*pos) == Some(&b')') {
+                        *pos += 1;
+                        return Some(NsVal::NameList(items));
+                    }
+                    match parse_value(src, pos, false)? {
+                        NsVal::Name(name) => items.push(name),
+                        _ => return None,
+                    }
+                    skip_ws_and_comments(bytes, pos);
+                    match bytes.get(*pos) {
+                        Some(&b',') => *pos += 1,
+                        Some(&b')') => {
+                            *pos += 1;
+                            return Some(NsVal::NameList(items));
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            *pos = save;
+        }
+        // Allow `pkg::member` / `pkg:::member` (used by `S3method(pkg::gen, cls)`).
+        if bytes.get(*pos..*pos + 2) == Some(b"::") {
+            if is_reserved_word(ident) {
+                return None;
+            }
+            *pos += 2;
+            if bytes.get(*pos) == Some(&b':') {
+                *pos += 1;
+            }
+            let member = parse_plain_ident(src, pos)?;
+            if is_reserved_word(member) {
+                return None;
+            }
+            return Some(NsVal::Name(&src[start..*pos]));
+        }
+        match ident {
+            "TRUE" => Some(NsVal::Bool(true)),
+            "FALSE" => Some(NsVal::Bool(false)),
+            "NULL" => Some(NsVal::Null),
+            _ if is_reserved_word(ident) => None,
+            _ => Some(NsVal::Name(ident)),
+        }
+    }
+
+    loop {
+        skip_ws_and_comments(bytes, &mut pos);
+        while bytes.get(pos) == Some(&b';') {
+            pos += 1;
+            skip_ws_and_comments(bytes, &mut pos);
+        }
+        if pos >= bytes.len() {
+            break;
+        }
+        let directive = parse_plain_ident(src, &mut pos)?;
+        if is_reserved_word(directive) {
+            return None;
+        }
+        skip_ws_and_comments(bytes, &mut pos);
+        if bytes.get(pos) != Some(&b'(') {
+            return None;
+        }
+        pos += 1;
+
+        let mut args: Vec<(Option<&str>, NsVal<'_>)> = Vec::new();
+        loop {
+            skip_ws_and_comments(bytes, &mut pos);
+            if bytes.get(pos) == Some(&b')') {
+                pos += 1;
+                break;
+            }
+            let arg_start = pos;
+            let mut arg_name: Option<&str> = None;
+            if let Some(ident) = parse_plain_ident(src, &mut pos) {
+                if !is_reserved_word(ident) {
+                    let after_ident = pos;
+                    skip_ws_and_comments(bytes, &mut pos);
+                    if bytes.get(pos) == Some(&b'=') && bytes.get(pos + 1) != Some(&b'=') {
+                        pos += 1;
+                        arg_name = Some(ident);
+                    } else {
+                        pos = arg_start;
+                        let _ = after_ident;
+                    }
+                } else {
+                    pos = arg_start;
+                }
+            }
+            let allow_c_list = directive == "import" && arg_name == Some("except");
+            let val = parse_value(src, &mut pos, allow_c_list)?;
+            args.push((arg_name, val));
+            skip_ws_and_comments(bytes, &mut pos);
+            match bytes.get(pos) {
+                Some(&b',') => {
+                    pos += 1;
+                    // Reject trailing comma or empty argument to stay identical to RParser.
+                    skip_ws_and_comments(bytes, &mut pos);
+                    if matches!(bytes.get(pos), Some(&b')' | &b',')) {
+                        return None;
+                    }
+                }
+                Some(&b')') => {
+                    pos += 1;
+                    break;
+                }
+                _ => return None,
+            }
+        }
+
+        // Verify the call is a complete top-level statement (no trailing binary op etc.).
+        skip_hspace(bytes, &mut pos);
+        if pos < bytes.len() && !matches!(bytes[pos], b'\n' | b'\r' | b';' | b'#') {
+            return None;
+        }
+
+        match directive {
+            "useDynLib" => {
+                let mut registered = false;
+                let mut fixes_arg: Option<&NsVal<'_>> = None;
+                for (name, val) in &args {
+                    if *name == Some(".fixes") {
+                        if let NsVal::Name(prefix) = val
+                            && !prefix.is_empty()
+                        {
+                            metadata
+                                .native_routine_prefixes
+                                .insert((*prefix).to_owned());
+                        }
+                        if fixes_arg.is_none() {
+                            fixes_arg = Some(val);
+                        }
+                    } else if *name == Some(".registration") && matches!(val, NsVal::Bool(true)) {
+                        registered = true;
+                    }
+                }
+                metadata.native_registration |= registered;
+                if registered && let Some((_, NsVal::Name(library))) = args.first() {
+                    let prefix = match fixes_arg {
+                        None => Some(String::new()),
+                        Some(NsVal::Name(p)) => Some((*p).to_owned()),
+                        _ => None,
+                    };
+                    if let Some(prefix) = prefix {
+                        metadata
+                            .registered_native_libraries
+                            .push(((*library).to_owned(), prefix));
+                    }
+                }
+                for (name, val) in args.iter().skip(1) {
+                    if name.is_none()
+                        && let NsVal::Name(routine) = val
+                    {
+                        metadata.native_routines.insert((*routine).to_owned());
+                    }
+                }
+            }
+            "importFrom" => {
+                if let Some((_, NsVal::Name(package))) = args.first() {
+                    for (_, val) in args.iter().skip(1) {
+                        if let NsVal::Name(binding) = val {
+                            metadata.imported_bindings.insert((*binding).to_owned());
+                            metadata
+                                .imported_from
+                                .insert((*binding).to_owned(), (*package).to_owned());
+                        }
+                    }
+                }
+            }
+            "import" => {
+                let packages: Vec<String> = args
+                    .iter()
+                    .filter(|(name, _)| name.is_none())
+                    .filter_map(|(_, val)| match val {
+                        NsVal::Name(pkg) => Some((*pkg).to_owned()),
+                        _ => None,
+                    })
+                    .collect();
+                let named: Vec<_> = args.iter().filter(|(name, _)| name.is_some()).collect();
+                let excluded = match named.as_slice() {
+                    [] => Some(BTreeSet::new()),
+                    [(Some("except"), NsVal::Null)] => Some(BTreeSet::new()),
+                    [(Some("except"), NsVal::Name(one))] => {
+                        Some(BTreeSet::from([(*one).to_owned()]))
+                    }
+                    [(Some("except"), NsVal::NameList(items))] => {
+                        Some(items.iter().map(|s| (*s).to_owned()).collect())
+                    }
+                    _ => None,
+                };
+                match excluded {
+                    Some(excluded) => {
+                        for package in &packages {
+                            if unknown_imports.contains(package) {
+                                continue;
+                            }
+                            metadata
+                                .whole_imports
+                                .entry(package.clone())
+                                .and_modify(|existing| {
+                                    existing.retain(|name| excluded.contains(name));
+                                })
+                                .or_insert_with(|| excluded.clone());
+                        }
+                    }
+                    None => {
+                        unknown_imports.extend(packages.iter().cloned());
+                        for package in &packages {
+                            metadata.whole_imports.remove(package);
+                        }
+                    }
+                }
+                metadata.imported_packages.extend(packages);
+            }
+            "export" => {
+                for (name, val) in &args {
+                    if name.is_some() {
+                        metadata.dynamic_exports = true;
+                        continue;
+                    }
+                    match val {
+                        NsVal::Name(exported) => {
+                            metadata.exports.insert((*exported).to_owned());
+                        }
+                        _ => {
+                            metadata.dynamic_exports = true;
+                        }
+                    }
+                }
+            }
+            "exportPattern" => {
+                metadata.export_patterns = true;
+                metadata.dynamic_exports = true;
+            }
+            "exportClass" | "exportClasses" | "exportClassPattern" | "exportMethods" => {
+                metadata.dynamic_exports = true;
+            }
+            "importClassesFrom" | "importMethodsFrom" => {}
+            "S3method" => {
+                if let (Some((_, NsVal::Name(generic))), Some((_, NsVal::Name(class)))) =
+                    (args.first(), args.get(1))
+                {
+                    let generic = generic.rsplit_once("::").map_or(*generic, |(_, bare)| bare);
+                    metadata
+                        .s3_methods
+                        .insert((generic.to_owned(), (*class).to_owned()));
+                    if let Some((_, NsVal::Name(fun))) = args.get(2) {
+                        metadata
+                            .s3_method_functions
+                            .insert((generic.to_owned(), (*class).to_owned()), (*fun).to_owned());
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(metadata)
+}
+
 /// Extract the directives relevant to static binding resolution.
 pub fn namespace_metadata(file: &SourceFile) -> NamespaceMetadata {
     let mut metadata = NamespaceMetadata::default();
@@ -283,8 +687,13 @@ pub fn attaching<'a>(
     package: &'a str,
     user_stubs: &'a BTreeMap<String, Typeshed>,
 ) -> impl Iterator<Item = &'a str> {
-    let attaches = ry_typeshed::package_stub(user_stubs, package)
-        .map_or(&[][..], |stub| stub.attaches.as_slice());
+    let attaches = if user_stubs.contains_key(package) || ry_typeshed::package_has_attaches(package)
+    {
+        ry_typeshed::package_stub(user_stubs, package)
+            .map_or(&[][..], |stub| stub.attaches.as_slice())
+    } else {
+        &[][..]
+    };
     std::iter::once(package).chain(attaches.iter().map(String::as_str))
 }
 
@@ -1397,5 +1806,37 @@ library(quietly = TRUE, tidyr)
             attached.selections.get("MASS"),
             Some(&AttachmentSelection::Dynamic)
         );
+    }
+
+    #[test]
+    fn parse_namespace_fast_matches_full_parser() {
+        let mut parser = ry_core::RParser::new().unwrap();
+        let cases = [
+            "# Generated by roxygen2\nexport(foo)\nexport(\"%>%\")\nexport('bar<-')\nimport(rlang)\nimport(vctrs, except = c(\"vec_cast\", vec_ptype))\nimport(stats, except = NULL)\nimportFrom(rlang, abort, \"is_null\")\nS3method(print, my_cls)\nS3method(base::as.list, my_cls, my_as_list)\nuseDynLib(mypkg, .registration = TRUE, .fixes = \"C_\")\nuseDynLib(mypkg, my_c_fn)\nexportPattern(\"^[[:alpha:]]+\")\nexportClasses(Foo)\nimportClassesFrom(methods, ANY)\nimportMethodsFrom(methods, show)\n",
+            "export(a); export(b)\n# trailing comment\nimport(foo, except = bar)\nimport(foo)\n",
+            include_str!("../../ry-checker/testdata/vendor/purrr/NAMESPACE"),
+        ];
+        for (i, src) in cases.iter().enumerate() {
+            let fast =
+                parse_namespace_fast(src).unwrap_or_else(|| panic!("case {i} must hit fast path"));
+            let file = parser.parse("NAMESPACE", src).unwrap();
+            let full = namespace_metadata(&file);
+            assert_eq!(fast, full, "mismatch on case {i}");
+        }
+        // Complex constructs fall back cleanly to None.
+        for fallback in [
+            "if (TRUE) export(a)\n",
+            "export(`foo`)\n",
+            "export(\"a\\nb\")\n",
+            "export(a) + 1\n",
+            "export(a,)\n",
+            "\u{feff}export(a)\n",
+            "unknownDirective(a)\n",
+        ] {
+            assert!(
+                parse_namespace_fast(fallback).is_none(),
+                "expected fallback for: {fallback:?}"
+            );
+        }
     }
 }

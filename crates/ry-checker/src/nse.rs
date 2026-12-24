@@ -13,10 +13,9 @@ impl Checker {
         args: &[Arg],
         scope: &mut Scope,
     ) -> Option<RType> {
-        let degraded = self
-            .resolve_schema_sig(name)
-            .is_some_and(|(sig, _)| sig.is_return_degraded());
-        let result = self.infer_schema_call_typed(name, args, scope)?;
+        let (sig, provider) = self.resolve_schema_sig(name)?;
+        let degraded = sig.is_return_degraded();
+        let result = self.infer_schema_call_typed(name, &sig, provider, args, scope)?;
         Some(if degraded {
             degraded_result(&result)
         } else {
@@ -27,14 +26,15 @@ impl Checker {
     fn infer_schema_call_typed(
         &mut self,
         name: &str,
+        sig: &FunctionSig,
+        provider: SchemaProvider,
         args: &[Arg],
         scope: &mut Scope,
     ) -> Option<RType> {
-        let (sig, provider) = self.resolve_schema_sig(name)?;
         let effect = sig.schema_effect?;
-        let data_index = data_mask_source_arg(&sig, args)?;
+        let data_index = data_mask_source_arg(sig, args)?;
         let data_type = self.infer(&args[data_index].value, scope);
-        let user_dispatch = self.resolve_user_s3_inherited_sig(name).is_some()
+        let user_dispatch = self.resolve_user_s3_inherited_sig_fast(name).is_some()
             || self.resolves_user_s3_dispatch(name, &data_type);
         // Base's declarative effects include with(list, ...),
         // subset(vector, ...), transform(), and within(). Their contracts
@@ -73,8 +73,8 @@ impl Checker {
             if index == data_index {
                 continue;
             }
-            let mode = argument_eval_mode(&sig, args, index).unwrap_or(EvalMode::Normal);
-            let injection = argument_supports_injection(&sig, args, index);
+            let mode = argument_eval_mode(sig, args, index).unwrap_or(EvalMode::Normal);
+            let injection = argument_supports_injection(sig, args, index);
             let inferred = match mode {
                 EvalMode::Normal => self.infer(&argument.value, scope),
                 EvalMode::DataMask => {

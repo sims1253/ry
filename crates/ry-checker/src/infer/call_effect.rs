@@ -176,6 +176,16 @@ impl Checker {
         })
     }
 
+    /// Same predicate as [`Self::call_proves_no_rebind`], reusing a
+    /// precomputed [`CallEffect`] so hot call sites evaluate `call_effect`
+    /// only once.
+    #[inline]
+    pub(crate) fn call_proves_no_rebind_for_effect(func: &Expr, effect: &CallEffect) -> bool {
+        *effect == CallEffect::RunsCallerCode
+            && callee_name(func)
+                .is_some_and(|name| !LITERAL_MESSAGE_CALLS.contains(&bare_name(&name)))
+    }
+
     /// Whether any call `inert` rejects, or a replacement assignment, in
     /// `body` (outside nested function bodies) may replace a binding.
     pub(crate) fn loop_body_may_replace_bindings(
@@ -252,9 +262,9 @@ impl Checker {
     /// A head that resolves to base, including the `::`/`:::` operator of a
     /// qualified head: a project mask of the operator runs instead.
     pub(crate) fn base_call_head(&self, name: &str, scope: &Scope) -> bool {
-        let operator = if name.contains(":::") { ":::" } else { "::" };
+        let operator = if has_triple_colon(name) { ":::" } else { "::" };
         self.resolves_to_base_lenient(name, scope)
-            && (!name.contains("::") || !ops_chooser::operator_rebound(self, operator, scope))
+            && (!has_double_colon(name) || !ops_chooser::operator_rebound(self, operator, scope))
     }
 
     /// A predicate whose value is an unclassed logical, so `stopifnot`'s
@@ -294,8 +304,8 @@ impl Checker {
     fn trusted_external_call(&self, name: &str, args: &[Arg], scope: &Scope) -> bool {
         let callee = if bare_name(name) == "I" {
             self.resolves_to_base_lenient(name, scope)
-        } else if let Some((package, member)) = crate::resolve::split_qualified(name)
-            && !name.contains(":::")
+        } else if let Some((package, member, op)) = crate::resolve::split_qualified_op(name)
+            && op == crate::resolve::QualifierOp::DoubleColon
         {
             // Only an exported `pkg::fn`; `pkg:::fn` reaches internals.
             !crate::resolve::BASE_DATABASE_PACKAGES.contains(&package)
@@ -402,10 +412,12 @@ mod tests {
     }
 
     fn writes(names: &[&str], opaque: bool) -> CallEffect {
-        CallEffect::Writes(crate::collect::WriteSet {
-            names: names.iter().map(|name| name.to_string()).collect(),
-            opaque,
-        })
+        let mut set = crate::collect::WriteSet::default();
+        for name in names {
+            set.insert_owned((*name).to_string());
+        }
+        set.opaque = opaque;
+        CallEffect::Writes(set)
     }
 
     #[test]

@@ -41,7 +41,7 @@ impl Checker {
     /// declaration is not evidence about this call. A function alias is
     /// provenance (`p <- is.na` keeps the base callee), not a replacement.
     fn locally_shadows_stub(name: &str, scope: &Scope) -> bool {
-        !name.contains("::") && scope.get(name).is_some() && scope.function_alias(name).is_none()
+        !has_double_colon(name) && scope.get(name).is_some() && scope.function_alias(name).is_none()
     }
 
     /// Whether a condition expression is the idiomatic numeric-truthiness

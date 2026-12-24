@@ -1962,6 +1962,9 @@ fn parse_namespace(path: &Path, overlay: Option<&str>) -> NamespaceMetadata {
             src
         }
     };
+    if let Some(metadata) = packages::parse_namespace_fast(&src) {
+        return metadata;
+    }
     let Ok(mut parser) = ry_core::RParser::new() else {
         return failed();
     };

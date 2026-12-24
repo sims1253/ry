@@ -226,6 +226,34 @@ fn parse_import(argument: &Arg) -> Option<Import> {
 /// Whether any `box::use(...)` call in `stmts`'s own frame (not nested
 /// function bodies) may bind `target_name` (by direct attachment, alias,
 /// wildcard `[...]`, or an unparseable/unknown selection).
+/// Collect every name that one `box::use(...)` call's arguments may attach
+/// into the current frame, setting `*opaque = true` when any argument uses a
+/// wildcard, unknown selection, or unparseable import spec.
+pub(crate) fn collect_box_use_attached_names(
+    args: &[Arg],
+    names: &mut FxSet<String>,
+    opaque: &mut bool,
+) {
+    for argument in args {
+        let Some(import) = parse_import(argument) else {
+            *opaque = true;
+            return;
+        };
+        if import.wildcard || import.selection_unknown {
+            *opaque = true;
+            return;
+        }
+        if let Some(object_name) = import.object_name {
+            names.insert(object_name);
+        }
+        if let Some(selections) = import.selection {
+            for selection in selections {
+                names.insert(selection.bound);
+            }
+        }
+    }
+}
+
 pub(crate) fn stmts_may_attach_name(stmts: &[Stmt], target_name: &str) -> bool {
     let policy = Walk {
         fn_bodies: false,

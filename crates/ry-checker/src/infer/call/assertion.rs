@@ -48,7 +48,7 @@ impl Checker {
         let locally_shadows_stub = resolution.locally_shadows_stub;
         let resolved_stub = resolution.head.signature();
         let assertion_signature = resolved_stub.or_else(|| {
-            (!name.contains("::")
+            (!has_double_colon(name)
                 && (!locally_shadows_stub || resolution.head.user_function().is_some()))
             .then(|| self.package_typeshed("rlang"))
             .flatten()
@@ -58,14 +58,9 @@ impl Checker {
             None
         } else if resolved_stub.is_some() && resolution.head.user_function().is_none() {
             let owner_pkg = crate::resolve::split_qualified(name)
-                .map(|(pkg, _)| semantic_argument_name(pkg).to_string())
-                .or_else(|| {
-                    self.resolve_typeshed_sig_with_package(name)
-                        .and_then(|(_, pkg)| pkg.map(str::to_string))
-                });
-            owner_pkg
-                .as_deref()
-                .and_then(|pkg| builtin_package_assertion_spec(pkg, lookup_name))
+                .map(|(pkg, _)| semantic_argument_name(pkg))
+                .or_else(|| resolution.head.stub_package());
+            owner_pkg.and_then(|pkg| builtin_package_assertion_spec(pkg, lookup_name))
         } else {
             None
         };
@@ -81,7 +76,7 @@ impl Checker {
             AssertionProvenanceKind::StandaloneTypesCheck
         );
         if is_standalone {
-            if !(name.contains("::")
+            if !(has_double_colon(name)
                 || !locally_shadows_stub
                 || resolution.head.user_function().is_some())
             {

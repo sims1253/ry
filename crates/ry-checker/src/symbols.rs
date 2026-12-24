@@ -840,7 +840,7 @@ impl Checker {
                 matches!(
                     bare,
                     "new.env" | "asNamespace" | "getNamespace" | "loadNamespace"
-                ) && (!name.contains("::") || is_base_qualified(&name))
+                ) && (!crate::semantic_lists::has_double_colon(&name) || is_base_qualified(&name))
             }),
             Expr::Ident { name, .. } => {
                 // `environment()` is a call; a plain variable bound to an
@@ -877,10 +877,12 @@ impl Checker {
             return None;
         }
         // Only unqualified or `base::`/`base:::` calls act as base installers.
-        if semantic_name.contains("::") && !is_base_qualified(semantic_name) {
+        if crate::semantic_lists::has_double_colon(semantic_name)
+            && !is_base_qualified(semantic_name)
+        {
             return None;
         }
-        if !semantic_name.contains("::")
+        if !crate::semantic_lists::has_double_colon(semantic_name)
             && self
                 .imported_from
                 .get(lookup_name)

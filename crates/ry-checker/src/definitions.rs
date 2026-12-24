@@ -5,9 +5,10 @@
 //! (later bindings win, as R's top-level rebinding does). A literal that a
 //! later binding replaced stays addressable by identity for declaration checks.
 
-use crate::infer::semantic_argument_name;
+use crate::infer::{is_quoted_name, semantic_argument_name, with_quoted};
 use crate::{FxMap, FxSet, UserFn};
 use ry_core::Span;
+use std::sync::Arc;
 
 mod s4;
 pub(crate) use s4::{
@@ -75,11 +76,11 @@ impl<'a> Callee<'a> {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Definitions {
     /// The last definition bound to each raw spelling.
-    live: FxMap<String, UserFn>,
+    live: FxMap<String, Arc<UserFn>>,
     /// The raw spelling whose live entry is each definition.
     live_ids: FxMap<FunctionId, String>,
     /// Literals a later same-spelling binding replaced.
-    replaced: FxMap<FunctionId, UserFn>,
+    replaced: FxMap<FunctionId, Arc<UserFn>>,
     /// Names whose live entry need not be the function a call reaches:
     /// literals with disagreeing formals (which one wins depends on
     /// evaluation and collation order), and names a global non-literal or
@@ -93,6 +94,10 @@ pub(crate) struct Definitions {
     /// Every raw spelling's prefixes that end before a `.` (`print` for
     /// `print.foo`), so an S3 method lookup does not scan `live` (#697).
     method_prefixes: FxSet<String>,
+    /// Semantic names that have at least one quoted raw spelling (`` `f` ``,
+    /// `'f'`, `"f"`) in `live`, so lookups for ordinary unquoted names never
+    /// probe or allocate quoted spellings.
+    quoted_semantic_names: FxSet<String>,
     /// S4 generic and method registrations; methods name their literals
     /// by raw binding spelling in `live`.
     s4: S4Inventory,
@@ -111,20 +116,45 @@ impl Definitions {
     /// builds a namespace from `R/` only, so a bare spelling there selects
     /// only that package's definitions, never a test's or script's.
     pub(crate) fn select_in(&self, callee: Callee<'_>, namespace: Option<&str>) -> Option<&UserFn> {
+        self.select_in_entry(callee, namespace).map(Arc::as_ref)
+    }
+
+    /// Cheap O(1) `Arc`-cloned [`Self::select_in`] for call-head retention.
+    pub(crate) fn select_in_arc(
+        &self,
+        callee: Callee<'_>,
+        namespace: Option<&str>,
+    ) -> Option<Arc<UserFn>> {
+        self.select_in_entry(callee, namespace).map(Arc::clone)
+    }
+
+    fn select_in_entry(&self, callee: Callee<'_>, namespace: Option<&str>) -> Option<&Arc<UserFn>> {
         let member = callee.member();
         self.live
             .get(member)
             .or_else(|| {
+                if !self.quoted_semantic_names.contains(member) {
+                    return None;
+                }
                 // Only a quoted spelling can still match. Probe those
                 // directly; scanning `live` made every unresolved call
                 // proportional to the number of definitions (#697). When
                 // several match, keep the scan's choice.
-                let mut quoted = ['`', '\'', '"']
-                    .into_iter()
-                    .filter_map(|quote| self.live.get(&format!("{quote}{member}{quote}")));
-                let first = quoted.next()?;
-                if quoted.next().is_none() {
-                    return Some(first);
+                let mut first = None;
+                let mut matches = 0usize;
+                for quote in *b"`'\"" {
+                    if let Some(found) = with_quoted(quote, member, |q| self.live.get(q)) {
+                        if first.is_none() {
+                            first = Some(found);
+                        }
+                        matches += 1;
+                    }
+                }
+                if matches == 0 {
+                    return None;
+                }
+                if matches == 1 {
+                    return first;
                 }
                 self.live
                     .iter()
@@ -140,6 +170,12 @@ impl Definitions {
             })
     }
 
+    /// Whether `live` has any quoted spelling whose semantic name is `semantic`.
+    #[inline]
+    pub(crate) fn has_quoted_spelling(&self, semantic: &str) -> bool {
+        self.quoted_semantic_names.contains(semantic)
+    }
+
     /// Conservative guard: whether a project binding has this exact raw
     /// spelling. A quoted binding does not satisfy its bare spelling.
     pub(crate) fn binds(&self, raw: &str) -> bool {
@@ -148,7 +184,7 @@ impl Definitions {
 
     /// Borrow the live project function for an exact raw spelling.
     pub(crate) fn live_by_raw(&self, raw: &str) -> Option<&UserFn> {
-        self.live.get(raw)
+        self.live.get(raw).map(Arc::as_ref)
     }
 
     /// Whether some raw spelling starts with `generic` followed by `.`.
@@ -158,6 +194,15 @@ impl Definitions {
 
     /// Any recorded direct literal, live or replaced, by source identity.
     pub(crate) fn get(&self, id: &FunctionId) -> Option<&UserFn> {
+        self.get_entry(id).map(Arc::as_ref)
+    }
+
+    /// Cheap O(1) `Arc`-cloned [`Self::get`].
+    pub(crate) fn get_arc(&self, id: &FunctionId) -> Option<Arc<UserFn>> {
+        self.get_entry(id).map(Arc::clone)
+    }
+
+    fn get_entry(&self, id: &FunctionId) -> Option<&Arc<UserFn>> {
         match self.live_ids.get(id) {
             Some(name) => self.live.get(name),
             None => self.replaced.get(id),
@@ -199,7 +244,7 @@ impl Definitions {
 
     /// The live definition of every raw binding spelling.
     pub(crate) fn live(&self) -> impl Iterator<Item = (&String, &UserFn)> {
-        self.live.iter()
+        self.live.iter().map(|(k, v)| (k, v.as_ref()))
     }
 
     pub(crate) fn names(&self) -> impl Iterator<Item = &String> {
@@ -207,15 +252,15 @@ impl Definitions {
     }
 
     pub(crate) fn live_iter_mut(&mut self) -> impl Iterator<Item = (&String, &mut UserFn)> {
-        self.live.iter_mut()
+        self.live.iter_mut().map(|(k, v)| (k, Arc::make_mut(v)))
     }
 
     pub(crate) fn live_named(&self, raw: &str) -> Option<&UserFn> {
-        self.live.get(raw)
+        self.live.get(raw).map(Arc::as_ref)
     }
 
     pub(crate) fn live_mut(&mut self, raw: &str) -> Option<&mut UserFn> {
-        self.live.get_mut(raw)
+        self.live.get_mut(raw).map(Arc::make_mut)
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -226,28 +271,39 @@ impl Definitions {
     /// Returns the replaced entry's return slot.
     pub(crate) fn bind(&mut self, raw: String, function: UserFn) -> Option<usize> {
         let id = function.id();
-        let previous = self.bind_live(raw.clone(), function);
+        let previous = self.bind_live(raw.clone(), Arc::new(function));
         self.live_ids.insert(id, raw);
         previous
     }
 
     /// Bind without recording which spelling names the new literal.
-    fn bind_live(&mut self, raw: String, function: UserFn) -> Option<usize> {
+    fn bind_live(&mut self, raw: String, function: Arc<UserFn>) -> Option<usize> {
         let id = function.id();
         // Quoted spellings (`` `f` ``, `"f"`) bind the same R name as `f`.
-        let semantic = semantic_argument_name(&raw).to_string();
-        let others: Vec<&UserFn> = [
-            semantic.clone(),
-            format!("`{semantic}`"),
-            format!("'{semantic}'"),
-            format!("\"{semantic}\""),
-        ]
-        .iter()
-        .filter_map(|spelling| self.live.get(spelling))
-        .filter(|other| other.id() != id)
-        .collect();
+        let semantic_str = semantic_argument_name(&raw);
+        let mut others: Vec<&UserFn> = Vec::new();
+        if let Some(other) = self.live.get(semantic_str)
+            && other.id() != id
+        {
+            others.push(other.as_ref());
+        }
+        if self.quoted_semantic_names.contains(semantic_str) {
+            for quote in *b"`'\"" {
+                if let Some(other) = with_quoted(quote, semantic_str, |q| self.live.get(q))
+                    && other.id() != id
+                {
+                    others.push(other.as_ref());
+                }
+            }
+        }
+        let mut semantic_owned: Option<String> = None;
+        let mut get_semantic = || {
+            semantic_owned
+                .get_or_insert_with(|| semantic_str.to_string())
+                .clone()
+        };
         if others.iter().any(|other| !other.formals_agree(&function)) {
-            self.unstable.insert(semantic.clone());
+            self.unstable.insert(get_semantic());
         }
         for other in &others {
             if other.params.len() == function.params.len() {
@@ -255,13 +311,16 @@ impl Definitions {
                 {
                     if left.required_without_return != right.required_without_return {
                         self.disagreeing_without_return
-                            .insert((semantic.clone(), index));
+                            .insert((get_semantic(), index));
                     }
                 }
             }
         }
         if !others.is_empty() {
-            self.redefined.insert(semantic);
+            self.redefined.insert(get_semantic());
+        }
+        if is_quoted_name(&raw) {
+            self.quoted_semantic_names.insert(get_semantic());
         }
         for (dot, _) in raw.match_indices('.') {
             self.method_prefixes.insert(raw[..dot].to_string());
@@ -285,18 +344,22 @@ impl Definitions {
         let id = removed.id();
         if self.live_ids.get(&id).is_some_and(|name| name == raw) {
             self.live_ids.remove(&id);
-            self.replaced.insert(id, removed.clone());
+            self.replaced.insert(id, Arc::clone(&removed));
         }
-        Some(removed)
+        Some(Arc::unwrap_or_clone(removed))
     }
 
     /// Merge a later file's definitions. Its bindings replace same-spelled
     /// earlier ones. `slot_offset` shifts its return slots into this table's.
     pub(crate) fn append(&mut self, later: &Definitions, slot_offset: usize) {
-        let shifted = |function: &UserFn| {
-            let mut function = function.clone();
-            function.return_slot += slot_offset;
-            function
+        let shifted = |function: &Arc<UserFn>| {
+            if slot_offset == 0 {
+                Arc::clone(function)
+            } else {
+                let mut copy = (**function).clone();
+                copy.return_slot += slot_offset;
+                Arc::new(copy)
+            }
         };
         for (name, function) in &later.live {
             self.bind_live(name.clone(), shifted(function));
@@ -329,7 +392,7 @@ impl<S: AsRef<str> + ?Sized> std::ops::Index<&S> for Definitions {
     type Output = UserFn;
 
     fn index(&self, raw: &S) -> &UserFn {
-        &self.live[raw.as_ref()]
+        self.live[raw.as_ref()].as_ref()
     }
 }
 
@@ -369,6 +432,7 @@ mod tests {
             source_native_path: None,
             body: Arc::from(Vec::new()),
             outward_writes: Arc::new(OnceLock::new()),
+            bound_names: Arc::new(OnceLock::new()),
             contract: None,
             local_return_masked: false,
             return_slot: start,

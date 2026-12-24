@@ -122,6 +122,44 @@ pub(crate) fn op_symbol(op: BinOpKind) -> &'static str {
     }
 }
 
+pub(crate) fn op_backticked(op: BinOpKind) -> &'static str {
+    match op {
+        BinOpKind::Add => "`+`",
+        BinOpKind::Sub => "`-`",
+        BinOpKind::Mul => "`*`",
+        BinOpKind::Div => "`/`",
+        BinOpKind::Pow => "`^`",
+        BinOpKind::Mod => "`%%`",
+        BinOpKind::IDiv => "`%/%`",
+        BinOpKind::Colon => "`:`",
+        BinOpKind::Lt => "`<`",
+        BinOpKind::Le => "`<=`",
+        BinOpKind::Gt => "`>`",
+        BinOpKind::Ge => "`>=`",
+        BinOpKind::Eq => "`==`",
+        BinOpKind::Ne => "`!=`",
+        BinOpKind::And => "`&`",
+        BinOpKind::AndAnd => "`&&`",
+        BinOpKind::Or => "`|`",
+        BinOpKind::OrOr => "`||`",
+        BinOpKind::In => "`%in%`",
+        BinOpKind::Assign => "`<-`",
+        BinOpKind::SuperAssign => "`<<-`",
+        BinOpKind::PipeForward => "`%>%`",
+        BinOpKind::PipeNative => "`|>`",
+        BinOpKind::PipeTee => "`%T>%`",
+        BinOpKind::PipeAssign => "`%<>%`",
+    }
+}
+
+pub(crate) fn unary_op_backticked(op: UnaryOpKind) -> &'static str {
+    match op {
+        UnaryOpKind::Neg => "`-`",
+        UnaryOpKind::Pos => "`+`",
+        UnaryOpKind::Not => "`!`",
+    }
+}
+
 /// Whether `expr` is a scalar literal constant: R evaluates it without
 /// running code or reading a binding.
 pub(crate) fn is_scalar_literal(expr: &Expr) -> bool {
@@ -449,18 +487,44 @@ pub(crate) fn build_named_schema(arg_types: &[RType], args: &[Arg]) -> Option<Co
     })
 }
 
-pub(crate) fn semantic_argument_name(name: &str) -> &str {
-    if name.len() >= 2 {
-        let bytes = name.as_bytes();
-        let quoted = matches!(
-            (bytes[0], bytes[name.len() - 1]),
+#[inline]
+pub(crate) fn is_quoted_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() >= 2
+        && matches!(
+            (bytes[0], bytes[bytes.len() - 1]),
             (b'"', b'"') | (b'\'', b'\'') | (b'`', b'`')
-        );
-        if quoted {
-            return &name[1..name.len() - 1];
-        }
+        )
+}
+
+#[inline]
+pub(crate) fn semantic_argument_name(name: &str) -> &str {
+    if is_quoted_name(name) {
+        &name[1..name.len() - 1]
+    } else {
+        name
     }
-    name
+}
+
+/// Format `{quote}{name}{quote}` into a stack buffer for ordinary-length names
+/// so hot lookup probes avoid heap allocation.
+#[inline]
+pub(crate) fn with_quoted<R>(quote: u8, name: &str, f: impl FnOnce(&str) -> R) -> R {
+    let len = name.len();
+    if len + 2 <= 64 {
+        let mut buf = [0u8; 64];
+        buf[0] = quote;
+        buf[1..1 + len].copy_from_slice(name.as_bytes());
+        buf[1 + len] = quote;
+        let quoted = std::str::from_utf8(&buf[..len + 2]).expect("ASCII quote around UTF-8");
+        f(quoted)
+    } else {
+        let mut owned = String::with_capacity(len + 2);
+        owned.push(quote as char);
+        owned.push_str(name);
+        owned.push(quote as char);
+        f(&owned)
+    }
 }
 
 /// Whether an argument's closed string-literal set (`enum`) is provably

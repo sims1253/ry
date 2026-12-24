@@ -5,8 +5,11 @@
 //! all describe that same call head, even when an actual rebinds its name.
 
 use super::*;
+use crate::resolve::StubSig;
 use ry_core::walk::{AstNode, Descend, Walk, walk_expr, walk_stmts};
+use std::borrow::Cow;
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
 pub(crate) enum ResolvedCallee<'a> {
     User(&'a UserFn),
@@ -15,7 +18,7 @@ pub(crate) enum ResolvedCallee<'a> {
 }
 
 enum CallTarget {
-    User(UserFn),
+    User(Arc<UserFn>),
     Stub,
     Lexical,
     Unknown,
@@ -39,7 +42,7 @@ pub(crate) enum BaseEnvProof {
 /// top-level project definition.
 #[derive(Debug, Clone)]
 pub(super) struct ExactDefinition {
-    pub(super) function: UserFn,
+    pub(super) function: Arc<UserFn>,
     pub(super) lexical_local: bool,
 }
 
@@ -48,9 +51,10 @@ pub(super) struct CallHead {
     // The selected stub's contract, or evaluation metadata inherited by a
     // project wrapper or lexical callable. Inherited metadata does not select
     // the stub for arity or returns.
-    metadata: Option<FunctionSig>,
+    metadata: Option<StubSig>,
+    stub_package: Option<Cow<'static, str>>,
     pub(super) inherited_s3_metadata: bool,
-    pub(super) declaration_function: Option<UserFn>,
+    pub(super) declaration_function: Option<Arc<UserFn>>,
     pub(super) unforced_args: Vec<bool>,
     pub(super) lexical_binding: Option<RType>,
     /// The lexical binding may be a function and hides a same-named stub.
@@ -78,7 +82,7 @@ impl CallHead {
 
     pub(super) fn user_function(&self) -> Option<&UserFn> {
         match &self.target {
-            CallTarget::User(function) => Some(function),
+            CallTarget::User(function) => Some(function.as_ref()),
             _ => None,
         }
     }
@@ -87,7 +91,13 @@ impl CallHead {
     /// project/lexical callable. Inherited metadata supplies neither arity nor
     /// ordinary return inference; those use `callee` and `user_function`.
     pub(super) fn signature(&self) -> Option<&FunctionSig> {
-        self.metadata.as_ref()
+        self.metadata.as_deref()
+    }
+
+    /// Package owning the directly resolved stub (`None` for the base database
+    /// or when no direct package stub resolved).
+    pub(super) fn stub_package(&self) -> Option<&str> {
+        self.stub_package.as_deref()
     }
 
     /// The selected definition's call contract, under the proof that the call
@@ -96,7 +106,7 @@ impl CallHead {
     /// `base` in the definition's lexical environment (#646, #989).
     pub(super) fn contract(&self) -> Option<(&UserFn, CallContract)> {
         let def = self.contract_definition.as_ref()?;
-        Some((&def.function, def.function.contract?))
+        Some((def.function.as_ref(), def.function.contract?))
     }
 
     /// The definition this call site provably reaches: the selected project
@@ -109,10 +119,10 @@ impl CallHead {
 
     pub(super) fn callee(&self) -> ResolvedCallee<'_> {
         match &self.target {
-            CallTarget::User(function) => ResolvedCallee::User(function),
+            CallTarget::User(function) => ResolvedCallee::User(function.as_ref()),
             CallTarget::Stub => ResolvedCallee::Stub(
                 self.metadata
-                    .as_ref()
+                    .as_deref()
                     .expect("stub call head retains its contract"),
             ),
             CallTarget::Lexical | CallTarget::Unknown => ResolvedCallee::Unknown,
@@ -139,6 +149,21 @@ impl Checker {
             .select_in(callee, self.namespace.as_deref())
     }
 
+    fn call_head_project_function_arc(
+        &self,
+        semantic_name: &str,
+        lookup_name: &str,
+        scope: &Scope,
+    ) -> Option<Arc<UserFn>> {
+        let callee = Callee::parse(semantic_name);
+        if !callee.is_qualified() && scope.is_lexical_function(lookup_name) {
+            return None;
+        }
+        self.fn_table
+            .functions
+            .select_in_arc(callee, self.namespace.as_deref())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn resolve_call_head(
         &self,
@@ -155,14 +180,17 @@ impl Checker {
         // environment, and cannot replace a qualified selection.
         let qualified = Callee::parse(semantic_name).is_qualified();
         let lexical_callable = !qualified && scope.is_lexical_function(lookup_name);
-        let function = self
-            .call_head_project_function(semantic_name, lookup_name, scope)
-            .cloned();
+        let function = self.call_head_project_function_arc(semantic_name, lookup_name, scope);
+        let direct_stub = self.resolve_typeshed_sig_fast(semantic_name);
+        let direct_stub_found = direct_stub.is_some();
         let inherited = (!qualified)
-            .then(|| self.resolve_user_s3_inherited_sig(lookup_name))
+            .then(|| self.resolve_user_s3_inherited_sig_fast(lookup_name))
             .flatten();
         let inherited_s3_metadata = inherited.is_some();
-        let signature = self.resolve_typeshed_sig(semantic_name).or(inherited);
+        let (signature, stub_package) = match direct_stub {
+            Some((sig, pkg)) => (Some(sig), pkg),
+            None => (inherited, None),
+        };
         let declaration_function =
             if qualified || self.discarding || !self.declarations.has_contracts() {
                 None
@@ -173,13 +201,13 @@ impl Checker {
         // the actuals changes later calls, not this call's arity or return.
         let script_bound = !qualified
             && function
-                .as_ref()
+                .as_deref()
                 .is_some_and(|function| self.script_entrypoint_binds(lookup_name, function, scope));
         let check_project_arguments = script_bound
             || (!qualified
                 && self.fn_table.functions.has_single_contract(lookup_name)
                 && (scope.get(lookup_name).is_none()
-                    || function.as_ref().is_some_and(|function| {
+                    || function.as_deref().is_some_and(|function| {
                         function.source_path == self.path
                             && scope.lexical_definition(lookup_name)
                                 == Some(function.definition_span)
@@ -195,7 +223,7 @@ impl Checker {
         // An alias retains the function it was bound to, not its target
         // name's current binding, so only an unrewritten head qualifies.
         let bound_definition = function
-            .as_ref()
+            .as_deref()
             .filter(|function| {
                 check_project_arguments
                     && name == semantic_name
@@ -203,12 +231,14 @@ impl Checker {
             })
             .map(UserFn::id);
         let generic_receiver =
-            self.user_generic_receiver(name, lookup_name, function.as_ref(), args, scope);
+            self.user_generic_receiver(name, lookup_name, function.as_deref(), args, scope);
         let unforced_args = self.unforced_arguments(name, semantic_name, args, scope, call_span);
         let lexical_binding = (!qualified)
             .then(|| scope.get(lookup_name).cloned())
             .flatten();
-        let function_evidence = self.call_head_function_evidence(name, scope);
+        let has_direct_stub =
+            name == semantic_name && direct_stub_found && !self.imported_from.contains_key(name);
+        let function_evidence = self.call_head_function_evidence(name, scope, has_direct_stub);
         // A local that may be a function hides a same-named stub (#722).
         // Project functions keep their own proof.
         let opaque_callable = !qualified && scope.binding_may_be_callee(lookup_name);
@@ -221,25 +251,19 @@ impl Checker {
         let base_list_apply = if matches!(target, CallTarget::Stub)
             && matches!(lookup_name, "lapply" | "sapply" | "vapply")
         {
-            let needed_rebind_mask = if semantic_name.contains(":::") {
+            let needed_rebind_mask = if has_triple_colon(semantic_name) {
                 crate::scope::REBIND_COLON3 | crate::scope::REBIND_OPAQUE
-            } else if semantic_name.contains("::") {
+            } else if has_double_colon(semantic_name) {
                 crate::scope::REBIND_COLON2 | crate::scope::REBIND_OPAQUE
             } else {
                 crate::scope::base_apply_rebind_bit(lookup_name) | crate::scope::REBIND_OPAQUE
             };
             let top_level_rebinds =
                 if !self.enclosing_formals.is_empty() && self.fn_table.unproven_top_level {
-                    if self.fn_table.may_install_bindings || self.fn_table.capture_writes.opaque {
+                    if self.fn_table.may_install_bindings {
                         crate::scope::REBIND_OPAQUE
                     } else {
-                        self.fn_table
-                            .capture_writes
-                            .names
-                            .iter()
-                            .fold(0u8, |mask, name| {
-                                mask | crate::scope::base_apply_rebind_bit(name)
-                            })
+                        self.fn_table.capture_writes.rebind_mask()
                     }
                 } else {
                     0
@@ -266,6 +290,7 @@ impl Checker {
         CallHead {
             target,
             metadata,
+            stub_package,
             inherited_s3_metadata,
             declaration_function,
             unforced_args,
@@ -290,14 +315,28 @@ impl Checker {
         &self,
         qualified: bool,
         lookup_name: &str,
-        user_function: Option<&UserFn>,
+        user_function: Option<&Arc<UserFn>>,
         check_project_arguments: bool,
         scope: &Scope,
         call_span: Span,
     ) -> Option<ExactDefinition> {
-        if qualified
-            || self.fn_table.may_install_bindings
-            || has_alternate_spelling(scope, lookup_name)
+        if qualified || self.fn_table.may_install_bindings {
+            return None;
+        }
+        // Fast exit before spelling/formal checks when no candidate carries a contract.
+        let lexical_candidate = if user_function.is_none() {
+            let span = scope.lexical_definition(lookup_name)?;
+            let def = self
+                .fn_table
+                .functions
+                .get_arc(&FunctionId::new(&self.path, span))?;
+            def.contract?;
+            Some((span, def))
+        } else {
+            user_function?.contract?;
+            None
+        };
+        if has_alternate_spelling(scope, lookup_name)
             || self.has_shadowing_enclosing_formal(scope, lookup_name)
         {
             return None;
@@ -321,10 +360,10 @@ impl Checker {
                     .iter()
                     .any(|writes| writes.may_write(semantic));
             top_level_ok.then(|| ExactDefinition {
-                function: function.clone(),
+                function: Arc::clone(function),
                 lexical_local: false,
             })
-        } else if let Some(span) = scope.lexical_definition(lookup_name) {
+        } else if let Some((span, function)) = lexical_candidate {
             let outward = scope.outward_function_definition(lookup_name);
             let from_outward = outward.flatten() == Some(span);
             let default_shadow = self
@@ -339,18 +378,10 @@ impl Checker {
                             .frame_writes
                             .iter()
                             .any(|writes| writes.may_write(semantic))));
-            local_ok
-                .then(|| {
-                    self.fn_table
-                        .functions
-                        .get(&FunctionId::new(&self.path, span))
-                        .cloned()
-                        .map(|function| ExactDefinition {
-                            function,
-                            lexical_local: true,
-                        })
-                })
-                .flatten()
+            local_ok.then_some(ExactDefinition {
+                function,
+                lexical_local: true,
+            })
         } else {
             None
         }?;
@@ -403,7 +434,6 @@ impl Checker {
         lexical_local: bool,
         scope: &Scope,
     ) -> BaseEnvProof {
-        let quoted = format!("`{symbol}`");
         let env_replaced = function.source_path == self.path
             && self
                 .dynamic_closure_literals
@@ -414,7 +444,9 @@ impl Checker {
             || self.escaped_external_bindings
             || env_replaced
             || (symbol == "return" && self.return_may_be_masked())
-            || self.has_explicit_operator_mask(symbol, &quoted, &Scope::default())
+            || with_quoted(b'`', symbol, |quoted| {
+                self.has_explicit_operator_mask(symbol, quoted, &Scope::default())
+            })
             || self.fn_table.capture_writes.may_write(symbol)
             || self.search_path_may_mask_contract_symbol(symbol, scope)
         {
@@ -427,7 +459,9 @@ impl Checker {
         if lexical_local
             && (scope.data_mask_unknown
                 || scope.bindings.has_escaped_names()
-                || self.has_explicit_operator_mask(symbol, &quoted, scope))
+                || with_quoted(b'`', symbol, |quoted| {
+                    self.has_explicit_operator_mask(symbol, quoted, scope)
+                }))
         {
             return BaseEnvProof::Unproven;
         }
@@ -573,7 +607,7 @@ impl Checker {
         // R drops an empty actual before positional matching and decodes
         // escaped or raw-string spellings; the matcher models neither.
         if name != semantic_name
-            || name.contains("::")
+            || has_double_colon(name)
             || args.iter().any(|arg| {
                 matches!(&arg.value, Expr::Ident { name, .. }
                 if semantic_argument_name(name) == "..." || undecoded_spelling(name))
@@ -665,9 +699,9 @@ impl Checker {
                 || self.fn_table.known_vars.contains(sym)
         };
         let ns_op_shadowed = |name: &str| {
-            if name.contains(":::") {
+            if has_triple_colon(name) {
                 is_shadowed(":::")
-            } else if name.contains("::") {
+            } else if has_double_colon(name) {
                 is_shadowed("::")
             } else {
                 false
@@ -806,7 +840,7 @@ impl Checker {
                 name.match_indices('.').any(|(end, _)| {
                     end > 0
                         && (crate::semantic_lists::is_group_generic(&name[..end])
-                            || self.resolve_typeshed_sig(&name[..end]).is_some())
+                            || self.resolve_typeshed_sig_ref(&name[..end]).is_some())
                 })
             })
     }
@@ -817,10 +851,10 @@ impl Checker {
     fn declaration_function(
         &self,
         lookup_name: &str,
-        user_function: Option<&UserFn>,
+        user_function: Option<&Arc<UserFn>>,
         scope: &Scope,
         call_span: Span,
-    ) -> Option<UserFn> {
+    ) -> Option<Arc<UserFn>> {
         // R's function-position lookup skips a proven nonfunction local and
         // searches enclosing environments. A current callable/unknown local
         // instead masks those environments. Keep the nearest exact literal
@@ -864,10 +898,10 @@ impl Checker {
             .and_then(|definition| {
                 self.fn_table
                     .functions
-                    .get(&FunctionId::new(&self.path, definition))
+                    .get_arc(&FunctionId::new(&self.path, definition))
             });
         if exact.is_some() {
-            return exact.cloned();
+            return exact;
         }
         // A local binding may be an earlier literal, a later rebind, or a
         // branch join. The flat table is last-definition-wins, so its
@@ -892,7 +926,7 @@ impl Checker {
                     self.definition_reaches_call(function, call_span)
                 }
             })
-            .cloned()
+            .map(Arc::clone)
     }
 
     /// The argument-validation stage: matching is validated only for
@@ -949,7 +983,7 @@ impl Checker {
         self.check_declaration_call(
             original_name,
             lookup_name,
-            head.declaration_function.as_ref(),
+            head.declaration_function.as_deref(),
             args,
             arg_types,
             span,
@@ -960,7 +994,12 @@ impl Checker {
     /// package search path or data mask can still supply the function.
     /// Eager calls use source order. Deferred bodies retain enclosing-frame
     /// evidence and the project inventory, since they may run later.
-    fn call_head_function_evidence(&self, name: &str, scope: &Scope) -> CallHeadFunctionEvidence {
+    fn call_head_function_evidence(
+        &self,
+        name: &str,
+        scope: &Scope,
+        has_direct_stub: bool,
+    ) -> CallHeadFunctionEvidence {
         if scope.has_open_search_path()
             || scope.data_mask_unknown
             || scope.has_possible_outward_function(name)
@@ -970,13 +1009,13 @@ impl Checker {
         // An eager top-level call sees the binding installed so far. The
         // project inventory also contains later or overwritten functions.
         if !self.discarding && self.enclosing_formals.is_empty() {
-            return if self.has_external_function(name) {
+            return if has_direct_stub || self.has_external_function(name) {
                 CallHeadFunctionEvidence::Suppress
             } else {
                 CallHeadFunctionEvidence::Diagnose
             };
         }
-        if !self.has_function_anywhere(name) {
+        if !has_direct_stub && !self.has_function_anywhere(name) {
             return CallHeadFunctionEvidence::Diagnose;
         }
         if !scope.is_default_parameter(name) && self.fn_table.callable_vars.contains(name) {
@@ -997,7 +1036,7 @@ impl Checker {
         scope: &Scope,
     ) -> Option<usize> {
         let generic = function?;
-        if name.contains("::")
+        if has_double_colon(name)
             || scope.is_parameter(lookup_name)
             || !self.is_user_generic(lookup_name)
         {
@@ -1043,19 +1082,21 @@ pub(super) enum CallHeadFunctionEvidence {
 /// `name`'s semantic identifier, which R resolves to the same symbol.
 fn has_alternate_spelling(scope: &Scope, name: &str) -> bool {
     let semantic = semantic_argument_name(name);
-    [
-        semantic.to_string(),
-        format!("`{semantic}`"),
-        format!("'{semantic}'"),
-        format!("\"{semantic}\""),
-    ]
-    .iter()
-    .filter(|spelling| spelling.as_str() != name)
-    .any(|spelling| {
-        scope.get(spelling).is_some()
-            || scope.is_lexical_function(spelling)
-            || scope.lexical_definition(spelling).is_some()
-    })
+    let check = |spelling: &str| {
+        spelling != name
+            && (scope.get(spelling).is_some()
+                || scope.is_lexical_function(spelling)
+                || scope.lexical_definition(spelling).is_some())
+    };
+    if semantic != name && check(semantic) {
+        return true;
+    }
+    if !scope.has_quoted_bindings() {
+        return false;
+    }
+    (*b"`'\"")
+        .into_iter()
+        .any(|quote| with_quoted(quote, semantic, check))
 }
 
 /// Record parameter names into a `WriteSet`, marking it opaque if any
@@ -1065,9 +1106,7 @@ fn record_param_bindings(params: &[Param], writes: &mut crate::collect::WriteSet
         if undecoded_spelling(&parameter.name) {
             writes.opaque = true;
         } else {
-            writes
-                .names
-                .insert(semantic_argument_name(&parameter.name).to_string());
+            writes.insert_owned(semantic_argument_name(&parameter.name).to_string());
         }
     }
 }

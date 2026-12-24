@@ -503,7 +503,7 @@ impl Checker {
             return Some((helper.clone(), actual));
         }
         // A qualified `pkg::H(v)` bypasses the local helper.
-        if name.contains("::") || args.len() != 1 || args[0].name.is_some() {
+        if has_double_colon(name) || args.len() != 1 || args[0].name.is_some() {
             return None;
         }
         let helper = self.vacuous_helpers.get(name)?;
@@ -806,7 +806,7 @@ impl Checker {
 /// Whether a local or project binding shadows the `map`-family callee.
 /// A `pkg::` qualification bypasses locals.
 fn shadowed_map_callee(checker: &Checker, name: &str, scope: &Scope) -> bool {
-    if name.contains("::") {
+    if has_double_colon(name) {
         return checker.fn_table.functions.binds(name);
     }
     scope.is_lexical_function(name)

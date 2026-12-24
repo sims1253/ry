@@ -1727,7 +1727,6 @@ dependencies = [
 name = "ry-testkit"
 version = "0.17.0"
 dependencies = [
- "ry-config",
  "serde",
  "serde_json",
  "tempfile",

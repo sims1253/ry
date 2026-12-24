@@ -259,18 +259,6 @@ impl Checker {
             else_value,
         )
     }
-    pub(crate) fn merge_branch_bindings(
-        &self,
-        scope: &mut Scope,
-        then_scope: &Scope,
-        else_scope: &Scope,
-        branches: (&[Stmt], Option<&[Stmt]>),
-        narrowed: &HashSet<String>,
-    ) {
-        self.merge_branch_bindings_with_shadow(
-            scope, then_scope, else_scope, branches, narrowed, true, None, false, false,
-        );
-    }
 
     #[allow(clippy::too_many_arguments)]
     fn merge_branch_bindings_with_shadow(
@@ -574,7 +562,7 @@ impl Checker {
 
     /// Copy only the type facts produced by `apply_narrowing` from a branch
     /// known to be the sole route to the continuation. Assignments continue
-    /// to use `merge_branch_bindings`; this avoids changing its established
+    /// to use `merge_branch_bindings_with_shadow`; this avoids changing its established
     /// branch-merge and lazy-default semantics.
     fn copy_continuation_narrowing(
         &self,

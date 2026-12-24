@@ -302,16 +302,10 @@ impl Project {
             // Alias-based library/require calls can change every bare lookup.
             // Rebuild from collection: widening the seeded scope could retain
             // stale recursive returns or argument evaluation metadata.
-            #[cfg(test)]
-            let attempted_counts = std::mem::take(&mut refiner.refinement_counts);
             let (table, slots, _, _) = self.merge_collected(self.cached_in_order());
             refiner = self.refiner(table, slots, &box_modules);
             prev_degraded_use |= self.degraded_use.swap(false, Ordering::Relaxed);
             computed_signatures = refiner.run_fixpoint_with_pruning(None, None);
-            #[cfg(test)]
-            for (name, count) in attempted_counts {
-                *refiner.refinement_counts.entry(name).or_default() += count;
-            }
             fixpoint_scope = None;
         }
         self.refinement_discovered_attachments =
@@ -350,10 +344,6 @@ impl Project {
             }
             sigs
         };
-        #[cfg(test)]
-        {
-            self.last_refinement_counts = std::mem::take(&mut refiner.refinement_counts);
-        }
         let (fn_table, return_slots) = refiner.into_tables();
         self.fn_table = fn_table;
         self.return_slots = return_slots;

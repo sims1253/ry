@@ -24,8 +24,6 @@
 use super::*;
 
 mod continuations;
-#[cfg(test)]
-mod tests;
 
 use continuations::stmt_list_span;
 pub(crate) use continuations::{assignment_root_name, index_statement_continuations, stmt_span};

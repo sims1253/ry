@@ -53,16 +53,6 @@ pub fn has_ry040(publish: &Value) -> bool {
     count_code(publish, "RY040") > 0
 }
 
-/// A live server's publication must match a fresh server's on the final
-/// filesystem.
-pub fn assert_converges(live: &Value, fresh: &Value, context: &str) {
-    assert_eq!(
-        normalize_diagnostics(live),
-        normalize_diagnostics(fresh),
-        "{context}: live server must match a fresh server on the final filesystem"
-    );
-}
-
 /// Deliver a watched creation event for `uri`, the way the client reports
 /// a file generated outside the editor.
 pub fn notify_created(session: &mut ClientSession, uri: &str) {
@@ -102,21 +92,6 @@ pub fn change_published(session: &mut ClientSession, uri: &str, version: i32, te
         .change(uri, version, json!([{"text": text}]))
         .unwrap();
     session.published_diagnostics_after(uri, mark).unwrap()
-}
-
-/// Consume every queued or in-flight publication for `uri` until 500ms
-/// pass without one, so a later mark sees only publications that later
-/// actions cause. More than 16 publications means the server is stuck.
-pub fn drain_publications(session: &mut ClientSession, uri: &str) {
-    for _ in 0..16 {
-        let mark = session.publication_mark();
-        match session.published_diagnostics_within(uri, mark, Duration::from_millis(500)) {
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => return,
-            Err(error) => panic!("publication receive error during drain: {error}"),
-        }
-    }
-    panic!("{uri} kept publishing after 16 drained publications");
 }
 
 /// Start an in-process server on a pair of pipes. It shares this

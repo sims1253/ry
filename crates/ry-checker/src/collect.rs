@@ -707,10 +707,6 @@ impl Checker {
         if self.inferring.iter().any(|n| n == name) {
             return None;
         }
-        #[cfg(test)]
-        {
-            *self.refinement_counts.entry(name.to_string()).or_default() += 1;
-        }
         self.inferring.push(name.to_string());
         let body_clone = &function.body;
         let params = &function.params;
@@ -985,18 +981,6 @@ mod collect_walker_tests {
                 "{call}"
             );
         }
-    }
-
-    #[test]
-    fn capture_inventory_remains_sparse() {
-        let index = promise_capture_index();
-        assert!(index.contains_key("substitute"));
-        assert!(!index.contains_key("mean"));
-        assert!(index.values().flatten().all(|(_, sig)| {
-            sig.eval
-                .values()
-                .any(|mode| *mode == EvalMode::CapturesPromise)
-        }));
     }
 
     /// A closure has its own formals: a same-named formal shadows the

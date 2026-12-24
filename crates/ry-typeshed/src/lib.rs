@@ -1172,7 +1172,7 @@ pub struct Typeshed {
     /// Optional per-package export/lazydata/internal ownership across R's
     /// seven standard packages bundled in `base.json` (#1066). When absent on
     /// the base stub, [`Typeshed::standard_package_has_export`] and siblings
-    /// fall back to the built-in R 4.6.1 ownership tables.
+    /// fall back to the embedded base stub's inventories.
     #[serde(default)]
     pub standard_packages: BTreeMap<String, PackageNamespaceInventory>,
     /// Set on an embedded stub degraded for version drift (#811). Such a
@@ -1359,30 +1359,26 @@ impl Typeshed {
         self.standard_symbol_flags(symbol).export_owner()
     }
 
+    fn standard_inventory(&self, package: &str) -> Option<&PackageNamespaceInventory> {
+        self.standard_packages.get(package).or_else(|| {
+            self.uses_builtin_standard_tables()
+                .then(|| standard_packages::builtin_inventory(package))
+                .flatten()
+        })
+    }
+
     /// All exported and lazydata symbols belonging to standard package
     /// `package`, for `box::use(stats[...])`-style inventories.
     pub fn standard_package_exports<'a>(&'a self, package: &str) -> Vec<&'a str> {
-        if let Some(inv) = self.standard_packages.get(package) {
-            return inv
-                .exports
-                .iter()
-                .chain(inv.lazydata.iter())
-                .map(String::as_str)
-                .collect();
-        }
-        if self.uses_builtin_standard_tables() {
-            return standard_packages::builtin_tables(package)
-                .map(|tables| {
-                    tables
-                        .exports
-                        .iter()
-                        .chain(tables.lazydata.iter())
-                        .copied()
-                        .collect()
-                })
-                .unwrap_or_default();
-        }
-        Vec::new()
+        self.standard_inventory(package)
+            .map(|inv| {
+                inv.exports
+                    .iter()
+                    .chain(inv.lazydata.iter())
+                    .map(String::as_str)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -3690,22 +3686,16 @@ mod tests {
     }
 
     #[test]
-    fn standard_package_tables_are_sorted_and_schema_overrides_validate() {
-        for pkg in STANDARD_PACKAGES {
-            let tables = standard_packages::builtin_tables(pkg).unwrap();
-            assert!(
-                tables.exports.windows(2).all(|w| w[0] < w[1]),
-                "{pkg} exports unsorted"
-            );
-            assert!(
-                tables.lazydata.windows(2).all(|w| w[0] < w[1]),
-                "{pkg} lazydata unsorted"
-            );
-            assert!(
-                tables.internals.windows(2).all(|w| w[0] < w[1]),
-                "{pkg} internals unsorted"
-            );
-        }
+    fn standard_package_inventories_are_complete_and_schema_overrides_validate() {
+        assert!(
+            load_base()
+                .unwrap()
+                .standard_packages
+                .keys()
+                .map(String::as_str)
+                .eq(STANDARD_PACKAGES.iter().copied()),
+            "base.json must carry an inventory for every standard package"
+        );
         let base = load_base().unwrap();
         assert!(base.standard_package_has_export("base", "toupper"));
         assert!(!base.standard_package_has_export("stats", "toupper"));

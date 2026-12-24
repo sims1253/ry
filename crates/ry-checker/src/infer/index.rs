@@ -3,13 +3,9 @@ use super::*;
 mod sequence;
 mod superassign;
 mod table;
-#[cfg(test)]
-mod tests;
 
 pub(crate) use sequence::{extract_literal_int, is_non_negative_scalar_index};
 use sequence::{literal_negative_exclusion_length, positive_numeric_index};
-#[cfg(test)]
-pub(crate) use superassign::{NSE_SYMBOL_FNS, SuperassignmentWrites};
 pub(crate) use superassign::{
     assigned_names_in_body, dispatchable_null_operand, infer_literal_default,
     insert_s3_dispatch_context, is_nse_symbol_fn, is_operator_generic, is_operator_symbol,

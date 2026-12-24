@@ -24,11 +24,10 @@
 //! same UTF-8/Latin-1 policy the CLI and LSP use, so a fixture whose bytes
 //! are not valid UTF-8 (the `parse_error_lintr_cp1252.R.bytes` sidecar)
 //! still gets the encoding RY000 that boundary reports. Such fixtures
-//! cannot live as `.R` files in `testdata/oracle/` -- other harnesses
-//! (`scope_journal`, `invariants`, `metamorphic`, `rule_evidence`) walk
-//! that tree as UTF-8 text -- so the harness materializes each sidecar
+//! cannot live as `.R` files in `testdata/oracle/` -- the `scope_journal`
+//! tests walk that tree as UTF-8 text -- so the harness materializes each sidecar
 //! under its real `.R` name before running it (the same approach as the
-//! ry-cli encoding e2e fixtures).
+//! encoding tests in `ry-cli/src/check.rs`).
 //!
 //! Skips cleanly (returns) when `Rscript` is not installed.
 

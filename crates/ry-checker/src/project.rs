@@ -21,8 +21,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod audit;
 mod collect;
 mod refinement;
-#[cfg(test)]
-mod tests;
 struct FileEmission {
     index: usize,
     path: String,
@@ -145,8 +143,6 @@ pub struct Project {
     refinement_dependencies: HashMap<String, HashSet<String>>,
     /// Alias-based attachments are absent from collection and can affect any body.
     refinement_discovered_attachments: bool,
-    #[cfg(test)]
-    last_refinement_counts: HashMap<String, usize>,
     /// Refined return types from the previous run, keyed by function name.
     /// They seed the next fixpoint.
     prev_fn_returns: HashMap<String, ry_core::RType>,

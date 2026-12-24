@@ -127,15 +127,6 @@ impl ClassVector {
         }
     }
 
-    /// A membership class constraint (`inherits(x, c)`, #818).
-    pub fn contains_classes(names: &[&str]) -> Self {
-        ClassVector {
-            guarded: true,
-            openness: ClassOpenness::Contains,
-            ..ClassVector::from_slice(names)
-        }
-    }
-
     /// Override the openness of a known class vector, keeping `guarded`
     /// set for any open representation (`Prefix` or `Contains`) so legacy
     /// consumers never mistake an open vector for a complete exact class list.

@@ -87,22 +87,6 @@ pub(super) fn make_fix_action(uri: &Uri, diag: &LspDiagnostic) -> Option<CodeAct
     })
 }
 
-/// Convert a ry diagnostic, ranging over its span's bytes in `text`. A
-/// zero-width span widens by one character so the squiggle stays visible.
-///
-/// `related_uri` is the document's own URI when the client supports related
-/// information and the display path names exactly one document. Related
-/// items in this same file whose spans fit `text` then become
-/// `relatedInformation`; others are dropped, never relocated.
-#[cfg(test)]
-pub(super) fn diagnostic_to_lsp_with_source(
-    d: &RyDiagnostic,
-    text: &str,
-    related_uri: Option<&Uri>,
-) -> LspDiagnostic {
-    diagnostic_to_lsp_with_related(d, text, related_uri, &|_| None)
-}
-
 /// Convert a ry diagnostic with support for both same-file and cross-file
 /// `relatedInformation`.
 ///

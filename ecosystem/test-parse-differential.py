@@ -87,6 +87,42 @@ class ParseDifferentialGateTest(unittest.TestCase):
         # Fixing the disagreement changes the ratchet: regenerate to tighten.
         self.assertNotEqual(self.run_gate("check", "invalid.R").returncode, 0)
 
+    def test_parallel_parse_accept_matches_serial_and_fails_on_missing_file(self):
+        script = Path(__file__).resolve().with_name("parse-accept.R")
+        batch_dir = self.temp / "batch"
+        batch_dir.mkdir()
+        paths = []
+        for idx in range(20):
+            path = batch_dir / f"f{idx:02d}.R"
+            path.write_text("x <- )\n" if idx % 4 == 0 else f"x <- {idx}\n")
+            paths.append(path)
+        listing = self.temp / "batch.txt"
+        listing.write_text("".join(f"{p}\n" for p in paths), encoding="utf-8")
+        serial_out = self.temp / "serial.tsv"
+        parallel_out = self.temp / "parallel.tsv"
+        subprocess.run(
+            ["Rscript", "--vanilla", str(script), str(listing), str(serial_out)],
+            env={**os.environ, "RY_PARSE_ACCEPT_JOBS": "1"},
+            check=True,
+        )
+        subprocess.run(
+            ["Rscript", "--vanilla", str(script), str(listing), str(parallel_out)],
+            env={**os.environ, "RY_PARSE_ACCEPT_JOBS": "2"},
+            check=True,
+        )
+        self.assertEqual(parallel_out.read_text(), serial_out.read_text())
+
+        missing = batch_dir / "missing.R"
+        listing.write_text("".join(f"{p}\n" for p in [*paths, missing]), encoding="utf-8")
+        failed = subprocess.run(
+            ["Rscript", "--vanilla", str(script), str(listing), str(parallel_out)],
+            env={**os.environ, "RY_PARSE_ACCEPT_JOBS": "2"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(failed.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

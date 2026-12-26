@@ -63,7 +63,9 @@ jobs:
           fi
 
           # Fail open if the PR file list cannot be fetched or is truncated.
-          if ! files=$(gh api "repos/${REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename'); then
+          # Include both filename and previous_filename so renames out of
+          # source trees still trigger the affected jobs.
+          if ! raw_files=$(gh api "repos/${REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)'); then
             echo "Warning: failed to list PR files; running all jobs." >&2
             {
               echo "rust=true"
@@ -73,6 +75,7 @@ jobs:
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          files=$(printf '%s\n' "$raw_files" | awk 'NF')
 
           count=$(printf '%s\n' "$files" | grep -c . || true)
           if [ "$count" -eq 0 ] || [ "$count" -ge 3000 ]; then
@@ -92,8 +95,12 @@ jobs:
 
           while IFS= read -r path; do
             [ -n "$path" ] || continue
-            # Any file outside docs/editor-only paths exercises Rust CI.
+            # Workspace tests machine-check docs/rules.md and editors/example-project/*;
+            # keep those inside the Rust gate. Only pure prose/editor-only paths skip Rust CI.
             case "$path" in
+              docs/rules.md|editors/example-project/*)
+                rust=true
+                ;;
               docs/*|editors/*|README.md|CHANGELOG.md|LICENSE|LICENSE-*|CONTRIBUTING.md|.github/ISSUE_TEMPLATE/*|.github/PULL_REQUEST_TEMPLATE*)
                 ;;
               *)
@@ -353,18 +360,18 @@ jobs:
           cat "$RUNNER_TEMP/oracle-r-install.log"
           echo "::endgroup::"
           exit "$status"
-      - name: Save oracle R package cache
-        if: ${{ github.ref == 'refs/heads/main' && steps.r-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ${{ steps.r-info.outputs.lib }}
-          key: ${{ steps.r-cache.outputs.cache-primary-key }}
       - name: Verify oracle R packages are importable
         env:
           R_LIBS_USER: ${{ steps.r-info.outputs.lib }}
         # Missing fixture packages must not silently reduce CI coverage.
         run: |
           Rscript -e 'stopifnot(requireNamespace("purrr"), requireNamespace("mirai"), requireNamespace("carrier"), requireNamespace("dplyr"), requireNamespace("ggplot2"), requireNamespace("S7"), packageVersion("S7") >= "1.0.0", requireNamespace("rlang"), requireNamespace("data.table"), requireNamespace("testthat"), requireNamespace("vctrs"), requireNamespace("box"), requireNamespace("R6"), requireNamespace("MASS"))'
+      - name: Save oracle R package cache
+        if: ${{ success() && github.ref == 'refs/heads/main' && steps.r-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ steps.r-info.outputs.lib }}
+          key: ${{ steps.r-cache.outputs.cache-primary-key }}
       # Typeshed auditing and stub generation moved to the r-typeshed
       # repository together with the stubs; its CI covers them. Pass the same
       # `-p ry-checker -p ry-cli` package set as the prebuild step so Cargo
@@ -426,6 +433,7 @@ jobs:
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e '
             .changes.result == "success"
+            and all(to_entries[] | select(.key != "changes"); .value.result == "success" or .value.result == "skipped")
             and (if .changes.outputs.rust == "true" then .msrv.result == "success" else .msrv.result == "skipped" end)
             and (if .changes.outputs.rust == "true" then .["build-test"].result == "success" else .["build-test"].result == "skipped" end)
             and (if .changes.outputs.rust == "true" then .lint.result == "success" else .lint.result == "skipped" end)

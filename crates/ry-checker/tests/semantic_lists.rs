@@ -493,7 +493,7 @@ fn name_carrying_containers_match_r_oracle() {
             "structure" => {
                 "\"test_name\" %in% names(attributes(structure(1, test_name = 2)))".to_string()
             }
-            _ => "TRUE".to_string(),
+            _ => panic!("no preservation probe recorded for {func:?}"),
         };
         script.push_str(&format!(
             "cat({func:?}, '\\t', exists({func:?}), '\\t', {named_expr}, '\\n', sep = '')\n"
@@ -501,7 +501,11 @@ fn name_carrying_containers_match_r_oracle() {
     }
     let output = r_eval(&script);
     let lines: Vec<&str> = output.lines().collect();
-    assert_eq!(lines.len(), semantic_lists::NAME_CARRYING_CONTAINERS.len());
+    assert_eq!(
+        lines.len(),
+        semantic_lists::NAME_CARRYING_CONTAINERS.len(),
+        "container oracle output: {output:?}"
+    );
     for line in lines {
         let mut parts = line.split('\t');
         let (Some(func), Some(exists), Some(preserves)) =

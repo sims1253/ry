@@ -1059,7 +1059,7 @@ impl Checker {
         operands: &[&RType],
         span: Span,
     ) -> bool {
-        let at_top_level = self.enclosing_formals.is_empty();
+        let at_top_level = self.in_eager_top_level();
         let active = self
             .fn_table
             .s7_operators

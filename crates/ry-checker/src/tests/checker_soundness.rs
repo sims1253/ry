@@ -155,6 +155,129 @@ fn f134_inline_callback_maintains_formals_deferred_captures_and_selective_attach
     );
 }
 
+#[test]
+fn f134_closures_returned_from_callbacks_keep_enclosing_deferred_captures() {
+    // Closures returned from inline callbacks, blocks, `local()`, and purrr
+    // formulas inherit enclosing deferred captures (names assigned later in
+    // the enclosing function), while direct reads inside the eager callback
+    // body itself still report RY010.
+    for (label, src) in [
+        (
+            "lapply closure",
+            "f <- function() {\n\
+               hs <- lapply(1:3, function(i) { function() later4 + i })\n\
+               later4 <- 2\n\
+               hs[[1]]()\n\
+             }\n",
+        ),
+        (
+            "lapply block-bound closure",
+            "f <- function() {\n\
+               hs <- lapply(1:3, function(i) { g <- function() later4 + i; g })\n\
+               later4 <- 2\n\
+               hs[[1]]()\n\
+             }\n",
+        ),
+        (
+            "lapply local closure",
+            "f <- function() {\n\
+               hs <- lapply(1:3, function(i) local({ function() later4 + i }))\n\
+               later4 <- 2\n\
+               hs[[1]]()\n\
+             }\n",
+        ),
+        (
+            "purrr formula closure",
+            "f <- function() {\n\
+               hs <- purrr::map(1:3, ~ function() later4 + .x)\n\
+               later4 <- 2\n\
+               hs[[1]]()\n\
+             }\n",
+        ),
+    ] {
+        let diags = check(src);
+        assert!(
+            !diags.iter().any(|d| d.code == "RY010"),
+            "{label} must not emit false-positive RY010 on `later4`: {diags:?}"
+        );
+    }
+
+    // A direct read of `later4` inside the eager callback runs before
+    // `later4 <- 2` executes and must still emit RY010.
+    let direct_read_diags = check(
+        "f <- function() {\n\
+           hs <- lapply(1:3, function(i) later4 + i)\n\
+           later4 <- 2\n\
+           hs\n\
+         }\n",
+    );
+    assert!(
+        direct_read_diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("later4")),
+        "direct read of later-bound name inside eager callback must still report RY010: {direct_read_diags:?}"
+    );
+}
+
+#[test]
+fn f134_eager_callbacks_preserve_load_time_ry124_and_onload_depth() {
+    // 1. Top-level `lapply` callback runs at load time -> RY124.
+    let lapply_diags = check(
+        "urls <- c(\"https://example.com/a\")\n\
+         r <- lapply(urls, function(u) utils::download.file(u, \"x\"))\n",
+    );
+    assert!(
+        lapply_diags.iter().any(|d| d.code == "RY124"),
+        "top-level lapply callback must still emit RY124: {lapply_diags:?}"
+    );
+
+    // 2. Top-level `purrr::map` formula runs at load time -> RY124.
+    let purrr_diags = check(
+        "urls <- c(\"https://example.com/a\")\n\
+         r <- purrr::map(urls, ~ download.file(.x, \"x\"))\n",
+    );
+    assert!(
+        purrr_diags.iter().any(|d| d.code == "RY124"),
+        "top-level purrr::map formula must still emit RY124: {purrr_diags:?}"
+    );
+
+    // 3. Eager callback directly inside `.onLoad` runs at load time -> RY124.
+    let onload_diags = check(
+        ".onLoad <- function(libname, pkgname) {\n\
+           urls <- c(\"https://example.com/a\")\n\
+           lapply(urls, function(u) utils::download.file(u, \"x\"))\n\
+         }\n",
+    );
+    assert!(
+        onload_diags.iter().any(|d| d.code == "RY124"),
+        "eager callback inside .onLoad must still emit RY124: {onload_diags:?}"
+    );
+
+    // 4. Deferred closure returned from an eager callback in `.onLoad` (or at
+    // top level) does not run at load time -> no RY124.
+    let deferred_diags = check(
+        ".onLoad <- function(libname, pkgname) {\n\
+           urls <- c(\"https://example.com/a\")\n\
+           lapply(urls, function(u) function() utils::download.file(u, \"x\"))\n\
+         }\n",
+    );
+    assert!(
+        !deferred_diags.iter().any(|d| d.code == "RY124"),
+        "deferred closure inside .onLoad callback must not emit RY124: {deferred_diags:?}"
+    );
+
+    // 5. Eager callback inside an ordinary function is not load time -> no RY124.
+    let fn_diags = check(
+        "fetch_all <- function(urls) {\n\
+           lapply(urls, function(u) utils::download.file(u, \"x\"))\n\
+         }\n",
+    );
+    assert!(
+        !fn_diags.iter().any(|d| d.code == "RY124"),
+        "callback inside regular function must not emit RY124: {fn_diags:?}"
+    );
+}
+
 // ── F136: eval_mode_for_arg normal formal vs dots ──────────────────────────
 
 #[test]
@@ -272,14 +395,106 @@ fn f142_nested_record_path_infers_subscripts_checks_rebind_and_guards_root() {
         "atomic root must not acquire fabricated columns"
     );
 
-    // Classed S3 root must not fabricate nested list field types.
-    let (_, classed_scope) = check_with_scope(
+    // Classed S3 root must not fabricate nested list field types and must not
+    // emit false-positive RY061 when the final step is `$<-` over an atomic
+    // field (R coerces atomic LHS of `$<-` to a list with a warning, not an
+    // error).
+    let (classed_diags, classed_scope) = check_with_scope(
         "x <- structure(list(a = list(b = 1L)), class = \"foo\")\n\
          x$a$b <- \"str\"\n",
     );
     assert!(
+        classed_diags.is_empty(),
+        "classed S3 nested write should be clean: {classed_diags:?}"
+    );
+    assert!(
         classed_scope.get("x").unwrap().columns.is_none(),
         "classed S3 root must clear stale columns instead of fabricating nested list metadata"
+    );
+
+    let (cfg_diags, cfg_scope) = check_with_scope(
+        "s <- structure(list(meta = \"v1\"), class = \"cfg\")\n\
+         s$meta$version <- 2L\n",
+    );
+    assert!(
+        !cfg_diags.iter().any(|d| d.code == "RY061"),
+        "classed list root with `$<-` on atomic field must not emit false-positive RY061: {cfg_diags:?}"
+    );
+    assert!(
+        cfg_diags.is_empty(),
+        "expected no diagnostics for classed list `$<-`: {cfg_diags:?}"
+    );
+    assert!(
+        cfg_scope.get("s").unwrap().columns.is_none(),
+        "classed list root must clear stale columns after nested write"
+    );
+
+    // Subscript diagnostics on rejected classed roots still fire.
+    let cfg_sub_diags = check(
+        "s <- structure(list(meta = \"v1\"), class = \"cfg\")\n\
+         s$meta[[missing_idx]]$version <- 2L\n",
+    );
+    assert!(
+        cfg_sub_diags
+            .iter()
+            .any(|d| d.code == "RY010" && d.message.contains("missing_idx")),
+        "inner subscript diagnostic on classed root must still fire: {cfg_sub_diags:?}"
+    );
+    assert!(
+        !cfg_sub_diags.iter().any(|d| d.code == "RY061"),
+        "outer `$<-` on classed root must not emit RY061: {cfg_sub_diags:?}"
+    );
+}
+
+#[test]
+fn f142_nested_record_path_still_models_null_unknown_and_list_or_null_union_roots() {
+    // 1. `NULL` root promotes to `Mode::List` and tracks nested field types.
+    let (null_diags, null_scope) = check_with_scope(
+        "x <- NULL\n\
+         x$a$b <- \"s\"\n\
+         bad <- x$a$b + 1\n",
+    );
+    assert_eq!(
+        null_scope.get("x").unwrap().mode,
+        Mode::List,
+        "NULL root after `x$a$b <- \"s\"` must become Mode::List, not stay NULL"
+    );
+    assert!(
+        null_diags.iter().any(|d| d.code == "RY040"),
+        "`x$a$b + 1` after writing character to NULL root must emit RY040: {null_diags:?}"
+    );
+
+    // 2. `NULL` root with `x$a[1L] <- "s"` (handled by `assign_index_target`)
+    // also promotes to `Mode::List`.
+    let (null_idx_diags, null_idx_scope) = check_with_scope(
+        "x <- NULL\n\
+         x$a[1L] <- \"s\"\n",
+    );
+    assert!(null_idx_diags.is_empty(), "{null_idx_diags:?}");
+    assert_eq!(
+        null_idx_scope.get("x").unwrap().mode,
+        Mode::List,
+        "NULL root after `x$a[1L] <- \"s\"` must become Mode::List"
+    );
+
+    // 3. Unknown parameter root still tracks nested field types.
+    let unknown_diags = check("f <- function(o) { o$a$b <- 2; o$a$b + \"x\" }\n");
+    assert!(
+        unknown_diags.iter().any(|d| d.code == "RY040"),
+        "unknown root `o$a$b <- 2; o$a$b + \"x\"` must emit RY040: {unknown_diags:?}"
+    );
+
+    // 4. List-or-`NULL` union root still tracks nested field types.
+    let union_diags = check(
+        "f <- function(p) {\n\
+           x <- if (p) list() else NULL\n\
+           x$a$b <- \"s\"\n\
+           x$a$b + 1\n\
+         }\n",
+    );
+    assert!(
+        union_diags.iter().any(|d| d.code == "RY040"),
+        "list-or-NULL union root `x$a$b <- \"s\"; x$a$b + 1` must emit RY040: {union_diags:?}"
     );
 }
 

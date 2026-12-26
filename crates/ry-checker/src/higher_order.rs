@@ -929,6 +929,7 @@ impl Checker {
             self.push_enclosing_formals(params, body, *span);
             if let Some(frame) = self.enclosing_formals.last_mut() {
                 frame.body_writes = crate::collect::frame_writes(params, body);
+                frame.eager_callback = true;
             }
             (params.as_slice(), body.as_slice(), fn_scope)
         } else if let Some(body) = &formula_body {
@@ -963,6 +964,7 @@ impl Checker {
                 body_writes: crate::collect::frame_writes(&[], body),
                 untracked_writes: crate::collect::untracked_frame_writes(&[], body),
                 has_installer_write: self.frame_has_installer_write(&[], body),
+                eager_callback: true,
             });
             (&[][..], body.as_slice(), fn_scope)
         } else {
@@ -971,7 +973,20 @@ impl Checker {
         let mut returns = Vec::new();
         let saved_executed_attachments = self.executed_attachments.clone();
         let saved_selective_bindings = self.selective_attached_bindings.clone();
-        self.deferred_captures.push(assigned_names_in_body(body));
+        // Extend the enclosing `deferred_captures` set (like `infer_block_expr`)
+        // without copying outer names into `fn_scope`: a direct read of a
+        // later-bound enclosing name in this eager callback is still unbound,
+        // while a nested closure returned from the callback may capture it.
+        let enclosing_deferred = self.deferred_captures.last();
+        let assigned = assigned_names_in_body(body);
+        let extends_deferred = assigned
+            .iter()
+            .any(|name| !enclosing_deferred.is_some_and(|captures| captures.contains(name)));
+        if extends_deferred {
+            let mut captures = enclosing_deferred.cloned().unwrap_or_default();
+            captures.extend(assigned);
+            self.deferred_captures.push(captures);
+        }
         let frame_tainted = self.frame_has_installer_write(params, body);
         if frame_tainted {
             self.installer_tainted_frames += 1;
@@ -980,7 +995,9 @@ impl Checker {
         if frame_tainted {
             self.installer_tainted_frames -= 1;
         }
-        self.deferred_captures.pop();
+        if extends_deferred {
+            self.deferred_captures.pop();
+        }
         self.enclosing_formals.pop();
         if let Some(prev) = prev_discarding_for_cb {
             self.discarding = prev;

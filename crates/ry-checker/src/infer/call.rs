@@ -1570,11 +1570,7 @@ impl Checker {
         if !resolution.locally_shadows_stub
             && (has_double_colon(name) || resolution.head.user_function().is_none())
             && resolution.head.signature().is_some_and(|signature| {
-                scope_effect_populates_current_scope(
-                    signature,
-                    args,
-                    self.enclosing_formals.is_empty(),
-                )
+                scope_effect_populates_current_scope(signature, args, self.in_eager_top_level())
             })
         {
             scope.mark_search_path_unknown();
@@ -1788,14 +1784,16 @@ impl Checker {
     /// installer, or a frame-reflective call in an enclosing frame. At top
     /// level: any installer or frame-reflective call in the project.
     fn may_rebind_out_of_flow(&self, name: &str) -> bool {
-        if self.enclosing_formals.is_empty() {
-            return self.fn_table.may_install_bindings
+        if self.in_eager_top_level()
+            && (self.fn_table.may_install_bindings
                 || self.fn_table.call_sites.contains_key("assign")
                 || self.fn_table.call_sites.contains_key("base::assign")
                 || self.fn_table.call_sites.contains_key("base:::assign")
                 || crate::semantic_lists::FRAME_REFLECTION
                     .iter()
-                    .any(|reflect| self.fn_table.call_sites.contains_key(*reflect));
+                    .any(|reflect| self.fn_table.call_sites.contains_key(*reflect)))
+        {
+            return true;
         }
         self.enclosing_formals.iter().any(|frame| {
             frame

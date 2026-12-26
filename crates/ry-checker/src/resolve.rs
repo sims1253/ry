@@ -797,7 +797,7 @@ impl Checker {
     /// Whether the code being inferred runs as the file is sourced, rather
     /// than in a function body that may run after every attachment.
     pub(crate) fn runs_eagerly(&self) -> bool {
-        self.enclosing_formals.is_empty() && self.inferring.is_empty()
+        self.in_eager_top_level() && self.inferring.is_empty()
     }
 
     /// The `attached` packages in R's search-path order, most recently

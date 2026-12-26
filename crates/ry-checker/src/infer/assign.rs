@@ -804,15 +804,28 @@ impl Checker {
         let Some(root_type) = scope.get(&root).cloned() else {
             return false;
         };
-        // Only plain lists and data frames have base nested record semantics;
-        // non-lists (e.g. atomic vectors) and classed S3 roots must fall back
-        // to target inference so getter errors (RY061) fire and custom `$<-`
-        // methods do not fabricate list schemas.
-        if root_type.mode != Mode::List
-            || (!root_type.class.is_classless() && !root_type.class.contains("data.frame"))
-            || root_type.class.storage_proxy
-        {
-            return false;
+        // Plain lists, data frames, `NULL`, unknown values, and list-or-`NULL`
+        // unions have base nested record semantics; atomic vectors and classed
+        // non-`data.frame` roots must not fabricate list schemas. For rejected
+        // roots, infer only the inner read chain (`target.base`) plus any final
+        // computed subscript arguments (never the final `$` or `[[` as a read,
+        // because R calls `$<-`/`[[<-` there), then invalidate the root.
+        if !is_supported_nested_record_root(&root_type) {
+            if let Expr::Index {
+                base, kind, args, ..
+            } = target
+            {
+                let emitted = self.diagnostics.len();
+                self.infer(base, scope);
+                if !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
+                    self.infer_subscript_args(args, false, scope);
+                }
+                for diagnostic in &mut self.diagnostics[emitted..] {
+                    diagnostic.fix = None;
+                }
+                invalidate_nested_plain_list_root(base, scope);
+            }
+            return true;
         }
         let operators_base = steps
             .iter()
@@ -826,10 +839,8 @@ impl Checker {
         let mut current_receiver = Some(root_type.clone());
         for step in &steps {
             if !matches!(step.kind, IndexKind::Dollar | IndexKind::Slot) {
-                let always_forced = operators_base
-                    && current_receiver
-                        .as_ref()
-                        .is_some_and(|ty| ty.class.is_classless() && !ty.class.storage_proxy);
+                let always_forced =
+                    operators_base && current_receiver.as_ref().is_some_and(receiver_is_classless);
                 self.infer_subscript_args(step.args, always_forced, scope);
             }
             current_receiver = match step.name.as_deref() {
@@ -895,10 +906,7 @@ impl Checker {
                 let Some(root_type) = scope.get(root_name).cloned() else {
                     return false;
                 };
-                if root_type.mode != Mode::List
-                    || (!root_type.class.is_classless() && !root_type.class.contains("data.frame"))
-                    || root_type.class.storage_proxy
-                {
+                if !is_supported_nested_record_root(&root_type) {
                     return false;
                 }
                 if root_type.class.contains("data.frame") {
@@ -927,29 +935,23 @@ impl Checker {
                     self.resolves_to_base(operator, scope)
                         && !ops_chooser::operator_rebound(self, operator, scope)
                 });
+                let root_classless = receiver_is_classless(&root_type);
                 if !matches!(*field_kind, IndexKind::Dollar | IndexKind::Slot) {
-                    self.infer_subscript_args(
-                        field_args,
-                        root_type.class.is_classless() && operators_base,
-                        scope,
-                    );
+                    self.infer_subscript_args(field_args, root_classless && operators_base, scope);
                 }
                 let child_classless = root_type
                     .columns
                     .as_ref()
                     .and_then(|schema| schema.get(field))
-                    .is_some_and(|ty| ty.class.is_classless());
+                    .is_some_and(|ty| receiver_is_classless(&ty));
                 if !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
                     self.infer_subscript_args(
                         args,
-                        root_type.class.is_classless() && child_classless && operators_base,
+                        root_classless && child_classless && operators_base,
                         scope,
                     );
                 }
-                if root_type.mode == Mode::List
-                    && !root_type.class.contains("data.frame")
-                    && !operators_base
-                {
+                if !root_type.class.contains("data.frame") && !operators_base {
                     scope.insert(root_name.clone(), RType::unknown());
                     return true;
                 }
@@ -1490,6 +1492,43 @@ impl Checker {
     }
 }
 
+/// Whether `ty` can be updated in place by base nested record subassignment
+/// (`x$a$b <- v`, `x$a[i] <- v`). Plain lists, data frames, `NULL` (which R
+/// promotes to a list), unknown values, and list-or-`NULL` unions are modeled;
+/// atomic vectors and classed non-`data.frame` objects (including storage
+/// proxies) are rejected so inner getter diagnostics fire and custom `$<-`
+/// methods do not fabricate list schemas.
+fn is_supported_nested_record_root(ty: &RType) -> bool {
+    if ty.class.storage_proxy || (ty.class.has_known_class() && !ty.class.contains("data.frame")) {
+        return false;
+    }
+    match ty.mode {
+        Mode::List | Mode::Null | Mode::Opaque => true,
+        Mode::Union => ty.members.as_ref().is_some_and(|members| {
+            !members.is_empty()
+                && members.iter().all(|member| {
+                    matches!(member.mode, Mode::List | Mode::Null)
+                        && !member.class.storage_proxy
+                        && (!member.class.has_known_class() || member.class.contains("data.frame"))
+                })
+        }),
+        _ => false,
+    }
+}
+
+fn receiver_is_classless(ty: &RType) -> bool {
+    !ty.class.storage_proxy
+        && match ty.mode {
+            Mode::Union => ty.members.as_ref().is_some_and(|members| {
+                !members.is_empty()
+                    && members
+                        .iter()
+                        .all(|member| member.class.is_classless() && !member.class.storage_proxy)
+            }),
+            _ => ty.class.is_classless(),
+        }
+}
+
 fn invalidate_nested_plain_list_root(expr: &Expr, scope: &mut Scope) {
     let mut cursor = expr;
     while let Some(next) = match cursor {
@@ -1503,7 +1542,9 @@ fn invalidate_nested_plain_list_root(expr: &Expr, scope: &mut Scope) {
         && let Some(mut root_type) = scope.get(name).cloned()
     {
         let mut changed = false;
-        if root_type.mode == Mode::List && !root_type.class.contains("data.frame") {
+        if root_type.mode == Mode::List
+            && (!root_type.class.contains("data.frame") || root_type.class.storage_proxy)
+        {
             root_type.columns = None;
             root_type.length = Length::Unknown;
             changed = true;

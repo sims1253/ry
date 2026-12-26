@@ -3,11 +3,12 @@
 use super::*;
 
 impl Checker {
-    /// The hardcoded `assert_*_scalar` narrowing stage. The stub-assertion
-    /// stage below reads the same knowledge from a signature's `assertion`
-    /// field. The two sites are duplicates by necessity: no stub declares
-    /// the `assert_*_scalar` helpers yet. Folding them into the stubs is
-    /// blocked on r-typeshed (issue #41); see `assertion_call_target`.
+    /// The hardcoded `assert_*_scalar` narrowing fallback, run after the
+    /// provenanced stub-assertion stage (`infer_stub_assertion_call`) handles
+    /// calls with a resolved stub signature. The two sites are duplicates by
+    /// necessity: no stub declares the `assert_*_scalar` helpers yet. Folding
+    /// them into the stubs is blocked on r-typeshed (issue #41); see
+    /// `assertion_call_target`.
     pub(super) fn infer_assert_scalar_call(
         &mut self,
         semantic_name: &str,

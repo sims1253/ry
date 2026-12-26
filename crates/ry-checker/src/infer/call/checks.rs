@@ -163,7 +163,7 @@ impl Checker {
         &mut self,
         args: &[Arg],
         arg_types: &[RType],
-        scope: &Scope,
+        arg_base_list_origins: &[bool],
     ) {
         if args.len() < 2 || args.iter().any(|arg| self.is_forwarded_dots(arg)) {
             return;
@@ -218,13 +218,14 @@ impl Checker {
                 return;
             };
         let indexed = &args[indexed_idx];
-        let Expr::Index { base, .. } = &indexed.value else {
-            return;
-        };
-        let list_origin = arg_types
-            .get(indexed_idx)
-            .is_some_and(|ty| matches!(ty.mode, Mode::List))
-            || matches!(base.as_ref(), Expr::Ident { name, .. } if scope.has_list_origin(name));
+        let list_origin = arg_types.get(indexed_idx).is_some_and(|ty| {
+            matches!(ty.mode, Mode::List)
+                || (matches!(ty.mode, Mode::Opaque)
+                    && arg_base_list_origins
+                        .get(indexed_idx)
+                        .copied()
+                        .unwrap_or(false))
+        });
         if list_origin {
             let message = "single-bracket list subset remains a list, so `identical()` with an atomic scalar is always FALSE; use `[[` to extract the element";
             self.emit(Severity::Warning, indexed.span, "RY101", message);

@@ -837,7 +837,7 @@ impl Checker {
             self.infer_argument_types(&name, func, &semantic_name, &lookup_name, args, scope, span);
 
         if identical_proven {
-            self.check_identical_list_subset(args, &call.arg_types, scope);
+            self.check_identical_list_subset(args, &call.arg_types, &call.arg_base_list_origins);
         }
 
         // The argument-validation stage.
@@ -1392,6 +1392,7 @@ impl Checker {
         let mut arg_types: Vec<RType> = Vec::with_capacity(args.len());
         let mut arg_origins: Vec<Option<crate::value_origin::ValueOrigin>> =
             Vec::with_capacity(args.len());
+        let mut arg_base_list_origins: Vec<bool> = Vec::with_capacity(args.len());
         for (index, a) in args.iter().enumerate() {
             let declared_mode = declared_binding
                 .as_ref()
@@ -1407,6 +1408,11 @@ impl Checker {
             } else {
                 self.value_origin_for_expr(&a.value, scope)
             };
+            let base_list_origin = matches!(
+                &a.value,
+                Expr::Index { base, .. }
+                    if matches!(base.as_ref(), Expr::Ident { name, .. } if scope.has_list_origin(name))
+            );
             let user_dispatch = head.inherited_s3_metadata
                 || user_function.is_some()
                 || supplied_data_mask_source
@@ -1445,6 +1451,7 @@ impl Checker {
                 let mut unevaluated = scope.independent_execution_scope();
                 arg_types.push(self.infer_discarding(&a.value, &mut unevaluated));
                 arg_origins.push(None);
+                arg_base_list_origins.push(false);
                 continue;
             }
             if let Some(parameter) = user_param
@@ -1460,6 +1467,7 @@ impl Checker {
             {
                 arg_types.push(captured);
                 arg_origins.push(None);
+                arg_base_list_origins.push(false);
                 continue;
             }
             if let Some((_, data, _)) = supplied_data_mask_source
@@ -1468,6 +1476,7 @@ impl Checker {
             {
                 arg_types.push(data.clone());
                 arg_origins.push(arg_origin);
+                arg_base_list_origins.push(base_list_origin);
                 continue;
             }
             // An unnamed `!!!expr` argument is rlang's list-splicing idiom
@@ -1544,10 +1553,12 @@ impl Checker {
             };
             arg_types.push(if spliced { RType::unknown() } else { inferred });
             arg_origins.push(if spliced { None } else { arg_origin });
+            arg_base_list_origins.push(if spliced { false } else { base_list_origin });
         }
         CallResolution {
             arg_types,
             arg_origins,
+            arg_base_list_origins,
             head,
             locally_shadows_stub: false,
         }
@@ -1848,6 +1859,7 @@ impl Checker {
 struct CallResolution {
     arg_types: Vec<RType>,
     arg_origins: Vec<Option<crate::value_origin::ValueOrigin>>,
+    arg_base_list_origins: Vec<bool>,
     head: CallHead,
     locally_shadows_stub: bool,
 }

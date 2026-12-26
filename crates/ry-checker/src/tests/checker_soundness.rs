@@ -482,6 +482,20 @@ fn f142_nested_record_path_infers_subscripts_checks_rebind_and_guards_root() {
         sub_ry060_diags.iter().any(|d| d.code == "RY060"),
         "genuine RY060 inside subscript argument must still fire: {sub_ry060_diags:?}"
     );
+
+    // Rejected environment roots (e.g. R6 instances) must clear stale field
+    // schemas on nested writes instead of retaining old field types.
+    let r6_nested_diags = check(
+        "G <- R6::R6Class(\"G\", public = list(a = NULL))\n\
+         obj <- G$new()\n\
+         obj$a <- list(b = \"old\")\n\
+         obj$a$b <- 1L\n\
+         obj$a$b + 1L\n",
+    );
+    assert!(
+        !r6_nested_diags.iter().any(|d| d.code == "RY040"),
+        "nested write through R6 environment root must clear stale field type: {r6_nested_diags:?}"
+    );
 }
 
 #[test]
@@ -738,6 +752,17 @@ fn f158_identical_list_subset_respects_formals_single_inference_and_provenance()
         named_diags.iter().filter(|d| d.code == "RY101").count(),
         1,
         "named x/y list-subset vs scalar must emit RY101: {named_diags:?}"
+    );
+
+    // 5. A later argument mutating `x` to a list must not retroactively poison
+    // an earlier `x[1L]` operand's list-origin check.
+    let later_rebind_diags = check(
+        "x <- 1L\n\
+         identical(x[1L], { x <- list(); 1L })\n",
+    );
+    assert!(
+        !later_rebind_diags.iter().any(|d| d.code == "RY101"),
+        "later argument rebinding x to list must not trigger RY101 on earlier integer x[1L]: {later_rebind_diags:?}"
     );
 }
 

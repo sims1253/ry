@@ -1566,11 +1566,14 @@ fn invalidate_nested_plain_list_root(expr: &Expr, scope: &mut Scope) {
         && let Some(mut root_type) = scope.get(name).cloned()
     {
         let mut changed = false;
-        if root_type.mode == Mode::List
-            && (!root_type.class.contains("data.frame") || root_type.class.storage_proxy)
+        if (root_type.mode == Mode::List
+            && (!root_type.class.contains("data.frame") || root_type.class.storage_proxy))
+            || (root_type.mode == Mode::Environment && root_type.columns.is_some())
         {
             root_type.columns = None;
-            root_type.length = Length::Unknown;
+            if root_type.mode == Mode::List {
+                root_type.length = Length::Unknown;
+            }
             changed = true;
         }
         if clear_string_values_deep(&mut root_type) {

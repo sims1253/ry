@@ -19,13 +19,7 @@ case "$RY_BIN" in
 esac
 
 fixture_dir="$R_TYPESHED_DIR/tests/inference"
-expectations="$fixture_dir/expectations.json"
-dump_expectations="$fixture_dir/dump-expectations.json"
-
-if [[ ! -d "$fixture_dir" || ! -f "$expectations" || ! -f "$dump_expectations" ]]; then
-  echo "embedded-typeshed: missing tests/inference fixtures under $R_TYPESHED_DIR" >&2
-  exit 1
-fi
+embedded_dir="$fixture_dir/embedded"
 
 # Config discovery anchors at the fixture's parent chain; an upstream ry.toml
 # would silently override embedded stubs instead of exercising SpecialCallProvenance::Proven.
@@ -49,65 +43,96 @@ pass() {
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/embedded-typeshed.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 
-# --- step 1: check diagnostics with embedded stubs (no --typeshed) -----------
-for fixture in "$fixture_dir"/*-clean.R "$fixture_dir"/*-diag.R; do
-  [ -e "$fixture" ] || continue
-  stem=$(basename "$fixture" .R)
-  checked=$((checked + 1))
-  if ! actual=$("$RY_BIN" check --exit-zero --color never --output-format json "$fixture" 2>/dev/null \
-    | python3 -c 'import json,sys; print(json.dumps(sorted(
+# Run both check diagnostics and dump-types for a fixture suite. Every fixture
+# is staged in a scratch directory outside tests/ so path-based test
+# suppressions (such as RY124 top-level-network) do not mask diagnostics.
+run_suite() {
+  local label="$1"
+  local prefix="$2"
+  local suite_dir="$3"
+  local stage_dir="$4"
+  local expectations="$suite_dir/expectations.json"
+  local dump_expectations="$suite_dir/dump-expectations.json"
+
+  if [[ ! -d "$suite_dir" || ! -f "$expectations" || ! -f "$dump_expectations" ]]; then
+    echo "embedded-typeshed: missing $label fixtures under $suite_dir" >&2
+    exit 1
+  fi
+
+  local check_dir="$stage_dir/check"
+  local dump_dir="$stage_dir/dump"
+  mkdir -p "$check_dir" "$dump_dir"
+
+  local suite_checked=0
+
+  for fixture in "$suite_dir"/*-clean.R "$suite_dir"/*-diag.R; do
+    [ -e "$fixture" ] || continue
+    local stem
+    stem=$(basename "$fixture" .R)
+    checked=$((checked + 1))
+    suite_checked=$((suite_checked + 1))
+    cp "$fixture" "$check_dir/$stem.R"
+    if ! actual=$("$RY_BIN" check --exit-zero --color never --output-format json "$check_dir/$stem.R" 2>/dev/null \
+      | python3 -c 'import json,sys; print(json.dumps(sorted(
+          [(d["code"], d["severity"], d["line"], d["column"])
+           for d in json.load(sys.stdin)])))'); then
+      fail "${prefix}check $stem: ry/python3 pipeline failed"
+      continue
+    fi
+    if ! expected=$(python3 -c 'import json,sys; print(json.dumps(sorted(
         [(d["code"], d["severity"], d["line"], d["column"])
-         for d in json.load(sys.stdin)])))'); then
-    fail "check $stem: ry/python3 pipeline failed"
-    continue
-  fi
-  if ! expected=$(python3 -c 'import json,sys; print(json.dumps(sorted(
-      [(d["code"], d["severity"], d["line"], d["column"])
-       for d in json.load(open(sys.argv[1]))[sys.argv[2]]])))' \
-    "$expectations" "$stem"); then
-    fail "check $stem: missing or invalid expectation in $expectations"
-    continue
-  fi
-  if [ "$actual" = "$expected" ]; then
-    pass "check $stem"
-  else
-    fail "check $stem: expected $expected, got $actual"
-  fi
-done
+         for d in json.load(open(sys.argv[1]))[sys.argv[2]]])))' \
+      "$expectations" "$stem"); then
+      fail "${prefix}check $stem: missing or invalid expectation in $expectations"
+      continue
+    fi
+    if [ "$actual" = "$expected" ]; then
+      pass "${prefix}check $stem"
+    else
+      fail "${prefix}check $stem: expected $expected, got $actual"
+    fi
+  done
 
-# --- step 2: dump-types with embedded stubs (no ry.toml typeshed override) ---
-for fixture in "$fixture_dir"/dump-*.R; do
-  [ -e "$fixture" ] || continue
-  stem=$(basename "$fixture" .R)
-  stem="${stem#dump-}"
-  checked=$((checked + 1))
-  cp "$fixture" "$scratch/$stem.R"
-  if ! actual=$(cd "$scratch" && "$RY_BIN" dump-types --format json "$stem.R" 2>/dev/null \
-    | python3 -c 'import json,sys; print(json.dumps(
-        {b["name"]: b["type"]
-         for b in json.load(sys.stdin)["files"][0]["scopes"][0]["bindings"]},
-        sort_keys=True))'); then
-    fail "dump $stem: ry/python3 pipeline failed"
-    continue
-  fi
-  if ! expected=$(python3 -c 'import json,sys; print(json.dumps(
-      json.load(open(sys.argv[1]))[sys.argv[2]]["bindings"], sort_keys=True))' \
-    "$dump_expectations" "$stem"); then
-    fail "dump $stem: missing or invalid expectation in $dump_expectations"
-    continue
-  fi
-  if [ "$actual" = "$expected" ]; then
-    pass "dump $stem"
-  else
-    fail "dump $stem: expected $expected, got $actual"
-  fi
-done
+  for fixture in "$suite_dir"/dump-*.R; do
+    [ -e "$fixture" ] || continue
+    local stem
+    stem=$(basename "$fixture" .R)
+    stem="${stem#dump-}"
+    checked=$((checked + 1))
+    suite_checked=$((suite_checked + 1))
+    cp "$fixture" "$dump_dir/$stem.R"
+    if ! actual=$(cd "$dump_dir" && "$RY_BIN" dump-types --format json "$stem.R" 2>/dev/null \
+      | python3 -c 'import json,sys; print(json.dumps(
+          {b["name"]: b["type"]
+           for b in json.load(sys.stdin)["files"][0]["scopes"][0]["bindings"]},
+          sort_keys=True))'); then
+      fail "${prefix}dump $stem: ry/python3 pipeline failed"
+      continue
+    fi
+    if ! expected=$(python3 -c 'import json,sys; print(json.dumps(
+        json.load(open(sys.argv[1]))[sys.argv[2]]["bindings"], sort_keys=True))' \
+      "$dump_expectations" "$stem"); then
+      fail "${prefix}dump $stem: missing or invalid expectation in $dump_expectations"
+      continue
+    fi
+    if [ "$actual" = "$expected" ]; then
+      pass "${prefix}dump $stem"
+    else
+      fail "${prefix}dump $stem: expected $expected, got $actual"
+    fi
+  done
 
-# Guard before the built-in provenance witness so an empty inference suite fails.
-if [ "$checked" -eq 0 ]; then
-  echo "embedded-typeshed: no inference fixtures found under $fixture_dir" >&2
-  exit 1
-fi
+  if [ "$suite_checked" -eq 0 ]; then
+    echo "embedded-typeshed: no $label fixtures found under $suite_dir" >&2
+    exit 1
+  fi
+}
+
+# --- step 1: top-level tests/inference suite (no --typeshed) -----------------
+run_suite "tests/inference" "" "$fixture_dir" "$scratch/top"
+
+# --- step 2: embedded-only tests/inference/embedded suite (no --typeshed) ----
+run_suite "tests/inference/embedded" "embedded " "$embedded_dir" "$scratch/embedded"
 
 # --- step 3: embedded SpecialCallProvenance witness (no --typeshed) ----------
 witness="$scratch/embedded_provenance_witness.R"

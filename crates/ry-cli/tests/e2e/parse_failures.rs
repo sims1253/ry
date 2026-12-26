@@ -156,3 +156,21 @@ fn valid_r_past_the_nesting_limit_is_one_ry129_warning() {
     );
     assert!(!human.stderr().contains("parse error"), "{human:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn closed_stderr_pipe_preserves_failure_exit_code() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_ry"))
+        .args(["explain-rule", "RY999"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::from(writer))
+        .status()
+        .unwrap();
+    assert_eq!(
+        status.code(),
+        Some(1),
+        "closed stderr pipe must not turn a failing command into exit 0: {status:?}"
+    );
+}

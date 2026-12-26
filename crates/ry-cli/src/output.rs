@@ -50,15 +50,13 @@ pub(crate) fn write_stdout_bytes(bytes: &[u8]) -> Result<()> {
     }
 }
 
-/// Write raw text to stderr without panicking on `BrokenPipe` (which exits
-/// quietly like batch stdout).
+/// Write raw text to stderr without panicking on `BrokenPipe` or other I/O
+/// errors. Unlike stdout, a closed stderr pipe must not exit early with 0:
+/// failing commands still need to return their real error exit code, and
+/// warnings must not abort subsequent stdout output.
 pub(crate) fn write_stderr(text: &str) {
     let stderr = io::stderr();
-    match write_to(stderr.lock(), text) {
-        Ok(true) => {}
-        Ok(false) => std::process::exit(0),
-        Err(_) => {}
-    }
+    let _ = write_to(stderr.lock(), text);
 }
 
 /// Write a line (text + `\n`) to stderr without panicking on `BrokenPipe`.
@@ -103,5 +101,27 @@ pub(crate) fn handle_clap_error(err: clap::Error) -> ExitCode {
             }
         }
         Err(_) => ExitCode::FAILURE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct BrokenPipeWriter;
+
+    impl Write for BrokenPipeWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed pipe"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn write_to_reports_broken_pipe_without_panicking() {
+        assert!(!write_to(BrokenPipeWriter, "error\n").unwrap());
     }
 }

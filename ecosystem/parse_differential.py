@@ -18,6 +18,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import copy
 import difflib
 import json
@@ -89,13 +90,21 @@ def ry_rejections(binary: str, root: Path, files: list[str]) -> set[str]:
 
 def observe(binary: str, sources: dict[str, Path]) -> tuple[dict, list]:
     listed = {name: source_files(root) for name, root in sources.items()}
-    verdicts = r_verdicts(
-        [root / path for name, root in sources.items() for path in listed[name]]
-    )
+    all_paths = [root / path for name, root in sources.items() for path in listed[name]]
+    workers = max(1, min(4, os.cpu_count() or 1))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers + 1) as executor:
+        r_future = executor.submit(r_verdicts, all_paths)
+        ry_futures = {
+            name: executor.submit(ry_rejections, binary, root, listed[name])
+            for name, root in sources.items()
+            if listed[name]
+        }
+        verdicts = r_future.result()
+        ry_by_name = {name: future.result() for name, future in ry_futures.items()}
     packages, disagreements = {}, []
     for name, root in sources.items():
         files = listed[name]
-        ry_rejected = ry_rejections(binary, root, files) if files else set()
+        ry_rejected = ry_by_name.get(name, set())
         r_rejected = {path for path in files if verdicts[root / path] is not None}
         packages[name] = {
             "files": len(files),

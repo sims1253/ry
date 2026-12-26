@@ -213,44 +213,45 @@ write_report() {
   local stable_path="$3"
   local full_path="$4"
 
-  Rscript - "$json" "$package_dir" "$stable_path" "$full_path" <<'RS'
-args <- commandArgs(trailingOnly = TRUE)
-json_path <- args[[1]]
-package_dir <- normalizePath(args[[2]], winslash = "/", mustWork = TRUE)
-stable_path <- args[[3]]
-full_path <- args[[4]]
+  python3 - "$json" "$package_dir" "$stable_path" "$full_path" <<'PY'
+import json
+import os
+import re
+import sys
 
-diagnostics <- jsonlite::fromJSON(json_path, simplifyDataFrame = FALSE)
-stable <- character(0)
-full <- character(0)
-prefix_dir <- paste0(package_dir, "/")
-for (diagnostic in diagnostics) {
-  path <- diagnostic$path
-  absolute <- tryCatch(
-    normalizePath(path, winslash = "/", mustWork = FALSE),
-    error = function(e) path
-  )
-  relative <- if (startsWith(absolute, prefix_dir)) {
-    substring(absolute, nchar(prefix_dir) + 1L)
-  } else {
-    sub("^\\./", "", path)
-  }
-  prefix <- sprintf("%s:%s:%s %s", relative, diagnostic$line, diagnostic$column, diagnostic$code)
-  stable <- c(stable, prefix)
-  message <- paste(strsplit(trimws(as.character(diagnostic$message)), "\\s+")[[1]], collapse = " ")
-  full <- c(full, paste(prefix, message))
-}
+json_path, package_dir, stable_path, full_path = sys.argv[1:5]
+package_dir = os.path.realpath(package_dir).replace("\\", "/")
+prefix_dir = package_dir + "/"
 
-write_sorted <- function(lines, path) {
-  handle <- file(path, open = "wb")
-  on.exit(close(handle))
-  if (length(lines)) {
-    writeLines(sort(lines, method = "radix"), handle, sep = "\n", useBytes = TRUE)
-  }
-}
+with open(json_path, "r", encoding="utf-8") as fh:
+    diagnostics = json.load(fh)
+
+stable = []
+full = []
+for diagnostic in diagnostics:
+    raw_path = diagnostic["path"]
+    try:
+        absolute = os.path.realpath(raw_path).replace("\\", "/")
+    except OSError:
+        absolute = raw_path.replace("\\", "/")
+    if absolute.startswith(prefix_dir):
+        relative = absolute[len(prefix_dir):]
+    else:
+        relative = re.sub(r"^\./", "", raw_path)
+    prefix = f"{relative}:{diagnostic['line']}:{diagnostic['column']} {diagnostic['code']}"
+    stable.append(prefix)
+    message = " ".join(str(diagnostic["message"]).split())
+    full.append(f"{prefix} {message}")
+
+def write_sorted(lines, path):
+    with open(path, "wb") as fh:
+        if lines:
+            encoded = sorted(line.encode("utf-8") for line in lines)
+            fh.write(b"\n".join(encoded) + b"\n")
+
 write_sorted(stable, stable_path)
 write_sorted(full, full_path)
-RS
+PY
 }
 
 run_suite() {
@@ -345,8 +346,11 @@ while IFS= read -r raw || [[ -n "${raw:-}" ]]; do
       echo "ecosystem: fetching $name at $pinned_ref"
       git -C "$package_dir" fetch --depth 1 origin "$pinned_ref"
     fi
-    git -C "$package_dir" checkout --detach --force "$pinned_ref"
-    git -C "$package_dir" clean -fdx
+    if [[ "$(git -C "$package_dir" rev-parse HEAD 2>/dev/null || true)" != "$pinned_ref" ]] ||
+      [[ -n "$(git -C "$package_dir" status --porcelain --untracked-files=all 2>/dev/null || true)" ]]; then
+      git -C "$package_dir" checkout --detach --force "$pinned_ref"
+      git -C "$package_dir" clean -fdx
+    fi
   fi
 
   if [[ ! -d "$package_dir/R" ]]; then

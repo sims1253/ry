@@ -40,7 +40,29 @@ verdict <- function(path) {
   paste(path, "REJECT", gsub("[\t\r]", " ", first), sep = "\t")
 }
 
-lines <- vapply(paths, verdict, character(1), USE.NAMES = FALSE)
+detect_jobs <- function() {
+  raw <- Sys.getenv("RY_PARSE_ACCEPT_JOBS", unset = "")
+  if (nzchar(raw)) {
+    val <- suppressWarnings(as.integer(raw))
+    if (!is.na(val) && val >= 1L) return(val)
+  }
+  detected <- suppressWarnings(parallel::detectCores(logical = TRUE))
+  if (is.na(detected) || detected < 1L) 1L else as.integer(detected)
+}
+
+jobs <- detect_jobs()
+if (length(paths) >= 16L && jobs > 1L && .Platform$OS.type == "unix") {
+  results <- parallel::mclapply(paths, verdict, mc.cores = min(jobs, length(paths)), mc.preschedule = TRUE)
+  bad <- vapply(results, function(x) inherits(x, "try-error") || !is.character(x) || length(x) != 1L, logical(1))
+  if (any(bad)) {
+    first_bad <- results[[which(bad)[[1L]]]]
+    msg <- if (inherits(first_bad, "try-error")) conditionMessage(attr(first_bad, "condition")) else "worker failed"
+    stop("parse-accept.R worker error: ", msg, call. = FALSE)
+  }
+  lines <- unlist(results, use.names = FALSE)
+} else {
+  lines <- vapply(paths, verdict, character(1), USE.NAMES = FALSE)
+}
 handle <- file(args[[2]], open = "wb")
 writeLines(lines, handle, sep = "\n", useBytes = TRUE)
 close(handle)

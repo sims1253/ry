@@ -385,35 +385,64 @@ fn probe_r_packages_and_reqs(
     let mut script = String::new();
     for pkg in pkgs {
         script.push_str(&format!(
-            "cat('PKG\\t{pkg}\\t', requireNamespace({pkg:?}, quietly = TRUE), '\\n', sep = '')\n"
+            "ok <- tryCatch(isTRUE(requireNamespace({pkg:?}, quietly = TRUE)), error = function(e) FALSE)\n\
+             cat('PKG\\t{pkg}\\t', ok, '\\n', sep = '')\n"
         ));
     }
     for (pkg, min_ver) in reqs {
         script.push_str(&format!(
-            "cat('REQ\\t{pkg}\\t{min_ver}\\t', requireNamespace({pkg:?}, quietly = TRUE) && packageVersion({pkg:?}) >= {min_ver:?}, '\\n', sep = '')\n"
+            "ok <- tryCatch(isTRUE(requireNamespace({pkg:?}, quietly = TRUE) && packageVersion({pkg:?}) >= {min_ver:?}), error = function(e) FALSE)\n\
+             cat('REQ\\t{pkg}\\t{min_ver}\\t', ok, '\\n', sep = '')\n"
         ));
     }
 
-    if let Ok(output) = Command::new("Rscript")
+    let output = Command::new("Rscript")
         .arg("--vanilla")
         .arg("-e")
         .arg(&script)
         .output()
-    {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        for line in stdout.lines() {
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["PKG", pkg, ok] => {
-                    pkg_map.insert((*pkg).to_string(), *ok == "TRUE");
-                }
-                ["REQ", pkg, ver, ok] => {
-                    req_map.insert(((*pkg).to_string(), (*ver).to_string()), *ok == "TRUE");
-                }
-                _ => {}
+        .expect("run batched R package/version probe");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "batched R package probe failed (status {:?})\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status.code()
+    );
+    for line in stdout.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        match fields.as_slice() {
+            ["PKG", pkg, "TRUE"] => {
+                pkg_map.insert((*pkg).to_string(), true);
             }
+            ["PKG", pkg, "FALSE"] => {
+                pkg_map.insert((*pkg).to_string(), false);
+            }
+            ["REQ", pkg, ver, "TRUE"] => {
+                req_map.insert(((*pkg).to_string(), (*ver).to_string()), true);
+            }
+            ["REQ", pkg, ver, "FALSE"] => {
+                req_map.insert(((*pkg).to_string(), (*ver).to_string()), false);
+            }
+            _ => panic!(
+                "malformed R package probe line: {line:?}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+            ),
         }
     }
+    assert_eq!(
+        pkg_map.len(),
+        pkgs.len(),
+        "incomplete R package probe results ({}/{})\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        pkg_map.len(),
+        pkgs.len()
+    );
+    assert_eq!(
+        req_map.len(),
+        reqs.len(),
+        "incomplete R version requirement probe results ({}/{})\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        req_map.len(),
+        reqs.len()
+    );
     (pkg_map, req_map)
 }
 

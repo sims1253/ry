@@ -123,49 +123,66 @@ fn find(diagnostics: &[Value], code: &str, line: u64) -> Value {
         .clone()
 }
 
-#[test]
-fn suppression_actions_follow_the_document_and_the_client_capabilities() {
-    // (documentChanges, dataSupport). The one-feature rows catch a server
-    // that ties one capability to the other.
-    for (document_changes, data_support) in [
-        (None, None),
-        (Some(false), Some(false)),
-        (Some(true), None),
-        (None, Some(true)),
-        (Some(true), Some(true)),
-    ] {
-        let mut capabilities = json!({});
-        if let Some(enabled) = document_changes {
-            capabilities["workspace"] = json!({"workspaceEdit": {"documentChanges": enabled}});
-        }
-        if let Some(enabled) = data_support {
-            capabilities["textDocument"] = json!({"publishDiagnostics": {"dataSupport": enabled}});
-        }
-        let fixture = FixtureProject::empty().unwrap();
-        let source = "x <- never_bound_here\n";
-        let uri = file_uri(&fixture.write_file("main.R", source).unwrap());
-        let (session, server) = spawn_session(&[fixture.root()], capabilities, None);
-        let mut journey = Journey {
-            session,
-            fixture,
-            uri,
-            version: 1,
-            versioned: document_changes == Some(true),
-            data: data_support == Some(true),
-        };
-        let publish =
-            harness::open_published(&mut journey.session, &journey.uri, journey.version, source);
-        let diagnostics = normalize_diagnostics(&publish);
-
-        only_kinds(&mut journey, &diagnostics[0]);
-        repair_merge_and_withhold(&mut journey);
-        file_actions_follow_the_comments(&mut journey);
-        stale_diagnostics_get_no_actions(&mut journey);
-        unused_ignores_track_edits(&mut journey);
-        closed_and_disabled_documents_get_no_actions(&mut journey);
-
-        join_session(journey.session, server);
+fn run_suppression_journey(document_changes: Option<bool>, data_support: Option<bool>) {
+    let mut capabilities = json!({});
+    if let Some(enabled) = document_changes {
+        capabilities["workspace"] = json!({"workspaceEdit": {"documentChanges": enabled}});
     }
+    if let Some(enabled) = data_support {
+        capabilities["textDocument"] = json!({"publishDiagnostics": {"dataSupport": enabled}});
+    }
+    let fixture = FixtureProject::empty().unwrap();
+    let source = "x <- never_bound_here\n";
+    let uri = file_uri(&fixture.write_file("main.R", source).unwrap());
+    let (session, server) = spawn_session(&[fixture.root()], capabilities, None);
+    let mut journey = Journey {
+        session,
+        fixture,
+        uri,
+        version: 1,
+        versioned: document_changes == Some(true),
+        data: data_support == Some(true),
+    };
+    let publish =
+        harness::open_published(&mut journey.session, &journey.uri, journey.version, source);
+    let diagnostics = normalize_diagnostics(&publish);
+
+    only_kinds(&mut journey, &diagnostics[0]);
+    repair_merge_and_withhold(&mut journey);
+    file_actions_follow_the_comments(&mut journey);
+    stale_diagnostics_get_no_actions(&mut journey);
+    unused_ignores_track_edits(&mut journey);
+    closed_and_disabled_documents_get_no_actions(&mut journey);
+
+    join_session(journey.session, server);
+}
+
+// (documentChanges, dataSupport). The one-feature rows catch a server
+// that ties one capability to the other.
+
+#[test]
+fn suppression_actions_default_capabilities() {
+    run_suppression_journey(None, None);
+}
+
+#[test]
+fn suppression_actions_disabled_capabilities() {
+    run_suppression_journey(Some(false), Some(false));
+}
+
+#[test]
+fn suppression_actions_document_changes_only() {
+    run_suppression_journey(Some(true), None);
+}
+
+#[test]
+fn suppression_actions_data_support_only() {
+    run_suppression_journey(None, Some(true));
+}
+
+#[test]
+fn suppression_actions_full_capabilities() {
+    run_suppression_journey(Some(true), Some(true));
 }
 
 /// Actions are quick fixes: an `only` filter must admit `quickfix`.

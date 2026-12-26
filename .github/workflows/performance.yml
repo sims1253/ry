@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: performance-core
@@ -47,6 +47,12 @@ jobs:
                   out.parent.mkdir(parents=True, exist_ok=True)
                   shutil.copy2(path, out)
           PY
+          {
+            rustc -Vv
+            uname -a
+            lscpu
+            echo 'RAYON_NUM_THREADS=2'
+          } > criterion-estimates/environment-core.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: performance-core
@@ -68,18 +74,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: performance-cli
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-      - name: Restore VS Code 1.90.2 test host cache
+      - name: Restore VS Code test host cache
         id: vscode-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: editors/code/.vscode-test
-          key: vscode-perf-${{ runner.os }}-1.90.2
+          # Keyed on performance.cjs so bumping the pinned VS Code host version
+          # automatically refreshes the cache.
+          key: vscode-perf-${{ runner.os }}-${{ hashFiles('editors/code/test/performance.cjs') }}
       - name: Build CLI
         run: cargo build --locked --release -p ry-cli
       - name: Measure version-correct server replay
@@ -99,7 +107,7 @@ jobs:
         run: |
           mkdir -p ../../performance-cli
           xvfb-run -a node test/performance.cjs ../../performance-cli/activation.json
-      - name: Save VS Code 1.90.2 test host cache
+      - name: Save VS Code test host cache
         if: ${{ github.ref == 'refs/heads/main' && steps.vscode-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -142,7 +150,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: wasm32-wasip2
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -192,6 +200,9 @@ jobs:
           path: performance-results
       - name: Collect measurements
         run: |
+          if [ -f target/criterion/environment-core.txt ]; then
+            mv target/criterion/environment-core.txt performance-results/environment-core.txt
+          fi
           python3 scripts/performance/collect.py \
             --activation performance-results/activation.json \
             --server-replay performance-results/server-replay.json \

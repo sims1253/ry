@@ -13,9 +13,9 @@ permissions:
   contents: read
 
 jobs:
-  measure:
+  measure-core:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 25
     env:
       CARGO_TERM_COLOR: never
       RAYON_NUM_THREADS: '2'
@@ -28,28 +28,65 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        with:
-          targets: wasm32-wasip2
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          shared-key: performance
-          workspaces: |
-            . -> target
-            editors/zed -> target
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+          shared-key: performance-core
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Benchmark core
         run: |
-          rm -rf target/criterion
+          rm -rf target/criterion criterion-estimates
           cargo bench --locked -p ry-checker --bench performance -- --noplot
-      - name: Build CLI and Zed extension
-        run: |
-          cargo build --locked --release -p ry-cli
-          cargo build --locked --release --manifest-path editors/zed/Cargo.toml --target wasm32-wasip2
+          python3 - <<'PY'
+          import shutil
+          from pathlib import Path
+          src = Path('target/criterion')
+          dst = Path('criterion-estimates')
+          for name in ('benchmark.json', 'estimates.json'):
+              for path in src.glob(f'**/new/{name}'):
+                  out = dst / path.relative_to(src)
+                  out.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(path, out)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: performance-core
+          path: criterion-estimates/
+          if-no-files-found: error
+          retention-days: 1
+
+  measure-cli-vscode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_TERM_COLOR: never
+      RAYON_NUM_THREADS: '2'
+      # Measure with the settings shipped binaries use. Keep in sync with
+      # [profile.dist] in Cargo.toml.
+      CARGO_PROFILE_RELEASE_LTO: fat
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: performance-cli
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Restore VS Code 1.90.2 test host cache
+        id: vscode-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: editors/code/.vscode-test
+          key: vscode-perf-${{ runner.os }}-1.90.2
+      - name: Build CLI
+        run: cargo build --locked --release -p ry-cli
       - name: Measure version-correct server replay
         run: |
-          mkdir -p performance-results
+          mkdir -p performance-cli
           RY_REPLAY_BINARY="$PWD/target/release/ry" \
-          RY_REPLAY_OUTPUT="$PWD/performance-results/server-replay.json" \
+          RY_REPLAY_OUTPUT="$PWD/performance-cli/server-replay.json" \
           RY_REPLAY_SAMPLES=31 RY_REPLAY_STARTUPS=5 \
             cargo test --locked --release -p ry-lsp --test server_replay -- --nocapture
       - name: Package VS Code extension without bundled server
@@ -60,19 +97,107 @@ jobs:
       - name: Measure VS Code activation and first diagnostic
         working-directory: editors/code
         run: |
-          mkdir -p ../../performance-results
-          xvfb-run -a node test/performance.cjs ../../performance-results/activation.json
-      - name: Collect measurements
+          mkdir -p ../../performance-cli
+          xvfb-run -a node test/performance.cjs ../../performance-cli/activation.json
+      - name: Save VS Code 1.90.2 test host cache
+        if: ${{ github.ref == 'refs/heads/main' && steps.vscode-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: editors/code/.vscode-test
+          key: ${{ steps.vscode-cache.outputs.cache-primary-key }}
+      - name: Record CLI and VS Code artifact sizes and environment
         run: |
-          mkdir -p performance-results
-          python3 scripts/performance/collect.py --activation performance-results/activation.json --server-replay performance-results/server-replay.json --output performance-results/results.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          sizes = {
+              'cli/executable': Path('target/release/ry').stat().st_size,
+              'vscode/javascript': Path('editors/code/dist/extension.js').stat().st_size,
+              'vscode/vsix-without-server': Path('editors/code/ry.vsix').stat().st_size,
+          }
+          Path('performance-cli/sizes-cli-vscode.json').write_text(json.dumps(sizes, indent=2) + '\n')
+          PY
           {
             rustc -Vv
             bun --version
             uname -a
             lscpu
             echo 'RAYON_NUM_THREADS=2'
-          } > performance-results/environment.txt
+          } > performance-cli/environment.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: performance-cli
+          path: performance-cli/
+          if-no-files-found: error
+          retention-days: 1
+
+  measure-zed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_RELEASE_LTO: fat
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          targets: wasm32-wasip2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: performance-zed
+          workspaces: editors/zed -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build Zed extension
+        run: cargo build --locked --release --manifest-path editors/zed/Cargo.toml --target wasm32-wasip2
+      - name: Record Zed artifact size
+        run: |
+          mkdir -p performance-zed
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          sizes = {
+              'zed/wasm': Path('editors/zed/target/wasm32-wasip2/release/zed_ry.wasm').stat().st_size,
+          }
+          Path('performance-zed/sizes-zed.json').write_text(json.dumps(sizes, indent=2) + '\n')
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: performance-zed
+          path: performance-zed/
+          if-no-files-found: error
+          retention-days: 1
+
+  collect:
+    needs: [measure-core, measure-cli-vscode, measure-zed]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: performance-core
+          path: target/criterion
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: performance-cli
+          path: performance-results
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: performance-zed
+          path: performance-results
+      - name: Collect measurements
+        run: |
+          python3 scripts/performance/collect.py \
+            --activation performance-results/activation.json \
+            --server-replay performance-results/server-replay.json \
+            --sizes-file performance-results/sizes-cli-vscode.json \
+            --sizes-file performance-results/sizes-zed.json \
+            --output performance-results/results.json
           python3 - <<'PY'
           import json
           import os
@@ -92,11 +217,11 @@ jobs:
           retention-days: 14
 
   report:
-    needs: measure
+    needs: collect
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Only pinned actions and inline reporting commands run with this token.
-    # Builds and dependency installation run in the read-only measure job.
+    # Builds and dependency installation run in the read-only measurement jobs.
     permissions:
       contents: write
     steps:

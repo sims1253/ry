@@ -99,7 +99,7 @@ jobs:
       - name: Resolve VS Code stable version for cache key
         id: vscode-version
         run: |
-          version=$(curl --proto '=https' --tlsv1.2 -fsSL https://update.code.visualstudio.com/api/releases/stable | jq -r '.[0]' || true)
+          version=$(curl --proto '=https' --tlsv1.2 --connect-timeout 5 --max-time 15 -fsSL https://update.code.visualstudio.com/api/releases/stable | jq -r '.[0]' || true)
           if [ -z "$version" ] || [ "$version" = "null" ]; then
             version="unknown"
           fi

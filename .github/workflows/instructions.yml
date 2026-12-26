@@ -49,35 +49,31 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'schedule' }}
       - name: Restore reference target cache
         id: ref-cache
+        continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/instructions-reference-target
           key: instructions-ref-${{ runner.os }}-1.100.0-${{ steps.reference.outputs.baseline_ref }}
+          restore-keys: |
+            instructions-ref-${{ runner.os }}-1.100.0-
       - name: Restore sample corpus cache
         id: sample-cache
+        continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ecosystem/.cache/instructions
           key: instructions-samples-${{ runner.os }}-${{ hashFiles('ecosystem/instruction-packages.txt') }}
-      - name: Install instruction counter and run ledger guards
-        run: |
-          set -euo pipefail
-          (
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends valgrind liblzma-dev
-          ) > "$RUNNER_TEMP/apt-install.log" 2>&1 &
-          pid_apt=$!
-
-          python3 ecosystem/test-instructions.py
-
-          if ! wait "$pid_apt"; then
-            cat "$RUNNER_TEMP/apt-install.log" >&2
-            exit 1
-          fi
+          restore-keys: |
+            instructions-samples-${{ runner.os }}-
+      - name: Install instruction counter
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends valgrind liblzma-dev
+      - name: Test ledger guards
+        run: python3 ecosystem/test-instructions.py
       # Measurement failures and count growth are warn-only; harness guards are not.
       # Re-measure the frozen reference under the same counter/libc/compiler/CPU.
       # Updating its source revision requires a separately reviewed baseline change.
       - name: Measure reference
+        id: measure-ref
         continue-on-error: true
         run: >-
           python3 ecosystem/instructions.py measure --backend callgrind
@@ -85,19 +81,22 @@ jobs:
           --target-dir "$RUNNER_TEMP/instructions-reference-target"
           --output instruction-reference.json --budget 180 --package-timeout 60
       - name: Save reference target cache
-        if: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'schedule') && steps.ref-cache.outputs.cache-hit != 'true' }}
+        if: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'schedule') && steps.measure-ref.outcome == 'success' && steps.ref-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/instructions-reference-target
           key: ${{ steps.ref-cache.outputs.cache-primary-key }}
       - name: Measure current source
+        id: measure-current
         continue-on-error: true
         run: >-
           python3 ecosystem/instructions.py measure --backend callgrind
           --target-dir target
           --output instruction-current.json --budget 180 --package-timeout 60
       - name: Save sample corpus cache
-        if: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'schedule') && steps.sample-cache.outputs.cache-hit != 'true' }}
+        if: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'schedule') && steps.measure-current.outcome == 'success' && steps.sample-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ecosystem/.cache/instructions

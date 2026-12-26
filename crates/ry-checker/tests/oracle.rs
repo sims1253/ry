@@ -31,10 +31,11 @@
 //!
 //! Skips cleanly (returns) when `Rscript` is not installed.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::process::Command;
 
+use rayon::prelude::*;
 use ry_checker::{Checker, Confidence, PostProcess, Severity, SeverityFilter};
 use ry_core::RParser;
 use ry_core::ast::Expr;
@@ -368,46 +369,52 @@ fn fixture_package_requirements(src: &str) -> Result<Vec<(String, String)>, Stri
     Ok(reqs)
 }
 
-fn r_package_requirement_met(
-    pkg: &str,
-    min_version: &str,
-    cache: &mut HashMap<String, bool>,
-) -> bool {
-    let key = format!("{pkg}>={min_version}");
-    if let Some(&hit) = cache.get(&key) {
-        return hit;
+/// Probe all unique R packages and version requirements in a single
+/// `Rscript --vanilla` invocation (matching `r_errors()` so user startup
+/// files cannot skew availability).
+fn probe_r_packages_and_reqs(
+    pkgs: &BTreeSet<String>,
+    reqs: &BTreeSet<(String, String)>,
+) -> (HashMap<String, bool>, HashMap<(String, String), bool>) {
+    let mut pkg_map = HashMap::with_capacity(pkgs.len());
+    let mut req_map = HashMap::with_capacity(reqs.len());
+    if pkgs.is_empty() && reqs.is_empty() {
+        return (pkg_map, req_map);
     }
-    let probe = format!(
-        "quit(status = if (requireNamespace(\"{pkg}\", quietly = TRUE) && packageVersion(\"{pkg}\") >= \"{min_version}\") 0 else 1)"
-    );
-    let ok = Command::new("Rscript")
-        .arg("--vanilla")
-        .arg("-e")
-        .arg(&probe)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    cache.insert(key, ok);
-    ok
-}
 
-fn r_package_available(pkg: &str, cache: &mut HashMap<String, bool>) -> bool {
-    if let Some(&hit) = cache.get(pkg) {
-        return hit;
+    let mut script = String::new();
+    for pkg in pkgs {
+        script.push_str(&format!(
+            "cat('PKG\\t{pkg}\\t', requireNamespace({pkg:?}, quietly = TRUE), '\\n', sep = '')\n"
+        ));
     }
-    let probe = format!("quit(status = if (requireNamespace(\"{pkg}\", quietly = TRUE)) 0 else 1)");
-    // Match `r_errors()` (`Rscript --vanilla`) so user startup files
-    // (`~/.Renviron`, `~/.Rprofile`) cannot report a package available during
-    // probing that is missing when the fixture executes.
-    let available = Command::new("Rscript")
+    for (pkg, min_ver) in reqs {
+        script.push_str(&format!(
+            "cat('REQ\\t{pkg}\\t{min_ver}\\t', requireNamespace({pkg:?}, quietly = TRUE) && packageVersion({pkg:?}) >= {min_ver:?}, '\\n', sep = '')\n"
+        ));
+    }
+
+    if let Ok(output) = Command::new("Rscript")
         .arg("--vanilla")
         .arg("-e")
-        .arg(&probe)
+        .arg(&script)
         .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-    cache.insert(pkg.to_string(), available);
-    available
+    {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        for line in stdout.lines() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            match fields.as_slice() {
+                ["PKG", pkg, ok] => {
+                    pkg_map.insert((*pkg).to_string(), *ok == "TRUE");
+                }
+                ["REQ", pkg, ver, ok] => {
+                    req_map.insert(((*pkg).to_string(), (*ver).to_string()), *ok == "TRUE");
+                }
+                _ => {}
+            }
+        }
+    }
+    (pkg_map, req_map)
 }
 
 /// Run the checker over a fixture exactly the way the CLI pipeline does:
@@ -482,12 +489,21 @@ fn oracle_check_each_fixture() {
     entries.extend(materialize_byte_fixtures(&dir, byte_fixtures.path()));
     entries.sort();
 
-    let mut failures: Vec<String> = Vec::new();
-    let mut total: usize = 0;
-    let mut passed: usize = 0;
-    let mut gaps: usize = 0;
-    let mut skipped: usize = 0;
-    let mut pkg_cache: HashMap<String, bool> = HashMap::new();
+    enum Prepared {
+        Failure(String),
+        Ready {
+            path: std::path::PathBuf,
+            name: String,
+            decoded: ry_workspace::DecodedRSource,
+            tag: Tag,
+            pkgs: Vec<String>,
+            reqs: Vec<(String, String)>,
+        },
+    }
+
+    let mut needed_pkgs = BTreeSet::new();
+    let mut needed_reqs = BTreeSet::new();
+    let mut prepared = Vec::new();
 
     for path in entries {
         if path.extension().and_then(|e| e.to_str()) != Some("R") {
@@ -501,152 +517,232 @@ fn oracle_check_each_fixture() {
         let decoded = ry_workspace::read_r_source_decoded(&path).expect("read fixture");
         let src = &decoded.text;
         let Some(tag) = tag_of(src) else {
-            failures.push(format!(
+            prepared.push(Prepared::Failure(format!(
                 "{name}: missing `# oracle: must-flag` / `must-pass` / `must-warn` / `must-flag-only` / `known-gap` marker"
-            ));
+            )));
             continue;
         };
-
-        // Skip (loudly) when the fixture needs a CRAN package this
-        // machine does not have: R erroring for an environmental reason
-        // is not a semantic ry-vs-R disagreement. CI installs everything
-        // the fixtures use, so skips cannot hide a regression there.
-        let missing: Vec<String> = fixture_packages(&name, src)
-            .into_iter()
-            .filter(|p| !r_package_available(p, &mut pkg_cache))
-            .collect();
-        if !missing.is_empty() {
-            skipped += 1;
-            eprintln!(
-                "oracle: SKIP {name} (missing R package(s): {})",
-                missing.join(", ")
-            );
-            continue;
-        }
-        let unmet_versions: Vec<String> = match fixture_package_requirements(src) {
-            Ok(reqs) => reqs
-                .into_iter()
-                .filter(|(pkg, ver)| !r_package_requirement_met(pkg, ver, &mut pkg_cache))
-                .map(|(pkg, ver)| format!("{pkg} >= {ver}"))
-                .collect(),
+        let pkgs = fixture_packages(&name, src);
+        let reqs = match fixture_package_requirements(src) {
+            Ok(reqs) => reqs,
             Err(err) => {
-                failures.push(format!("{name}: {err}"));
+                prepared.push(Prepared::Failure(format!("{name}: {err}")));
                 continue;
             }
         };
-        if !unmet_versions.is_empty() {
-            skipped += 1;
-            eprintln!(
-                "oracle: SKIP {name} (unmet R package version(s): {})",
-                unmet_versions.join(", ")
-            );
-            continue;
-        }
-        total += 1;
+        needed_pkgs.extend(pkgs.iter().cloned());
+        needed_reqs.extend(reqs.iter().cloned());
+        prepared.push(Prepared::Ready {
+            path,
+            name,
+            decoded,
+            tag,
+            pkgs,
+            reqs,
+        });
+    }
 
-        let (r_errored, r_message) = r_errors(&path);
-        let opt_in_unused_ignore = matches!(&tag, Tag::MustWarn(code) if code == "RY113");
-        let diagnostics = checker_diagnostics(&path, decoded, opt_in_unused_ignore);
-        let errs: Vec<&str> = diagnostics
-            .iter()
-            .filter(|(_, severity)| *severity == Severity::Error)
-            .map(|(code, _)| code.as_str())
-            .collect();
-        let mut err_counts: BTreeMap<&str, usize> = BTreeMap::new();
-        for c in &errs {
-            *err_counts.entry(c).or_insert(0) += 1;
-        }
-        // Every emitted code, warnings included: a `must-flag-only`
-        // failure is precisely "something besides the named code leaked",
-        // and that leak is often a warning, which `err_counts` alone
-        // would hide.
-        let mut all_counts: BTreeMap<&str, usize> = BTreeMap::new();
-        for (code, _) in &diagnostics {
-            *all_counts.entry(code.as_str()).or_insert(0) += 1;
-        }
+    let (pkg_cache, req_cache) = probe_r_packages_and_reqs(&needed_pkgs, &needed_reqs);
 
-        if let Tag::KnownGap(reason) = &tag {
-            // A known-gap is expected to disagree with R today. The
-            // harness prints the delta but does NOT fail on it. It
-            // DOES fail if the gap has closed (ry and R now agree),
-            // i.e. the tag is stale and should be removed.
-            //
-            // "Agree" means: R errored AND ry flagged (the would-be
-            // `must-flag` outcome), or R succeeded AND ry was silent
-            // (the would-be `must-pass` outcome).
-            let agrees = match r_errored {
-                true => !errs.is_empty(),
-                false => errs.is_empty(),
+    enum Outcome {
+        Passed,
+        Gap(String),
+        Skipped(String),
+        Failure { counted: bool, message: String },
+    }
+
+    let outcomes: Vec<Outcome> = prepared
+        .into_par_iter()
+        .map(|item| {
+            let Prepared::Ready {
+                path,
+                name,
+                decoded,
+                tag,
+                pkgs,
+                reqs,
+            } = item
+            else {
+                let Prepared::Failure(message) = item else {
+                    unreachable!();
+                };
+                return Outcome::Failure {
+                    counted: false,
+                    message,
+                };
             };
-            if agrees {
-                failures.push(format!(
-                    "{name}: STALE known-gap tag -- the gap has closed \
-                     (ry and R now agree). Remove the `known-gap` marker \
-                     and re-tag as `must-flag`/`must-pass`. \
-                     (reason was: {reason:?}; r_errored={r_errored}, \
-                     err_codes={err_counts:?})"
-                ));
-            } else {
-                gaps += 1;
-                eprintln!(
-                    "oracle: known-gap {name} (reason: {reason:?}; \
-                     r_errored={r_errored}, err_codes={err_counts:?})"
-                );
-            }
-            // known-gap fixtures never count toward `passed`.
-            continue;
-        }
 
-        let ok = match (&tag, r_errored) {
-            (Tag::MustFlag, true) => !errs.is_empty(),
-            (Tag::MustPass, false) => errs.is_empty(),
-            (Tag::MustWarn(code), false) => diagnostics
+            // Skip (loudly) when the fixture needs a CRAN package this
+            // machine does not have: R erroring for an environmental reason
+            // is not a semantic ry-vs-R disagreement. CI installs everything
+            // the fixtures use, so skips cannot hide a regression there.
+            let missing: Vec<&str> = pkgs
                 .iter()
-                .any(|(actual, severity)| actual == code && *severity == Severity::Warning),
-            // R rejected the file and ry must say exactly that: at least
-            // one Error diagnostic of the named code, and nothing else of
-            // any code or severity. Whole-file suppression (#467) means a
-            // file R cannot parse surfaces only its RY000s; a leaked
-            // semantic diagnostic (Error or warning) fails here (#470).
-            (Tag::MustFlagOnly(code), true) => satisfies_must_flag_only(code, &diagnostics),
-            (Tag::MustFlag, false) => {
-                failures.push(format!(
-                    "{name}: tagged must-flag but R did not error; cannot assert"
+                .filter(|p| !pkg_cache.get(*p).copied().unwrap_or(false))
+                .map(String::as_str)
+                .collect();
+            if !missing.is_empty() {
+                return Outcome::Skipped(format!(
+                    "oracle: SKIP {name} (missing R package(s): {})",
+                    missing.join(", ")
                 ));
-                continue;
             }
-            (Tag::MustFlagOnly(_), false) => {
-                failures.push(format!(
-                    "{name}: tagged must-flag-only but R did not error; cannot assert"
+            let unmet_versions: Vec<String> = reqs
+                .iter()
+                .filter(|req| !req_cache.get(*req).copied().unwrap_or(false))
+                .map(|(pkg, ver)| format!("{pkg} >= {ver}"))
+                .collect();
+            if !unmet_versions.is_empty() {
+                return Outcome::Skipped(format!(
+                    "oracle: SKIP {name} (unmet R package version(s): {})",
+                    unmet_versions.join(", ")
                 ));
-                continue;
             }
-            (Tag::MustPass, true) => {
-                // Include R's actual error so an environment problem
-                // (missing package, sandbox restriction) is readable
-                // straight from the CI log instead of requiring a
-                // reproduction.
-                failures.push(format!(
-                    "{name}: tagged must-pass but R errored; cannot assert (R said: {r_message})"
-                ));
-                continue;
-            }
-            (Tag::MustWarn(code), true) => {
-                failures.push(format!(
-                    "{name}: tagged must-warn {code} but its R-side assertions failed (R said: {r_message})"
-                ));
-                continue;
-            }
-            (Tag::KnownGap(_), _) => unreachable!("handled above"),
-        };
 
-        if ok {
-            passed += 1;
-        } else {
-            failures.push(format!(
-                "{name}: tag={} r_errored={r_errored} err_codes={err_counts:?} all_codes={all_counts:?}",
-                tag_label(&tag)
-            ));
+            let (r_errored, r_message) = r_errors(&path);
+            let opt_in_unused_ignore = matches!(&tag, Tag::MustWarn(code) if code == "RY113");
+            let diagnostics = checker_diagnostics(&path, decoded, opt_in_unused_ignore);
+            let errs: Vec<&str> = diagnostics
+                .iter()
+                .filter(|(_, severity)| *severity == Severity::Error)
+                .map(|(code, _)| code.as_str())
+                .collect();
+            let mut err_counts: BTreeMap<&str, usize> = BTreeMap::new();
+            for c in &errs {
+                *err_counts.entry(c).or_insert(0) += 1;
+            }
+            // Every emitted code, warnings included: a `must-flag-only`
+            // failure is precisely "something besides the named code leaked",
+            // and that leak is often a warning, which `err_counts` alone
+            // would hide.
+            let mut all_counts: BTreeMap<&str, usize> = BTreeMap::new();
+            for (code, _) in &diagnostics {
+                *all_counts.entry(code.as_str()).or_insert(0) += 1;
+            }
+
+            if let Tag::KnownGap(reason) = &tag {
+                // A known-gap is expected to disagree with R today. The
+                // harness prints the delta but does NOT fail on it. It
+                // DOES fail if the gap has closed (ry and R now agree),
+                // i.e. the tag is stale and should be removed.
+                //
+                // "Agree" means: R errored AND ry flagged (the would-be
+                // `must-flag` outcome), or R succeeded AND ry was silent
+                // (the would-be `must-pass` outcome).
+                let agrees = match r_errored {
+                    true => !errs.is_empty(),
+                    false => errs.is_empty(),
+                };
+                return if agrees {
+                    Outcome::Failure {
+                        counted: true,
+                        message: format!(
+                            "{name}: STALE known-gap tag -- the gap has closed \
+                             (ry and R now agree). Remove the `known-gap` marker \
+                             and re-tag as `must-flag`/`must-pass`. \
+                             (reason was: {reason:?}; r_errored={r_errored}, \
+                             err_codes={err_counts:?})"
+                        ),
+                    }
+                } else {
+                    Outcome::Gap(format!(
+                        "oracle: known-gap {name} (reason: {reason:?}; \
+                         r_errored={r_errored}, err_codes={err_counts:?})"
+                    ))
+                };
+            }
+
+            let ok = match (&tag, r_errored) {
+                (Tag::MustFlag, true) => !errs.is_empty(),
+                (Tag::MustPass, false) => errs.is_empty(),
+                (Tag::MustWarn(code), false) => diagnostics
+                    .iter()
+                    .any(|(actual, severity)| actual == code && *severity == Severity::Warning),
+                // R rejected the file and ry must say exactly that: at least
+                // one Error diagnostic of the named code, and nothing else of
+                // any code or severity. Whole-file suppression (#467) means a
+                // file R cannot parse surfaces only its RY000s; a leaked
+                // semantic diagnostic (Error or warning) fails here (#470).
+                (Tag::MustFlagOnly(code), true) => satisfies_must_flag_only(code, &diagnostics),
+                (Tag::MustFlag, false) => {
+                    return Outcome::Failure {
+                        counted: true,
+                        message: format!(
+                            "{name}: tagged must-flag but R did not error; cannot assert"
+                        ),
+                    };
+                }
+                (Tag::MustFlagOnly(_), false) => {
+                    return Outcome::Failure {
+                        counted: true,
+                        message: format!(
+                            "{name}: tagged must-flag-only but R did not error; cannot assert"
+                        ),
+                    };
+                }
+                (Tag::MustPass, true) => {
+                    // Include R's actual error so an environment problem
+                    // (missing package, sandbox restriction) is readable
+                    // straight from the CI log instead of requiring a
+                    // reproduction.
+                    return Outcome::Failure {
+                        counted: true,
+                        message: format!(
+                            "{name}: tagged must-pass but R errored; cannot assert (R said: {r_message})"
+                        ),
+                    };
+                }
+                (Tag::MustWarn(code), true) => {
+                    return Outcome::Failure {
+                        counted: true,
+                        message: format!(
+                            "{name}: tagged must-warn {code} but its R-side assertions failed (R said: {r_message})"
+                        ),
+                    };
+                }
+                (Tag::KnownGap(_), _) => unreachable!("handled above"),
+            };
+
+            if ok {
+                Outcome::Passed
+            } else {
+                Outcome::Failure {
+                    counted: true,
+                    message: format!(
+                        "{name}: tag={} r_errored={r_errored} err_codes={err_counts:?} all_codes={all_counts:?}",
+                        tag_label(&tag)
+                    ),
+                }
+            }
+        })
+        .collect();
+
+    let mut failures: Vec<String> = Vec::new();
+    let mut total: usize = 0;
+    let mut passed: usize = 0;
+    let mut gaps: usize = 0;
+    let mut skipped: usize = 0;
+    for outcome in outcomes {
+        match outcome {
+            Outcome::Passed => {
+                total += 1;
+                passed += 1;
+            }
+            Outcome::Gap(msg) => {
+                total += 1;
+                gaps += 1;
+                eprintln!("{msg}");
+            }
+            Outcome::Skipped(msg) => {
+                skipped += 1;
+                eprintln!("{msg}");
+            }
+            Outcome::Failure { counted, message } => {
+                if counted {
+                    total += 1;
+                }
+                failures.push(message);
+            }
         }
     }
 
@@ -976,8 +1072,17 @@ fn claim_fixtures_demonstrate_their_r_premise() {
         .collect();
     entries.sort_by_key(|entry| entry.path());
 
+    struct ClaimFixture {
+        path: std::path::PathBuf,
+        name: String,
+        claims: Vec<String>,
+        tag: Tag,
+        pkgs: Vec<String>,
+    }
+
     let mut failures = Vec::new();
-    let mut pkg_cache = HashMap::new();
+    let mut needed_pkgs = BTreeSet::new();
+    let mut ready = Vec::new();
     for entry in entries {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("R") {
@@ -1012,31 +1117,65 @@ fn claim_fixtures_demonstrate_their_r_premise() {
             ));
             continue;
         }
+        let pkgs = fixture_packages(&name, &src);
+        needed_pkgs.extend(pkgs.iter().cloned());
+        ready.push(ClaimFixture {
+            path,
+            name,
+            claims,
+            tag,
+            pkgs,
+        });
+    }
 
-        let missing: Vec<String> = fixture_packages(&name, &src)
-            .into_iter()
-            .filter(|pkg| !r_package_available(pkg, &mut pkg_cache))
-            .collect();
-        if !missing.is_empty() {
-            eprintln!(
-                "oracle: SKIP claim fixture {name} (missing R package(s): {})",
-                missing.join(", ")
-            );
-            continue;
-        }
+    let (pkg_cache, _) = probe_r_packages_and_reqs(&needed_pkgs, &BTreeSet::new());
 
-        let (r_errored, r_message) = r_errors(&path);
-        let demonstrated = match tag {
-            Tag::MustFlag | Tag::MustFlagOnly(_) => r_errored,
-            Tag::MustPass | Tag::MustWarn(_) => !r_errored,
-            Tag::KnownGap(_) => unreachable!("handled above"),
-        };
-        if !demonstrated {
-            failures.push(format!(
-                "{name}: R did not demonstrate {} under {} (R said: {r_message})",
-                claims.join(", "),
-                tag_label(&tag)
-            ));
+    enum ClaimOutcome {
+        Ok,
+        Skipped(String),
+        Failed(String),
+    }
+
+    let outcomes: Vec<ClaimOutcome> = ready
+        .into_par_iter()
+        .map(|fx| {
+            let missing: Vec<&str> = fx
+                .pkgs
+                .iter()
+                .filter(|pkg| !pkg_cache.get(*pkg).copied().unwrap_or(false))
+                .map(String::as_str)
+                .collect();
+            if !missing.is_empty() {
+                return ClaimOutcome::Skipped(format!(
+                    "oracle: SKIP claim fixture {} (missing R package(s): {})",
+                    fx.name,
+                    missing.join(", ")
+                ));
+            }
+            let (r_errored, r_message) = r_errors(&fx.path);
+            let demonstrated = match fx.tag {
+                Tag::MustFlag | Tag::MustFlagOnly(_) => r_errored,
+                Tag::MustPass | Tag::MustWarn(_) => !r_errored,
+                Tag::KnownGap(_) => unreachable!("handled above"),
+            };
+            if demonstrated {
+                ClaimOutcome::Ok
+            } else {
+                ClaimOutcome::Failed(format!(
+                    "{}: R did not demonstrate {} under {} (R said: {r_message})",
+                    fx.name,
+                    fx.claims.join(", "),
+                    tag_label(&fx.tag)
+                ))
+            }
+        })
+        .collect();
+
+    for outcome in outcomes {
+        match outcome {
+            ClaimOutcome::Ok => {}
+            ClaimOutcome::Skipped(msg) => eprintln!("{msg}"),
+            ClaimOutcome::Failed(msg) => failures.push(msg),
         }
     }
 

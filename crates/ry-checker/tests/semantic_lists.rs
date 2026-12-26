@@ -301,21 +301,41 @@ fn math_summary_groups_match_r_oracle() {
         eprintln!("Rscript not on PATH; skipping oracle check");
         return;
     }
-    for (groups, members) in [
-        (
-            "c(getGroupMembers('Math'), getGroupMembers('Math2'))",
-            semantic_lists::S3_MATH_GENERICS,
-        ),
-        (
-            "getGroupMembers('Summary')",
-            semantic_lists::S3_SUMMARY_GENERICS,
-        ),
-    ] {
-        let output = r_eval(&format!("cat({groups}, sep='\\n')"));
-        let actual: BTreeSet<&str> = output.trim().lines().collect();
-        let expected: BTreeSet<&str> = members.iter().copied().collect();
-        assert_eq!(expected, actual, "group inventory differs from R: {groups}");
-    }
+    let output = r_eval(
+        "cat('MATH\\t', paste(c(getGroupMembers('Math'), getGroupMembers('Math2')), collapse='\\t'), '\\n', sep='')
+         cat('SUMMARY\\t', paste(getGroupMembers('Summary'), collapse='\\t'), '\\n', sep='')",
+    );
+    let mut lines = output.lines();
+    let math_line = lines.next().expect("MATH line");
+    let summary_line = lines.next().expect("SUMMARY line");
+    let math_actual: BTreeSet<&str> = math_line
+        .strip_prefix("MATH\t")
+        .expect("MATH prefix")
+        .split('\t')
+        .filter(|s| !s.is_empty())
+        .collect();
+    let summary_actual: BTreeSet<&str> = summary_line
+        .strip_prefix("SUMMARY\t")
+        .expect("SUMMARY prefix")
+        .split('\t')
+        .filter(|s| !s.is_empty())
+        .collect();
+    assert_eq!(
+        semantic_lists::S3_MATH_GENERICS
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>(),
+        math_actual,
+        "Math/Math2 group inventory differs from R"
+    );
+    assert_eq!(
+        semantic_lists::S3_SUMMARY_GENERICS
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>(),
+        summary_actual,
+        "Summary group inventory differs from R"
+    );
 }
 
 /// METADATA_ARGS matches the non-`...` parameter names of `formals(data.frame)`.
@@ -343,21 +363,23 @@ fn r6_class_formals_match_r_oracle() {
     }
     // Probe installation, not loading: an installed R6 that fails to load
     // must fail this test rather than skip it.
-    let installed = r_eval("cat(nzchar(system.file(package = \"R6\")), \"\\n\")");
-    let installed = installed.trim();
-    assert!(
-        matches!(installed, "TRUE" | "FALSE"),
-        "unexpected R6 installation probe output: {installed:?}"
+    let (ok, output, stderr) = r_eval_with_stderr(
+        "if (!nzchar(system.file(package = 'R6'))) { cat('MISSING\\n') } else { cat('OK\\n'); cat(names(formals(R6::R6Class)), sep = '\\n') }",
     );
-    if installed == "FALSE" {
-        eprintln!("R6 not installed; skipping oracle check");
-        return;
+    assert!(ok, "R6 oracle failed: {stderr}");
+    let mut lines = output.trim().lines();
+    match lines.next() {
+        Some("MISSING") => {
+            eprintln!("R6 not installed; skipping oracle check");
+            return;
+        }
+        Some("OK") => {}
+        other => panic!("unexpected R6 installation probe output: {other:?}"),
     }
-    let output = r_eval("cat(names(formals(R6::R6Class)), sep=\"\\n\")");
-    let r_formals: Vec<&str> = output.trim().lines().collect();
+    let r_formals: Vec<&str> = lines.collect();
     assert!(
         !r_formals.is_empty(),
-        "formals(R6::R6Class) printed nothing; R6 probe said {installed:?}"
+        "formals(R6::R6Class) printed nothing"
     );
     assert_eq!(
         semantic_lists::R6_CLASS_FORMALS,
@@ -463,32 +485,33 @@ fn name_carrying_containers_match_r_oracle() {
         eprintln!("Rscript not on PATH; skipping oracle check");
         return;
     }
+    let mut script = String::new();
     for func in semantic_lists::NAME_CARRYING_CONTAINERS {
-        // Each function must exist.
-        let expr = format!("cat(exists(\"{func}\"), \"\\n\")");
-        let output = r_eval(&expr);
-        assert!(
-            output.trim().starts_with("TRUE"),
-            "R does not have function {:?}",
-            func
-        );
-        // Named arguments must be preserved in the result.
-        let check = match *func {
-            "list" | "c" => {
-                format!("cat(\"test_name\" %in% names({func}(test_name = 1)), \"\\n\")")
-            }
-            "data.frame" => {
-                "cat(\"test_name\" %in% names(data.frame(test_name = 1)), \"\\n\")".to_string()
-            }
+        let named_expr = match *func {
+            "list" | "c" => format!("\"test_name\" %in% names({func}(test_name = 1))"),
+            "data.frame" => "\"test_name\" %in% names(data.frame(test_name = 1))".to_string(),
             "structure" => {
-                "cat(\"test_name\" %in% names(attributes(structure(1, test_name = 2))), \"\\n\")"
-                    .to_string()
+                "\"test_name\" %in% names(attributes(structure(1, test_name = 2)))".to_string()
             }
-            _ => continue,
+            _ => "TRUE".to_string(),
         };
-        let result = r_eval(&check);
-        assert!(
-            result.trim().starts_with("TRUE"),
+        script.push_str(&format!(
+            "cat({func:?}, '\\t', exists({func:?}), '\\t', {named_expr}, '\\n', sep = '')\n"
+        ));
+    }
+    let output = r_eval(&script);
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), semantic_lists::NAME_CARRYING_CONTAINERS.len());
+    for line in lines {
+        let mut parts = line.split('\t');
+        let (Some(func), Some(exists), Some(preserves)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            panic!("malformed container oracle line: {line:?}");
+        };
+        assert_eq!(exists, "TRUE", "R does not have function {func:?}");
+        assert_eq!(
+            preserves, "TRUE",
             "{func} does not carry named arguments per R oracle"
         );
     }
@@ -501,15 +524,16 @@ fn builtin_environment_bindings_match_r_oracle() {
         eprintln!("Rscript not on PATH; skipping oracle check");
         return;
     }
-    let output = r_eval("cat(requireNamespace(\"shiny\", quietly=TRUE), \"\\n\")");
-    if !output.trim().starts_with("TRUE") {
+    let output = r_eval(
+        "if (!requireNamespace('shiny', quietly = TRUE)) { cat('MISSING\\n') } else { cat('session' %in% names(formals(shiny::moduleServer)), '\\n') }",
+    );
+    let trimmed = output.trim();
+    if trimmed == "MISSING" {
         eprintln!("shiny not installed; skipping oracle check");
         return;
     }
-    let session_check =
-        r_eval("cat(\"session\" %in% names(formals(shiny::moduleServer)), \"\\n\")");
     assert!(
-        session_check.trim().starts_with("TRUE"),
+        trimmed.starts_with("TRUE"),
         "session is not a Shiny moduleServer parameter"
     );
     for binding in semantic_lists::BUILTIN_ENVIRONMENT_BINDINGS {
@@ -528,25 +552,31 @@ fn s7_object_constructors_match_r_oracle() {
         eprintln!("Rscript not on PATH; skipping oracle check");
         return;
     }
-    let output = r_eval("cat(requireNamespace(\"S7\", quietly=TRUE), \"\\n\")");
-    if !output.trim().starts_with("TRUE") {
+    let bare_names: Vec<&str> = semantic_lists::S7_OBJECT_CONSTRUCTORS
+        .iter()
+        .map(|constructor| {
+            constructor.strip_prefix("S7::").unwrap_or_else(|| {
+                panic!("S7_OBJECT_CONSTRUCTORS member {constructor:?} is not S7-qualified")
+            })
+        })
+        .collect();
+    let names_r = bare_names
+        .iter()
+        .map(|name| format!("{name:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let output = r_eval(&format!(
+        "if (!requireNamespace('S7', quietly = TRUE)) {{ cat('MISSING\\n') }} else {{ ex <- getNamespaceExports('S7'); for (nm in c({names_r})) cat(nm, '\\t', nm %in% ex, '\\n', sep = '') }}"
+    ));
+    if output.trim() == "MISSING" {
         eprintln!("S7 not installed; skipping oracle check");
         return;
     }
-    for constructor in semantic_lists::S7_OBJECT_CONSTRUCTORS {
-        let Some(bare) = constructor.strip_prefix("S7::") else {
-            panic!("S7_OBJECT_CONSTRUCTORS member {constructor:?} is not S7-qualified");
-        };
-        // The production matcher keys on `S7::<name>` call syntax, which
-        // only resolves through the export list, so check the exports
-        // rather than mere namespace membership.
-        let check = r_eval(&format!(
-            "cat(\"{bare}\" %in% getNamespaceExports(\"S7\"), \"\\n\")"
-        ));
-        assert!(
-            check.trim().starts_with("TRUE"),
-            "S7 does not export constructor {constructor:?}"
-        );
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), bare_names.len());
+    for line in lines {
+        let (bare, ok) = line.split_once('\t').expect("name and flag");
+        assert_eq!(ok, "TRUE", "S7 does not export constructor \"S7::{bare}\"");
     }
 }
 
@@ -557,32 +587,43 @@ fn s7_new_class_formals_match_r_oracle() {
         eprintln!("Rscript not on PATH; skipping oracle check");
         return;
     }
-    let installed = r_eval("cat(nzchar(system.file(package = \"S7\")), \"\\n\")");
-    let installed = installed.trim();
-    assert!(
-        matches!(installed, "TRUE" | "FALSE"),
-        "unexpected S7 installation probe output: {installed:?}"
+    let (ok, output, stderr) = r_eval_with_stderr(
+        "if (!nzchar(system.file(package = 'S7'))) { cat('MISSING\\n') } else { cat('OK\\n'); cat(paste(names(formals(S7::new_class)), collapse = '\\t'), '\\n', sep = ''); cat(paste(names(formals(S7::new_property)), collapse = '\\t'), '\\n', sep = '') }",
     );
-    if installed == "FALSE" {
-        eprintln!("S7 not installed; skipping oracle check");
-        return;
+    assert!(ok, "S7 oracle failed: {stderr}");
+    let mut lines = output.lines();
+    match lines.next().map(str::trim) {
+        Some("MISSING") => {
+            eprintln!("S7 not installed; skipping oracle check");
+            return;
+        }
+        Some("OK") => {}
+        other => panic!("unexpected S7 installation probe output: {other:?}"),
     }
-    let output = r_eval("cat(names(formals(S7::new_class)), sep=\"\\n\")");
-    let r_formals: Vec<&str> = output.trim().lines().collect();
+    let r_formals: Vec<&str> = lines
+        .next()
+        .expect("new_class formals line")
+        .split('\t')
+        .filter(|s| !s.is_empty())
+        .collect();
     assert!(
         !r_formals.is_empty(),
-        "formals(S7::new_class) printed nothing; S7 probe said {installed:?}"
+        "formals(S7::new_class) printed nothing"
     );
     assert_eq!(
         semantic_lists::S7_NEW_CLASS_FORMALS,
         r_formals.as_slice(),
         "S7_NEW_CLASS_FORMALS does not match formals(S7::new_class)"
     );
-    let prop_output = r_eval("cat(names(formals(S7::new_property)), sep=\"\\n\")");
-    let r_prop_formals: Vec<&str> = prop_output.trim().lines().collect();
+    let r_prop_formals: Vec<&str> = lines
+        .next()
+        .expect("new_property formals line")
+        .split('\t')
+        .filter(|s| !s.is_empty())
+        .collect();
     assert!(
         !r_prop_formals.is_empty(),
-        "formals(S7::new_property) printed nothing; S7 probe said {installed:?}"
+        "formals(S7::new_property) printed nothing"
     );
     assert_eq!(
         semantic_lists::S7_NEW_PROPERTY_FORMALS,
@@ -602,28 +643,32 @@ fn quoting_forms_match_r_oracle() {
         eprintln!("Rscript not on PATH; skipping oracle check");
         return;
     }
-    let expression_check =
-        r_eval("e <- expression(undefined_ry_probe); cat(is.expression(e), \"\\n\")");
-    assert!(
-        expression_check.trim().starts_with("TRUE"),
-        "expression() does not quote its argument"
+    let output = r_eval(
+        "e <- expression(undefined_ry_probe)
+         f <- `~`(undefined_ry_probe)
+         cat(is.expression(e), inherits(f, 'formula'), sep = '\\t'); cat('\\n')
+         if (requireNamespace('ggplot2', quietly = TRUE)) {
+           v <- ggplot2::vars(undefined_ry_probe)
+           cat('GGPLOT2\\t', is.list(v), '\\n', sep = '')
+         } else {
+           cat('GGPLOT2_MISSING\\n')
+         }",
     );
-    let formula_check =
-        r_eval("f <- `~`(undefined_ry_probe); cat(inherits(f, \"formula\"), \"\\n\")");
-    assert!(
-        formula_check.trim().starts_with("TRUE"),
-        "~ does not quote its argument"
-    );
-    let output = r_eval("cat(requireNamespace(\"ggplot2\", quietly=TRUE), \"\\n\")");
-    if !output.trim().starts_with("TRUE") {
-        eprintln!("ggplot2 not installed; skipping vars() oracle check");
-        return;
+    let mut lines = output.lines();
+    let base_line = lines.next().expect("base quoting checks");
+    let (expr_ok, formula_ok) = base_line.split_once('\t').expect("two booleans");
+    assert_eq!(expr_ok, "TRUE", "expression() does not quote its argument");
+    assert_eq!(formula_ok, "TRUE", "~ does not quote its argument");
+    match lines.next() {
+        Some("GGPLOT2_MISSING") => {
+            eprintln!("ggplot2 not installed; skipping vars() oracle check");
+        }
+        Some(line) => {
+            let vars_ok = line.strip_prefix("GGPLOT2\t").expect("GGPLOT2 prefix");
+            assert_eq!(vars_ok, "TRUE", "vars() does not quote its argument");
+        }
+        None => panic!("missing ggplot2 quoting check output"),
     }
-    let vars_check = r_eval("v <- ggplot2::vars(undefined_ry_probe); cat(is.list(v), \"\\n\")");
-    assert!(
-        vars_check.trim().starts_with("TRUE"),
-        "vars() does not quote its argument"
-    );
 }
 
 /// VACUOUS_MAP_FAMILY: each member applies its function argument once
@@ -659,29 +704,30 @@ fn vacuous_map_family_match_r_oracle() {
         ),
         ("map_vec", "purrr::map_vec(1:3, FUN)"),
     ];
-    let purrr_check = |call: &str| {
-        if !call.starts_with("purrr::") {
-            return true;
-        }
-        let output = r_eval("cat(requireNamespace(\"purrr\", quietly=TRUE), \"\\n\")");
-        if output.trim().starts_with("TRUE") {
-            return true;
-        }
-        eprintln!("purrr not installed; skipping {call} oracle check");
-        false
-    };
+    let mut script = String::from("has_purrr <- requireNamespace('purrr', quietly = TRUE)\n");
     for (name, call) in probes {
-        if !purrr_check(call) {
+        let needs_purrr = call.starts_with("purrr::");
+        if needs_purrr {
+            script.push_str(&format!(
+                "if (!has_purrr) {{ cat({name:?}, '\\tSKIP\\n', sep = '') }} else {{ visits <- c(); FUN <- function(x) {{ visits <<- c(visits, x); TRUE }}; invisible({call}); cat({name:?}, '\\t', paste(visits, collapse = ','), '\\n', sep = '') }}\n"
+            ));
+        } else {
+            script.push_str(&format!(
+                "visits <- c(); FUN <- function(x) {{ visits <<- c(visits, x); TRUE }}; invisible({call}); cat({name:?}, '\\t', paste(visits, collapse = ','), '\\n', sep = '')\n"
+            ));
+        }
+    }
+    let output = r_eval(&script);
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), probes.len());
+    for line in lines {
+        let (name, visits) = line.split_once('\t').expect("name and visits");
+        if visits == "SKIP" {
+            eprintln!("purrr not installed; skipping {name} oracle check");
             continue;
         }
-        let script = format!(
-            "visits <- c(); FUN <- function(x) {{ visits <<- c(visits, x); TRUE }}; \
-             invisible({call}); cat(paste(visits, collapse=\",\"), \"\\n\")"
-        );
-        let output = r_eval(&script);
         assert_eq!(
-            output.trim(),
-            "1,2,3",
+            visits, "1,2,3",
             "{name} does not apply its function once per element in order"
         );
     }
@@ -957,22 +1003,28 @@ fn class_assignment_coercers_match_r_oracle() {
     if !rscript_available() {
         return;
     }
+    let mut script = String::new();
     for class in semantic_lists::CLASS_ASSIGNMENT_COERCERS {
         let seed = match *class {
             "numeric" => "TRUE",
             "integer" => "1.5",
             _ => "1L",
         };
-        let output = r_eval(&format!(
-            "x <- {seed}; before <- typeof(x); class(x) <- '{class}'; cat(typeof(x) != before); y <- {seed}; class(y) <- c('{class}', 'widget'); cat(typeof(y) == before)"
+        script.push_str(&format!(
+            "x <- {seed}; before <- typeof(x); class(x) <- '{class}'; y <- {seed}; class(y) <- c('{class}', 'widget'); cat('{class}\\t', typeof(x) != before, typeof(y) == before, '\\n', sep = '')\n"
         ));
-        assert_eq!(output.trim(), "TRUETRUE", "{class}");
+    }
+    script.push_str("x <- 1L; class(x) <- 'symbol'; cat('SYMBOL\\t', typeof(x) == 'integer', '\\n', sep = '')\n");
+    let output = r_eval(&script);
+    let mut lines = output.lines();
+    for class in semantic_lists::CLASS_ASSIGNMENT_COERCERS {
+        let line = lines.next().expect("coercer line");
+        let (got_class, flags) = line.split_once('\t').expect("class and flags");
+        assert_eq!(got_class, *class);
+        assert_eq!(flags, "TRUETRUE", "{class}");
     }
     assert!(!semantic_lists::CLASS_ASSIGNMENT_COERCERS.contains(&"symbol"));
-    assert_eq!(
-        r_eval("x <- 1L; class(x) <- 'symbol'; cat(typeof(x) == 'integer')").trim(),
-        "TRUE"
-    );
+    assert_eq!(lines.next(), Some("SYMBOL\tTRUE"));
 }
 
 #[test]
@@ -1006,11 +1058,19 @@ fn ops_proof_syntax_names_can_be_rebound() {
         ("%<>%", "x %<>% identity"),
     ];
     assert_eq!(names, probes.iter().map(|(name, _)| *name).collect());
+    let mut script = String::new();
     for (name, source) in probes {
-        let output = r_eval(&format!(
-            "e <- new.env(parent=baseenv()); assign({name:?}, function(...) 42L, envir=e); cat(identical(eval(parse(text={source:?}), e), 42L))"
+        script.push_str(&format!(
+            "e <- new.env(parent=baseenv()); assign({name:?}, function(...) 42L, envir=e); cat({name:?}, '\\t', identical(eval(parse(text={source:?}), e), 42L), '\\n', sep = '')\n"
         ));
-        assert_eq!(output, "TRUE", "{name}: {source}");
+    }
+    let output = r_eval(&script);
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), probes.len());
+    for ((name, source), line) in probes.iter().zip(lines) {
+        let (got_name, ok) = line.split_once('\t').expect("name and ok");
+        assert_eq!(got_name, *name);
+        assert_eq!(ok, "TRUE", "{name}: {source}");
     }
 }
 
@@ -1028,9 +1088,19 @@ fn plain_new_classes_do_not_gain_object_dispatch() {
     if !rscript_available() {
         return;
     }
+    let mut script = String::new();
     for class in semantic_lists::PLAIN_NEW_CLASSES {
-        let output = r_eval(&format!("cat(!is.object(methods::new({class:?})))"));
-        assert_eq!(output.trim(), "TRUE", "{class}");
+        script.push_str(&format!(
+            "cat({class:?}, '\\t', !is.object(methods::new({class:?})), '\\n', sep = '')\n"
+        ));
+    }
+    let output = r_eval(&script);
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), semantic_lists::PLAIN_NEW_CLASSES.len());
+    for (class, line) in semantic_lists::PLAIN_NEW_CLASSES.iter().zip(lines) {
+        let (got_class, ok) = line.split_once('\t').expect("class and ok");
+        assert_eq!(got_class, *class);
+        assert_eq!(ok, "TRUE", "{class}");
     }
 }
 
@@ -1166,8 +1236,18 @@ fn environment_constructors_match_r_oracle() {
     if !rscript_available() {
         return;
     }
+    let mut script = String::new();
     for constructor in semantic_lists::ENVIRONMENT_CONSTRUCTORS {
-        let output = r_eval(&format!("cat(is.environment(base::{constructor}()))"));
-        assert_eq!(output.trim(), "TRUE", "{constructor}");
+        script.push_str(&format!(
+            "cat({constructor:?}, '\\t', is.environment(base::{constructor}()), '\\n', sep = '')\n"
+        ));
+    }
+    let output = r_eval(&script);
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), semantic_lists::ENVIRONMENT_CONSTRUCTORS.len());
+    for (constructor, line) in semantic_lists::ENVIRONMENT_CONSTRUCTORS.iter().zip(lines) {
+        let (got_constructor, ok) = line.split_once('\t').expect("constructor and ok");
+        assert_eq!(got_constructor, *constructor);
+        assert_eq!(ok, "TRUE", "{constructor}");
     }
 }

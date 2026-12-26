@@ -29,6 +29,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use rayon::prelude::*;
 use ry_testkit::ry;
 use serde_json::{Value, json};
 
@@ -352,7 +353,7 @@ fn oracle_fact_claims_agree_with_r() {
     let fixtures = fact_fixtures();
     assert!(!fixtures.is_empty(), "no `# oracle-facts:` fixtures found");
     let failures: Vec<String> = fixtures
-        .iter()
+        .par_iter()
         .flat_map(|(fixture, src, names)| check_fixture(fixture, src, names, &|_, _| {}))
         .collect();
     assert!(

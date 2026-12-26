@@ -1139,24 +1139,57 @@ fn parse_r_hex_float(s: &str) -> Option<f64> {
     }
     if sticky {
         // `kept_digits == 15` guarantees `mant >= 1 << 56`, so bit 0 is
-        // strictly below f64's 53-bit significand and acts as a sticky bit.
+        // strictly below the 53-bit significand and half-way bit for every
+        // normal and subnormal rounding shift (`shift >= 4`).
         mant |= 1;
     }
-    if bin_exp > 1100 {
+
+    let sig_bits = 64 - i64::from(mant.leading_zeros());
+    let unbiased_exp = bin_exp.saturating_add(sig_bits - 1);
+    if unbiased_exp > 1023 {
         return Some(f64::INFINITY);
     }
-    if bin_exp < -1200 {
+    if unbiased_exp < -1075 {
         return Some(0.0);
     }
 
-    let mut value = mant as f64;
-    while bin_exp != 0 {
-        let step = bin_exp.clamp(-1022, 1023);
-        let scale = f64::from_bits(((step + 1023) as u64) << 52);
-        value *= scale;
-        bin_exp -= step;
+    // Single round-to-nearest-even directly at the final IEEE-754 precision
+    // (53 bits for normals, 0..=52 bits for subnormals) to avoid double rounding.
+    let is_subnormal = unbiased_exp < -1022;
+    let target_bits = if is_subnormal {
+        unbiased_exp + 1075
+    } else {
+        53
+    };
+    let shift = sig_bits - target_bits;
+    let mut sig = if shift <= 0 {
+        mant << (-shift)
+    } else {
+        let shift_u = shift as u32;
+        let quot = mant >> shift_u;
+        let half = 1u64 << (shift_u - 1);
+        let rem = mant & ((1u64 << shift_u) - 1);
+        let round_up = rem > half || (rem == half && (quot & 1) == 1);
+        quot + u64::from(round_up)
+    };
+
+    if is_subnormal {
+        // If subnormal rounding carries into bit 52 (`1 << 52`), the bit
+        // pattern is already the smallest positive normal `2^-1022`.
+        return Some(f64::from_bits(sig));
     }
-    Some(value)
+
+    let mut biased_exp = (unbiased_exp + 1023) as u64;
+    if sig == (1u64 << 53) {
+        sig >>= 1;
+        biased_exp += 1;
+        if biased_exp >= 2047 {
+            return Some(f64::INFINITY);
+        }
+    }
+    Some(f64::from_bits(
+        (biased_exp << 52) | (sig & ((1u64 << 52) - 1)),
+    ))
 }
 
 fn decode_name_token(raw: &str) -> String {
@@ -1214,7 +1247,25 @@ mod tests {
         assert_eq!(parse_r_hex_float("0x1.8"), Some(1.5));
         assert_eq!(parse_r_hex_float("0x.1"), Some(0.0625));
         assert_eq!(parse_r_hex_float("0x1.fffffffffffffp+1023"), Some(f64::MAX));
+        assert_eq!(
+            parse_r_hex_float("0x1.fffffffffffff8p+1023"),
+            Some(f64::INFINITY)
+        );
         assert_eq!(parse_r_hex_float("0x1p-1074"), Some(f64::from_bits(1)));
+        assert_eq!(parse_r_hex_float("0x1p-1075"), Some(0.0));
+        assert_eq!(
+            parse_r_hex_float("0x1.00000000000001p-1075"),
+            Some(f64::from_bits(1))
+        );
+        assert_eq!(
+            parse_r_hex_float("0x1.00000000000000000001p-1075"),
+            Some(f64::from_bits(1))
+        );
+        assert_eq!(parse_r_hex_float("0x1.8p-1074"), Some(f64::from_bits(2)));
+        assert_eq!(
+            parse_r_hex_float("0x1.fffffffffffffp-1023"),
+            Some(f64::from_bits(1u64 << 52))
+        );
         assert_eq!(parse_r_hex_float("0x1p2000"), Some(f64::INFINITY));
         assert_eq!(parse_r_hex_float("0x1p-2000"), Some(0.0));
         assert_eq!(

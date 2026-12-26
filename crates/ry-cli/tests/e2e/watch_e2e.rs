@@ -302,50 +302,69 @@ fn watch_reloads_config_inputs() {
 
 /// Dropping a NAMESPACE import re-checks without an R-file edit, whichever
 /// form names the input, and restoring it converges back to quiet. The
-/// package-root case deletes NAMESPACE, the others empty it.
-#[test]
-fn watch_reacts_to_namespace_edits_for_every_input_form() {
-    // (form, package dir under the temp root, check input, relative to the
-    // temp root as the working directory, delete NAMESPACE instead of
-    // emptying it)
-    let forms = [
-        ("package root", "", "", false, true),
-        ("nested package", "pkg", "", false, false),
-        ("package subdirectory", "pkg", "pkg/R", false, false),
-        ("explicit file", "pkg", "pkg/R/use.R", false, false),
-        ("relative file", "pkg", "pkg/R/use.R", true, false),
-    ];
+/// package-root case deletes NAMESPACE, the others empty it. Each form is its
+/// own `#[test]` so `cargo test` schedules them in parallel across its thread pool.
+fn assert_watch_reacts_to_namespace_edits(
+    form: &str,
+    package: &str,
+    input: &str,
+    relative: bool,
+    delete: bool,
+) {
     let finding = "`tags` is not bound";
-    for (form, package, input, relative, delete) in forms {
-        let tmp = tempfile::tempdir().unwrap();
-        let pkg = tmp.path().join(package);
-        write_package_with_import(&pkg, "namespaceedit");
-        std::fs::write(pkg.join("R/use.R"), "page <- tags\n").unwrap();
-        let mut session = if relative {
-            WatchSession::spawn_at(Some(tmp.path()), std::path::Path::new(input))
-        } else {
-            WatchSession::spawn(&tmp.path().join(input))
-        };
-        wait_for(&session.stderr, "watching 1 file(s)", form);
-        wait_for(&session.stderr, "checked 1 file(s)", form);
-        assert!(
-            !session.stdout.lock().unwrap().contains("RY010"),
-            "{form}: the initial pass must resolve the import: {}",
-            session.stdout.lock().unwrap()
-        );
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = tmp.path().join(package);
+    write_package_with_import(&pkg, "namespaceedit");
+    std::fs::write(pkg.join("R/use.R"), "page <- tags\n").unwrap();
+    let mut session = if relative {
+        WatchSession::spawn_at(Some(tmp.path()), std::path::Path::new(input))
+    } else {
+        WatchSession::spawn(&tmp.path().join(input))
+    };
+    wait_for(&session.stderr, "watching 1 file(s)", form);
+    wait_for(&session.stderr, "checked 1 file(s)", form);
+    assert!(
+        !session.stdout.lock().unwrap().contains("RY010"),
+        "{form}: the initial pass must resolve the import: {}",
+        session.stdout.lock().unwrap()
+    );
 
-        if delete {
-            std::fs::remove_file(pkg.join("NAMESPACE")).unwrap();
-        } else {
-            std::fs::write(pkg.join("NAMESPACE"), "").unwrap();
-        }
-        wait_for(&session.stdout, finding, form);
-
-        let found = occurrences(&session.stdout, finding);
-        let quiet = occurrences(&session.stderr, "0 warning(s)");
-        std::fs::write(pkg.join("NAMESPACE"), "importFrom(shiny,tags)\n").unwrap();
-        wait_for_more(&session.stderr, "0 warning(s)", quiet, form);
-        assert_eq!(occurrences(&session.stdout, finding), found, "{form}");
-        session.assert_alive(form);
+    if delete {
+        std::fs::remove_file(pkg.join("NAMESPACE")).unwrap();
+    } else {
+        std::fs::write(pkg.join("NAMESPACE"), "").unwrap();
     }
+    wait_for(&session.stdout, finding, form);
+
+    let found = occurrences(&session.stdout, finding);
+    let quiet = occurrences(&session.stderr, "0 warning(s)");
+    std::fs::write(pkg.join("NAMESPACE"), "importFrom(shiny,tags)\n").unwrap();
+    wait_for_more(&session.stderr, "0 warning(s)", quiet, form);
+    assert_eq!(occurrences(&session.stdout, finding), found, "{form}");
+    session.assert_alive(form);
+}
+
+#[test]
+fn watch_reacts_to_namespace_edits_package_root() {
+    assert_watch_reacts_to_namespace_edits("package root", "", "", false, true);
+}
+
+#[test]
+fn watch_reacts_to_namespace_edits_nested_package() {
+    assert_watch_reacts_to_namespace_edits("nested package", "pkg", "", false, false);
+}
+
+#[test]
+fn watch_reacts_to_namespace_edits_package_subdirectory() {
+    assert_watch_reacts_to_namespace_edits("package subdirectory", "pkg", "pkg/R", false, false);
+}
+
+#[test]
+fn watch_reacts_to_namespace_edits_explicit_file() {
+    assert_watch_reacts_to_namespace_edits("explicit file", "pkg", "pkg/R/use.R", false, false);
+}
+
+#[test]
+fn watch_reacts_to_namespace_edits_relative_file() {
+    assert_watch_reacts_to_namespace_edits("relative file", "pkg", "pkg/R/use.R", true, false);
 }

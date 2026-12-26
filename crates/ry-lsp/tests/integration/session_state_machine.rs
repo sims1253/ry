@@ -213,6 +213,8 @@ fn operation_sequence_strategy() -> impl Strategy<Value = Vec<Operation>> {
 struct SessionModel {
     /// Open documents: file slot → text.
     open_docs: BTreeMap<u8, String>,
+    /// Latest LSP document version sent for each open file slot.
+    open_doc_versions: BTreeMap<u8, i32>,
     /// Disk files: file slot → text (only slots with files on disk).
     disk_files: BTreeMap<u8, String>,
     /// `ry.toml` ignore list.
@@ -238,6 +240,7 @@ impl Default for SessionModel {
             .collect();
         Self {
             open_docs: BTreeMap::new(),
+            open_doc_versions: BTreeMap::new(),
             disk_files,
             config_ignore: Vec::new(),
             baseline_suppress: false,
@@ -460,6 +463,38 @@ fn collect_snapshot(
         .collect())
 }
 
+/// Like [`collect_snapshot`], but require the target URI's publication to
+/// carry `expected_version`. That prevents a late broadcast from an earlier
+/// non-document operation (e.g., watched config/metadata reload) from
+/// satisfying the quiescence wait of a subsequent document edit.
+fn collect_snapshot_versioned(
+    session: &mut ClientSession,
+    target_uri: &str,
+    expected_version: i32,
+    mark: u64,
+) -> std::io::Result<BTreeMap<String, Vec<Value>>> {
+    let target = session.notification_after(mark, "textDocument/publishDiagnostics", |msg| {
+        msg.pointer("/params/uri").and_then(Value::as_str) == Some(target_uri)
+            && msg.pointer("/params/version").and_then(Value::as_i64)
+                == Some(i64::from(expected_version))
+    })?;
+    let after_target = session.publication_mark();
+    let mut snapshot = BTreeMap::new();
+    for (uri, diags) in session.drain_diagnostics_idle(mark, Duration::ZERO)? {
+        snapshot.insert(uri, sorted_diagnostics(&diags));
+    }
+    let target_diags = target
+        .pointer("/params/diagnostics")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    snapshot.insert(target_uri.to_string(), sorted_diagnostics(&target_diags));
+    for (uri, diags) in session.drain_diagnostics_idle(after_target, DRAIN_IDLE)? {
+        snapshot.insert(uri, sorted_diagnostics(&diags));
+    }
+    Ok(snapshot)
+}
+
 /// Spawn a fresh server on the model's current workspace state, open the
 /// same documents, and return the diagnostic snapshot.
 fn fresh_server_snapshot(
@@ -570,23 +605,27 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                     continue;
                 }
                 let text = source.text();
-                live.open(&file_uri_str(&fixture, *file), model.version, text)
+                let sent_version = model.version;
+                live.open(&file_uri_str(&fixture, *file), sent_version, text)
                     .unwrap();
                 model.version += 1;
                 model.open_docs.insert(*file, text.to_string());
+                model.open_doc_versions.insert(*file, sent_version);
             }
             Operation::FullEdit { file, source } => {
                 if !model.is_open(*file) {
                     continue;
                 }
+                let sent_version = model.version;
                 live.change(
                     &file_uri_str(&fixture, *file),
-                    model.version,
+                    sent_version,
                     json!([{ "text": source.text() }]),
                 )
                 .unwrap();
                 model.version += 1;
                 model.open_docs.insert(*file, source.text().to_string());
+                model.open_doc_versions.insert(*file, sent_version);
             }
             Operation::IncrementalEdit { file, source } => {
                 if !model.is_open(*file) {
@@ -594,9 +633,10 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                 }
                 let old_text = &model.open_docs[file];
                 let range_end = first_line_utf16_len(old_text);
+                let sent_version = model.version;
                 live.change(
                     &file_uri_str(&fixture, *file),
-                    model.version,
+                    sent_version,
                     json!([{
                         "range": {
                             "start": {"line": 0, "character": 0},
@@ -609,12 +649,14 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                 model.version += 1;
                 let new_text = apply_incremental_edit(old_text, *source);
                 model.open_docs.insert(*file, new_text);
+                model.open_doc_versions.insert(*file, sent_version);
             }
             Operation::Close { file } => {
                 if !model.is_open(*file) {
                     continue;
                 }
                 model.open_docs.remove(file);
+                model.open_doc_versions.remove(file);
                 live.close(&file_uri_str(&fixture, *file)).unwrap();
             }
             Operation::Restart => {
@@ -630,9 +672,11 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                 live_store.clear();
                 step_mark = live.publication_mark();
                 for (&file, text) in &model.open_docs {
-                    live.open(&file_uri_str(&fixture, file), model.version, text)
+                    let sent_version = model.version;
+                    live.open(&file_uri_str(&fixture, file), sent_version, text)
                         .unwrap();
                     model.version += 1;
+                    model.open_doc_versions.insert(file, sent_version);
                 }
             }
 
@@ -674,6 +718,7 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                 };
                 if let Some(uri) = close_uri {
                     model.open_docs.remove(file);
+                    model.open_doc_versions.remove(file);
                     live.close(&uri).unwrap();
                 }
                 let path = file_path(&fixture, *file);
@@ -787,16 +832,19 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                 // Three rapid consecutive edits without quiescing — creates
                 // in-flight parses from older generations. The version-
                 // stamped tree cache rejects stale results.
+                let mut sent_version = model.version;
                 for _ in 0..3 {
+                    sent_version = model.version;
                     live.change(
                         &file_uri_str(&fixture, *file),
-                        model.version,
+                        sent_version,
                         json!([{ "text": source.text() }]),
                     )
                     .unwrap();
                     model.version += 1;
                 }
                 model.open_docs.insert(*file, source.text().to_string());
+                model.open_doc_versions.insert(*file, sent_version);
             }
             Operation::AddFolder => {
                 if model.second_folder {
@@ -858,45 +906,95 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
         if let Some(slot) = target_slot {
             let target_uri = file_uri_str(&fixture, slot);
             sync_barrier(&mut live, &target_uri);
+            let fresh_snap = fresh_server_snapshot(&fixture, &model, slot);
+            let fresh_filtered: BTreeMap<&str, &Vec<Value>> = fresh_snap
+                .iter()
+                .filter(|(_, diags)| !diags.is_empty())
+                .map(|(k, v)| (k.as_str(), v))
+                .collect();
             let updates = match &operation {
                 Operation::Open { .. }
                 | Operation::FullEdit { .. }
                 | Operation::IncrementalEdit { .. }
-                | Operation::RapidEdit { .. } => {
-                    collect_snapshot(&mut live, &target_uri, step_mark).map_err(|error| {
+                | Operation::RapidEdit { .. }
+                | Operation::Restart => {
+                    let result = if let Some(&expected_version) = model.open_doc_versions.get(&slot)
+                    {
+                        collect_snapshot_versioned(
+                            &mut live,
+                            &target_uri,
+                            expected_version,
+                            step_mark,
+                        )
+                    } else {
+                        collect_snapshot(&mut live, &target_uri, step_mark)
+                    };
+                    result.map_err(|error| {
                         TestCaseError::fail(format!(
                             "diagnostics quiesce failed after step {step} ({operation:?}): {error}"
                         ))
                     })?
                 }
-                _ => live
-                    .drain_diagnostics_idle(step_mark, Duration::from_millis(400))
-                    .map_err(|error| {
-                        TestCaseError::fail(format!(
-                            "diagnostics drain failed after step {step} ({operation:?}): {error}"
-                        ))
-                    })?
-                    .into_iter()
-                    .map(|(uri, diags)| (uri, sorted_diagnostics(&diags)))
-                    .collect(),
+                _ => {
+                    // Non-document operations (watched files, config, metadata,
+                    // workspace folders) may or may not trigger a broadcast,
+                    // and under parallel test load their background rescan can
+                    // exceed a single fixed idle window. Drain in short slices
+                    // until the live store converges with the fresh snapshot or
+                    // a bounded deadline expires, then drain one trailing idle
+                    // window to catch any stray follow-up publication.
+                    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                    let mut collected = BTreeMap::new();
+                    let mut mark = step_mark;
+                    loop {
+                        let slice = live
+                            .drain_diagnostics_idle(mark, Duration::from_millis(200))
+                            .map_err(|error| {
+                                TestCaseError::fail(format!(
+                                    "diagnostics drain failed after step {step} ({operation:?}): {error}"
+                                ))
+                            })?;
+                        for (uri, diags) in slice {
+                            collected.insert(uri, sorted_diagnostics(&diags));
+                        }
+                        mark = live.publication_mark();
+                        let mut candidate = live_store.clone();
+                        for (uri, diags) in &collected {
+                            candidate.insert(uri.clone(), diags.clone());
+                        }
+                        let candidate_filtered: BTreeMap<&str, &Vec<Value>> = candidate
+                            .iter()
+                            .filter(|(_, diags)| !diags.is_empty())
+                            .map(|(k, v)| (k.as_str(), v))
+                            .collect();
+                        if candidate_filtered == fresh_filtered
+                            || std::time::Instant::now() >= deadline
+                        {
+                            for (uri, diags) in live
+                                .drain_diagnostics_idle(mark, DRAIN_IDLE)
+                                .map_err(|error| {
+                                    TestCaseError::fail(format!(
+                                        "diagnostics drain failed after step {step} ({operation:?}): {error}"
+                                    ))
+                                })?
+                            {
+                                collected.insert(uri, sorted_diagnostics(&diags));
+                            }
+                            break collected;
+                        }
+                    }
+                }
             };
             for (uri, diags) in updates {
                 live_store.insert(uri, diags);
             }
             step_mark = live.publication_mark();
-            let live_snap = &live_store;
-            let fresh_snap = fresh_server_snapshot(&fixture, &model, slot);
             // Filter empty diagnostics: a URI with [] is equivalent to an
             // absent URI. This handles the didClose empty-publish for
             // deleted files and clean files that the fresh server
             // publishes with [].  Only non-empty diagnostic content
             // matters for convergence.
-            let live_filtered: BTreeMap<&str, &Vec<Value>> = live_snap
-                .iter()
-                .filter(|(_, diags)| !diags.is_empty())
-                .map(|(k, v)| (k.as_str(), v))
-                .collect();
-            let fresh_filtered: BTreeMap<&str, &Vec<Value>> = fresh_snap
+            let live_filtered: BTreeMap<&str, &Vec<Value>> = live_store
                 .iter()
                 .filter(|(_, diags)| !diags.is_empty())
                 .map(|(k, v)| (k.as_str(), v))
@@ -980,33 +1078,37 @@ fn run_deterministic_seed(seed: u64) {
     }
 }
 
-/// Bounded PR seed set. These are explicit, committed seeds — no random
-/// generation. Enough seeds to exercise every operation type in the first
-/// few positions with high probability, while keeping PR CI fast.
-const PR_SEEDS: &[u64] = &[
-    0x0000_0000_0000_0001,
-    0x0000_0000_0000_0002,
-    0x0000_0000_0000_0003,
-    0x0000_0000_0000_0004,
-    0x0000_0000_0000_0005,
-    0x0000_0000_0000_0006,
-    0x1111_1111_1111_1111,
-    0x2222_2222_2222_2222,
-    0x3333_3333_3333_3333,
-    0x4444_4444_4444_4444,
-    0x5555_5555_5555_5555,
-    0x6666_6666_6666_6666,
-    0x7777_7777_7777_7777,
-    0x8888_8888_8888_8888,
-    0x1234_5678_9abc_def0,
-    0x0fed_cba9_8765_4321,
-];
+macro_rules! pr_session_seed_tests {
+    ($($name:ident => $seed:expr),* $(,)?) => {
+        $(
+            #[test]
+            fn $name() {
+                run_deterministic_seed($seed);
+            }
+        )*
+    };
+}
 
-#[test]
-fn pr_session_seeds() {
-    for &seed in PR_SEEDS {
-        run_deterministic_seed(seed);
-    }
+// Bounded PR seed set. These are explicit, committed seeds — no random
+// generation. Each seed is its own `#[test]` so `cargo test`'s thread pool
+// runs them in parallel without oversubscribing CI runners.
+pr_session_seed_tests! {
+    pr_session_seed_01 => 0x0000_0000_0000_0001,
+    pr_session_seed_02 => 0x0000_0000_0000_0002,
+    pr_session_seed_03 => 0x0000_0000_0000_0003,
+    pr_session_seed_04 => 0x0000_0000_0000_0004,
+    pr_session_seed_05 => 0x0000_0000_0000_0005,
+    pr_session_seed_06 => 0x0000_0000_0000_0006,
+    pr_session_seed_07 => 0x1111_1111_1111_1111,
+    pr_session_seed_08 => 0x2222_2222_2222_2222,
+    pr_session_seed_09 => 0x3333_3333_3333_3333,
+    pr_session_seed_10 => 0x4444_4444_4444_4444,
+    pr_session_seed_11 => 0x5555_5555_5555_5555,
+    pr_session_seed_12 => 0x6666_6666_6666_6666,
+    pr_session_seed_13 => 0x7777_7777_7777_7777,
+    pr_session_seed_14 => 0x8888_8888_8888_8888,
+    pr_session_seed_15 => 0x1234_5678_9abc_def0,
+    pr_session_seed_16 => 0x0fed_cba9_8765_4321,
 }
 
 /// 1,000 fixed nightly seeds. `#[ignore]`'d because it takes minutes.
@@ -1025,130 +1127,172 @@ fn nightly_session_seeds() {
 
 /// Sequences that reach paths the seeds sample only by chance. The metadata
 /// edits (NAMESPACE, DESCRIPTION, typeshed) need the package-shaped second
-/// folder, so they are not in the random alphabet.
+/// folder, so they are not in the random alphabet. Each sequence is its own
+/// `#[test]` so `cargo test` schedules them in parallel across its thread pool.
+fn assert_regression_sequence(name: &str, operations: Vec<Operation>) {
+    convergence_property(operations).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+}
+
 #[test]
-fn regression_sequences_converge() {
+fn regression_stale_parse_from_rapid_edits() {
     use Operation::*;
     use SourceVariant::*;
-    let sequences: [(&str, Vec<Operation>); 8] = [
-        (
-            "stale parse from rapid edits",
-            vec![
-                Open {
-                    file: 0,
-                    source: Clean,
-                },
-                RapidEdit {
-                    file: 0,
-                    source: AsciiDiagnostic,
-                },
-                IncrementalEdit {
-                    file: 0,
-                    source: AsciiDiagnostic,
-                },
-            ],
-        ),
-        (
-            "folder add and remove",
-            vec![
-                AddFolder,
-                RemoveFolder,
-                Open {
-                    file: 0,
-                    source: AsciiDiagnostic,
-                },
-            ],
-        ),
-        (
-            "baseline reload",
-            vec![
-                Open {
-                    file: 0,
-                    source: AsciiDiagnostic,
-                },
-                EditBaseline { suppress: true },
-                FullEdit {
-                    file: 0,
-                    source: AsciiDiagnostic,
-                },
-            ],
-        ),
-        (
-            "discovery cap",
-            vec![
-                EditDiscoveryCaps { max_files: 2 },
-                Open {
-                    file: 0,
-                    source: AsciiDiagnostic,
-                },
-            ],
-        ),
-        (
-            "config reload",
-            vec![
-                Open {
-                    file: 0,
-                    source: AsciiDiagnostic,
-                },
-                EditConfig {
-                    ignore_diagnostic: true,
-                },
-                FullEdit {
-                    file: 0,
-                    source: AsciiDiagnostic,
-                },
-            ],
-        ),
-        (
-            "disk file create, delete, and rename",
-            vec![
-                DeleteFile { file: 4 },
-                Open {
-                    file: 0,
-                    source: AsciiDiagnostic,
-                },
-                CreateFile {
-                    file: 4,
-                    source: AsciiDiagnostic,
-                },
-                RenameFile { from: 4, to: 3 },
-            ],
-        ),
-        (
-            "restart",
-            vec![
-                Open {
-                    file: 0,
-                    source: AsciiDiagnostic,
-                },
-                Restart,
-                IncrementalEdit {
-                    file: 0,
-                    source: AstralDiagnostic,
-                },
-            ],
-        ),
-        (
-            "metadata edits",
-            vec![
-                AddFolder,
-                Open {
-                    file: 0,
-                    source: Clean,
-                },
-                EditNamespace,
-                EditDescription,
-                EditTypeshed,
-                IncrementalEdit {
-                    file: 0,
-                    source: AsciiDiagnostic,
-                },
-            ],
-        ),
-    ];
-    for (name, operations) in sequences {
-        convergence_property(operations).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-    }
+    assert_regression_sequence(
+        "stale parse from rapid edits",
+        vec![
+            Open {
+                file: 0,
+                source: Clean,
+            },
+            RapidEdit {
+                file: 0,
+                source: AsciiDiagnostic,
+            },
+            IncrementalEdit {
+                file: 0,
+                source: AsciiDiagnostic,
+            },
+        ],
+    );
+}
+
+#[test]
+fn regression_folder_add_and_remove() {
+    use Operation::*;
+    use SourceVariant::*;
+    assert_regression_sequence(
+        "folder add and remove",
+        vec![
+            AddFolder,
+            RemoveFolder,
+            Open {
+                file: 0,
+                source: AsciiDiagnostic,
+            },
+        ],
+    );
+}
+
+#[test]
+fn regression_baseline_reload() {
+    use Operation::*;
+    use SourceVariant::*;
+    assert_regression_sequence(
+        "baseline reload",
+        vec![
+            Open {
+                file: 0,
+                source: AsciiDiagnostic,
+            },
+            EditBaseline { suppress: true },
+            FullEdit {
+                file: 0,
+                source: AsciiDiagnostic,
+            },
+        ],
+    );
+}
+
+#[test]
+fn regression_discovery_cap() {
+    use Operation::*;
+    use SourceVariant::*;
+    assert_regression_sequence(
+        "discovery cap",
+        vec![
+            EditDiscoveryCaps { max_files: 2 },
+            Open {
+                file: 0,
+                source: AsciiDiagnostic,
+            },
+        ],
+    );
+}
+
+#[test]
+fn regression_config_reload() {
+    use Operation::*;
+    use SourceVariant::*;
+    assert_regression_sequence(
+        "config reload",
+        vec![
+            Open {
+                file: 0,
+                source: AsciiDiagnostic,
+            },
+            EditConfig {
+                ignore_diagnostic: true,
+            },
+            FullEdit {
+                file: 0,
+                source: AsciiDiagnostic,
+            },
+        ],
+    );
+}
+
+#[test]
+fn regression_disk_file_create_delete_and_rename() {
+    use Operation::*;
+    use SourceVariant::*;
+    assert_regression_sequence(
+        "disk file create, delete, and rename",
+        vec![
+            DeleteFile { file: 4 },
+            Open {
+                file: 0,
+                source: AsciiDiagnostic,
+            },
+            CreateFile {
+                file: 4,
+                source: AsciiDiagnostic,
+            },
+            RenameFile { from: 4, to: 3 },
+        ],
+    );
+}
+
+#[test]
+fn regression_restart() {
+    use Operation::*;
+    use SourceVariant::*;
+    assert_regression_sequence(
+        "restart",
+        vec![
+            Open {
+                file: 0,
+                source: AsciiDiagnostic,
+            },
+            Restart,
+            IncrementalEdit {
+                file: 0,
+                source: AstralDiagnostic,
+            },
+        ],
+    );
+}
+
+#[test]
+fn regression_metadata_edits() {
+    use Operation::*;
+    use SourceVariant::*;
+    assert_regression_sequence(
+        "metadata edits",
+        vec![
+            AddFolder,
+            Open {
+                file: 0,
+                source: Clean,
+            },
+            EditNamespace,
+            EditDescription,
+            EditTypeshed,
+            IncrementalEdit {
+                file: 0,
+                source: AsciiDiagnostic,
+            },
+        ],
+    );
 }
 
 // ──────────────────────────────────────────────────────────────────────────

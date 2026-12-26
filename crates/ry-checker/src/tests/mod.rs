@@ -1,6 +1,7 @@
 use super::*;
 use ry_core::RParser;
 
+mod checker_soundness;
 mod closure_nesting_work;
 mod constructors;
 mod network_top_level;

@@ -649,10 +649,22 @@ impl Checker {
                 ),
                 crate::resolve::SpecialCallProvenance::Proven
             );
+        let identical_proven = !head_masked
+            && lookup_name == "identical"
+            && matches!(
+                self.special_call_provenance(
+                    &name,
+                    func,
+                    &semantic_name,
+                    &lookup_name,
+                    "base",
+                    scope,
+                ),
+                crate::resolve::SpecialCallProvenance::Proven
+            );
         if !head_masked {
             self.check_comparison_inside_aggregate(&lookup_name, args, scope, span, base_aggregate);
             self.check_comparison_inside_math_fn(&lookup_name, args);
-            self.check_identical_list_subset(&lookup_name, args, scope);
             self.check_testthat_self_comparison(
                 &name,
                 func,
@@ -824,6 +836,10 @@ impl Checker {
         let mut call =
             self.infer_argument_types(&name, func, &semantic_name, &lookup_name, args, scope, span);
 
+        if identical_proven {
+            self.check_identical_list_subset(args, &call.arg_types, scope);
+        }
+
         // The argument-validation stage.
         self.check_call_arguments(
             &name,
@@ -857,12 +873,17 @@ impl Checker {
         // `assert_that`/`stopifnot` calls also resolve as ordinary typeshed
         // or FnTable functions, and the tail would return their result type
         // without narrowing the subject binding.
-        // A masking binding's body does not guarantee the narrowing.
-        if !head_masked && let Some(t) = self.infer_assert_scalar_call(&semantic_name, args, scope)
-        {
+        // Provenanced stub assertions (`checkmate::assert_*`, `rlang::check_*`,
+        // `vctrs::vec_assert`) run before the legacy `assert_*_scalar` fallback
+        // so bare calls after `library(checkmate)` or `importFrom(...)` use
+        // full stub guards (`null.ok`, `add`, `RY092`, return type).
+        if let Some(t) = self.infer_stub_assertion_call(&name, &lookup_name, &call, args, scope) {
             return t;
         }
-        if let Some(t) = self.infer_stub_assertion_call(&name, &lookup_name, &call, args, scope) {
+        // A masking binding's body does not guarantee the narrowing.
+        if !head_masked
+            && let Some(t) = self.infer_assert_scalar_call(&semantic_name, &call, args, scope)
+        {
             return t;
         }
         // An alias (`sn <- stopifnot`) asserts; a masked head does not.
@@ -1699,32 +1720,41 @@ impl Checker {
             .iter()
             .filter_map(|member| member.fn_sig.as_ref())
             .collect();
-        for (index, actual) in arg_types.iter().enumerate() {
-            let expected: Vec<_> = signatures
-                .iter()
-                .filter_map(|signature| signature.params.get(index))
-                .collect();
-            if expected.len() == signatures.len()
-                && !expected.is_empty()
-                && expected
+        // Only emit RY092 when every union member has a known signature (an
+        // untyped member may accept any argument) and all arguments are plain
+        // positional (FunctionSignature::params omits parameter names, so named
+        // arguments or forwarded `...` cannot be matched by raw position).
+        let all_positional = args
+            .iter()
+            .all(|arg| arg.name.is_none() && !self.is_forwarded_dots(arg));
+        if all_positional && signatures.len() == members.len() {
+            for (index, actual) in arg_types.iter().enumerate() {
+                let expected: Vec<_> = signatures
                     .iter()
-                    .all(|expected| types_provably_incompatible(actual, expected))
-            {
-                let mut related = Vec::new();
-                if let Some(Some(origin)) = arg_origins.get(index) {
-                    origin.push_related(&mut related);
+                    .filter_map(|signature| signature.params.get(index))
+                    .collect();
+                if expected.len() == signatures.len()
+                    && !expected.is_empty()
+                    && expected
+                        .iter()
+                        .all(|expected| types_provably_incompatible(actual, expected))
+                {
+                    let mut related = Vec::new();
+                    if let Some(Some(origin)) = arg_origins.get(index) {
+                        origin.push_related(&mut related);
+                    }
+                    self.emit_related(
+                        Severity::Error,
+                        args[index].span,
+                        "RY092",
+                        format!(
+                            "argument {} is `{}`, incompatible with every callable union member",
+                            index + 1,
+                            actual.mode
+                        ),
+                        related,
+                    );
                 }
-                self.emit_related(
-                    Severity::Error,
-                    args[index].span,
-                    "RY092",
-                    format!(
-                        "argument {} is `{}`, incompatible with every callable union member",
-                        index + 1,
-                        actual.mode
-                    ),
-                    related,
-                );
             }
         }
 

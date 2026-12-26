@@ -926,6 +926,10 @@ impl Checker {
                     prev_discarding_for_cb = Some(std::mem::replace(&mut self.discarding, true));
                 }
             }
+            self.push_enclosing_formals(params, body, *span);
+            if let Some(frame) = self.enclosing_formals.last_mut() {
+                frame.body_writes = crate::collect::frame_writes(params, body);
+            }
             (params.as_slice(), body.as_slice(), fn_scope)
         } else if let Some(body) = &formula_body {
             let purrr_types = inputs
@@ -948,12 +952,26 @@ impl Checker {
                     self.symbol_mark_shadowed(name);
                 }
             }
+            let formula_span = span_of(cb);
+            self.enclosing_formals.push(EnclosingFormals {
+                names: [".x", ".y", "."].into_iter().map(str::to_string).collect(),
+                has_dots: true,
+                literal_defaults_only: true,
+                possible_default_writes: crate::collect::WriteSet::default(),
+                function_span: formula_span,
+                authored_defaults: FxMap::default(),
+                body_writes: crate::collect::frame_writes(&[], body),
+                untracked_writes: crate::collect::untracked_frame_writes(&[], body),
+                has_installer_write: self.frame_has_installer_write(&[], body),
+            });
             (&[][..], body.as_slice(), fn_scope)
         } else {
             return None;
         };
         let mut returns = Vec::new();
         let saved_executed_attachments = self.executed_attachments.clone();
+        let saved_selective_bindings = self.selective_attached_bindings.clone();
+        self.deferred_captures.push(assigned_names_in_body(body));
         let frame_tainted = self.frame_has_installer_write(params, body);
         if frame_tainted {
             self.installer_tainted_frames += 1;
@@ -962,6 +980,8 @@ impl Checker {
         if frame_tainted {
             self.installer_tainted_frames -= 1;
         }
+        self.deferred_captures.pop();
+        self.enclosing_formals.pop();
         if let Some(prev) = prev_discarding_for_cb {
             self.discarding = prev;
         }
@@ -969,6 +989,7 @@ impl Checker {
             self.symbol_pop_frame();
         }
         self.executed_attachments = saved_executed_attachments;
+        self.selective_attached_bindings = saved_selective_bindings;
         Some(known_join(returns))
     }
 

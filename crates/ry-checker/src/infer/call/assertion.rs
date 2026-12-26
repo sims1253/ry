@@ -11,12 +11,15 @@ impl Checker {
     pub(super) fn infer_assert_scalar_call(
         &mut self,
         semantic_name: &str,
+        resolution: &CallResolution,
         args: &[Arg],
         scope: &mut Scope,
     ) -> Option<RType> {
-        // Qualified `checkmate::assert_*` calls are handled by the provenanced
-        // `CheckmateAssert` stage below with full `add`/`null.ok`/`na.ok` guards.
-        if crate::resolve::split_qualified(semantic_name).is_some() {
+        // Qualified calls and calls already resolved to a stub signature are
+        // handled by the provenanced stub-assertion stage with full guards.
+        if crate::resolve::split_qualified(semantic_name).is_some()
+            || resolution.head.signature().is_some()
+        {
             return None;
         }
         let bare = semantic_argument_name(semantic_name);

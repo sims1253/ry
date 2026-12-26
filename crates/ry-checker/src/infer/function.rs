@@ -770,7 +770,7 @@ impl Checker {
             .frame_is_tainted(params, body, source_package, in_package)
     }
 
-    pub(super) fn push_enclosing_formals(
+    pub(crate) fn push_enclosing_formals(
         &mut self,
         params: &[Param],
         body: &[Stmt],

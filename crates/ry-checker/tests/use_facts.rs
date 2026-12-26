@@ -216,17 +216,6 @@ fn an_opaque_call_carries_its_attributed_reason() {
 }
 
 #[test]
-fn a_reason_from_one_visit_does_not_outlive_a_disagreeing_visit() {
-    // The first visit of `fn()` finds no binding (no stub); the revisit
-    // after the assignment resolves the local function, still opaquely.
-    let source = "y <- identical({ fn(); fn <- function() .Call(native); list(1L) }[1L], 1L)\n";
-    let facts = call_facts(source, |_| {});
-    let call = call_at(&facts, source, "fn()");
-    assert!(call.result.mode.is_unknown(), "{call:?}");
-    assert_eq!(call.opacity, None, "{call:?}");
-}
-
-#[test]
 fn a_dispatching_call_names_the_project_method_it_selects() {
     use ry_checker::S3Dispatch;
     let source = "print.foo <- function(x, ...) \"printed\"\n\

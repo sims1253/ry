@@ -640,31 +640,40 @@ impl Checker {
     }
 
     pub(crate) fn assign_nested_record_path(
-        &self,
+        &mut self,
         target: &Expr,
         value: RType,
         scope: &mut Scope,
     ) -> bool {
+        struct PathStep<'a> {
+            name: Option<String>,
+            kind: IndexKind,
+            args: &'a [Arg],
+        }
         // Each step is the field it names, or `None` for one that ry does
         // not model (`[[i]]`, `[[1]]`, `[i]`).
-        fn path(expr: &Expr, steps: &mut Vec<Option<String>>) -> Option<String> {
+        fn path<'a>(expr: &'a Expr, steps: &mut Vec<PathStep<'a>>) -> Option<String> {
             match expr {
                 Expr::Ident { name, .. } => Some(name.clone()),
                 Expr::Index {
                     base, kind, args, ..
-                } => {
+                } if !matches!(kind, IndexKind::Slot) => {
                     let root = path(base, steps)?;
-                    steps.push(assigned_column_name(*kind, args).map(str::to_string));
+                    steps.push(PathStep {
+                        name: assigned_column_name(*kind, args).map(str::to_string),
+                        kind: *kind,
+                        args,
+                    });
                     Some(root)
                 }
                 _ => None,
             }
         }
-        fn write(base: RType, steps: &[Option<String>], value: RType) -> RType {
+        fn write(base: RType, steps: &[PathStep<'_>], value: RType) -> RType {
             let Some((step, rest)) = steps.split_first() else {
                 return value;
             };
-            let Some(field) = step else {
+            let Some(field) = step.name.as_deref() else {
                 // An unmodelled step may replace any element of `base`, so
                 // `base` forgets its element types rather than letting the
                 // write land on a field the path never named (#708).
@@ -786,19 +795,52 @@ impl Checker {
         // `x[...] <- v` and `x$f[...] <- v` belong to `assign_index_target`.
         // A path starting with an unmodelled step (`x[[i]]$f <- v`) keeps the
         // read-side fallback, which checks the inner getters.
-        if !matches!(steps.as_slice(), [Some(_), Some(_)] | [Some(_), _, _, ..]) {
+        let claimed = steps.len() >= 2
+            && steps[0].name.is_some()
+            && (steps.len() >= 3 || steps[1].name.is_some());
+        if !claimed {
             return false;
         }
         let Some(root_type) = scope.get(&root).cloned() else {
             return false;
         };
-        if root_type.mode == Mode::List
-            && !root_type.class.contains("data.frame")
-            && ["$<-", "[[<-"].into_iter().any(|operator| {
-                !self.resolves_to_base(operator, scope)
-                    || ops_chooser::operator_rebound(self, operator, scope)
-            })
+        // Only plain lists and data frames have base nested record semantics;
+        // non-lists (e.g. atomic vectors) and classed S3 roots must fall back
+        // to target inference so getter errors (RY061) fire and custom `$<-`
+        // methods do not fabricate list schemas.
+        if root_type.mode != Mode::List
+            || (!root_type.class.is_classless() && !root_type.class.contains("data.frame"))
+            || root_type.class.storage_proxy
         {
+            return false;
+        }
+        let operators_base = steps
+            .iter()
+            .filter_map(|step| replacement_operator(step.kind))
+            .all(|operator| {
+                self.resolves_to_base(operator, scope)
+                    && !ops_chooser::operator_rebound(self, operator, scope)
+            });
+        // Infer all computed subscript arguments along the path so diagnostics
+        // and side effects inside intermediate `[` / `[[` steps are not dropped.
+        let mut current_receiver = Some(root_type.clone());
+        for step in &steps {
+            if !matches!(step.kind, IndexKind::Dollar | IndexKind::Slot) {
+                let always_forced = operators_base
+                    && current_receiver
+                        .as_ref()
+                        .is_some_and(|ty| ty.class.is_classless() && !ty.class.storage_proxy);
+                self.infer_subscript_args(step.args, always_forced, scope);
+            }
+            current_receiver = match step.name.as_deref() {
+                Some(field) => current_receiver
+                    .as_ref()
+                    .and_then(|ty| ty.columns.as_ref())
+                    .and_then(|schema| schema.get(field)),
+                None => None,
+            };
+        }
+        if !root_type.class.contains("data.frame") && !operators_base {
             scope.insert(root, RType::unknown());
             return true;
         }
@@ -853,6 +895,12 @@ impl Checker {
                 let Some(root_type) = scope.get(root_name).cloned() else {
                     return false;
                 };
+                if root_type.mode != Mode::List
+                    || (!root_type.class.is_classless() && !root_type.class.contains("data.frame"))
+                    || root_type.class.storage_proxy
+                {
+                    return false;
+                }
                 if root_type.class.contains("data.frame") {
                     if let Some(schema) = &root_type.columns {
                         if schema.complete

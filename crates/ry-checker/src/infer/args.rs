@@ -153,13 +153,10 @@ pub(crate) fn eval_mode_for_arg(
     let parameter = bindings
         .param_for_arg
         .get(index)?
+        .or(bindings.dots)
         .and_then(|parameter_index| sig.params.get(parameter_index))
-        .map(|param| param.name.as_str())
-        .unwrap_or("...");
-    sig.eval
-        .get(parameter)
-        .copied()
-        .or_else(|| sig.eval.get("...").copied())
+        .map(|param| param.name.as_str())?;
+    sig.eval.get(parameter).copied()
 }
 
 pub(crate) fn argument_eval_mode(

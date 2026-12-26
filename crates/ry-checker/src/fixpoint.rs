@@ -400,6 +400,7 @@ impl Checker {
                     .copied()
                     .filter(|index| pending.remove(index))
                     .collect();
+                let mut external_bottom_readers: HashSet<usize> = HashSet::new();
                 let mut budget = MAX_FIXPOINT_DEPTH * component.len();
                 loop {
                     let mut changed = Vec::new();
@@ -417,6 +418,7 @@ impl Checker {
                         budget -= 1;
                         visited[index] = true;
                         sig_dirty[index] = true;
+                        external_bottom_readers.remove(&index);
                         computed_signatures.remove(&names[index]);
                         *self.refinement_reads.get_mut() = Some(std::mem::take(&mut reads));
                         let result = self.refine_fn_return(&names[index]);
@@ -460,6 +462,13 @@ impl Checker {
                         let read_bottom = reads
                             .iter()
                             .any(|slot| self.uncomputed_returns.contains(slot));
+                        let read_external_bottom = reads.iter().any(|slot| {
+                            self.uncomputed_returns.contains(slot)
+                                && !owners[*slot].iter().any(|&owner| component_of[owner] == id)
+                        });
+                        if read_external_bottom {
+                            external_bottom_readers.insert(index);
+                        }
                         for dependency in reads.drain(..) {
                             callers[dependency].insert(index);
                         }
@@ -474,19 +483,28 @@ impl Checker {
                             changed.push((index, slots[index]));
                         }
                     } else {
-                        // Members still at bottom only reach each other.
-                        // Before the read graph is known, revisit them in the
-                        // next pass; afterwards no path returns a known value.
+                        // Members still at bottom only reach each other unless
+                        // they depend on an uncomputed callee outside this
+                        // component (e.g. a newly discovered edge after a prior
+                        // bottom callee unblocked reachability, or a freshly
+                        // unpruned SCC not yet grouped into one component) or
+                        // were re-queued into `pending` (e.g. via cycle wake).
                         let stuck: Vec<usize> = component
                             .iter()
                             .copied()
                             .filter(|&member| self.uncomputed_returns.contains(&slots[member]))
                             .collect();
-                        if passes == 1 {
-                            pending.extend(stuck);
+                        if stuck.is_empty() {
                             break;
                         }
-                        if stuck.is_empty() {
+                        let defer_stuck = passes == 1
+                            || stuck.iter().any(|member| {
+                                pending.contains(member)
+                                    || external_bottom_readers.contains(member)
+                                    || !visited[*member]
+                            });
+                        if defer_stuck {
+                            pending.extend(stuck);
                             break;
                         }
                         for member in stuck {

@@ -418,7 +418,7 @@ fn missing_cycle_dynamic_and_local_true_degrade_conservatively() {
             report
                 .events
                 .iter()
-                .any(|e| e.fallback.as_ref().is_some_and(&check_reason)),
+                .any(|e| e.fallback.as_ref().is_some_and(check_reason)),
             "{name}: expected matching fallback event, got {:?}",
             report.events
         );

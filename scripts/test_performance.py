@@ -98,6 +98,43 @@ class PerformanceReportTests(unittest.TestCase):
         self.assertNotIn('server/startup-p95', by_name)
         self.assertEqual(len(rows), 12)
 
+    def test_sizes_files_replace_on_disk_artifacts_and_validate(self):
+        for path in (
+            'target/release/ry',
+            'editors/code/dist/extension.js',
+            'editors/code/ry.vsix',
+            'editors/zed/target/wasm32-wasip2/release/zed_ry.wasm',
+        ):
+            (self.root / path).unlink()
+        cli_sizes = self.root / 'sizes-cli.json'
+        zed_sizes = self.root / 'sizes-zed.json'
+        cli_sizes.write_text(json.dumps({
+            'cli/executable': 100,
+            'vscode/javascript': 200,
+            'vscode/vsix-without-server': 300,
+        }))
+        zed_sizes.write_text(json.dumps({'zed/wasm': 400}))
+        rows = collect(self.root, sizes_files=[cli_sizes, zed_sizes])
+        self.assertEqual(
+            [(row['name'], row['value']) for row in rows[1:]],
+            [
+                ('cli/executable', 100),
+                ('vscode/javascript', 200),
+                ('vscode/vsix-without-server', 300),
+                ('zed/wasm', 400),
+            ],
+        )
+        with self.assertRaisesRegex(ValueError, 'Missing or unexpected'):
+            collect(self.root, sizes_files=[cli_sizes])
+        dup = self.root / 'dup.json'
+        dup.write_text(json.dumps({'zed/wasm': 400}))
+        with self.assertRaisesRegex(ValueError, 'Duplicate artifact size'):
+            collect(self.root, sizes_files=[cli_sizes, zed_sizes, dup])
+        zero = self.root / 'zero.json'
+        zero.write_text(json.dumps({'zed/wasm': 0}))
+        with self.assertRaisesRegex(ValueError, 'Empty or invalid'):
+            collect(self.root, sizes_files=[cli_sizes, zero])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -104,7 +104,14 @@ for flag in ${raw_base_flags[@]+"${raw_base_flags[@]}"}; do
 done
 
 gen_flags=(${base_flags[@]+"${base_flags[@]}"} ${dist_flags[@]+"${dist_flags[@]}"} "-Cprofile-generate=$work/raw")
-CARGO_ENCODED_RUSTFLAGS="$(join_encoded_flags "${gen_flags[@]}")" CARGO_TARGET_DIR="$work/target" \
+# The instrumented binary is only used to collect edge counts and is deleted
+# right after merging the profile. Thin LTO + parallel codegen cuts the
+# training build by ~3x while keeping full fat LTO + codegen-units=1 on the
+# final shipped `dist build` binary.
+CARGO_ENCODED_RUSTFLAGS="$(join_encoded_flags "${gen_flags[@]}")" \
+  CARGO_TARGET_DIR="$work/target" \
+  CARGO_PROFILE_DIST_LTO=thin \
+  CARGO_PROFILE_DIST_CODEGEN_UNITS=16 \
   cargo build --profile dist --locked -p ry-cli --target "$target"
 ry=$work/target/$target/dist/ry$exe
 

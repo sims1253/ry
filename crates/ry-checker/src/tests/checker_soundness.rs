@@ -444,6 +444,44 @@ fn f142_nested_record_path_infers_subscripts_checks_rebind_and_guards_root() {
         !cfg_sub_diags.iter().any(|d| d.code == "RY061"),
         "outer `$<-` on classed root must not emit RY061: {cfg_sub_diags:?}"
     );
+
+    // Creating a new data-frame column through a classed list root must not
+    // emit false-positive RY060 on the intermediate column step, while genuine
+    // RY061 on deeper atomic `$` reads and RY060 inside subscript arguments
+    // must still fire.
+    for case in [
+        "s$df$fresh[1:3] <- 1\n",
+        "s$df$fresh[s$df$a > 1] <- \"hi\"\n",
+        "s$df$fresh$x <- 1\n",
+        "s$df$fresh[[\"x\"]] <- list(1)\n",
+        "s$df[[\"fresh\"]][s$df$a > 1] <- \"hi\"\n",
+    ] {
+        let src =
+            format!("s <- structure(list(df = data.frame(a = 1:3)), class = \"cfg\")\n{case}");
+        let diags = check(&src);
+        assert!(
+            diags.is_empty(),
+            "creating new data-frame column through classed list should be clean for `{case}`: {diags:?}"
+        );
+    }
+
+    let deep_atomic_diags = check(
+        "s <- structure(list(meta = \"v1\"), class = \"cfg\")\n\
+         s$meta$version$major <- 2L\n",
+    );
+    assert!(
+        deep_atomic_diags.iter().any(|d| d.code == "RY061"),
+        "deeper `$` read on atomic field in classed list must still report RY061: {deep_atomic_diags:?}"
+    );
+
+    let sub_ry060_diags = check(
+        "s <- structure(list(df = data.frame(a = 1:3)), class = \"cfg\")\n\
+         s$df$fresh[s$df$missing > 1] <- \"hi\"\n",
+    );
+    assert!(
+        sub_ry060_diags.iter().any(|d| d.code == "RY060"),
+        "genuine RY060 inside subscript argument must still fire: {sub_ry060_diags:?}"
+    );
 }
 
 #[test]

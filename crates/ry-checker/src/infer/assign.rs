@@ -815,8 +815,32 @@ impl Checker {
                 base, kind, args, ..
             } = target
             {
+                let mut base_index_spans = Vec::new();
+                let mut cursor = base.as_ref();
+                while let Expr::Index {
+                    base: inner, span, ..
+                } = cursor
+                {
+                    base_index_spans.push(*span);
+                    cursor = inner.as_ref();
+                }
                 let emitted = self.diagnostics.len();
                 self.infer(base, scope);
+                // Intermediate steps on the target's base spine (`s$df$fresh[1:3] <- 1`,
+                // `s$df[["fresh"]][...] <- 1`) may create a new column via nested
+                // replacement (`$<-`/`[[<-`), so suppress `RY060` emitted directly on
+                // those spine nodes while preserving `RY061`, `RY010`, and any `RY060`
+                // inside computed subscript arguments.
+                let mut idx = emitted;
+                while idx < self.diagnostics.len() {
+                    if self.diagnostics[idx].code == "RY060"
+                        && base_index_spans.contains(&self.diagnostics[idx].span)
+                    {
+                        self.diagnostics.remove(idx);
+                    } else {
+                        idx += 1;
+                    }
+                }
                 if !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
                     self.infer_subscript_args(args, false, scope);
                 }

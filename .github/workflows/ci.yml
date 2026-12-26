@@ -18,10 +18,117 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-D warnings"
+  # Line tables preserve file:line backtraces while cutting debuginfo size,
+  # link time, and rust-cache footprint across all debug CI jobs.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # Ephemeral CI runners do not benefit from incremental compilation artifacts;
+  # disabling them speeds up compiles and keeps rust-cache smaller.
+  CARGO_INCREMENTAL: "0"
 
 jobs:
+  # Fail-open path classifier for pull requests: push runs on main execute
+  # every job unconditionally; PRs skip only jobs whose inputs are untouched
+  # (for example zed-extension when editors/zed/ did not change, or dist-check
+  # when release metadata did not change). The Check aggregator enforces that
+  # any job whose gate is true must succeed rather than be skipped.
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      rust: ${{ steps.classify.outputs.rust }}
+      oracle: ${{ steps.classify.outputs.oracle }}
+      zed: ${{ steps.classify.outputs.zed }}
+      dist: ${{ steps.classify.outputs.dist }}
+    steps:
+      - name: Classify changed files
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ] || [ -z "$PR_NUMBER" ]; then
+            {
+              echo "rust=true"
+              echo "oracle=true"
+              echo "zed=true"
+              echo "dist=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Fail open if the PR file list cannot be fetched or is truncated.
+          if ! files=$(gh api "repos/${REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename'); then
+            echo "Warning: failed to list PR files; running all jobs." >&2
+            {
+              echo "rust=true"
+              echo "oracle=true"
+              echo "zed=true"
+              echo "dist=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          count=$(printf '%s\n' "$files" | grep -c . || true)
+          if [ "$count" -eq 0 ] || [ "$count" -ge 3000 ]; then
+            {
+              echo "rust=true"
+              echo "oracle=true"
+              echo "zed=true"
+              echo "dist=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          rust=false
+          oracle=false
+          zed=false
+          dist=false
+
+          while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            # Any file outside docs/editor-only paths exercises Rust CI.
+            case "$path" in
+              docs/*|editors/*|README.md|CHANGELOG.md|LICENSE|LICENSE-*|CONTRIBUTING.md|.github/ISSUE_TEMPLATE/*|.github/PULL_REQUEST_TEMPLATE*)
+                ;;
+              *)
+                rust=true
+                ;;
+            esac
+            case "$path" in
+              crates/*|Cargo.toml|Cargo.lock|.github/workflows/ci.yml)
+                oracle=true
+                ;;
+            esac
+            case "$path" in
+              editors/zed/*|.github/workflows/ci.yml)
+                zed=true
+                ;;
+            esac
+            case "$path" in
+              dist-workspace.toml|Cargo.toml|Cargo.lock|scripts/release/*|.github/build-setup.yml|.github/workflows/release.yml|.github/workflows/ci.yml)
+                dist=true
+                ;;
+            esac
+          done <<< "$files"
+
+          echo "Changed files ($count): rust=$rust oracle=$oracle zed=$zed dist=$dist"
+          {
+            echo "rust=$rust"
+            echo "oracle=$oracle"
+            echo "zed=$zed"
+            echo "dist=$dist"
+          } >> "$GITHUB_OUTPUT"
+
   msrv:
     name: MSRV
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -36,6 +143,8 @@ jobs:
 
   build-test:
     name: Build & test
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
     runs-on: ubuntu-latest
     # p90 was about 9 minutes over 100 runs while this job also ran clippy
     # and the release-mode perf tests, which now have their own jobs.
@@ -48,28 +157,54 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build
-        run: cargo build --locked --workspace --all-targets
+      # `cargo test --workspace` compiles all libraries, binaries used by
+      # integration tests (including target/debug/ry), and tests in one pass;
+      # MSRV and Lint already check benches and examples via --all-targets.
       - name: Test
         run: cargo test --locked --workspace
-      - name: Script unit tests
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'
-      - name: Embedded typeshed inference gate
+      - name: Script unit tests and embedded typeshed gate
         run: |
-          commit=$(sed -n 's/^commit: //p' crates/ry-typeshed/vendor/SOURCE)
-          if [ -z "$commit" ]; then
-            echo "::error::crates/ry-typeshed/vendor/SOURCE has no 'commit:' line."
-            exit 1
+          set -euo pipefail
+          if [ ! -x target/debug/ry ]; then
+            cargo build --locked -p ry-cli --bin ry
           fi
-          rm -rf /tmp/r-typeshed-embedded
-          git clone --quiet --filter=blob:none https://github.com/sims1253/r-typeshed /tmp/r-typeshed-embedded
-          git -C /tmp/r-typeshed-embedded checkout --quiet "$commit"
-          scripts/test_embedded_typeshed.sh target/debug/ry /tmp/r-typeshed-embedded
+
+          (
+            python3 -m unittest discover -s scripts -p 'test_*.py'
+          ) > "$RUNNER_TEMP/script-tests.log" 2>&1 &
+          pid_scripts=$!
+
+          (
+            commit=$(sed -n 's/^commit: //p' crates/ry-typeshed/vendor/SOURCE)
+            if [ -z "$commit" ]; then
+              echo "::error::crates/ry-typeshed/vendor/SOURCE has no 'commit:' line."
+              exit 1
+            fi
+            rm -rf /tmp/r-typeshed-embedded
+            git clone --quiet --filter=blob:none https://github.com/sims1253/r-typeshed /tmp/r-typeshed-embedded
+            git -C /tmp/r-typeshed-embedded checkout --quiet "$commit"
+            scripts/test_embedded_typeshed.sh target/debug/ry /tmp/r-typeshed-embedded
+          ) > "$RUNNER_TEMP/embedded-gate.log" 2>&1 &
+          pid_embedded=$!
+
+          status=0
+          if ! wait "$pid_scripts"; then status=1; fi
+          if ! wait "$pid_embedded"; then status=1; fi
+
+          echo "::group::Script unit tests"
+          cat "$RUNNER_TEMP/script-tests.log"
+          echo "::endgroup::"
+          echo "::group::Embedded typeshed inference gate"
+          cat "$RUNNER_TEMP/embedded-gate.log"
+          echo "::endgroup::"
+          exit "$status"
 
   # Separate from Build & test so a format or lint error fails in about a
   # minute instead of after the full test run.
   lint:
     name: Lint
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -95,6 +230,8 @@ jobs:
   # assertions do not share a runner with the workspace tests.
   perf:
     name: Performance regression tests
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -114,6 +251,8 @@ jobs:
   # silently breaking the next release. Catch that drift on every PR.
   dist-check:
     name: dist generate --check
+    needs: changes
+    if: ${{ needs.changes.outputs.dist == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -133,6 +272,8 @@ jobs:
   # build-test checks claim completeness without requiring R.
   oracle:
     name: Oracle (R)
+    needs: changes
+    if: ${{ needs.changes.outputs.oracle == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -150,46 +291,93 @@ jobs:
           # compile-from-source failures for purrr/mirai on ubuntu.
           use-public-rspm: true
       - name: Verify Rscript is on PATH
+        id: r-info
         # The oracle harness skips cleanly when Rscript is missing, which
         # would let the job pass with zero coverage. Guard against that.
         run: |
           Rscript --version
-      - name: Install R packages (oracle fixtures)
-        # Fail if fixture dependencies cannot be installed.
-        uses: r-lib/actions/setup-r-dependencies@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
+          {
+            echo "version=$(Rscript -e 'cat(as.character(getRversion()))')"
+            echo "lib=$RUNNER_TEMP/r-oracle-lib"
+          } >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/r-oracle-lib"
+      - name: Restore oracle R package cache
+        id: r-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          # carrier is purrr's SUGGESTED (not imported) dependency that
-          # in_parallel() hard-requires at call time (carrier::crate);
-          # without it in_parallel fixtures
-          # error even though requireNamespace("purrr") succeeds.
-          # The vec_cast oracle fixture probes requireNamespace("vctrs");
-          # vctrs arrives today only transitively (dplyr and ggplot2 both
-          # import it), so pin it directly rather than trusting that chain.
-          packages: |
-            any::purrr
-            any::mirai
-            any::carrier
-            any::dplyr
-            any::ggplot2
-            any::S7
-            any::rlang
-            any::data.table
-            any::testthat
-            any::vctrs
-            any::box
-            any::R6
-            any::MASS
+          path: ${{ steps.r-info.outputs.lib }}
+          key: oracle-r-libs-${{ runner.os }}-r${{ steps.r-info.outputs.version }}-v1-purrr-mirai-carrier-dplyr-ggplot2-S7-rlang-datatable-testthat-vctrs-box-R6-MASS
+      - name: Compile oracle tests and install R packages in parallel
+        env:
+          R_LIBS_USER: ${{ steps.r-info.outputs.lib }}
+          R_CACHE_HIT: ${{ steps.r-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+
+          # Build both oracle test binaries in a single Cargo invocation so
+          # workspace feature unification happens once instead of recompiling
+          # ry-checker a second time for ry-cli's facts_oracle.
+          (
+            cargo test --locked --no-run \
+              -p ry-checker --test oracle --test semantic_lists \
+              -p ry-cli --test e2e
+          ) > "$RUNNER_TEMP/oracle-build.log" 2>&1 &
+          pid_cargo=$!
+
+          # Overlap RSPM binary package installation with Rust compilation.
+          # carrier is purrr's SUGGESTED dependency required by in_parallel();
+          # vctrs is pinned directly for vec_cast fixtures.
+          (
+            if [ "$R_CACHE_HIT" != "true" ]; then
+              Rscript -e '
+                pkgs <- c("purrr", "mirai", "carrier", "dplyr", "ggplot2", "S7", "rlang", "data.table", "testthat", "vctrs", "box", "R6", "MASS")
+                missing <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
+                if (length(missing) > 0L) {
+                  install.packages(missing, lib = Sys.getenv("R_LIBS_USER"), Ncpus = max(1L, parallel::detectCores()))
+                }
+              '
+            else
+              echo "Oracle R packages restored from cache."
+            fi
+          ) > "$RUNNER_TEMP/oracle-r-install.log" 2>&1 &
+          pid_r=$!
+
+          status=0
+          if ! wait "$pid_cargo"; then status=1; fi
+          if ! wait "$pid_r"; then status=1; fi
+
+          echo "::group::Compile oracle test binaries"
+          cat "$RUNNER_TEMP/oracle-build.log"
+          echo "::endgroup::"
+          echo "::group::Install R packages (oracle fixtures)"
+          cat "$RUNNER_TEMP/oracle-r-install.log"
+          echo "::endgroup::"
+          exit "$status"
+      - name: Save oracle R package cache
+        if: ${{ github.ref == 'refs/heads/main' && steps.r-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ steps.r-info.outputs.lib }}
+          key: ${{ steps.r-cache.outputs.cache-primary-key }}
       - name: Verify oracle R packages are importable
+        env:
+          R_LIBS_USER: ${{ steps.r-info.outputs.lib }}
         # Missing fixture packages must not silently reduce CI coverage.
         run: |
           Rscript -e 'stopifnot(requireNamespace("purrr"), requireNamespace("mirai"), requireNamespace("carrier"), requireNamespace("dplyr"), requireNamespace("ggplot2"), requireNamespace("S7"), packageVersion("S7") >= "1.0.0", requireNamespace("rlang"), requireNamespace("data.table"), requireNamespace("testthat"), requireNamespace("vctrs"), requireNamespace("box"), requireNamespace("R6"), requireNamespace("MASS"))'
       # Typeshed auditing and stub generation moved to the r-typeshed
-      # repository together with the stubs; its CI covers them.
+      # repository together with the stubs; its CI covers them. Pass the same
+      # `-p ry-checker -p ry-cli` package set as the prebuild step so Cargo
+      # keeps one unified feature set and never recompiles ry-checker.
       - name: Oracle suite
-        run: cargo test --locked -p ry-checker --test oracle --test semantic_lists -- --include-ignored --nocapture
+        env:
+          R_LIBS_USER: ${{ steps.r-info.outputs.lib }}
+        run: cargo test --locked -p ry-checker -p ry-cli --test oracle --test semantic_lists -- --include-ignored --nocapture
       - name: dump-facts oracle
+        env:
+          R_LIBS_USER: ${{ steps.r-info.outputs.lib }}
         # `# oracle-facts:` fixtures: R arbitrates ry's exported facts (#858).
-        run: cargo test --locked -p ry-cli --test e2e facts_oracle -- --include-ignored --nocapture
+        run: cargo test --locked -p ry-checker -p ry-cli --test e2e facts_oracle -- --include-ignored --nocapture
 
   # The Zed extension is excluded from the root workspace because
   # zed_extension_api does not follow ry's MSRV (CONTRIBUTING.md), so
@@ -197,6 +385,8 @@ jobs:
   # builds and tests it through its own manifest.
   zed-extension:
     name: Zed extension
+    needs: changes
+    if: ${{ needs.changes.outputs.zed == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -218,19 +408,29 @@ jobs:
 
   # The ruleset requires this job by its name, `Check`, so adding, splitting
   # or renaming the jobs above needs no ruleset change. Add every new job to
-  # `needs`. It runs with always() and fails unless every job succeeded:
-  # GitHub reports a skipped required check as passing, so a cancelled or
-  # skipped job must still fail this one.
+  # `needs`. It runs with always() and fails unless every job that `changes`
+  # enabled succeeded: GitHub reports a skipped required check as passing, so
+  # a cancelled or unexpectedly skipped job still fails this one.
   check:
     name: Check
     if: ${{ always() }}
-    needs: [msrv, build-test, lint, perf, dist-check, oracle, zed-extension]
+    needs: [changes, msrv, build-test, lint, perf, dist-check, oracle, zed-extension]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every job to pass
+      - name: Require every enabled job to pass
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
+          set -euo pipefail
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
+          echo "$RESULTS" | jq -e '
+            .changes.result == "success"
+            and (if .changes.outputs.rust == "true" then .msrv.result == "success" else .msrv.result == "skipped" end)
+            and (if .changes.outputs.rust == "true" then .["build-test"].result == "success" else .["build-test"].result == "skipped" end)
+            and (if .changes.outputs.rust == "true" then .lint.result == "success" else .lint.result == "skipped" end)
+            and (if .changes.outputs.rust == "true" then .perf.result == "success" else .perf.result == "skipped" end)
+            and (if .changes.outputs.dist == "true" then .["dist-check"].result == "success" else .["dist-check"].result == "skipped" end)
+            and (if .changes.outputs.oracle == "true" then .oracle.result == "success" else .oracle.result == "skipped" end)
+            and (if .changes.outputs.zed == "true" then .["zed-extension"].result == "success" else .["zed-extension"].result == "skipped" end)
+          ' > /dev/null

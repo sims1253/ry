@@ -7,7 +7,8 @@
 #
 # <file-list> holds one path per line. Each output line is
 # `path<TAB>ACCEPT` or `path<TAB>REJECT<TAB>first line of R's message`,
-# in input order. Files are parsed without evaluation, in one process.
+# in input order. Files are parsed without evaluation; large batches on Unix
+# use forked workers via parallel::mclapply (override with RY_PARSE_ACCEPT_JOBS).
 
 args <- commandArgs(trailingOnly = TRUE)
 if (length(args) != 2L) {
@@ -47,7 +48,7 @@ detect_jobs <- function() {
     if (!is.na(val) && val >= 1L) return(val)
   }
   detected <- suppressWarnings(parallel::detectCores(logical = TRUE))
-  if (is.na(detected) || detected < 1L) 1L else as.integer(detected)
+  if (is.na(detected) || detected < 1L) 1L else max(1L, as.integer(detected %/% 2L))
 }
 
 jobs <- detect_jobs()

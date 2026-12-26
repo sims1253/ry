@@ -240,7 +240,7 @@ for diagnostic in diagnostics:
         relative = re.sub(r"^\./", "", raw_path)
     prefix = f"{relative}:{diagnostic['line']}:{diagnostic['column']} {diagnostic['code']}"
     stable.append(prefix)
-    message = " ".join(str(diagnostic["message"]).split())
+    message = re.sub(r"[ \t\r\n\f\v]+", " ", str(diagnostic["message"]).strip(" \t\r\n\f\v"))
     full.append(f"{prefix} {message}")
 
 def write_sorted(lines, path):
@@ -346,11 +346,13 @@ while IFS= read -r raw || [[ -n "${raw:-}" ]]; do
       echo "ecosystem: fetching $name at $pinned_ref"
       git -C "$package_dir" fetch --depth 1 origin "$pinned_ref"
     fi
+    status_out=""
     if [[ "$(git -C "$package_dir" rev-parse HEAD 2>/dev/null || true)" != "$pinned_ref" ]] ||
-      [[ -n "$(git -C "$package_dir" status --porcelain --untracked-files=all 2>/dev/null || true)" ]]; then
+      ! status_out="$(git -C "$package_dir" status --porcelain --untracked-files=all)" ||
+      [[ -n "$status_out" ]]; then
       git -C "$package_dir" checkout --detach --force "$pinned_ref"
-      git -C "$package_dir" clean -fdx
     fi
+    git -C "$package_dir" clean -fdx
   fi
 
   if [[ ! -d "$package_dir/R" ]]; then

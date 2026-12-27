@@ -27,7 +27,35 @@ def replay_rows(path):
     return rows
 
 
-def collect(root, activation=None, server_replay=None):
+ARTIFACT_PATHS = [
+    ('cli/executable', 'target/release/ry'),
+    ('vscode/javascript', 'editors/code/dist/extension.js'),
+    ('vscode/vsix-without-server', 'editors/code/ry.vsix'),
+    ('zed/wasm', 'editors/zed/target/wasm32-wasip2/release/zed_ry.wasm'),
+]
+
+
+def load_sizes(sizes_files):
+    sizes = {}
+    for path in sizes_files:
+        payload = json.loads(path.read_text())
+        if not isinstance(payload, dict):
+            raise ValueError(f'Invalid sizes file: {path}')
+        for name, size in payload.items():
+            if name in sizes:
+                raise ValueError(f'Duplicate artifact size: {name}')
+            if type(size) is not int or size <= 0:
+                raise ValueError(f'Empty or invalid artifact size: {name}')
+            sizes[name] = size
+    expected = {name for name, _ in ARTIFACT_PATHS}
+    if set(sizes) != expected:
+        raise ValueError(
+            f'Missing or unexpected artifact sizes: expected {sorted(expected)}, got {sorted(sizes)}'
+        )
+    return sizes
+
+
+def collect(root, activation=None, server_replay=None, sizes_files=None):
     results = []
     for estimate in sorted((root / 'target/criterion').glob('**/new/estimates.json')):
         benchmark = json.loads((estimate.parent / 'benchmark.json').read_text())
@@ -44,16 +72,16 @@ def collect(root, activation=None, server_replay=None):
         })
     if not results:
         raise ValueError('No Criterion estimates found; run the performance benchmark first')
-    for name, path in [
-        ('cli/executable', 'target/release/ry'),
-        ('vscode/javascript', 'editors/code/dist/extension.js'),
-        ('vscode/vsix-without-server', 'editors/code/ry.vsix'),
-        ('zed/wasm', 'editors/zed/target/wasm32-wasip2/release/zed_ry.wasm'),
-    ]:
-        size = (root / path).stat().st_size
-        if size == 0:
-            raise ValueError(f'Empty artifact: {path}')
-        results.append({'name': name, 'unit': 'bytes', 'value': size})
+    if sizes_files:
+        sizes = load_sizes(sizes_files)
+        for name, _ in ARTIFACT_PATHS:
+            results.append({'name': name, 'unit': 'bytes', 'value': sizes[name]})
+    else:
+        for name, path in ARTIFACT_PATHS:
+            size = (root / path).stat().st_size
+            if size == 0:
+                raise ValueError(f'Empty artifact: {path}')
+            results.append({'name': name, 'unit': 'bytes', 'value': size})
     if activation is not None:
         metrics = json.loads(activation.read_text())
         expected = {'vscode/activation', 'vscode/activation-to-first-diagnostic'}
@@ -73,6 +101,9 @@ if __name__ == '__main__':
     parser.add_argument('--root', type=Path, default=Path('.'))
     parser.add_argument('--activation', type=Path, required=True)
     parser.add_argument('--server-replay', type=Path)
+    parser.add_argument('--sizes-file', type=Path, action='append', dest='sizes_files')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    args.output.write_text(json.dumps(collect(args.root, args.activation, args.server_replay), indent=2) + '\n')
+    args.output.write_text(
+        json.dumps(collect(args.root, args.activation, args.server_replay, args.sizes_files), indent=2) + '\n'
+    )

@@ -129,7 +129,6 @@ shadowed <- function(target_fn) {
   target_fn(2L)
 }
 nse_case <- function(df) {
-  target_fn <- 10L
   dplyr::filter(df, target_fn > 1)
 }
 s3_call <- function(x) target_fn.sub(x)

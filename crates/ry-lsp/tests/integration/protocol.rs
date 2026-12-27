@@ -60,9 +60,10 @@ fn cli_and_run_with_publish_the_same_single_root_matrix() {
     };
     let fixture = |name: &str| FixtureProject::from_fixture(name).unwrap();
     let high = &["--min-confidence", "high"][..];
-    // The baseline rows put identical findings on both sides of
-    // suppression and the confidence threshold: the baseline count must be
-    // consumed after both, in both modes.
+    // `baseline-suppression` puts identical findings on both sides of
+    // suppression so the baseline count must be consumed after suppression;
+    // `baseline-min-confidence` pairs a medium-confidence finding with a
+    // baselined high-confidence finding so neither filter alone is quiet.
     let cases = [
         (
             fixture("filtering/ignore"),

@@ -409,30 +409,17 @@ fn self_span(node: tree_sitter::Node) -> Span {
     )
 }
 
-/// Find the namespace operator token (`::` or `:::`) among a
-/// `namespace_operator` node's anonymous children. Returns `None` if
-/// neither token is present (malformed input).
-fn namespace_op<'t>(n: Node<'t>, src: &str, scratch: &mut TreeCursor<'t>) -> Option<&'static str> {
-    scratch.reset(n);
-    if scratch.goto_first_child() {
-        loop {
-            let child = scratch.node();
-            if !child.is_named()
-                && let Some(t) = text_slice(child, src)
-            {
-                if t == ":::" {
-                    return Some(":::");
-                }
-                if t == "::" {
-                    return Some("::");
-                }
-            }
-            if !scratch.goto_next_sibling() {
-                break;
-            }
-        }
+/// Return the namespace operator token (`::` or `:::`) from a
+/// `namespace_operator` node's `operator` field, or `None` if malformed.
+fn namespace_op(n: Node, src: &str, ids: &GrammarIds) -> Option<&'static str> {
+    match n
+        .child_by_field_id(ids.f_operator)
+        .and_then(|op| text_slice(op, src))
+    {
+        Some(":::") => Some(":::"),
+        Some("::") => Some("::"),
+        _ => None,
     }
-    None
 }
 
 /// Convert a byte column within a single line to a character column.

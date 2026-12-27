@@ -217,11 +217,6 @@ impl TypeExpr {
                 )
             }
             Self::Enum(values) => {
-                if values.is_empty() || values.len() > MAX_ENUM_VALUES {
-                    return Err(DeclarationError::InvalidSyntax(format!(
-                        "enum must have 1 to {MAX_ENUM_VALUES} values"
-                    )));
-                }
                 let mut rendered = Vec::with_capacity(values.len());
                 for value in values {
                     if value.len() > MAX_PARAMETER_NAME_BYTES {

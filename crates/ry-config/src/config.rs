@@ -470,15 +470,6 @@ pub enum ScriptMode {
     Entrypoint,
 }
 
-impl ScriptMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Pooled => "pooled",
-            Self::Entrypoint => "entrypoint",
-        }
-    }
-}
-
 /// Curated rule selection preset for `profile` in `ry.toml` and `--profile`.
 ///
 /// Leaving `profile` unset keeps ry's built-in default (stable rules, plus
@@ -492,16 +483,6 @@ pub enum RuleProfile {
     Recommended,
     /// All rules, including opt-in and preview lints.
     Strict,
-}
-
-impl RuleProfile {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::ErrorsOnly => "errors-only",
-            Self::Recommended => "recommended",
-            Self::Strict => "strict",
-        }
-    }
 }
 
 /// Parsed contents of a `ry.toml` project config file. Missing fields take
@@ -648,7 +629,6 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Try to load a `ry.toml` from the given directory.
     /// Read and parse a specific `ry.toml` file.
     pub fn load_file(path: &Path) -> Result<Self, ConfigError> {
         let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {

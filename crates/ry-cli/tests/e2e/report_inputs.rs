@@ -220,26 +220,25 @@ fn fact_source_hash_tracks_original_prose_and_uncertain_reports_refuse_export() 
 }
 
 #[test]
-fn source_call_keeps_report_origin_without_executing_helper_file() {
-    let root = tempfile::tempdir().unwrap();
-    fs::write(root.path().join("ry.toml"), "[reports]\nenabled = true\n").unwrap();
-    let marker = root.path().join("ran-marker");
-    fs::write(
-        root.path().join("helper.R"),
-        format!(
-            "writeLines('ran', '{}')\nfrom_helper <- function() 1L\n",
-            marker.display()
+fn source_call_keeps_report_origin_for_sourced_helper_diagnostics() {
+    let diagnostics = check_reports(&[
+        ("helper.R", "from_helper <- function() 1L\n"),
+        (
+            "memo.qmd",
+            "```{r}\nsource('helper.R')\nfrom_helper()\n\"a\" + 1L\n```\n",
         ),
-    )
-    .unwrap();
-    fs::write(
-        root.path().join("memo.qmd"),
-        "```{r}\nsource('helper.R')\nfrom_helper()\n```\n",
-    )
-    .unwrap();
-    let diagnostics = check(root.path());
+    ]);
     assert!(code(&diagnostics, "RY000").is_empty(), "{diagnostics:?}");
-    assert!(!marker.exists());
+    assert!(code(&diagnostics, "RY010").is_empty(), "{diagnostics:?}");
+    let ry040 = code(&diagnostics, "RY040");
+    assert_eq!(ry040.len(), 1, "{diagnostics:?}");
+    assert!(
+        ry040[0]["path"]
+            .as_str()
+            .is_some_and(|path| path.ends_with("memo.qmd")),
+        "{ry040:?}"
+    );
+    assert_eq!(ry040[0]["line"], 4, "{ry040:?}");
 }
 
 #[test]

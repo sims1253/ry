@@ -1,6 +1,6 @@
 //! ry language server. Publishes the diagnostics `ry check` produces and
-//! offers inlay hints, hover, and suppression quick fixes. It has no
-//! navigation features. The transport and request dispatch live in the private
+//! offers inlay hints, hover, suppression quick fixes, and cross-file
+//! navigation. The transport and request dispatch live in the private
 //! `server` module, request handling in `backend`.
 //!
 //! The protocol uses stdout for JSON-RPC framing, so log output on stdout
@@ -25,8 +25,6 @@ pub mod test_seam {
     pub enum Seam {
         /// `parsed_file` after reading text/version/tree, before parsing.
         Parse,
-        /// One-shot signal after a `didChange` was applied and queued.
-        DidChange,
         /// The index writer's full scan, between its walk and its install.
         Scan,
     }
@@ -62,12 +60,11 @@ pub mod test_seam {
         armed: AtomicBool,
         arrived: Signal,
         release: Signal,
-        landed: Signal,
     }
 
     /// The gates of one server and the test driving it.
     #[derive(Clone, Default)]
-    pub struct Gates(Arc<[Gate; 3]>);
+    pub struct Gates(Arc<[Gate; 2]>);
 
     thread_local! {
         static GATES: std::cell::RefCell<Gates> = Default::default();
@@ -110,39 +107,15 @@ pub mod test_seam {
         gate(seam, |gate| gate.release.notify());
     }
 
-    /// Wait until the parked caller resumed past its decision point, or
-    /// until a one-shot signal seam fired. Panics after 30s.
-    pub fn wait_landed(seam: Seam) {
-        let landed = gate(seam, |gate| gate.landed.wait(WAIT_LIMIT));
-        assert!(landed, "{seam:?} never landed");
-    }
-
-    /// Park at `seam` when armed, for at most 30s. Returns whether the
-    /// caller parked.
-    pub(crate) fn pause(seam: Seam) -> bool {
+    /// Park at `seam` when armed, for at most 30s.
+    pub(crate) fn pause(seam: Seam) {
         let gates = current();
         let gate = &gates.0[seam as usize];
         if gate.armed.swap(false, Ordering::AcqRel) {
             gate.arrived.notify();
             // A test that never releases does not strand the caller.
             gate.release.wait(WAIT_LIMIT);
-            return true;
         }
-        false
-    }
-
-    /// Report that a caller parked at `seam` made its decision.
-    pub(crate) fn landed(seam: Seam) {
-        gate(seam, |gate| gate.landed.notify());
-    }
-
-    /// Fire a one-shot signal seam when armed.
-    pub(crate) fn signal(seam: Seam) {
-        gate(seam, |gate| {
-            if gate.armed.swap(false, Ordering::AcqRel) {
-                gate.landed.notify();
-            }
-        });
     }
 }
 

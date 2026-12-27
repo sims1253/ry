@@ -3,8 +3,8 @@
   "entries": [
     {
       "path": "diagnostic.R",
-      "code": "RY002",
-      "message": "`if` condition has length 2; R requires a length-1 condition",
+      "code": "RY033",
+      "message": "comparing `character` with `double`; R coerces the `double` value to character and compares lexicographically, which is rarely intended",
       "count": 1
     }
   ]

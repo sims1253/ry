@@ -2,6 +2,21 @@
 
 use super::*;
 
+/// How completely a [`ClassVector`] constrains a value's runtime `class`
+/// attribute (#818).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ClassOpenness {
+    /// Exact class vector (no additional classes beyond `names[..len]`).
+    #[default]
+    Exact,
+    /// Known leading prefix of the class vector (`names[..len]` are the first
+    /// `len` entries, possibly followed by superclasses or truncated entries).
+    Prefix,
+    /// Every class in `names[..len]` appears somewhere in the class vector
+    /// (as established by `inherits(x, c)` / `is.data.frame(x)`).
+    Contains,
+}
+
 /// S3 class attribute. Up to 4 class names. Class names are held as
 /// `Arc<str>` so a runtime-derived name (e.g. from `structure(class =
 /// my_var)`) does not require a global intern table; the `Arc` is cheap
@@ -28,21 +43,6 @@ use super::*;
 /// dispatch and `inherits()` also see the superclasses; the marker counts
 /// only while the first class still equals it. Equality compares it, so a
 /// proven instance never equals a plain guard of the same class.
-/// How completely a [`ClassVector`] constrains a value's runtime `class`
-/// attribute (#818).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ClassOpenness {
-    /// Exact class vector (no additional classes beyond `names[..len]`).
-    #[default]
-    Exact,
-    /// Known leading prefix of the class vector (`names[..len]` are the first
-    /// `len` entries, possibly followed by superclasses or truncated entries).
-    Prefix,
-    /// Every class in `names[..len]` appears somewhere in the class vector
-    /// (as established by `inherits(x, c)` / `is.data.frame(x)`).
-    Contains,
-}
-
 #[derive(Debug, Clone, Eq, Default)]
 pub struct ClassVector {
     pub names: [Option<Arc<str>>; 4],
@@ -114,16 +114,6 @@ impl ClassVector {
             guarded: true,
             openness: ClassOpenness::Contains,
             ..ClassVector::single(name)
-        }
-    }
-
-    /// A leading-prefix class vector constraint (`<c1, c2, ...>`, #818).
-    /// Marked `guarded` because the trailing superclasses are open.
-    pub fn prefix(names: &[&str]) -> Self {
-        ClassVector {
-            guarded: true,
-            openness: ClassOpenness::Prefix,
-            ..ClassVector::from_slice(names)
         }
     }
 

@@ -87,7 +87,7 @@ cargo test -p ry-cli --test e2e editor_playground
 <!-- playground-diagnostics:start -->
 | File | Errors | Warnings | Code at line:column |
 | :--- | ---: | ---: | :--- |
-| R/broken.R | 4 | 0 | RY000@16:12; RY000@16:24; RY000@16:29; RY000@18:1 |
+| R/broken.R | 4 | 0 | RY000@14:12; RY000@14:24; RY000@14:29; RY000@16:1 |
 | R/daily-report.R | 0 | 1 | RY010@43:51 |
 | R/menu.R | 0 | 0 | none |
 | R/prices.R | 0 | 0 | none |

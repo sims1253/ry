@@ -660,7 +660,7 @@ fn pipe_rhs_violation<'t>(
         NodeKind::ForStatement => Some(unsupported_pipe_head_message("for")),
         NodeKind::RepeatStatement => Some(unsupported_pipe_head_message("repeat")),
         NodeKind::NamespaceOperator => Some(unsupported_pipe_head_message(
-            namespace_op(rhs, src, scratch).unwrap_or("::"),
+            namespace_op(rhs, src, ids).unwrap_or("::"),
         )),
         // Every other expression shape (symbols, literals, operators)
         // is not a call R can rewrite.

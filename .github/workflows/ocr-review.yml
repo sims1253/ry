@@ -56,6 +56,10 @@ jobs:
   code-review:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # Prevent the pinned CLI's detached background self-updater from racing
+      # /usr/local/bin/ocr mid-step (#540).
+      OCR_NO_UPDATE: "1"
     # Keep in sync with the concurrency group. Bot comments are excluded
     # because a PAT or App token, unlike GITHUB_TOKEN, would trigger runs.
     if: |
@@ -107,38 +111,8 @@ jobs:
             core.setOutput('head_sha', pullRequest.head.sha);
             core.setOutput('title', pullRequest.title);
 
-      # The action's global npm install of the CLI breaks intermittently
-      # (#540). continue-on-error leaves the job status to the retry below.
       - name: Run OpenCodeReview
         id: ocr
-        continue-on-error: true
-        uses: alibaba/open-code-review@9cb5ae13aa2a842e0f03e5638e5ac2f00df56931 # v1.14.14
-        # Keep in sync with the retry step's inputs.
-        with:
-          llm_url: ${{ secrets.OCR_LLM_URL }}
-          llm_auth_token: ${{ secrets.OCR_LLM_AUTH_TOKEN }}
-          llm_model: ${{ vars.OCR_LLM_MODEL || secrets.OCR_LLM_MODEL }}
-          llm_use_anthropic: ${{ vars.OCR_LLM_USE_ANTHROPIC || 'false' }}
-          effort: high
-          # 'max' works only on the OpenAI-compatible protocol.
-          llm_reasoning_effort: max
-          # The action's default body disables thinking, which GLM thinking
-          # models reject with 400 code 1210. An empty body keeps only the
-          # reasoning_effort above (#851).
-          llm_extra_body: '{}'
-          stream_progress: 'true'
-          background: ${{ steps.pr-context.outputs.title || github.event.pull_request.title }}
-          # Set only for issue_comment. The action reads pull_request events.
-          base_ref: ${{ steps.pr-context.outputs.base_ref }}
-          head_sha: ${{ steps.pr-context.outputs.head_sha }}
-          # Pins the CLI. Dependabot bumps only the action version.
-          ocr_version: '1.12.6'
-
-      # A second run reinstalls the CLI. success() skips it when an earlier
-      # step failed.
-      - name: Run OpenCodeReview (retry)
-        id: ocr-retry
-        if: success() && steps.ocr.outcome == 'failure'
         uses: alibaba/open-code-review@9cb5ae13aa2a842e0f03e5638e5ac2f00df56931 # v1.14.14
         with:
           llm_url: ${{ secrets.OCR_LLM_URL }}
@@ -159,16 +133,3 @@ jobs:
           head_sha: ${{ steps.pr-context.outputs.head_sha }}
           # Pins the CLI. Dependabot bumps only the action version.
           ocr_version: '1.12.6'
-          # The first attempt already claimed the run-scoped artifact name.
-          upload_artifacts: 'false'
-
-      # Tell the #540 flake (broken or missing ocr bin) from a review error.
-      - name: Triage OCR failure
-        if: failure() && steps.ocr-retry.outcome == 'failure'
-        shell: bash
-        run: |
-          if ! command -v ocr >/dev/null 2>&1 || ! ocr version >/dev/null 2>&1; then
-            echo "::error title=OCR infra flake::the ocr CLI is broken or absent on the runner after two attempts (known npm bin instability, #540) — not a review finding; the first attempt's ocr-review-result artifact holds the failure-time stderr; rerun the failed jobs or fall back to the #539 substitution protocol (CodeRabbit + pullfrog + Greptile coverage)"
-          else
-            echo "::error title=OCR review failure::ocr itself ran; the failure above is a genuine review error, not the #540 infra flake — read the review step's log and the uploaded artifacts"
-          fi

@@ -9,11 +9,6 @@ export const EXTENSION_ROOT_DIR =
     : path.dirname(__dirname);
 
 /**
- * Extension ID on the marketplaces (`<publisher>.<name>`).
- */
-export const RY_EXTENSION_ID = "scholzmx.ry-checker";
-
-/**
  * The VS Code settings namespace (`ry.*`).
  */
 export const RY_SETTINGS_NAMESPACE = "ry";

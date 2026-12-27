@@ -169,7 +169,6 @@ if [[ -n "${RY_BINARY:-}" ]]; then
   fi
 else
   require_command cargo
-  require_command python3
   # Always ask Cargo for the current release binary. Checking only whether the
   # path exists can silently run an executable built from an older checkout,
   # then regenerate reviewed reports that disagree with clean CI. Resolve the
@@ -489,7 +488,6 @@ if ! $local_only; then
   audit_corpus_path="$(cd "$(dirname "$audit_corpus")" && pwd -P)/$(basename "$audit_corpus")"
   posit_corpus_path="$(cd "$(dirname "$posit_corpus")" && pwd -P)/$(basename "$posit_corpus")"
   if [[ "$audit_corpus_path" == "$posit_corpus_path" ]]; then
-    require_command python3
     message_mode=update
     $check && message_mode=check
     python3 "$ecosystem_dir/posit_messages.py" "$message_mode" \
@@ -507,7 +505,6 @@ fi
 # (tab-separated); only their .R files under the listed directories are
 # fetched. The ledger ratchets counts and every disagreeing file.
 if ! $local_only; then
-  require_command python3
   parse_sources=()
   for name in "${root_packages[@]}"; do
     parse_sources+=("$name=$cache_dir/$name")

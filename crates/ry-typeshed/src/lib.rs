@@ -16,7 +16,7 @@ use std::sync::{Arc, OnceLock};
 use thiserror::Error;
 
 mod standard_packages;
-pub use standard_packages::{STANDARD_PACKAGES, StandardSymbolFlags};
+pub use standard_packages::{FxHasher, STANDARD_PACKAGES, StandardSymbolFlags};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -589,14 +589,11 @@ struct PackageSpec {
 #[derive(Clone, Copy)]
 struct StubFlags {
     injects: bool,
-    captures_promise: bool,
     s3_methods: bool,
     partial: bool,
     network_call: bool,
     format_template: bool,
-    eval: bool,
     schema_semantics: bool,
-    assertion: bool,
     attaches: bool,
     datasets: bool,
 }
@@ -647,24 +644,8 @@ pub fn packages_with_injects() -> &'static [&'static str] {
     PACKAGES_WITH_INJECTS
 }
 
-pub fn packages_with_captures_promise() -> &'static [&'static str] {
-    PACKAGES_WITH_CAPTURES_PROMISE
-}
-
 pub fn packages_with_s3_methods() -> &'static [&'static str] {
     PACKAGES_WITH_S3_METHODS
-}
-
-pub fn packages_with_eval() -> &'static [&'static str] {
-    PACKAGES_WITH_EVAL
-}
-
-pub fn packages_with_schema_semantics() -> &'static [&'static str] {
-    PACKAGES_WITH_SCHEMA_SEMANTICS
-}
-
-pub fn packages_with_assertion() -> &'static [&'static str] {
-    PACKAGES_WITH_ASSERTION
 }
 
 /// Embedded non-base packages whose stub declares a non-empty `eval` map for
@@ -994,7 +975,7 @@ pub struct FunctionSig {
     /// Set on the signatures of a stub degraded for version drift (#811) or
     /// trust threshold (#994): the checker skips the marked claims while
     /// modelling everything else about the call as before. Read through
-    /// [`FunctionSig::is_degraded`], [`FunctionSig::is_return_degraded`], or
+    /// [`FunctionSig::is_return_degraded`] or
     /// [`FunctionSig::are_params_degraded`], which record the read.
     #[serde(skip)]
     pub degraded: DegradedMark,
@@ -1058,12 +1039,6 @@ impl FunctionSig {
         }
     }
 
-    /// Whether any claim on this signature is degraded (#811, #994). A `true`
-    /// answer also sets the stub's shared use flag.
-    pub fn is_degraded(&self) -> bool {
-        self.degraded.consult()
-    }
-
     /// Whether this signature's return type claims are degraded (#811, #994).
     pub fn is_return_degraded(&self) -> bool {
         self.degraded.consult_return()
@@ -1096,16 +1071,14 @@ pub struct PackageNamespaceInventory {
     pub internals: BTreeSet<String>,
 }
 
-/// Lazily initialized, clone-sharing FxHash indexes over a [`Typeshed`]'s
-/// `globals` lists (`ambient`, `ambient_functions`, `s3_generics`,
-/// `s3_split_denylist`), schema-effect function names, and `standard_packages`
-/// overrides.
+/// Lazily initialized FxHash indexes over a frozen [`Typeshed`]'s
+/// `globals` lists (`ambient`, `ambient_functions`, `s3_generics`) and
+/// schema-effect function names.
 #[derive(Debug)]
 struct GlobalsIndex {
     ambient: standard_packages::FxHashSet<String>,
     ambient_functions: standard_packages::FxHashSet<String>,
     s3_generics: standard_packages::FxHashSet<String>,
-    s3_split_denylist: standard_packages::FxHashSet<String>,
     schema_semantics_fns: standard_packages::FxHashSet<String>,
 }
 
@@ -1116,8 +1089,8 @@ struct TypeshedIndexCache {
     /// `false` and clear cached indexes so callers can mutate public fields on
     /// owned or cloned `Typeshed` values without reading stale answers.
     frozen: bool,
-    standard: OnceLock<Arc<standard_packages::FxHashMap<String, StandardSymbolFlags>>>,
-    globals: OnceLock<Arc<GlobalsIndex>>,
+    standard: OnceLock<Box<standard_packages::FxHashMap<String, StandardSymbolFlags>>>,
+    globals: OnceLock<Box<GlobalsIndex>>,
 }
 
 impl Clone for TypeshedIndexCache {
@@ -1211,11 +1184,10 @@ impl Typeshed {
                     schema_semantics_fns.insert(name.clone());
                 }
             }
-            Arc::new(GlobalsIndex {
+            Box::new(GlobalsIndex {
                 ambient: to_set(&self.globals.ambient),
                 ambient_functions: to_set(&self.globals.ambient_functions),
                 s3_generics: to_set(&self.globals.s3_generics),
-                s3_split_denylist: to_set(&self.globals.s3_split_denylist),
                 schema_semantics_fns,
             })
         })
@@ -1267,24 +1239,6 @@ impl Typeshed {
         }
     }
 
-    /// O(1) membership check in `self.globals.s3_split_denylist` for
-    /// process-cached stubs, falling back to a direct read on mutable/cloned
-    /// instances.
-    #[inline]
-    pub fn has_s3_split_denylist(&self, name: &str) -> bool {
-        if self.globals.s3_split_denylist.is_empty() {
-            return false;
-        }
-        if self.indexes.frozen {
-            self.globals_index().s3_split_denylist.contains(name)
-        } else {
-            self.globals
-                .s3_split_denylist
-                .iter()
-                .any(|item| item == name)
-        }
-    }
-
     /// O(1) check whether `self.functions` defines `name` with
     /// [`FunctionSig::has_schema_semantics`] on process-cached stubs, falling
     /// back to a direct lookup on mutable/cloned instances.
@@ -1318,7 +1272,7 @@ impl Typeshed {
             );
         }
         let index = self.indexes.standard.get_or_init(|| {
-            Arc::new(standard_packages::build_custom_index(
+            Box::new(standard_packages::build_custom_index(
                 &self.standard_packages,
                 self.uses_builtin_standard_tables(),
             ))
@@ -1633,12 +1587,6 @@ pub fn package_has_injects(name: &str) -> bool {
     embedded_stub_flags(name).is_some_and(|flags| flags.injects)
 }
 
-/// Whether the embedded stub for `name` mentions the evaluation mode
-/// `captures_promise`. Same contract as [`package_has_injects`].
-pub fn package_has_captures_promise(name: &str) -> bool {
-    embedded_stub_flags(name).is_some_and(|flags| flags.captures_promise)
-}
-
 /// Whether the embedded stub for `name` mentions an `s3_methods` field.
 /// Same contract as [`package_has_injects`].
 pub fn package_has_s3_methods(name: &str) -> bool {
@@ -1657,23 +1605,11 @@ pub fn package_has_format_template(name: &str) -> bool {
     embedded_stub_flags(name).is_some_and(|flags| flags.format_template)
 }
 
-/// Whether the embedded stub for `name` mentions an `eval` field.
-/// Same contract as [`package_has_injects`].
-pub fn package_has_eval(name: &str) -> bool {
-    embedded_stub_flags(name).is_some_and(|flags| flags.eval)
-}
-
 /// Whether the embedded stub for `name` may declare schema semantics
 /// (`schema_effect`, `data_mask`, or `tidy_select`). Same contract as
 /// [`package_has_injects`].
 pub fn package_has_schema_semantics(name: &str) -> bool {
     embedded_stub_flags(name).is_some_and(|flags| flags.schema_semantics)
-}
-
-/// Whether the embedded stub for `name` mentions an `assertion` field.
-/// Same contract as [`package_has_injects`].
-pub fn package_has_assertion(name: &str) -> bool {
-    embedded_stub_flags(name).is_some_and(|flags| flags.assertion)
 }
 
 /// Whether the embedded stub for `name` mentions an `attaches` field.
@@ -3297,20 +3233,6 @@ mod tests {
                 !declares_injects || package_has_injects(name),
                 "{name}: declares injects but the prefilter misses it"
             );
-            let declares_capture = typeshed
-                .functions
-                .values()
-                .chain(typeshed.s3_methods.values())
-                .any(|signature| {
-                    signature
-                        .eval
-                        .values()
-                        .any(|mode| *mode == EvalMode::CapturesPromise)
-                });
-            assert!(
-                !declares_capture || package_has_captures_promise(name),
-                "{name}: declares captures_promise but the prefilter misses it"
-            );
             assert!(
                 typeshed.s3_methods.is_empty() || package_has_s3_methods(name),
                 "{name}: declares s3_methods but the prefilter misses it"
@@ -3325,15 +3247,10 @@ mod tests {
         for name in ["R6", "S7", "withr"] {
             assert!(package_has_injects(name), "{name} declares injects");
         }
-        for name in ["rlang", "ggplot2"] {
-            assert!(package_has_captures_promise(name), "{name} captures");
-        }
         assert!(package_has_s3_methods("survival"));
         assert!(!package_has_injects("dplyr"));
-        assert!(!package_has_captures_promise("dplyr"));
         assert!(!package_has_s3_methods("dplyr"));
         assert!(!package_has_injects("doesnotexist"));
-        assert!(!package_has_captures_promise("doesnotexist"));
         assert!(!package_has_s3_methods("doesnotexist"));
     }
 
@@ -3976,37 +3893,21 @@ mod tests {
             assert!(is_known_package(spec.name));
             let stub = spec.load();
             let has_injects = stub.functions.values().any(|sig| !sig.injects.is_empty());
-            let has_captures_promise = stub.functions.values().any(|sig| {
-                sig.eval
-                    .values()
-                    .any(|mode| matches!(mode, EvalMode::CapturesPromise))
-            });
             let has_s3_methods = !stub.s3_methods.is_empty();
             let has_network_call = stub.functions.values().any(|sig| sig.network_call);
             let has_format_template = stub
                 .functions
                 .values()
                 .any(|sig| sig.format_template.is_some());
-            let has_eval = stub.functions.values().any(|sig| !sig.eval.is_empty())
-                || stub.s3_methods.values().any(|sig| !sig.eval.is_empty());
             let has_schema_semantics = stub
                 .functions
                 .values()
                 .any(FunctionSig::has_schema_semantics);
-            let has_assertion = stub.functions.values().any(|sig| sig.assertion.is_some());
 
             if has_injects {
                 assert!(package_has_injects(spec.name), "{}", spec.name);
                 assert!(
                     packages_with_injects().contains(&spec.name),
-                    "{}",
-                    spec.name
-                );
-            }
-            if has_captures_promise {
-                assert!(package_has_captures_promise(spec.name), "{}", spec.name);
-                assert!(
-                    packages_with_captures_promise().contains(&spec.name),
                     "{}",
                     spec.name
                 );
@@ -4028,25 +3929,8 @@ mod tests {
             if has_format_template {
                 assert!(package_has_format_template(spec.name), "{}", spec.name);
             }
-            if has_eval {
-                assert!(package_has_eval(spec.name), "{}", spec.name);
-                assert!(packages_with_eval().contains(&spec.name), "{}", spec.name);
-            }
             if has_schema_semantics {
                 assert!(package_has_schema_semantics(spec.name), "{}", spec.name);
-                assert!(
-                    packages_with_schema_semantics().contains(&spec.name),
-                    "{}",
-                    spec.name
-                );
-            }
-            if has_assertion {
-                assert!(package_has_assertion(spec.name), "{}", spec.name);
-                assert!(
-                    packages_with_assertion().contains(&spec.name),
-                    "{}",
-                    spec.name
-                );
             }
             if !stub.attaches.is_empty() {
                 assert!(package_has_attaches(spec.name), "{}", spec.name);

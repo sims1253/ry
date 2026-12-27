@@ -286,17 +286,6 @@ impl RType {
         self
     }
 
-    pub fn coercion_new_na(&self) -> NewNaProvenance {
-        if let Some(members) = &self.members {
-            let mut facts = members.iter().map(RType::coercion_new_na);
-            let Some(first) = facts.next() else {
-                return NewNaProvenance::None;
-            };
-            return facts.fold(first, NewNaProvenance::join);
-        }
-        self.value_facts.new_na
-    }
-
     /// The opaque "unknown" type: opaque mode, unknown length, no class
     /// or schema. Used whenever inference gives up.
     ///
@@ -440,22 +429,12 @@ impl RType {
         }
     }
 
-    /// Primitive storage result for addition, subtraction or multiplication.
-    /// Use [`Self::arith_for`] for operator-specific coercion. Class dispatch
-    /// belongs to the checker; this operation returns no schema, and a known
-    /// class only when both operands are classless.
-    ///
-    /// Union semantics: distribute over members;
-    /// the op errors ONLY if every member-pair errors. A union of
-    /// integer and character `+ 1` yields integer (the character member
-    /// errors but the integer one is fine) -> stay quiet in v1.
-    pub fn arith(self, rhs: RType) -> Option<RType> {
-        self.arith_for(rhs, BinOpKind::Add)
-    }
-
     /// Primitive arithmetic after method dispatch. Division and powers promote
     /// integer results to double; remainder and integer division reject
     /// nonempty complex operands. Non-arithmetic operators return `None`.
+    ///
+    /// Union semantics: distribute over members; the op errors ONLY if every
+    /// member-pair errors.
     pub fn arith_for(self, rhs: RType, op: BinOpKind) -> Option<RType> {
         if !op.is_arithmetic() {
             return None;
@@ -551,33 +530,6 @@ impl RType {
             value_facts: ValueFacts::default(),
             string_values: None,
         })
-    }
-
-    /// Whether this type is definitely an error to use as a condition
-    /// (`if (cond)`, `while (cond)`). R requires a length-1 logical, but
-    /// will accept any length-1 atomic and silently coerce.
-    pub fn invalid_condition(&self) -> bool {
-        match self.mode {
-            Mode::Union => {
-                // Invalid only if EVERY member is invalid (one valid
-                // branch means the runtime value could be a valid
-                // condition, so stay quiet).
-                //
-                // A malformed union (`members == None`, which only a bug
-                // can now produce) must NOT be treated as invalid -- that
-                // is exactly the RY001 `union[]` false positive the checked
-                // constructor exists to prevent. Treat it as opaque
-                // (never invalid).
-                match self.members.as_ref() {
-                    Some(ms) => ms.iter().all(|t| t.invalid_condition()),
-                    None => false,
-                }
-            }
-            Mode::List | Mode::Function => true,
-            // `if (e)` and `if (quote(a))` error in R; not modeled yet.
-            Mode::Environment | Mode::Language => false,
-            _ => matches!(self.length, Length::Zero),
-        }
     }
 
     /// Join (least upper bound) of two types, used when control flow

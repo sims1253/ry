@@ -372,7 +372,6 @@ pub fn discover_r_files(
         .unwrap_or_default();
     discover_recursive(
         walk_root,
-        walk_root,
         &mut files,
         &mut truncated,
         &mut skipped,
@@ -465,7 +464,6 @@ pub(super) fn is_testthat_code_name(name: &str) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn discover_recursive(
     dir: &Path,
-    walk_root: &Path,
     out: &mut Vec<PathBuf>,
     truncated: &mut TruncationReport,
     skipped: &mut SkippedPaths,
@@ -514,11 +512,7 @@ fn discover_recursive(
         }
         // Apply .Rbuildignore patterns (relative to the package root).
         let build_ignored = inherited_buildignore
-            || package_root.is_some_and(|root| {
-                path.ancestors()
-                    .take_while(|p| *p != root && *p != walk_root)
-                    .any(|ancestor| is_rbuildignored(root, ancestor, buildignore))
-            });
+            || package_root.is_some_and(|root| is_rbuildignored(root, &path, buildignore));
         if build_ignored
             && ((directory && includes.is_empty()) || (!directory && !includes.matches(&path)))
         {
@@ -555,7 +549,6 @@ fn discover_recursive(
             };
             discover_recursive(
                 &path,
-                walk_root,
                 out,
                 truncated,
                 skipped,
@@ -701,13 +694,6 @@ fn is_excluded_package_directory(package_root: &Path, path: &Path) -> bool {
         || matches!(components.as_slice(), ["tests", "testthat", "_snaps"])
 }
 
-/// Pins the recording conditions of [`collect_dynamic_bindings_stmts`].
-/// The environment argument's *presence* is what records, never its
-/// value: any `envir`/`env`/`assign.env` expression, or an unnamed
-/// positional argument in the environment slot (third for
-/// `assign`/`makeActiveBinding`, fourth for `delayedAssign`), makes the
-/// target explicit. Bare `assign` records only via the `fn_depth == 0`
-/// arm; bare `makeActiveBinding`/`delayedAssign` never do.
 #[cfg(test)]
 mod shared_tests {
     use super::*;
@@ -1050,13 +1036,6 @@ mod shared_tests {
 ",
         )
         .unwrap();
-        std::fs::write(
-            dir.path().join("big.R"),
-            "y <- 2
-",
-        )
-        .unwrap();
-        // Set the big file's size via metadata — write a larger payload.
         std::fs::write(dir.path().join("big.R"), "y ".repeat(100)).unwrap();
         let config = ry_config::Config {
             index: ry_config::IndexConfig {

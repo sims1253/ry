@@ -652,7 +652,7 @@ fn parsed_file(state: &Mutex<State>, path: &str) -> Result<(Arc<SourceFile>, Str
         // A test can park here to land a newer edit before this parse
         // installs. The edit check below then rejects it.
         #[cfg(feature = "test-util")]
-        let paused_parse = crate::test_seam::pause(Seam::Parse);
+        crate::test_seam::pause(Seam::Parse);
         let result = RParser::new().and_then(|mut parser| {
             ry_workspace::reports::parse_source_with_tree(
                 &mut parser,
@@ -679,10 +679,6 @@ fn parsed_file(state: &Mutex<State>, path: &str) -> Result<(Arc<SourceFile>, Str
                 }
                 Arc::clone(doc.parsed.get_or_insert_with(|| Arc::new(parsed)))
             });
-        #[cfg(feature = "test-util")]
-        if paused_parse {
-            crate::test_seam::landed(Seam::Parse);
-        }
         if let Some(file) = stored {
             return Ok((file, text));
         }
@@ -701,6 +697,64 @@ enum Unparsed {
     },
 }
 
+/// Resolved project-group inputs ready to build a [`WorkspaceSync`] for
+/// navigation or editor analysis without holding `self.state`.
+struct PreparedProjectGroup {
+    cache: Arc<Mutex<ProjectCache>>,
+    target_key: Option<PathBuf>,
+    effective_fallback: PathBuf,
+    config: ry_config::Config,
+    group_files: Vec<PackageFile>,
+    open_paths: HashSet<String>,
+    colliding: HashSet<String>,
+    workspace: ry_workspace::WorkspaceContext,
+}
+
+impl PreparedProjectGroup {
+    fn with_workspace_sync<R>(
+        self,
+        user_stubs: Arc<ry_workspace::UserStubs>,
+        f: impl FnOnce(WorkspaceSync<'_>) -> R,
+    ) -> R {
+        let adoptable: Vec<Arc<SourceFile>> = self
+            .group_files
+            .iter()
+            .filter(|(p, _, _)| !self.colliding.contains(p))
+            .map(|(_, _, f)| Arc::clone(f))
+            .collect();
+        let adopted = ry_checker::frontend::adopted_records(&adoptable, &self.config);
+        let script_entrypoint = ry_checker::frontend::script_entrypoint_options(
+            self.target_key.as_deref(),
+            &self.workspace,
+            &self.config,
+            &self.effective_fallback,
+        );
+        let open_paths = self.open_paths;
+        f(WorkspaceSync {
+            files: self.group_files,
+            user_stubs,
+            workspace: self.workspace,
+            records: adopted.records,
+            open_paths: &open_paths,
+            script_entrypoint,
+        })
+    }
+}
+
+fn folder_context_mut<'a>(
+    state: &'a mut State,
+    owner_root: &Option<PathBuf>,
+) -> &'a mut FolderAnalysisContext {
+    match owner_root {
+        Some(root) => state
+            .folder_contexts
+            .iter_mut()
+            .find(|ctx| &ctx.root == root)
+            .unwrap_or(&mut state.fallback),
+        None => &mut state.fallback,
+    }
+}
+
 impl Backend {
     /// A backend with empty state and its index writer running.
     pub(crate) fn new(client: Client) -> std::io::Result<Self> {
@@ -717,6 +771,114 @@ impl Backend {
     fn send(&self, work: Work) {
         // The writer stops only at shutdown, after which nothing is owed.
         let _ = self.writer.send(work);
+    }
+
+    /// Resolve `path`'s project group and cached/live workspace context
+    /// outside `self.state`, writing back any fresh workspace context under
+    /// `generation` and `user_stubs` identity guards.
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_project_group(
+        &self,
+        path: &str,
+        file: &Arc<SourceFile>,
+        generation: u64,
+        user_stubs: &Arc<ry_workspace::UserStubs>,
+        owner_root: &Option<PathBuf>,
+        candidate_open: &[(String, i32)],
+        candidate_disk: &[(String, Arc<SourceFile>)],
+        degraded_label: &str,
+    ) -> PreparedProjectGroup {
+        // Group candidate paths using `group_by_package_root`
+        // (`analysis_group_key` with per-dir caching) so reports stay
+        // isolated and no disk walks run while holding `self.state`.
+        let (target_key, sibling_open_paths, group_disk_files) =
+            group_candidates(path, candidate_open, candidate_disk);
+        let mut parsed_siblings = Vec::with_capacity(sibling_open_paths.len());
+        for (sibling_path, version) in sibling_open_paths {
+            if let Ok((sibling_file, _)) = parsed_file(&self.state, &sibling_path) {
+                parsed_siblings.push((sibling_path, version, sibling_file));
+            }
+        }
+        let (
+            cache,
+            cached_workspace,
+            cached_input,
+            config,
+            fallback_root,
+            group_files,
+            open_paths,
+            colliding,
+            metadata_buffers,
+        ) = {
+            let mut state = lock(&self.state);
+            let target_version = state.docs.active(path).map_or(0, |doc| doc.version);
+            let open_paths: HashSet<String> = state.docs.paths().into_iter().collect();
+            let colliding: HashSet<String> = open_paths
+                .iter()
+                .filter(|p| state.docs.at(p).len() > 1)
+                .cloned()
+                .collect();
+            let metadata_buffers = snapshot_metadata_buffers(&state);
+            let mut group_files = group_disk_files;
+            group_files.extend(parsed_siblings);
+            group_files.push((path.to_string(), target_version, Arc::clone(file)));
+            group_files.sort_by(|a, b| a.0.cmp(&b.0));
+
+            let ctx = folder_context_mut(&mut state, owner_root);
+            let cache = Arc::clone(ctx.package_caches.entry(target_key.clone()).or_default());
+            let cached_workspace = ctx.workspace_contexts.get(&target_key).cloned();
+            let cached_input = ctx.workspace_inputs.get(&target_key).cloned();
+            let config = ctx.session.config().clone();
+            let fallback_root = ctx.root.clone();
+            (
+                cache,
+                cached_workspace,
+                cached_input,
+                config,
+                fallback_root,
+                group_files,
+                open_paths,
+                colliding,
+                metadata_buffers,
+            )
+        };
+        let effective_fallback =
+            effective_fallback_root(&fallback_root, &group_files).to_path_buf();
+        // Canonicalize overlays and resolve outside the state lock so open
+        // buffers and metadata overlays match diagnostics and CLI checks,
+        // while skipping re-resolution when inputs match cache.
+        let overlays = build_metadata_overlays(metadata_buffers);
+        let (workspace, fresh_entry) = resolve_cached_workspace(
+            target_key.as_deref(),
+            &effective_fallback,
+            &group_files,
+            cached_workspace,
+            cached_input.as_ref(),
+            &config,
+            user_stubs,
+            &overlays,
+            degraded_label,
+        );
+        if let Some((context, input_key)) = fresh_entry {
+            let mut state = lock(&self.state);
+            if state.diag_generation == generation {
+                let ctx = folder_context_mut(&mut state, owner_root);
+                if Arc::ptr_eq(ctx.session.stubs(), user_stubs) {
+                    ctx.workspace_contexts.insert(target_key.clone(), context);
+                    ctx.workspace_inputs.insert(target_key.clone(), input_key);
+                }
+            }
+        }
+        PreparedProjectGroup {
+            cache,
+            target_key,
+            effective_fallback,
+            config,
+            group_files,
+            open_paths,
+            colliding,
+            workspace,
+        }
     }
 
     /// Run a read-only navigation query against `path`'s resolved project
@@ -752,149 +914,27 @@ impl Backend {
             return None;
         }
         let (file, text) = parsed_file(&self.state, path).ok()?;
-        let (target_key, sibling_open_paths, group_disk_files) =
-            group_candidates(path, &candidate_open, &candidate_disk);
-        let mut parsed_siblings = Vec::with_capacity(sibling_open_paths.len());
-        for (sibling_path, version) in sibling_open_paths {
-            if let Ok((sibling_file, _)) = parsed_file(&self.state, &sibling_path) {
-                parsed_siblings.push((sibling_path, version, sibling_file));
-            }
-        }
-        let (
-            cache,
-            cached_workspace,
-            cached_input,
-            config,
-            fallback_root,
-            group_files,
-            open_paths,
-            colliding,
-            metadata_buffers,
-        ) = {
-            let mut state = lock(&self.state);
-            let target_version = state.docs.active(path).map_or(0, |doc| doc.version);
-            let open_paths: HashSet<String> = state.docs.paths().into_iter().collect();
-            let colliding: HashSet<String> = open_paths
-                .iter()
-                .filter(|p| state.docs.at(p).len() > 1)
-                .cloned()
-                .collect();
-            let metadata_buffers = snapshot_metadata_buffers(&state);
-            let mut group_files = group_disk_files;
-            group_files.extend(parsed_siblings);
-            group_files.push((path.to_string(), target_version, Arc::clone(&file)));
-            group_files.sort_by(|a, b| a.0.cmp(&b.0));
-
-            let state = &mut *state;
-            let ctx = match &owner_root {
-                Some(root) => state
-                    .folder_contexts
-                    .iter_mut()
-                    .find(|ctx| &ctx.root == root)
-                    .unwrap_or(&mut state.fallback),
-                None => &mut state.fallback,
-            };
-            let cache = Arc::clone(ctx.package_caches.entry(target_key.clone()).or_default());
-            let cached_workspace = ctx.workspace_contexts.get(&target_key).cloned();
-            let cached_input = ctx.workspace_inputs.get(&target_key).cloned();
-            let config = ctx.session.config().clone();
-            let fallback_root = ctx.root.clone();
-            (
-                cache,
-                cached_workspace,
-                cached_input,
-                config,
-                fallback_root,
-                group_files,
-                open_paths,
-                colliding,
-                metadata_buffers,
-            )
-        };
-        let effective_fallback =
-            effective_fallback_root(&fallback_root, &group_files).to_path_buf();
-        let (workspace, fresh_entry) = {
-            let overlays = build_metadata_overlays(metadata_buffers);
-            let resolution_root = group_resolution_root(target_key.as_deref(), &effective_fallback);
-            if let (Some(cached), Some(input)) = (cached_workspace.as_ref(), cached_input.as_ref())
-                && input.matches(&resolution_root, &group_files, &overlays)
-            {
-                (cached.clone(), None)
-            } else {
-                let refs: Vec<&SourceFile> =
-                    group_files.iter().map(|(_, _, f)| f.as_ref()).collect();
-                match resolve_group_live(
-                    target_key.as_deref(),
-                    &effective_fallback,
-                    &refs,
-                    &config,
-                    &user_stubs,
-                    &overlays,
-                ) {
-                    Ok(context) => {
-                        let input_key = WorkspaceInputKey::from_inputs(
-                            resolution_root,
-                            &group_files,
-                            &overlays,
-                        );
-                        (context.clone(), Some((context, input_key)))
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "navigation workspace resolution degraded");
-                        (cached_workspace.unwrap_or_default(), None)
-                    }
-                }
-            }
-        };
-        if let Some((context, input_key)) = fresh_entry {
-            let mut state = lock(&self.state);
-            if state.diag_generation == generation {
-                let state = &mut *state;
-                let ctx = match &owner_root {
-                    Some(root) => state
-                        .folder_contexts
-                        .iter_mut()
-                        .find(|ctx| &ctx.root == root)
-                        .unwrap_or(&mut state.fallback),
-                    None => &mut state.fallback,
-                };
-                if Arc::ptr_eq(ctx.session.stubs(), &user_stubs) {
-                    ctx.workspace_contexts.insert(target_key.clone(), context);
-                    ctx.workspace_inputs.insert(target_key.clone(), input_key);
-                }
-            }
-        }
-        let checked_files: HashMap<String, Arc<SourceFile>> = group_files
+        let prepared = self.prepare_project_group(
+            path,
+            &file,
+            generation,
+            &user_stubs,
+            &owner_root,
+            &candidate_open,
+            &candidate_disk,
+            "navigation workspace resolution degraded",
+        );
+        let checked_files: HashMap<String, Arc<SourceFile>> = prepared
+            .group_files
             .iter()
             .map(|(p, _, f)| (p.clone(), Arc::clone(f)))
             .collect();
+        let cache = Arc::clone(&prepared.cache);
         let mut guard = lock(&cache);
-        catch_unwind("editor navigation", || {
-            let adoptable: Vec<Arc<SourceFile>> = group_files
-                .iter()
-                .filter(|(p, _, _)| !colliding.contains(p))
-                .map(|(_, _, f)| Arc::clone(f))
-                .collect();
-            let adopted = ry_checker::frontend::adopted_records(&adoptable, &config);
-            let script_entrypoint = ry_checker::frontend::script_entrypoint_options(
-                target_key.as_deref(),
-                &workspace,
-                &config,
-                &effective_fallback,
-            );
-            query(
-                &mut guard,
-                WorkspaceSync {
-                    files: group_files,
-                    user_stubs: Arc::clone(&user_stubs),
-                    workspace,
-                    records: adopted.records,
-                    open_paths: &open_paths,
-                    script_entrypoint,
-                },
-                &checked_files,
-                &text,
-            )
+        crate::server::contain("editor navigation", || {
+            prepared.with_workspace_sync(user_stubs, |sync| {
+                query(&mut guard, sync, &checked_files, &text)
+            })
         })?
     }
 
@@ -982,7 +1022,7 @@ impl Backend {
             let analysis = if !eligible {
                 // Over-cap buffers stay out of project-wide state while still
                 // serving local hints and hover.
-                catch_unwind("editor analysis", || {
+                crate::server::contain("editor analysis", || {
                     let mut checker = ry_checker::Checker::new(path);
                     checker.set_user_stubs(Arc::clone(&user_stubs));
                     checker.enable_assignment_capture();
@@ -995,162 +1035,27 @@ impl Backend {
                     }
                 })?
             } else {
-                // Group candidate paths using `group_by_package_root`
-                // (`analysis_group_key` with per-dir caching) so reports stay
-                // isolated and no disk walks run while holding `self.state`.
-                let (target_key, sibling_open_paths, group_disk_files) =
-                    group_candidates(path, &candidate_open, &candidate_disk);
-
-                let mut parsed_siblings = Vec::with_capacity(sibling_open_paths.len());
-                for (sibling_path, version) in sibling_open_paths {
-                    if let Ok((sibling_file, _)) = parsed_file(&self.state, &sibling_path) {
-                        parsed_siblings.push((sibling_path, version, sibling_file));
-                    }
-                }
-                let (
-                    cache,
-                    cached_workspace,
-                    cached_input,
-                    config,
-                    fallback_root,
-                    group_files,
-                    open_paths,
-                    colliding,
-                    metadata_buffers,
-                ) = {
-                    let mut state = lock(&self.state);
-                    let target_version = state.docs.active(path).map_or(0, |doc| doc.version);
-                    let open_paths: HashSet<String> = state.docs.paths().into_iter().collect();
-                    let colliding: HashSet<String> = open_paths
-                        .iter()
-                        .filter(|p| state.docs.at(p).len() > 1)
-                        .cloned()
-                        .collect();
-                    let metadata_buffers = snapshot_metadata_buffers(&state);
-                    let mut group_files = group_disk_files;
-                    group_files.extend(parsed_siblings);
-                    group_files.push((path.to_string(), target_version, Arc::clone(&file)));
-                    group_files.sort_by(|a, b| a.0.cmp(&b.0));
-
-                    let state = &mut *state;
-                    let ctx = match &owner_root {
-                        Some(root) => state
-                            .folder_contexts
-                            .iter_mut()
-                            .find(|ctx| &ctx.root == root)
-                            .unwrap_or(&mut state.fallback),
-                        None => &mut state.fallback,
-                    };
-                    let cache =
-                        Arc::clone(ctx.package_caches.entry(target_key.clone()).or_default());
-                    let cached_workspace = ctx.workspace_contexts.get(&target_key).cloned();
-                    let cached_input = ctx.workspace_inputs.get(&target_key).cloned();
-                    let config = ctx.session.config().clone();
-                    let fallback_root = ctx.root.clone();
-                    (
-                        cache,
-                        cached_workspace,
-                        cached_input,
-                        config,
-                        fallback_root,
-                        group_files,
-                        open_paths,
-                        colliding,
-                        metadata_buffers,
-                    )
-                };
-
-                // Canonicalize overlays and resolve outside the state lock so
-                // open buffers and metadata overlays match diagnostics and CLI
-                // checks, while skipping re-resolution when inputs match cache.
-                let (workspace, fresh_entry) = {
-                    let overlays = build_metadata_overlays(metadata_buffers);
-                    let effective_fallback = effective_fallback_root(&fallback_root, &group_files);
-                    let resolution_root =
-                        group_resolution_root(target_key.as_deref(), effective_fallback);
-                    let cache_hit = cached_workspace
-                        .as_ref()
-                        .zip(cached_input.as_ref())
-                        .is_some_and(|(_, input)| {
-                            input.matches(&resolution_root, &group_files, &overlays)
-                        });
-                    if cache_hit {
-                        (cached_workspace.expect("checked above"), None)
-                    } else {
-                        let refs: Vec<&SourceFile> =
-                            group_files.iter().map(|(_, _, f)| f.as_ref()).collect();
-                        match resolve_group_live(
-                            target_key.as_deref(),
-                            effective_fallback,
-                            &refs,
-                            &config,
-                            &user_stubs,
-                            &overlays,
-                        ) {
-                            Ok(context) => {
-                                let input_key = WorkspaceInputKey::from_inputs(
-                                    resolution_root,
-                                    &group_files,
-                                    &overlays,
-                                );
-                                (context.clone(), Some((context, input_key)))
-                            }
-                            Err(error) => {
-                                tracing::warn!(%error, "editor workspace resolution degraded");
-                                (cached_workspace.unwrap_or_default(), None)
-                            }
-                        }
-                    }
-                };
-                if let Some((context, input_key)) = fresh_entry {
-                    let mut state = lock(&self.state);
-                    if state.diag_generation == generation {
-                        let state = &mut *state;
-                        let ctx = match &owner_root {
-                            Some(root) => state
-                                .folder_contexts
-                                .iter_mut()
-                                .find(|ctx| &ctx.root == root)
-                                .unwrap_or(&mut state.fallback),
-                            None => &mut state.fallback,
-                        };
-                        if Arc::ptr_eq(ctx.session.stubs(), &user_stubs) {
-                            ctx.workspace_contexts.insert(target_key.clone(), context);
-                            ctx.workspace_inputs.insert(target_key.clone(), input_key);
-                        }
-                    }
-                }
-
+                let prepared = self.prepare_project_group(
+                    path,
+                    &file,
+                    generation,
+                    &user_stubs,
+                    &owner_root,
+                    &candidate_open,
+                    &candidate_disk,
+                    "editor workspace resolution degraded",
+                );
+                let cache = Arc::clone(&prepared.cache);
                 let mut guard = lock(&cache);
                 // A request superseded while it waited for the package lock
                 // would compute a result the final guard discards.
                 if lock(&self.state).diag_generation != generation {
                     continue;
                 }
-                catch_unwind("editor analysis", || {
-                    let adoptable: Vec<Arc<SourceFile>> = group_files
-                        .iter()
-                        .filter(|(p, _, _)| !colliding.contains(p))
-                        .map(|(_, _, f)| Arc::clone(f))
-                        .collect();
-                    let adopted = ry_checker::frontend::adopted_records(&adoptable, &config);
-                    let script_entrypoint = ry_checker::frontend::script_entrypoint_options(
-                        target_key.as_deref(),
-                        &workspace,
-                        &config,
-                        effective_fallback_root(&fallback_root, &group_files),
-                    );
-                    let facts = guard.editor_facts_for_with_workspace(
-                        path,
-                        WorkspaceSync {
-                            files: group_files,
-                            user_stubs: Arc::clone(&user_stubs),
-                            workspace,
-                            records: adopted.records,
-                            open_paths: &open_paths,
-                            script_entrypoint,
-                        },
-                    );
+                crate::server::contain("editor analysis", || {
+                    let facts = prepared.with_workspace_sync(Arc::clone(&user_stubs), |sync| {
+                        guard.editor_facts_for_with_workspace(path, sync)
+                    });
                     Analysis {
                         hints: collect_inlay_hints(&facts.assignments, &text),
                         uses: facts.uses,
@@ -1219,12 +1124,6 @@ fn group_candidates(
         }
     }
     (key, matched_open, matched_disk)
-}
-
-/// Run an editor request computation, turning a panic into `None` after
-/// logging it under `label`.
-fn catch_unwind<T>(label: &str, f: impl FnOnce() -> T) -> Option<T> {
-    crate::server::contain(label, f)
 }
 
 fn watched_paths(state: &State) -> WatchedPaths {
@@ -1403,24 +1302,48 @@ fn group_resolution_root(package_root: Option<&Path>, fallback_root: &Path) -> P
     }
 }
 
-/// Resolve one group's workspace context with live `files` and metadata
-/// overlays.
-fn resolve_group_live(
+/// Reuse `cached_workspace` when `cached_input` matches the current group
+/// files and metadata overlays, or resolve a fresh context via
+/// `ry_workspace::resolve_group_with_overlays`.
+#[allow(clippy::too_many_arguments)]
+fn resolve_cached_workspace(
     package_root: Option<&Path>,
     effective_fallback: &Path,
-    files: &[&SourceFile],
+    group_files: &[PackageFile],
+    cached_workspace: Option<ry_workspace::WorkspaceContext>,
+    cached_input: Option<&WorkspaceInputKey>,
     config: &ry_config::Config,
     stubs: &ry_workspace::UserStubs,
     overlays: &ry_workspace::MetadataOverlays,
-) -> Result<ry_workspace::WorkspaceContext, ry_workspace::ResolveError> {
-    ry_workspace::resolve_group_with_overlays(
+    degraded_label: &str,
+) -> (
+    ry_workspace::WorkspaceContext,
+    Option<(ry_workspace::WorkspaceContext, WorkspaceInputKey)>,
+) {
+    let resolution_root = group_resolution_root(package_root, effective_fallback);
+    if let (Some(cached), Some(input)) = (cached_workspace.as_ref(), cached_input)
+        && input.matches(&resolution_root, group_files, overlays)
+    {
+        return (cached.clone(), None);
+    }
+    let refs: Vec<&SourceFile> = group_files.iter().map(|(_, _, f)| f.as_ref()).collect();
+    match ry_workspace::resolve_group_with_overlays(
         package_root,
-        files.to_vec(),
+        refs,
         config,
         stubs,
         effective_fallback,
         overlays,
-    )
+    ) {
+        Ok(context) => {
+            let input_key = WorkspaceInputKey::from_inputs(resolution_root, group_files, overlays);
+            (context.clone(), Some((context, input_key)))
+        }
+        Err(error) => {
+            tracing::warn!(%error, "{degraded_label}");
+            (cached_workspace.unwrap_or_default(), None)
+        }
+    }
 }
 
 // LSP does not define literal escaping. Use VS Code/minimatch's bracket

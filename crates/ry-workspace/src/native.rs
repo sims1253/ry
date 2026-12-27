@@ -267,27 +267,7 @@ fn lex(source: &str) -> Vec<Token> {
         if ch.is_whitespace() {
             continue;
         }
-        if ch == '/' && chars.peek() == Some(&'/') {
-            chars.next();
-            for c in chars.by_ref() {
-                if c == '\n' {
-                    break;
-                }
-            }
-        } else if ch == '/' && chars.peek() == Some(&'*') {
-            chars.next();
-            let mut closed = false;
-            while let Some(c) = chars.next() {
-                if c == '*' && chars.peek() == Some(&'/') {
-                    chars.next();
-                    closed = true;
-                    break;
-                }
-            }
-            if !closed {
-                return Vec::new();
-            }
-        } else if ch == '"' || ch == '\'' {
+        if ch == '"' || ch == '\'' {
             let mut value = String::new();
             let mut valid = ch == '"';
             let mut closed = false;

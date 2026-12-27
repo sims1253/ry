@@ -8,7 +8,7 @@ use ry_core::declarations::{
 };
 use serde_json::{Value, json};
 
-use crate::facts::source_span;
+use crate::facts::SourceSpans;
 
 fn constraint(ty: &TypeExpr) -> Result<String> {
     ty.canonical()
@@ -47,6 +47,7 @@ fn parameter(parameter: &DeclaredParameter) -> Result<Value> {
 fn residual(
     residual: &ResidualConstraint,
     file: &SourceFile,
+    spans: &SourceSpans<'_>,
     source_matches: bool,
     source_span_range: ry_core::Span,
 ) -> Result<Value> {
@@ -60,7 +61,7 @@ fn residual(
     }
     Ok(json!({
         "raw": residual.raw,
-        "span": if source_matches { source_span(&file.source, residual.span) } else { Value::Null },
+        "span": if source_matches { spans.span(residual.span) } else { Value::Null },
         "reason": residual.reason,
     }))
 }
@@ -69,6 +70,7 @@ fn residual(
 /// unavailable unless the exact source text is in this file; a same-spelled
 /// target name never fabricates a definition location.
 pub(crate) fn export_records(file: &SourceFile, records: &[DeclarationRecord]) -> Result<Value> {
+    let spans = SourceSpans::new(&file.source);
     let mut output = Vec::with_capacity(records.len());
     for record in records {
         let source_matches = record.source.path == file.path;
@@ -89,7 +91,7 @@ pub(crate) fn export_records(file: &SourceFile, records: &[DeclarationRecord]) -
         let target = json!({
             "kind": "local_function",
             "path": path,
-            "definition_span": if path == &file.path { source_span(&file.source, *definition) } else { Value::Null },
+            "definition_span": if path == &file.path { spans.span(*definition) } else { Value::Null },
             "display_name": display_name,
         });
         let translation = match &record.translation {
@@ -105,7 +107,7 @@ pub(crate) fn export_records(file: &SourceFile, records: &[DeclarationRecord]) -
                 }
                 json!({
                     "kind": "partial", "supported": signature(supported)?,
-                    "residuals": residuals.iter().map(|item| residual(item, file, source_matches, record.source.span)).collect::<Result<Vec<_>>>()?,
+                    "residuals": residuals.iter().map(|item| residual(item, file, &spans, source_matches, record.source.span)).collect::<Result<Vec<_>>>()?,
                 })
             }
             Translation::Unsupported { residuals } => {
@@ -114,7 +116,7 @@ pub(crate) fn export_records(file: &SourceFile, records: &[DeclarationRecord]) -
                 }
                 json!({
                     "kind": "unsupported", "supported": Value::Null,
-                    "residuals": residuals.iter().map(|item| residual(item, file, source_matches, record.source.span)).collect::<Result<Vec<_>>>()?,
+                    "residuals": residuals.iter().map(|item| residual(item, file, &spans, source_matches, record.source.span)).collect::<Result<Vec<_>>>()?,
                 })
             }
             Translation::InvalidSyntax(reason) => json!({
@@ -131,7 +133,7 @@ pub(crate) fn export_records(file: &SourceFile, records: &[DeclarationRecord]) -
                 "provider": record.source.provider,
                 "provider_version": record.source.provider_version,
                 "path": record.source.path,
-                "span": if source_matches { source_span(&file.source, record.source.span) } else { Value::Null },
+                "span": if source_matches { spans.span(record.source.span) } else { Value::Null },
                 "raw": record.source.raw,
             },
             "target": target,

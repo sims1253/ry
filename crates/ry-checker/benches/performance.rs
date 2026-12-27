@@ -54,30 +54,6 @@ fn synthetic_source() -> String {
         .join("\n")
 }
 
-/// Peak RSS in kilobytes, read from `/proc/self/status`.
-/// Returns 0 on non-Linux or if unavailable.
-#[cfg(target_os = "linux")]
-fn current_rss_kb() -> u64 {
-    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
-    for line in status.lines() {
-        if let Some(rest) = line.strip_prefix("VmRSS:") {
-            let kb: u64 = rest
-                .split_whitespace()
-                .next()
-                .unwrap_or("0")
-                .parse()
-                .unwrap_or(0);
-            return kb;
-        }
-    }
-    0
-}
-
-#[cfg(not(target_os = "linux"))]
-fn current_rss_kb() -> u64 {
-    0
-}
-
 // ---------------------------------------------------------------------------
 // Existing benchmarks (cold checks)
 // ---------------------------------------------------------------------------
@@ -230,9 +206,6 @@ fn check_selected_branch_scopes(c: &mut Criterion) {
 //      should move).
 //   3. Add/remove a `library()` call (project-wide invalidation).
 //   4. Cold `check` baseline (already in `check_project_glue` above).
-//
-// Each benchmark also prints current RSS via `throughput`/custom
-// measurement so CI can track memory regressions.
 // ---------------------------------------------------------------------------
 
 /// Shared setup: build a primed Project from the vendored glue corpus,
@@ -259,18 +232,18 @@ fn find_source(sources: &[(String, String)], suffix: &str) -> (String, String) {
         .unwrap_or_else(|| panic!("no vendored source ending with {suffix}"))
 }
 
-/// Benchmark: warm `check_incremental` after a one-line edit to a file
-/// that other files depend on (`glue.R` is the main module).
-fn warm_edit_dependent(c: &mut Criterion) {
+fn bench_warm_edit(
+    c: &mut Criterion,
+    name: &str,
+    suffix: &str,
+    variants: impl FnOnce(&str) -> [String; 2],
+) {
     let (mut project, sources, mut parser) = primed_project();
-    let (edited_path, original) = find_source(&sources, "glue.R");
-    let edited_sources = [
-        format!("{original}\n.ry_bench_value <- 1L\n"),
-        format!("{original}\n.ry_bench_value <- 2L\n"),
-    ];
+    let (edited_path, original) = find_source(&sources, suffix);
+    let edited_sources = variants(&original);
     let mut toggle = false;
 
-    c.bench_function("warm_edit_dependent", |b| {
+    c.bench_function(name, |b| {
         b.iter(|| {
             toggle = !toggle;
             let changed = parser
@@ -280,9 +253,17 @@ fn warm_edit_dependent(c: &mut Criterion) {
             black_box(project.check_incremental());
         });
     });
+}
 
-    let rss = current_rss_kb();
-    eprintln!("[warm_edit_dependent] current RSS: {rss} kB");
+/// Benchmark: warm `check_incremental` after a one-line edit to a file
+/// that other files depend on (`glue.R` is the main module).
+fn warm_edit_dependent(c: &mut Criterion) {
+    bench_warm_edit(c, "warm_edit_dependent", "glue.R", |original| {
+        [
+            format!("{original}\n.ry_bench_value <- 1L\n"),
+            format!("{original}\n.ry_bench_value <- 2L\n"),
+        ]
+    });
 }
 
 /// Benchmark: warm `check_incremental` after a one-line edit to a leaf
@@ -290,55 +271,21 @@ fn warm_edit_dependent(c: &mut Criterion) {
 /// file references its functions). This is the number the leaf-edit
 /// scenario exists to move.
 fn warm_edit_leaf(c: &mut Criterion) {
-    let (mut project, sources, mut parser) = primed_project();
-    let (edited_path, original) = find_source(&sources, "zzz.R");
-    let edited_sources = [
-        format!("{original}\n.ry_bench_value <- 1L\n"),
-        format!("{original}\n.ry_bench_value <- 2L\n"),
-    ];
-    let mut toggle = false;
-
-    c.bench_function("warm_edit_leaf", |b| {
-        b.iter(|| {
-            toggle = !toggle;
-            let changed = parser
-                .parse(&edited_path, black_box(&edited_sources[toggle as usize]))
-                .expect("reparse");
-            project.update_file(edited_path.clone(), Arc::new(changed));
-            black_box(project.check_incremental());
-        });
+    bench_warm_edit(c, "warm_edit_leaf", "zzz.R", |original| {
+        [
+            format!("{original}\n.ry_bench_value <- 1L\n"),
+            format!("{original}\n.ry_bench_value <- 2L\n"),
+        ]
     });
-
-    let rss = current_rss_kb();
-    eprintln!("[warm_edit_leaf] current RSS: {rss} kB");
 }
 
 /// Benchmark: warm `check_incremental` after adding/removing a
 /// `library()` call. This invalidates project-wide because `loaded`
 /// is a project-wide union.
 fn warm_edit_library(c: &mut Criterion) {
-    let (mut project, sources, mut parser) = primed_project();
-    let (edited_path, original) = find_source(&sources, "utils.R");
-    let with_library = format!("library(tools)\n{original}");
-    let without_library = original.clone();
-
-    let mut toggle = true;
-    c.bench_function("warm_edit_library", |b| {
-        b.iter(|| {
-            toggle = !toggle;
-            let src = if toggle {
-                &with_library
-            } else {
-                &without_library
-            };
-            let changed = parser.parse(&edited_path, black_box(src)).expect("reparse");
-            project.update_file(edited_path.clone(), Arc::new(changed));
-            black_box(project.check_incremental());
-        });
+    bench_warm_edit(c, "warm_edit_library", "utils.R", |original| {
+        [original.to_string(), format!("library(tools)\n{original}")]
     });
-
-    let rss = current_rss_kb();
-    eprintln!("[warm_edit_library] current RSS: {rss} kB");
 }
 
 // ---------------------------------------------------------------------------

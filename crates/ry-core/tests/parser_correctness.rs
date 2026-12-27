@@ -383,9 +383,7 @@ fn unsupported_actual_values_are_not_missing() {
 ///
 /// tree-sitter's grammar accepts every shape below, so the rejected
 /// forms must surface as `syntax_violations` (RY000) instead of
-/// checking clean. The `_`-placeholder discipline (unnamed, nested, or
-/// repeated `_` inside the call) is R 4.2+-specific and intentionally
-/// not flagged here; those forms appear as accepted expectations only.
+/// checking clean.
 #[test]
 fn native_pipe_rhs_matrix_matches_base_r() {
     let accepted = [

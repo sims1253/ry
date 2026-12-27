@@ -2,53 +2,17 @@
 //! file types instances in another, while a binding installer that can reach
 //! the namespace or call frame, or a project `$` method, keeps the checks
 //! silent.
-use ry_checker::Project;
-use ry_config::Config;
-use ry_core::RParser;
+mod common;
 
 fn check_package(files: &[(&str, &str)]) -> Vec<String> {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(dir.path().join("R")).unwrap();
-    std::fs::write(
-        dir.path().join("DESCRIPTION"),
+    common::check_temp_package(
         "Package: fixture\nVersion: 0.0.0\nImports: R6\n",
+        Some("export(use_it)\n"),
+        files,
     )
-    .unwrap();
-    std::fs::write(dir.path().join("NAMESPACE"), "export(use_it)\n").unwrap();
-    let mut parser = RParser::new().unwrap();
-    let parsed: Vec<_> = files
-        .iter()
-        .map(|(name, source)| {
-            let path = dir.path().join("R").join(name);
-            (
-                path.to_string_lossy().into_owned(),
-                parser.parse(path.to_str().unwrap(), source).unwrap(),
-            )
-        })
-        .collect();
-    let context = ry_workspace::resolve_workspace_context(
-        dir.path(),
-        &Config::default(),
-        parsed.iter().map(|(_, file)| file).collect(),
-        &Default::default(),
-    )
-    .unwrap();
-    let mut project = Project::new();
-    for (path, file) in parsed {
-        project.add_file(path, file);
-    }
-    project.set_loaded(context.attached_packages);
-    project.set_bare_loaded(context.bare_bindings);
-    project.set_external_bindings(context.external_bindings);
-    project.set_package_facts(context.package_facts);
-    project.set_imported_from(context.imported_bindings);
-    project.set_external_s3_methods(context.s3_methods);
-    project
-        .check()
-        .into_iter()
-        .flat_map(|(_, diagnostics)| diagnostics)
-        .map(|diagnostic| diagnostic.code.to_string())
-        .collect()
+    .into_iter()
+    .map(|diagnostic| diagnostic.code.to_string())
+    .collect()
 }
 
 const GENERATOR: &str = "Counter <- R6::R6Class(\"Counter\", public = list(\n  n = 0,\n  add = function() self$n <- self$n + 1\n))\n";

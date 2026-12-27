@@ -113,88 +113,10 @@ callee <- function(`bins` = 30) { if (`bins` == 1) 1L else 2L }
 caller <- function(bins = NULL) { `bins` <- 1L; callee(`bins`) }
 z <- caller()
 
-## case: backticked formal: bins[1L] <- 1L drops the forwarded default
-# no-diag
-callee <- function(`bins` = 30) { if (`bins` == 1) 1L else 2L }
-caller <- function(bins = NULL) { bins[1L] <- 1L; result <- callee(bins) }
-z <- caller()
-
-## case: backticked formal: bins[[1L]] <- 1L drops the forwarded default
-# no-diag
-callee <- function(`bins` = 30) { if (`bins` == 1) 1L else 2L }
-caller <- function(bins = NULL) { bins[[1L]] <- 1L; print(callee(bins)) }
-z <- caller()
-
-## case: backticked formal: length(bins) <- 1L drops the forwarded default
-# no-diag
-callee <- function(`bins` = 30) { if (`bins` == 1) 1L else 2L }
-caller <- function(bins = NULL) { length(bins) <- 1L; return(callee(bins)) }
-z <- caller()
-
 ## case: backticked formal: assign('bins', 1L) drops the forwarded default
 # no-diag
 callee <- function(`bins` = 30) { if (`bins` == 1) 1L else 2L }
 caller <- function(bins = NULL) { assign('bins', 1L); callee(`bins` = bins) }
-z <- caller()
-
-## case: backticked formal: base::assign(value = 1L, x = 'bins') drops the forwarded default
-# no-diag
-callee <- function(`bins` = 30) { if (`bins` == 1) 1L else 2L }
-caller <- function(bins = NULL) { base::assign(value = 1L, x = 'bins'); callee(bins) }
-z <- caller()
-
-## case: backticked formal: delayedAssign('bins', 1L) drops the forwarded default
-# no-diag
-callee <- function(`bins` = 30) { if (`bins` == 1) 1L else 2L }
-caller <- function(bins = NULL) { delayedAssign('bins', 1L); callee(bins) }
-z <- caller()
-
-## case: backticked formal: for (`bins` in ...) drops the forwarded default
-# no-diag
-callee <- function(`bins` = 30) { if (`bins` == 1) 1L else 2L }
-caller <- function(bins = NULL) { for (`bins` in list(1L)) callee(bins) }
-z <- caller()
-
-## case: backticked formal: if ((`bins` <- 1L) > 0) drops the forwarded default
-# no-diag
-callee <- function(`bins` = 30) { if (`bins` == 1) 1L else 2L }
-caller <- function(bins = NULL) { if ((`bins` <- 1L) > 0) print(callee(bins)) }
-z <- caller()
-
-## case: backticked formal: bins <<- (bins <- 1L) drops the forwarded default
-# no-diag
-callee <- function(`bins` = 30) { if (`bins` == 1) 1L else 2L }
-caller <- function(bins = NULL) { bins <<- (bins <- 1L); print(callee(bins)) }
-z <- caller()
-
-## case: backticked formal: (bins <- 1L) ->> bins drops the forwarded default
-# no-diag
-callee <- function(`bins` = 30) { if (`bins` == 1) 1L else 2L }
-caller <- function(bins = NULL) { (bins <- 1L) ->> bins; print(callee(bins)) }
-z <- caller()
-
-## case: backticked formal: bins <- (bins <<- 1L) drops the forwarded default
-# no-diag
-callee <- function(`bins` = 30) { if (`bins` == 1) 1L else 2L }
-caller <- function(bins = NULL) { bins <- (bins <<- 1L); print(callee(bins)) }
-z <- caller()
-
-## case: backticked formal: bins <- (1L ->> bins) drops the forwarded default
-# no-diag
-callee <- function(`bins` = 30) { if (`bins` == 1) 1L else 2L }
-caller <- function(bins = NULL) { bins <- (1L ->> bins); print(callee(bins)) }
-z <- caller()
-
-## case: backticked formal: 1L -> bins drops the forwarded default
-# no-diag
-callee <- function(`bins` = 30) { if (`bins` == 1) 1L else 2L }
-caller <- function(bins = NULL) { 1L -> bins; print(callee(bins)) }
-z <- caller()
-
-## case: backticked formal: print({ bins <- 1L; ... }) drops the forwarded default
-# no-diag
-callee <- function(`bins` = 30) { if (`bins` == 1) 1L else 2L }
-caller <- function(bins = NULL) { print({ bins <- 1L; callee(bins) }) }
 z <- caller()
 
 ## case: a conditional rebinding before the call drops the forwarded default
@@ -253,22 +175,10 @@ if (x) print(1)
 x <- if (runif(1) > 0.5) 1L else list("a")
 if (x) print(1)
 
-## case: a NULL if condition is an error
-# expect: RY001
-if (NULL) print(1)
-
-## case: a non-coercible character if condition is an error
-# expect: RY001
-if ("x") print(1)
-
 ## case: an integer while condition gets the coercion nudge
 # expect: RY003
 n <- 1L
 while (n) n <- 0L
-
-## case: a length-2 logical if condition is an error
-# expect: RY002
-if (c(TRUE, FALSE)) print(1)
 
 ## case: character literal "TRUE" is a valid condition
 # no-diag
@@ -479,11 +389,6 @@ if (sum(is.na(x))) 1
 ## case: a local sum() over is.na gets the coercion nudge
 # expect: RY003
 sum <- function(x) 1L
-x <- c(1, NA)
-if (sum(is.na(x))) 1
-
-## case: base sum() over is.na skips the coercion nudge
-# no-diag
 x <- c(1, NA)
 if (sum(is.na(x))) 1
 

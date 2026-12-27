@@ -1,7 +1,5 @@
 //! `ry reduce` shrinks a file while it keeps the target diagnostic.
 
-use std::process::Command;
-
 use ry_testkit::{CliOutput, FixtureProject, ry};
 
 const SOURCE: &str = "\
@@ -76,7 +74,7 @@ fn reduce_fails_without_the_target_diagnostic() {
 
 #[test]
 fn reduce_with_rscript_keeps_the_code_r_needs_to_run() {
-    if Command::new("Rscript").arg("--version").output().is_err() {
+    if !ry_testkit::rscript_available() {
         eprintln!("SKIP: Rscript is not on PATH");
         return;
     }

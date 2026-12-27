@@ -100,24 +100,18 @@ impl UvrFixture {
         serde_json::from_slice(&output.stdout).unwrap()
     }
 
-    fn facts(&self, library: Option<&Path>) -> Value {
+    fn facts(&self) -> Value {
         let mut cmd = self.command();
         cmd.args(["dump-facts", "--format", "json"])
             .arg(&self.project);
-        if let Some(library) = library {
-            cmd.env("R_LIBS", library);
-        }
         let output = cmd.output().unwrap();
         assert!(output.status.success(), "{output:?}");
         serde_json::from_slice(&output.stdout).unwrap()
     }
 
-    fn lsp_diagnostics(&self, library: Option<&Path>) -> Vec<Value> {
+    fn lsp_diagnostics(&self) -> Vec<Value> {
         let mut command = self.command();
         command.arg("server");
-        if let Some(library) = library {
-            command.env("R_LIBS", library);
-        }
         JsonRpcProcess::spawn(&mut command)
             .unwrap()
             .open_and_publish(&self.project, &file_uri(&self.source()).unwrap(), SOURCE)
@@ -141,7 +135,7 @@ fn cli_reads_uvr_metadata_without_attaching_or_scanning_the_library() {
     let installed = fixture.diagnostics(Some(&fixture.library));
     assert_eq!(unbound_names(&installed), ["uvr_not_exported"]);
 
-    let installed_facts = fixture.facts(None);
+    let installed_facts = fixture.facts();
     assert!(
         installed_facts["files"]
             .as_array()
@@ -154,7 +148,7 @@ fn cli_reads_uvr_metadata_without_attaching_or_scanning_the_library() {
     fs::remove_dir_all(&fixture.library).unwrap();
     let missing = fixture.diagnostics(None);
     assert_eq!(unbound_names(&missing), ["uvr_export", "uvr_not_exported"]);
-    let missing_facts = fixture.facts(None);
+    let missing_facts = fixture.facts();
     assert_eq!(
         installed_facts["files"][0]["source_hash"],
         missing_facts["files"][0]["source_hash"]
@@ -175,12 +169,12 @@ fn cli_reads_uvr_metadata_without_attaching_or_scanning_the_library() {
 fn lsp_reads_the_environment_at_launch_like_the_cli() {
     let fixture = UvrFixture::new();
     // LSP auto-discovers `.uvr/library` without R_LIBS (#812).
-    let auto_discovered = fixture.lsp_diagnostics(None);
+    let auto_discovered = fixture.lsp_diagnostics();
     assert_eq!(unbound_names(&auto_discovered), ["uvr_not_exported"]);
 
     // Without `.uvr/library`, both names are unbound.
     fs::remove_dir_all(&fixture.library).unwrap();
-    let mut missing = unbound_names(&fixture.lsp_diagnostics(None));
+    let mut missing = unbound_names(&fixture.lsp_diagnostics());
     missing.sort_unstable();
     assert_eq!(missing, ["uvr_export", "uvr_not_exported"]);
 }

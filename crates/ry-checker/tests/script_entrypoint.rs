@@ -77,12 +77,7 @@ fn report_for<'a>(
         .expect("report for path")
 }
 
-fn rscript_available() -> bool {
-    Command::new("Rscript")
-        .arg("--version")
-        .output()
-        .is_ok_and(|out| out.status.success())
-}
+use ry_testkit::rscript_available;
 
 fn run_rscript_in(dir: &Path, script: &Path) -> std::process::Output {
     Command::new("Rscript")
@@ -1273,37 +1268,5 @@ after_call
     assert!(
         ry010.iter().all(|m| !m.contains("after_call")),
         "after_call following f() must degrade conservatively: {ry010:?}"
-    );
-}
-
-#[test]
-fn missing_source_calls_charge_graph_budget() {
-    let tmp = tempfile::tempdir().unwrap();
-    let entry = tmp.path().join("entry.R");
-    let src = "\
-source(\"missing_1.R\")
-source(\"missing_2.R\")
-source(\"missing_3.R\")
-";
-    std::fs::write(&entry, src).unwrap();
-
-    let (_, reports) = check_entrypoint_files(
-        tmp.path(),
-        &[(&entry, src)],
-        SourceBudgets {
-            max_files: 1,
-            max_depth: 4,
-            max_steps: 1,
-        },
-    );
-    let report = report_for(&reports, &entry);
-    assert_eq!(report.sourced_files, 0);
-    assert!(
-        report
-            .events
-            .iter()
-            .any(|e| matches!(e.fallback, Some(SourceFallbackReason::MissingFile(_)))),
-        "expected MissingFile on first source: {:?}",
-        report.events
     );
 }

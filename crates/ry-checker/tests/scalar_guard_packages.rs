@@ -5,9 +5,7 @@
 //! was dead code in package mode and 46 corpus guards warned. These
 //! fixtures pin the four resolution toggles from the issue plus the
 //! dispatch and reassignment refusals recorded in docs/scalar-guards.md.
-use ry_checker::Project;
-use ry_config::Config;
-use ry_core::RParser;
+mod common;
 
 const GUARD_SOURCE: &str = r#"
 probe <- function(x) length(x) == 1L && x == ""
@@ -21,38 +19,11 @@ fn check_package(namespace: &str, source: &str) -> Vec<String> {
 }
 
 fn check_package_diagnostics(namespace: &str, source: &str) -> Vec<ry_checker::Diagnostic> {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(dir.path().join("R")).unwrap();
-    std::fs::write(
-        dir.path().join("DESCRIPTION"),
+    common::check_temp_package(
         "Package: fixture\nVersion: 0.0.0\n",
+        Some(namespace),
+        &[("code.R", source)],
     )
-    .unwrap();
-    std::fs::write(dir.path().join("NAMESPACE"), namespace).unwrap();
-    let code_path = dir.path().join("R").join("code.R");
-    let mut parser = RParser::new().unwrap();
-    let file = parser.parse(code_path.to_str().unwrap(), source).unwrap();
-    let context = ry_workspace::resolve_workspace_context(
-        dir.path(),
-        &Config::default(),
-        vec![&file],
-        &Default::default(),
-    )
-    .unwrap();
-    let mut project = Project::new();
-    project.add_file(code_path.to_string_lossy().into(), file);
-    project.set_loaded(context.attached_packages);
-    project.set_bare_loaded(context.bare_bindings);
-    project.set_external_bindings(context.external_bindings);
-    project.set_package_facts(context.package_facts);
-    project.set_imported_from(context.imported_bindings);
-    project.set_external_s3_methods(context.s3_methods);
-    project.set_external_s3_method_functions(context.s3_method_functions);
-    project
-        .check()
-        .into_iter()
-        .flat_map(|(_, diagnostics)| diagnostics)
-        .collect()
 }
 
 /// Toggle 1 from the issue: DESCRIPTION present (package mode) with a bare

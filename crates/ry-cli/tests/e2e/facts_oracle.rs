@@ -39,12 +39,7 @@ fn oracle_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../ry-checker/testdata/oracle")
 }
 
-fn rscript_available() -> bool {
-    Command::new("Rscript")
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success())
-}
+use ry_testkit::rscript_available;
 
 /// Binding names declared by `# oracle-facts:` lines, in order.
 fn declared_bindings(src: &str) -> Result<Vec<String>, String> {

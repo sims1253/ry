@@ -532,7 +532,7 @@ fn typeshed_required_arguments_are_still_checked() {
 #[test]
 fn missing_optional_stub_formals_accept_zero_arg_calls() {
     for src in [
-        "f <- function(lazy) {\n  if (missing(lazy)) return(quo())\n  lazy\n}\n",
+        "library(rlang)\nf <- function(lazy) {\n  if (missing(lazy)) return(quo())\n  lazy\n}\n",
         "g <- function(lazy) {\n  if (missing(lazy)) return(rlang::quo())\n  lazy\n}\n",
     ] {
         let diags = check(src);

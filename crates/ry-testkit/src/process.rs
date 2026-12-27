@@ -2,10 +2,22 @@ use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
+use std::sync::OnceLock;
 
 use serde_json::Value;
 
 use crate::FixtureProject;
+
+/// Whether `Rscript` is available on `PATH` and exits successfully.
+pub fn rscript_available() -> bool {
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        Command::new("Rscript")
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    })
+}
 
 /// A [`CliProcess`] for the calling test crate's `ry` binary.
 #[macro_export]

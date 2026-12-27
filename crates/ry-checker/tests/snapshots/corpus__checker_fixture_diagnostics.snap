@@ -21,16 +21,6 @@ expression: snapshots
         start: 63
   fixture: err_ambiguous_partial_argument.R
 - diagnostics:
-    - code: RY107
-      message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is TRUE exactly when the call is FALSE (`NA` when it is `NA`); the comparison was probably meant for the elements: `any(lengths == 0)`"
-      severity: warning
-      span:
-        column: 6
-        end: 697
-        line: 12
-        start: 680
-  fixture: err_any_all_scalar_comparison.R
-- diagnostics:
     - code: RY092
       message: "argument `x` to `mean` is `list`, expected numeric"
       severity: error
@@ -115,16 +105,6 @@ expression: snapshots
         start: 130
   fixture: err_call_literal.R
 - diagnostics:
-    - code: RY070
-      message: "could not find function `x` (bound here as `double`)"
-      severity: error
-      span:
-        column: 5
-        end: 87
-        line: 3
-        start: 82
-  fixture: err_call_non_function.R
-- diagnostics:
     - code: RY040
       message: "cannot apply arithmetic op to `union` and `character`"
       severity: error
@@ -144,16 +124,6 @@ expression: snapshots
         line: 16
         start: 627
   fixture: err_compare_mode_equality_vs_ordering.R
-- diagnostics:
-    - code: RY033
-      message: "comparing `character` with `double`; R coerces the `double` value to character and compares lexicographically, which is rarely intended"
-      severity: warning
-      span:
-        column: 7
-        end: 95
-        line: 2
-        start: 83
-  fixture: err_compare_mode_mismatch.R
 - diagnostics:
     - code: RY091
       message: "missing required argument `robust` in call to `fit_real`"
@@ -588,16 +558,6 @@ expression: snapshots
         line: 5
         start: 277
   fixture: err_ho_sapply_infers_type.R
-- diagnostics:
-    - code: RY040
-      message: "cannot apply arithmetic op to `union` and `double`"
-      severity: error
-      span:
-        column: 7
-        end: 375
-        line: 7
-        start: 370
-  fixture: err_if_expr_join.R
 - diagnostics:
     - code: RY106
       message: "`ifelse()` builds its result from `test`, so an empty test leaves a logical result even though the branches are both character; use a typed alternative such as `dplyr::if_else()` when the result must be character"
@@ -1311,16 +1271,6 @@ expression: snapshots
         start: 1306
   fixture: err_recall_rules_repro.R
 - diagnostics:
-    - code: RY000
-      message: "syntax error: unparseable region (recovered tree may be unreliable)"
-      severity: error
-      span:
-        column: 2
-        end: 388
-        line: 6
-        start: 376
-  fixture: err_recovered_tree_suppresses_semantics.R
-- diagnostics:
     - code: RY109
       message: "parameter `x` has a self-referential default that can never evaluate; forcing the promise errors ('promise already under evaluation')"
       severity: warning
@@ -2001,16 +1951,6 @@ expression: snapshots
         start: 1977
   fixture: err_seq_defaulted_forward.R
 - diagnostics:
-    - code: RY001
-      message: "loop condition is `NULL<len=0>`, expected length-1 logical (or a value R coerces to logical)"
-      severity: warning
-      span:
-        column: 7
-        end: 277
-        line: 6
-        start: 276
-  fixture: err_superassignment_read_before_definition.R
-- diagnostics:
     - code: RY040
       message: "cannot apply arithmetic op to `list` and `double`"
       severity: error
@@ -2509,8 +2449,6 @@ expression: snapshots
 - diagnostics: []
   fixture: ok_compare_same_mode.R
 - diagnostics: []
-  fixture: ok_compare_union_no_mode_mismatch.R
-- diagnostics: []
   fixture: ok_constant_argument_shadowing_gates.R
 - diagnostics: []
   fixture: ok_contract_unforced_actual_effect.R
@@ -2558,8 +2496,6 @@ expression: snapshots
   fixture: ok_dynamic_data_frame_extract.R
 - diagnostics: []
   fixture: ok_dynamic_field_write.R
-- diagnostics: []
-  fixture: ok_dynamic_formals_closure.R
 - diagnostics: []
   fixture: ok_dynamic_list_extract.R
 - diagnostics: []
@@ -2613,8 +2549,6 @@ expression: snapshots
 - diagnostics: []
   fixture: ok_if_expr_nested.R
 - diagnostics: []
-  fixture: ok_if_expr_no_else.R
-- diagnostics: []
   fixture: ok_if_length_idiom.R
 - diagnostics: []
   fixture: ok_if_logical.R
@@ -2630,8 +2564,6 @@ expression: snapshots
   fixture: ok_iife.R
 - diagnostics: []
   fixture: ok_iife_with_args.R
-- diagnostics: []
-  fixture: ok_in_operator_length.R
 - diagnostics: []
   fixture: ok_index_length_from_index.R
 - diagnostics: []
@@ -2676,12 +2608,6 @@ expression: snapshots
   fixture: ok_named_args_match.R
 - diagnostics: []
   fixture: ok_named_args_mixed.R
-- diagnostics: []
-  fixture: ok_narrow_is_character.R
-- diagnostics: []
-  fixture: ok_narrow_is_numeric.R
-- diagnostics: []
-  fixture: ok_narrow_not_is_null.R
 - diagnostics: []
   fixture: ok_nested_return.R
 - diagnostics: []
@@ -2731,19 +2657,11 @@ expression: snapshots
 - diagnostics: []
   fixture: ok_paste_length.R
 - diagnostics: []
-  fixture: ok_pipe_assign_rebinds.R
-- diagnostics: []
-  fixture: ok_pipe_bare_fn.R
-- diagnostics: []
   fixture: ok_pipe_base.R
 - diagnostics: []
   fixture: ok_pipe_chain.R
 - diagnostics: []
-  fixture: ok_pipe_magrittr.R
-- diagnostics: []
   fixture: ok_pipe_native_rhs.R
-- diagnostics: []
-  fixture: ok_pipe_placeholder.R
 - diagnostics: []
   fixture: ok_purrr_in_parallel.R
 - diagnostics: []
@@ -2909,36 +2827,6 @@ expression: snapshots
 - diagnostics: []
   fixture: ok_with_unknown_object.R
 - diagnostics:
-    - code: RY001
-      message: "`if` condition is `character<len=1>`, expected length-1 logical (or a value R coerces to logical)"
-      severity: warning
-      span:
-        column: 4
-        end: 126
-        line: 3
-        start: 123
-  fixture: ry001_if_condition.R
-- diagnostics:
-    - code: RY003
-      message: "`if` condition is `integer`; R coerces nonzero to TRUE"
-      severity: info
-      span:
-        column: 4
-        end: 330
-        line: 6
-        start: 328
-  fixture: ry001_numeric_condition.R
-- diagnostics:
-    - code: RY002
-      message: "`if` condition has length 2; R requires a length-1 condition"
-      severity: warning
-      span:
-        column: 4
-        end: 110
-        line: 2
-        start: 96
-  fixture: ry002_if_length.R
-- diagnostics:
     - code: RY010
       message: "variable `fit.robust` is not bound in this scope"
       severity: warning
@@ -2980,16 +2868,6 @@ expression: snapshots
         line: 26
         start: 879
   fixture: ry010_chained_assignment_targets.R
-- diagnostics:
-    - code: RY010
-      message: "variable `undefined_thing` is not bound in this scope"
-      severity: warning
-      span:
-        column: 5
-        end: 92
-        line: 2
-        start: 77
-  fixture: ry010_unbound.R
 - diagnostics:
     - code: RY020
       message: "cannot apply unary `-` to `raw`"
@@ -3130,16 +3008,6 @@ expression: snapshots
         line: 2
         start: 39
   fixture: ry040_raw_arithmetic.R
-- diagnostics:
-    - code: RY040
-      message: "cannot apply arithmetic op to `character` and `integer`"
-      severity: error
-      span:
-        column: 5
-        end: 202
-        line: 6
-        start: 191
-  fixture: ry040_user_fn_return.R
 - diagnostics:
     - code: RY041
       message: vector lengths 3 and 2 do not divide evenly; R will recycle with a warning

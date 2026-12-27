@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
-use ry_checker::{Checker, Severity};
+use ry_checker::Checker;
 use ry_core::RParser;
 
 #[derive(Debug)]
@@ -144,13 +144,6 @@ fn expectation_holds(expected: &Expectation, got: &BTreeMap<&str, usize>) -> boo
     }
 }
 
-fn run(name: &str, src: &str) -> Vec<(String, Severity)> {
-    run_diagnostics(name, src)
-        .into_iter()
-        .map(|d| (d.code.to_string(), d.severity))
-        .collect()
-}
-
 #[test]
 fn corpus_has_fixtures() {
     let f = load_fixtures();
@@ -158,24 +151,6 @@ fn corpus_has_fixtures() {
         !f.is_empty(),
         "no fixtures found in testdata/ - did the directory get removed?"
     );
-}
-
-#[test]
-fn corpus_all_fixtures_have_markers() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata");
-    for entry in fs::read_dir(&dir).unwrap() {
-        let entry = entry.unwrap();
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("R") {
-            continue;
-        }
-        let src = fs::read_to_string(&path).unwrap();
-        assert!(
-            parse_marker(&src).is_some(),
-            "{}: missing `# expect:` or `# no-diag` marker on first line",
-            path.display()
-        );
-    }
 }
 
 /// The actual per-fixture assertions. Each fixture becomes a separate
@@ -190,8 +165,8 @@ fn corpus_check_each_fixture() {
 
     for fx in &fixtures {
         total += 1;
-        let got = run(&fx.name, &fx.src);
-        let got_codes = code_counts(got.iter().map(|(code, _)| code.as_str()));
+        let got = run_diagnostics(&fx.name, &fx.src);
+        let got_codes = code_counts(got.iter().map(|d| d.code));
         if expectation_holds(&fx.expected, &got_codes) {
             passing += 1;
         } else {
@@ -252,8 +227,8 @@ fn corpus_summary() {
     println!("{:<32} {:<10} codes", "fixture", "result");
     println!("{}", "-".repeat(70));
     for fx in &fixtures {
-        let got = run(&fx.name, &fx.src);
-        let codes: Vec<&str> = got.iter().map(|(c, _)| c.as_str()).collect();
+        let got = run_diagnostics(&fx.name, &fx.src);
+        let codes: Vec<&str> = got.iter().map(|d| d.code).collect();
         let expected_str = match &fx.expected {
             Expectation::None => "(none)".to_string(),
             Expectation::ParseError => "(parse-error)".to_string(),

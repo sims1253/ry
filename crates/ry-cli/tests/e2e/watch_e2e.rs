@@ -4,7 +4,7 @@
 //! Each step waits for the previous pass's output before the next write, so
 //! successive writes land at least one 500 ms poll apart and their mtimes
 //! differ. Positive assertions wait on output with a deadline instead of
-//! sleeping. The two negative controls sleep one [`NEGATIVE_WINDOW`] and then
+//! sleeping. The two negative controls sleep 2 s to confirm silence and then
 //! run a positive control, so a stalled watcher fails instead of passing.
 
 use std::io::{BufRead, BufReader, Read};

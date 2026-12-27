@@ -4,9 +4,8 @@
 use crate::harness::{
     cli_diagnostics, file_uri, has_ry040, join_session, spawn_session, sync_barrier,
 };
-use ry_testkit::FixtureProject;
+use ry_testkit::{FixtureProject, install_versioned};
 use serde_json::{Value, json};
-use std::path::Path;
 use std::time::Duration;
 
 fn codes(publish: &[Value]) -> Vec<&str> {
@@ -14,18 +13,6 @@ fn codes(publish: &[Value]) -> Vec<&str> {
         .iter()
         .filter_map(|diagnostic| diagnostic.get("code")?.as_str())
         .collect()
-}
-
-fn install_versioned(library: &Path, name: &str, version: &str, exports: &[&str]) {
-    let dir = library.join(name);
-    std::fs::create_dir_all(&dir).unwrap();
-    let ns: String = exports.iter().map(|e| format!("export({e})\n")).collect();
-    std::fs::write(dir.join("NAMESPACE"), ns).unwrap();
-    std::fs::write(
-        dir.join("DESCRIPTION"),
-        format!("Package: {name}\nVersion: {version}\n"),
-    )
-    .unwrap();
 }
 
 #[test]

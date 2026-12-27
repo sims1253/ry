@@ -1,9 +1,19 @@
 //! Package `R/` code finds base before the search path; a whole-package
 //! `import()`, or R's default one when NAMESPACE is missing, keeps the
 //! conservative guard.
-use ry_checker::Project;
+mod common;
+
+use std::collections::BTreeMap;
+
 use ry_config::Config;
-use ry_core::RParser;
+
+fn load_user_stubs(stubs: &[(&str, &str)]) -> BTreeMap<String, ry_typeshed::Typeshed> {
+    let stubs_dir = tempfile::tempdir().unwrap();
+    for (name, json) in stubs {
+        std::fs::write(stubs_dir.path().join(name), json).unwrap();
+    }
+    ry_typeshed::load_stub_dir(stubs_dir.path()).unwrap()
+}
 
 fn check_package(namespace: Option<&str>, files: &[(&str, &str)]) -> Vec<String> {
     check_package_depending(&[], namespace, files)
@@ -59,50 +69,12 @@ fn check_files_with_paths(
     root: &std::path::Path,
     subdir: &str,
     config: &Config,
-    user_stubs: &std::collections::BTreeMap<String, ry_typeshed::Typeshed>,
+    user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
     files: &[(&str, &str)],
 ) -> Vec<(String, String)> {
-    let mut parser = RParser::new().unwrap();
-    let parsed: Vec<_> = files
-        .iter()
-        .map(|(name, source)| {
-            let path = root.join(subdir).join(name);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).unwrap();
-            }
-            std::fs::write(&path, source).unwrap();
-            (
-                path.to_string_lossy().into_owned(),
-                parser.parse(path.to_str().unwrap(), source).unwrap(),
-            )
-        })
-        .collect();
-    let context = ry_workspace::resolve_workspace_context(
-        root,
-        config,
-        parsed.iter().map(|(_, file)| file).collect(),
-        user_stubs,
-    )
-    .unwrap();
-    let mut project = Project::new();
-    for (path, file) in parsed {
-        project.add_file(path, file);
-    }
-    project.set_user_stubs(std::sync::Arc::new(user_stubs.clone()));
-    project.set_loaded(context.attached_packages);
-    project.set_bare_loaded(context.bare_bindings);
-    project.set_external_bindings(context.external_bindings);
-    project.set_package_facts(context.package_facts);
-    project.set_imported_from(context.imported_bindings);
-    project.set_external_s3_methods(context.s3_methods);
-    project
-        .check()
+    common::check_files_in(root, subdir, config, user_stubs, files)
         .into_iter()
-        .flat_map(|(path, diagnostics)| {
-            diagnostics
-                .into_iter()
-                .map(move |diagnostic| (path.clone(), diagnostic.code.to_string()))
-        })
+        .map(|(path, diagnostic)| (path, diagnostic.code.to_string()))
         .collect()
 }
 
@@ -259,18 +231,16 @@ fn namespace_import_except_applies_per_name_and_handles_empty_except() {
     // Excluded name from a namespace-only import does not fall through to the
     // below-base search path over a valid `Depends` provider, and stays
     // unbound when no other provider supplies it.
-    let stubs_dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        stubs_dir.path().join("pkg_a.json"),
-        r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"character","length":"1"}}}}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        stubs_dir.path().join("pkg_b.json"),
-        r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"double","length":"1"}}}}"#,
-    )
-    .unwrap();
-    let user_stubs = ry_typeshed::load_stub_dir(stubs_dir.path()).unwrap();
+    let user_stubs = load_user_stubs(&[
+        (
+            "pkg_a.json",
+            r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"character","length":"1"}}}}"#,
+        ),
+        (
+            "pkg_b.json",
+            r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"double","length":"1"}}}}"#,
+        ),
+    ]);
 
     let pkg_dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(pkg_dir.path().join("R")).unwrap();
@@ -313,18 +283,16 @@ fn reattaching_pre_attached_package_does_not_promote_it() {
     // Issue #963 item 2: calling `library(pkg_a)` on an already-attached
     // package is a no-op in R, so `pkg_b` attached earlier in the file keeps
     // masking `pkg_a`.
-    let stubs_dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        stubs_dir.path().join("pkg_a.json"),
-        r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"character","length":"1"}}}}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        stubs_dir.path().join("pkg_b.json"),
-        r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"double","length":"1"}}}}"#,
-    )
-    .unwrap();
-    let user_stubs = ry_typeshed::load_stub_dir(stubs_dir.path()).unwrap();
+    let user_stubs = load_user_stubs(&[
+        (
+            "pkg_a.json",
+            r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"character","length":"1"}}}}"#,
+        ),
+        (
+            "pkg_b.json",
+            r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"double","length":"1"}}}}"#,
+        ),
+    ]);
     let script = "library(pkg_b)\nlibrary(pkg_a)\nx <- shared_fn() + 1\n";
 
     // Negative control: when `pkg_a` is NOT pre-attached, `library(pkg_a)`
@@ -474,18 +442,16 @@ fn return_type_pass_uses_definition_file_search_path() {
 
     // A package attached only in a test file must not leak into pass-2 return
     // inference for an `R/` helper over its `Depends` provider.
-    let stubs_dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        stubs_dir.path().join("pkg_a.json"),
-        r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"character","length":"1"}}}}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        stubs_dir.path().join("pkg_b.json"),
-        r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"double","length":"1"}}}}"#,
-    )
-    .unwrap();
-    let user_stubs = ry_typeshed::load_stub_dir(stubs_dir.path()).unwrap();
+    let user_stubs = load_user_stubs(&[
+        (
+            "pkg_a.json",
+            r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"character","length":"1"}}}}"#,
+        ),
+        (
+            "pkg_b.json",
+            r#"{"version":"test","functions":{"shared_fn":{"params":[],"return":{"mode":"double","length":"1"}}}}"#,
+        ),
+    ]);
     let pkg_dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(pkg_dir.path().join("R")).unwrap();
     std::fs::create_dir_all(pkg_dir.path().join("tests/testthat")).unwrap();
@@ -518,13 +484,10 @@ fn pre_attached_package_keeps_masking_base_in_scripts_and_tests() {
     // `Depends`, or a testthat helper) sits ahead of `package:base` in R even
     // when the file redundantly re-calls `library(pkg_a)` (and even before
     // that repeat call runs).
-    let stubs_dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        stubs_dir.path().join("pkg_a.json"),
+    let user_stubs = load_user_stubs(&[(
+        "pkg_a.json",
         r#"{"version":"test","functions":{"date":{"params":[],"return":{"mode":"double","length":"1"}}}}"#,
-    )
-    .unwrap();
-    let user_stubs = ry_typeshed::load_stub_dir(stubs_dir.path()).unwrap();
+    )]);
 
     // 1. `ry.toml` `packages` with a repeat `library(pkg_a)` both before and
     // after the call, plus a pass-2 helper returning `date()`.
@@ -577,13 +540,10 @@ fn uncalled_function_attachment_does_not_mask_base_in_other_functions() {
     // An uncalled function's `library(pkg_a)` must not mask base inside a
     // sibling function, whereas a `library(pkg_a)` executed in the same
     // function body does mask base for subsequent statements in that body.
-    let stubs_dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        stubs_dir.path().join("pkg_a.json"),
+    let user_stubs = load_user_stubs(&[(
+        "pkg_a.json",
         r#"{"version":"test","functions":{"nchar":{"params":["x"],"return":{"mode":"character","length":"1"}}}}"#,
-    )
-    .unwrap();
-    let user_stubs = ry_typeshed::load_stub_dir(stubs_dir.path()).unwrap();
+    )]);
     let dir = tempfile::tempdir().unwrap();
     let codes = check_files_with(
         dir.path(),
@@ -618,13 +578,10 @@ fn return_type_pass_respects_definition_file_import_from() {
     // Pass-2 return inference must install the definition file's explicit
     // `importFrom` alongside `namespace_imports` so `importFrom(base, nzchar)`
     // beats a whole-package `import(pkg_a)` that also exports `nzchar`.
-    let stubs_dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        stubs_dir.path().join("pkg_a.json"),
+    let user_stubs = load_user_stubs(&[(
+        "pkg_a.json",
         r#"{"version":"test","functions":{"nzchar":{"params":["x"],"return":{"mode":"character","length":"1"}}}}"#,
-    )
-    .unwrap();
-    let user_stubs = ry_typeshed::load_stub_dir(stubs_dir.path()).unwrap();
+    )]);
     let pkg_dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(pkg_dir.path().join("R")).unwrap();
     std::fs::write(

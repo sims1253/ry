@@ -31,41 +31,6 @@ fn stub_json(package: &str, return_mode: &str) -> String {
     .unwrap()
 }
 
-fn published_from_lsp_text(diagnostics: &[Value], relative: &str, source: &str) -> Vec<Published> {
-    let mut diags: Vec<_> = diagnostics
-        .iter()
-        .map(|value| {
-            let start = &value["range"]["start"];
-            let position = ry_testkit::normalize_position(
-                source,
-                &ry_testkit::ObservedPosition {
-                    line: start["line"].as_u64().unwrap_or(0) as u32,
-                    character: start["character"].as_u64().unwrap_or(0) as u32,
-                    encoding: ry_testkit::PositionEncoding::Utf16,
-                },
-            )
-            .expect("diagnostic start position must normalize");
-            Published {
-                path: relative.to_string(),
-                code: value["code"].as_str().unwrap_or("").to_string(),
-                severity: match value["severity"].as_u64() {
-                    Some(1) => "error",
-                    Some(2) => "warning",
-                    Some(3) => "info",
-                    Some(4) => "hint",
-                    _ => "unknown",
-                }
-                .to_string(),
-                message: value["message"].as_str().unwrap_or("").to_string(),
-                line: position.line,
-                byte_column: position.character,
-            }
-        })
-        .collect();
-    diags.sort();
-    diags
-}
-
 fn diagnostics_from_burst(
     burst: &BTreeMap<String, Vec<Value>>,
     root: &Path,
@@ -75,7 +40,9 @@ fn diagnostics_from_burst(
     for (relative, source) in files {
         let uri = file_uri(&root.join(relative));
         if let Some(diags) = burst.get(&uri) {
-            all.extend(published_from_lsp_text(diags, relative, source));
+            all.extend(harness::published_from_lsp_diagnostics(
+                diags, relative, source,
+            ));
         }
     }
     all.sort();

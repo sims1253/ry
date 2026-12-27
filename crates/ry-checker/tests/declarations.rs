@@ -1,7 +1,7 @@
 //! Declaration checking through real `#|` typehint source where that adapter
 //! can express the contract, and through hand-built records for vocabulary
-//! no adapter produces (storage modes, unions, variadics, return constraints,
-//! checked defaults, provider conflicts, and evidence kinds).
+//! no adapter produces (variadics, return constraints, checked defaults, and
+//! evidence kinds).
 
 use std::path::Path;
 

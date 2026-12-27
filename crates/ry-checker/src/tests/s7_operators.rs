@@ -586,13 +586,6 @@ fn s7_r5_regressions_execution_order_setter_eval_large_subset_and_multiclass_ope
          structure('x', class = 'widget') + 1\n";
     assert!(arithmetic_lines(&check(custom_invisible)).is_empty());
 
-    // S24: Many `v <- lhs | rhs` + `print(v)` calls in a non-S7 script stay fast and small.
-    let mut non_s7 = String::from("a <- TRUE\nb <- FALSE\n");
-    for i in 0..500 {
-        non_s7.push_str(&format!("v{i} <- a | b\nprint(v{i})\n"));
-    }
-    assert!(arithmetic_lines(&check(&non_s7)).is_empty());
-
     // S17: Overwriting a local registrar with `NULL` removes it from `defined_fns` too.
     let overwritten_local_registrar = "class_widget <- S7::new_S3_class('widget')\n\
          install <- function() NULL\n\

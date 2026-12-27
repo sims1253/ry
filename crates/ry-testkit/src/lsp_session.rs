@@ -1,4 +1,4 @@
-use crate::JsonRpcClient;
+use crate::json_rpc::JsonRpcClient;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io;
@@ -70,7 +70,7 @@ fn rpc_receive_timeout() -> std::time::Duration {
 
 /// Stateful, protocol-only LSP client for production-path integration tests.
 ///
-/// Unlike `JsonRpcClient::receive_until`, this router retains messages
+/// Unlike `JsonRpcProcess::receive_until`, this router retains messages
 /// interleaved before the sought response/publication. Every routed wait
 /// (response, publication, or server-initiated request) is bounded by
 /// `rpc_receive_timeout` (30s by default; override with
@@ -97,18 +97,7 @@ impl LspSession {
     }
 
     pub fn initialize(&mut self, root: &Path) -> io::Result<Value> {
-        let root_uri = file_uri(root)?;
-        let result = self.request(
-            "initialize",
-            json!({
-                "processId": null,
-                "rootUri": root_uri,
-                "capabilities": {},
-                "workspaceFolders": [{"uri": root_uri, "name": "fixture"}]
-            }),
-        )?;
-        self.notify("initialized", json!({}))?;
-        Ok(result)
+        self.initialize_with_capabilities(root, json!({}))
     }
 
     /// Initialize the server with a custom client-capabilities object, then
@@ -144,18 +133,10 @@ impl LspSession {
     /// server unblocks and proceeds (without it, a pull-config server stalls
     /// in the handler awaiting the reply).
     pub fn respond_to_request(&mut self, method: &str, result: Value) -> io::Result<Value> {
-        self.respond_to_request_after(0, method, result)
-    }
-
-    /// [`Self::respond_to_request`] for the first matching request received
-    /// after `mark` (from [`Self::publication_mark`]).
-    pub fn respond_to_request_after(
-        &mut self,
-        mark: u64,
-        method: &str,
-        result: Value,
-    ) -> io::Result<Value> {
-        let request = self.server_request_after(mark, method)?;
+        let request = self.receive_matching(1, |message| {
+            message.get("method").and_then(Value::as_str) == Some(method)
+                && message.get("id").is_some()
+        })?;
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         self.client.send(&json!({
             "jsonrpc": "2.0",
@@ -163,15 +144,6 @@ impl LspSession {
             "result": result,
         }))?;
         Ok(request)
-    }
-
-    /// Await a server-initiated request matching `method` received after
-    /// `mark`, without answering it.
-    pub fn server_request_after(&mut self, mark: u64, method: &str) -> io::Result<Value> {
-        self.receive_matching(mark.saturating_add(1), |message| {
-            message.get("method").and_then(Value::as_str) == Some(method)
-                && message.get("id").is_some()
-        })
     }
 
     pub fn request(&mut self, method: &str, params: Value) -> io::Result<Value> {

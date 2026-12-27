@@ -105,10 +105,6 @@ f <- function(x) if (!(class(x) == "tbl")) 1
 # expect: RY103
 f <- function(x) while (class(x) != "tbl") x <- unclass(x)
 
-## case: RY103: one report per comparison under &&
-# expect: RY103
-f <- function(x, t) if (!is.null(t) && class(x) != t) 1
-
 ## case: RY103: inherits() is silent
 # no-diag
 f <- function(x) if (inherits(x, "data.frame")) 1
@@ -710,7 +706,7 @@ diag(c(-1, -2))
 diag(2L)
 diag(-0.5)
 
-## case: RY002: a length lower bound from a guard reaches the condition
+## case: RY002: a length lower bound from joined branches reaches the condition
 # expect: RY002
 f <- function(flag) { x <- if (flag) c(TRUE, FALSE) else c(TRUE, FALSE, TRUE); if (!x) 1L }
 

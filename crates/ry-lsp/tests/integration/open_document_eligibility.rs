@@ -65,8 +65,9 @@ fn open_buffers_pass_the_index_gates() {
         // ineligible one stays out of project state with no diagnostics
         // from it.
         let def_publish = session.published_diagnostics_after(&def_uri, mark).unwrap();
-        assert!(
-            !has_ry040(&def_publish),
+        assert_eq!(
+            def_publish["params"]["diagnostics"],
+            json!([]),
             "{config}, {def_path}: {def_publish}"
         );
         join_session(session, server);

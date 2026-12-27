@@ -2,34 +2,11 @@
 //! project installed-library isolation (#1068).
 
 use std::fs;
-use std::path::Path;
 
-use ry_testkit::ry;
+use ry_testkit::{install_versioned, ry};
 use serde_json::Value;
 
-use crate::support::{check, install_namespace};
-
-fn write(root: &Path, files: &[(&str, &str)]) {
-    for (rel, contents) in files {
-        let path = root.join(rel);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).unwrap();
-        }
-        fs::write(path, contents).unwrap();
-    }
-}
-
-fn install_versioned(library: &Path, name: &str, version: &str, exports: &[&str]) {
-    let dir = library.join(name);
-    fs::create_dir_all(&dir).unwrap();
-    let ns: String = exports.iter().map(|e| format!("export({e})\n")).collect();
-    fs::write(dir.join("NAMESPACE"), ns).unwrap();
-    fs::write(
-        dir.join("DESCRIPTION"),
-        format!("Package: {name}\nVersion: {version}\n"),
-    )
-    .unwrap();
-}
+use crate::support::{check, install_namespace, write};
 
 #[test]
 fn collate_order_controls_shadowed_bindings_and_quoted_multiline_entries() {
@@ -38,11 +15,11 @@ fn collate_order_controls_shadowed_bindings_and_quoted_multiline_entries() {
         write(
             tmp.path(),
             &[
-                ("DESCRIPTION", description),
-                ("NAMESPACE", "export(run)\n"),
-                (defs_rel, "helper <- function(x) paste0(x, \"!\")\n"),
-                ("R/a_uses.R", "helper <- function(x) x + 1L\n"),
-                ("R/use.R", "run <- function() helper(1L) + 1L\n"),
+                ("DESCRIPTION", description.as_bytes()),
+                ("NAMESPACE", b"export(run)\n"),
+                (defs_rel, b"helper <- function(x) paste0(x, \"!\")\n"),
+                ("R/a_uses.R", b"helper <- function(x) x + 1L\n"),
+                ("R/use.R", b"run <- function() helper(1L) + 1L\n"),
             ],
         );
         let out = check()
@@ -97,10 +74,10 @@ fn dump_facts_workspace_hash_tracks_collate_changes() {
         &[
             (
                 "DESCRIPTION",
-                "Package: demo\nVersion: 0.1.0\nCollate: a.R z.R\n",
+                b"Package: demo\nVersion: 0.1.0\nCollate: a.R z.R\n",
             ),
-            ("R/a.R", "f <- function() 1L\n"),
-            ("R/z.R", "f <- function() \"x\"\n"),
+            ("R/a.R", b"f <- function() 1L\n"),
+            ("R/z.R", b"f <- function() \"x\"\n"),
         ],
     );
     let dump = || {
@@ -147,13 +124,13 @@ fn sibling_script_projects_isolate_exports_and_stub_drift_when_checked_together(
         &[
             (
                 "drift.R",
-                "library(vctrs)\nn <- vec_size(1:3)\nn()\nvec_size(1:3, bogus = 1)\n",
+                b"library(vctrs)\nn <- vec_size(1:3)\nn()\nvec_size(1:3, bogus = 1)\n",
             ),
             (
                 "exports.R",
-                "box::use(sharedpkg[only_a, only_b])\nonly_a()\nonly_b()\n",
+                b"box::use(sharedpkg[only_a, only_b])\nonly_a()\nonly_b()\n",
             ),
-            ("pkgs.R", "library(sharedpkg)\nlibrary(onlyinapkg)\n"),
+            ("pkgs.R", b"library(sharedpkg)\nlibrary(onlyinapkg)\n"),
         ],
     );
 
@@ -166,16 +143,16 @@ fn sibling_script_projects_isolate_exports_and_stub_drift_when_checked_together(
     write(
         &proj_b,
         &[
-            ("rproject.toml", "[project]\nname = \"b\"\n"),
+            ("rproject.toml", b"[project]\nname = \"b\"\n"),
             (
                 "drift.R",
-                "library(vctrs)\nn <- vec_size(1:3)\nn()\nvec_size(1:3, bogus = 1)\n",
+                b"library(vctrs)\nn <- vec_size(1:3)\nn()\nvec_size(1:3, bogus = 1)\n",
             ),
             (
                 "exports.R",
-                "box::use(sharedpkg[only_a, only_b])\nonly_a()\nonly_b()\n",
+                b"box::use(sharedpkg[only_a, only_b])\nonly_a()\nonly_b()\n",
             ),
-            ("pkgs.R", "library(sharedpkg)\n"),
+            ("pkgs.R", b"library(sharedpkg)\n"),
         ],
     );
 
@@ -186,8 +163,11 @@ fn sibling_script_projects_isolate_exports_and_stub_drift_when_checked_together(
     write(
         &proj_c,
         &[
-            ("uvr.toml", "[project]\nname = \"c\"\n"),
-            ("exports.R", "box::use(otheruvrpkg[uvr_only])\nuvr_only()\n"),
+            ("uvr.toml", b"[project]\nname = \"c\"\n"),
+            (
+                "exports.R",
+                b"box::use(otheruvrpkg[uvr_only])\nuvr_only()\n",
+            ),
         ],
     );
 
@@ -271,7 +251,7 @@ fn bare_cli_filename_finds_local_renv_library() {
     let proj = tmp.path().join("proj");
     let lib = proj.join("renv/library/R-4.5/x86_64-pc-linux-gnu");
     install_versioned(&lib, "localpkg", "1.2.3", &["local_fn"]);
-    write(&proj, &[("analysis.R", "library(localpkg)\nlocal_fn()\n")]);
+    write(&proj, &[("analysis.R", b"library(localpkg)\nlocal_fn()\n")]);
 
     let run = |arg: &str| {
         let out = check()

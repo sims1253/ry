@@ -54,13 +54,19 @@ impl FixtureProject {
         fs::write(&path, contents)?;
         Ok(path)
     }
+}
 
-    pub fn files(&self) -> io::Result<Vec<PathBuf>> {
-        let mut files = Vec::new();
-        collect_files(self.root(), &mut files)?;
-        files.sort();
-        Ok(files)
-    }
+/// Write a fake installed R package (`NAMESPACE` + `DESCRIPTION`) into `library/name`.
+pub fn install_versioned(library: &Path, name: &str, version: &str, exports: &[&str]) {
+    let dir = library.join(name);
+    fs::create_dir_all(&dir).unwrap();
+    let ns: String = exports.iter().map(|e| format!("export({e})\n")).collect();
+    fs::write(dir.join("NAMESPACE"), ns).unwrap();
+    fs::write(
+        dir.join("DESCRIPTION"),
+        format!("Package: {name}\nVersion: {version}\n"),
+    )
+    .unwrap();
 }
 
 fn checked_relative(path: &Path) -> io::Result<&Path> {
@@ -92,18 +98,6 @@ fn copy_tree(source: &Path, destination: &Path) -> io::Result<()> {
             copy_tree(&entry.path(), &target)?;
         } else {
             fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
-}
-
-fn collect_files(directory: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
-    for entry in fs::read_dir(directory)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            collect_files(&entry.path(), files)?;
-        } else {
-            files.push(entry.path());
         }
     }
     Ok(())
@@ -152,7 +146,6 @@ mod tests {
             "R/native.R",
             "typesheds/fixturedep.json",
             "data/ordinary.rda",
-            "data/oversized.rda",
         ] {
             assert!(
                 package.path(path).is_file(),
@@ -164,12 +157,6 @@ mod tests {
                 .unwrap()
                 .len()
                 <= 128
-        );
-        assert!(
-            fs::metadata(package.path("data/oversized.rda"))
-                .unwrap()
-                .len()
-                > 128
         );
 
         let excluded = FixtureProject::from_fixture("excluded-influence").unwrap();

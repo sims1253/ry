@@ -73,24 +73,7 @@ impl Checker {
             return None;
         }
         let symbol = op_symbol(op);
-        let quoted = match op {
-            BinOpKind::Add => "`+`",
-            BinOpKind::Sub => "`-`",
-            BinOpKind::Mul => "`*`",
-            BinOpKind::Div => "`/`",
-            BinOpKind::Pow => "`^`",
-            BinOpKind::Mod => "`%%`",
-            BinOpKind::IDiv => "`%/%`",
-            BinOpKind::Lt => "`<`",
-            BinOpKind::Le => "`<=`",
-            BinOpKind::Gt => "`>`",
-            BinOpKind::Ge => "`>=`",
-            BinOpKind::Eq => "`==`",
-            BinOpKind::Ne => "`!=`",
-            BinOpKind::And => "`&`",
-            BinOpKind::Or => "`|`",
-            _ => return None,
-        };
+        let quoted = op_backticked(op);
         if !self.has_explicit_operator_mask(symbol, quoted, scope) {
             return None;
         }

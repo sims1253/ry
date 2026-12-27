@@ -131,7 +131,8 @@ pub(super) fn apply_single_narrowing_branch<'a>(
     branch: NarrowingBranch,
 ) -> Option<&'a str> {
     match (narrowing, branch) {
-        (Narrowing::Positive { var, target }, NarrowingBranch::Then) => {
+        (Narrowing::Positive { var, target }, NarrowingBranch::Then)
+        | (Narrowing::Negative { var, target }, NarrowingBranch::Else) => {
             // A mode-only predicate never rewrites a KNOWN type
             // (`is.numeric` on Integer must not become Double);
             // class targets and incompatible parameter defaults
@@ -161,34 +162,12 @@ pub(super) fn apply_single_narrowing_branch<'a>(
                                 || existing
                                     .members
                                     .as_ref()
-                                    .map(|ms| {
-                                        ms.iter().any(|m| {
-                                            target.mode == Mode::Union || m.mode == target.mode
-                                        })
-                                    })
+                                    .map(|ms| ms.iter().any(|m| m.mode == target.mode))
                                     .unwrap_or(false)
                         }
-                        other => {
-                            // Known atomic: narrow only if it already
-                            // matches the predicate (idempotent). Incompatible
-                            // known modes are left untouched.
-                            if target.mode == Mode::Union {
-                                target
-                                    .members
-                                    .as_ref()
-                                    .map(|ms| ms.iter().any(|m| m.mode == other))
-                                    .unwrap_or(false)
-                            } else {
-                                other == target.mode
-                            }
-                        }
+                        _ => false,
                     };
-                if should_install
-                    && (incompatible_parameter_default
-                        || class_narrowing
-                        || existing.mode.is_unknown_or_non_vector()
-                        || matches!(existing.mode, Mode::Null | Mode::Union))
-                {
+                if should_install {
                     let narrowed = guarded_type(scope, var, &existing, target);
                     scope.insert_narrowed(var.clone(), narrowed);
                     return Some(var.as_str());
@@ -236,11 +215,6 @@ pub(super) fn apply_single_narrowing_branch<'a>(
                 && type_is_exactly_tested_family(existing, target)
             {
                 scope.insert_narrowed(var.clone(), RType::unknown());
-                return Some(var.as_str());
-            }
-        }
-        (Narrowing::Negative { var, target }, NarrowingBranch::Else) => {
-            if install_positive_narrowing(scope, var, target) {
                 return Some(var.as_str());
             }
         }
@@ -311,7 +285,7 @@ pub(super) fn compound_predicate_target(name: &str, args: &[Arg]) -> Option<RTyp
 /// `Mode::Opaque` targets are class predicates (`inherits`, `is.<class>`),
 /// and a concrete mode can still carry a class claim (`is.data.frame` is
 /// list + "data.frame").
-pub(super) fn is_mode_predicate(target: &RType) -> bool {
+pub(crate) fn is_mode_predicate(target: &RType) -> bool {
     matches!(
         target.mode,
         Mode::Logical
@@ -384,27 +358,4 @@ pub(super) fn proven_class_guard(
                     .as_deref()
                     .is_some_and(|class| existing.class.contains(class))
             })
-}
-
-pub(super) fn install_positive_narrowing(scope: &mut Scope, var: &str, target: &RType) -> bool {
-    let Some(existing) = scope.get(var).cloned() else {
-        return false;
-    };
-    if disjoint_mode_guard(scope, var, &existing, target) {
-        scope.insert_narrowed(var.to_string(), RType::unknown());
-        return true;
-    }
-    let class_narrowing = target.class.has_known_class();
-    let incompatible_parameter_default =
-        scope.is_default_parameter(var) && !types_intersect(&existing, target);
-    let should_install = incompatible_parameter_default
-        || class_narrowing
-        || existing.mode.is_unknown_or_non_vector()
-        || matches!(existing.mode, Mode::Null | Mode::Union);
-    if should_install {
-        let narrowed = guarded_type(scope, var, &existing, target);
-        scope.insert_narrowed(var.to_string(), narrowed);
-        return true;
-    }
-    false
 }

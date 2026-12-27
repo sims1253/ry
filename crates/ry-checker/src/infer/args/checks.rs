@@ -426,20 +426,8 @@ impl Checker {
                 } else {
                     parameter.required
                 };
-                let missing_here = if forwards_dots {
-                    args.iter().any(|argument| {
-                        argument
-                            .name
-                            .as_deref()
-                            .is_some_and(|name| name == decode_formal_name(&parameter.name))
-                            && matches!(argument.value, Expr::Missing(_))
-                    })
-                } else {
-                    !bindings.bound_params[index]
-                        || bindings.arg_for_param(index).is_some_and(|arg_index| {
-                            matches!(args[arg_index].value, Expr::Missing(_))
-                        })
-                };
+                let missing_here =
+                    is_formal_missing(args, &bindings, &parameter.name, index, forwards_dots);
                 let required = base_required
                     || (missing_here
                         && single_definition
@@ -680,12 +668,14 @@ impl Checker {
             && function.params.get(index).is_some_and(|param| {
                 semantic_argument_name(&param.name) == semantic_argument_name(formal_name)
             })
-            && !has_installer
-            && !enclosing_bindings.may_write(required_symbol)
-            && !(lexical_local && scope.get(required_symbol).is_some())
-            && self.base_symbol_proof(function, required_symbol, lexical_local, scope)
-                == BaseEnvProof::ProvenBase
-            && !self.source_file_masks_base_symbol(function, required_symbol)
+            && self.base_symbol_unmasked_in_caller(
+                function,
+                required_symbol,
+                lexical_local,
+                scope,
+                enclosing_bindings,
+                has_installer,
+            )
         {
             visited.remove(&visit_key);
             return true;
@@ -782,13 +772,14 @@ impl Checker {
             let pkg = pkg_raw.trim_end_matches(':');
             let bare = semantic_argument_name(bare_raw);
             let check_op_unmasked = || {
-                !(caller.bound_names().binds(op)
-                    || has_installer
-                    || enclosing_bindings.may_write(op)
-                    || (lexical_local && scope.get(op).is_some())
-                    || self.base_symbol_proof(caller, op, lexical_local, scope)
-                        != BaseEnvProof::ProvenBase
-                    || self.source_file_masks_base_symbol(caller, op))
+                self.base_symbol_unmasked_in_caller(
+                    caller,
+                    op,
+                    lexical_local,
+                    scope,
+                    enclosing_bindings,
+                    has_installer,
+                )
             };
             if pkg == "base" {
                 let arg_expr = if bare == "UseMethod" {
@@ -845,13 +836,14 @@ impl Checker {
                 return false;
             };
             if expr_cannot_force(arg_expr, wanted)
-                || caller.bound_names().binds("UseMethod")
-                || has_installer
-                || enclosing_bindings.may_write("UseMethod")
-                || (lexical_local && scope.get("UseMethod").is_some())
-                || self.base_symbol_proof(caller, "UseMethod", lexical_local, scope)
-                    != BaseEnvProof::ProvenBase
-                || self.source_file_masks_base_symbol(caller, "UseMethod")
+                || !self.base_symbol_unmasked_in_caller(
+                    caller,
+                    "UseMethod",
+                    lexical_local,
+                    scope,
+                    enclosing_bindings,
+                    has_installer,
+                )
             {
                 return false;
             }
@@ -896,17 +888,36 @@ impl Checker {
             return false;
         };
         if expr_cannot_force(arg_expr, wanted)
-            || caller.bound_names().binds(bare)
-            || has_installer
-            || enclosing_bindings.may_write(bare)
-            || (lexical_local && scope.get(bare).is_some())
-            || self.base_symbol_proof(caller, bare, lexical_local, scope)
-                != BaseEnvProof::ProvenBase
-            || self.source_file_masks_base_symbol(caller, bare)
+            || !self.base_symbol_unmasked_in_caller(
+                caller,
+                bare,
+                lexical_local,
+                scope,
+                enclosing_bindings,
+                has_installer,
+            )
         {
             return false;
         }
         arg_forces(arg_expr)
+    }
+
+    fn base_symbol_unmasked_in_caller(
+        &self,
+        caller: &UserFn,
+        symbol: &str,
+        lexical_local: bool,
+        scope: &Scope,
+        enclosing_bindings: &crate::collect::WriteSet,
+        has_installer: bool,
+    ) -> bool {
+        !(caller.bound_names().binds(symbol)
+            || has_installer
+            || enclosing_bindings.may_write(symbol)
+            || (lexical_local && scope.get(symbol).is_some())
+            || self.base_symbol_proof(caller, symbol, lexical_local, scope)
+                != BaseEnvProof::ProvenBase
+            || self.source_file_masks_base_symbol(caller, symbol))
     }
 
     /// Cross-file guard: if `caller` lives in another file whose namespace
@@ -1170,20 +1181,13 @@ impl Checker {
         for (parameter_index, required) in required.iter().enumerate() {
             // Forwarded actuals can fill unmatched slots or change positional and
             // partial matches. Only an exact named hole pins a missing formal.
-            let missing = if forwards_dots {
-                args.iter().any(|argument| {
-                    argument
-                        .name
-                        .as_deref()
-                        .is_some_and(|name| name == decode_formal_name(names[parameter_index]))
-                        && matches!(argument.value, Expr::Missing(_))
-                })
-            } else {
-                !bindings.bound_params[parameter_index]
-                    || bindings
-                        .arg_for_param(parameter_index)
-                        .is_some_and(|index| matches!(args[index].value, Expr::Missing(_)))
-            };
+            let missing = is_formal_missing(
+                args,
+                bindings,
+                names[parameter_index],
+                parameter_index,
+                forwards_dots,
+            );
             if *required && missing {
                 let name = names[parameter_index];
                 self.emit_related(
@@ -1348,4 +1352,27 @@ fn expr_cannot_force(expr: &Expr, wanted: &str) -> bool {
 fn use_method_explicit_object_arg(args: &[Arg]) -> Option<&Expr> {
     let matched = match_arguments(&["generic", "object"], args);
     matched.arg_for_param(1).map(|idx| &args[idx].value)
+}
+
+fn is_formal_missing(
+    args: &[Arg],
+    bindings: &ArgumentMatch,
+    formal_name: &str,
+    index: usize,
+    forwards_dots: bool,
+) -> bool {
+    if forwards_dots {
+        args.iter().any(|argument| {
+            argument
+                .name
+                .as_deref()
+                .is_some_and(|name| name == decode_formal_name(formal_name))
+                && matches!(argument.value, Expr::Missing(_))
+        })
+    } else {
+        !bindings.bound_params[index]
+            || bindings
+                .arg_for_param(index)
+                .is_some_and(|arg_index| matches!(args[arg_index].value, Expr::Missing(_)))
+    }
 }

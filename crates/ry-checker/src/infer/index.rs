@@ -8,9 +8,9 @@ pub(crate) use sequence::{extract_literal_int, is_non_negative_scalar_index};
 use sequence::{literal_negative_exclusion_length, positive_numeric_index};
 pub(crate) use superassign::{
     assigned_names_in_body, dispatchable_null_operand, infer_literal_default,
-    insert_s3_dispatch_context, is_nse_symbol_fn, is_operator_generic, is_operator_symbol,
-    is_return_call, known_null_arithmetic_operand, nested_superassignment_writes, span_of,
-    superassignment_writes, superassignment_writes_in_expr,
+    insert_s3_dispatch_context, is_nse_symbol_fn, is_operator_symbol,
+    known_null_arithmetic_operand, nested_superassignment_writes, span_of, superassignment_writes,
+    superassignment_writes_in_expr,
 };
 use table::{merge_subscript_assignments, table_index_receiver};
 
@@ -457,13 +457,10 @@ impl Checker {
                 _ => None,
             }) {
                 let _ = self.infer_table_index_args(args, &bt, index_scope);
-                if let Some(schema) = &bt.columns {
-                    if let Some(column_type) = schema.get(column) {
-                        return subset(column_type);
-                    }
-                    if !schema.complete {
-                        return RType::unknown();
-                    }
+                if let Some(schema) = &bt.columns
+                    && let Some(column_type) = schema.get(column)
+                {
+                    return subset(column_type);
                 }
                 return RType::unknown();
             }

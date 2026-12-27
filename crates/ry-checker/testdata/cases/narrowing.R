@@ -2,15 +2,16 @@
 # no-diag
 x <- NULL
 if (!is.null(x)) {
-  y <- x + 1
+  if (x > 0) 1L
 }
 
 ## case: rlang is_null guard narrows a NULL default parameter
 # no-diag
+library(rlang)
 bind_rows <- function(..., .id = NULL) {
-if (!is_null(.id)) {
-check_string(.id)
-}
+  if (!is_null(.id)) {
+    if (.id > 0) 1L
+  }
 }
 bind_rows(value = 1L)
 
@@ -25,19 +26,19 @@ f <- function(x, fun = NULL) {
 }
 f(1)
 
-## case: a stop guard lets a NULL default use $
+## case: a stop guard lets a NULL default be used in a condition
 # no-diag
 f <- function(x = NULL) {
   if (is.null(x)) stop("x required")
-  x$field
+  if (x > 0) 1L
 }
 f()
 
 ## case: a negated is.character stop guard narrows the mode
-# no-diag
+# expect: RY040
 f <- function(x = NULL) {
   if (!is.character(x)) stop("x must be character")
-  x < "1"
+  x + 1
 }
 f()
 
@@ -45,16 +46,15 @@ f()
 # no-diag
 f <- function(x = NULL) {
   if (is.null(x)) return(NULL)
-  x$field
+  if (x > 0) 1L
 }
 f()
 
 ## case: a guard block ending in stop diverges
-# expect: RY092
-# log() on a character string errors in R.
+# no-diag
 f <- function(x = NULL) {
-  if (is.null(x)) { log("x required"); stop("x required") }
-  x$field
+  if (is.null(x)) { message("x required"); stop("x required") }
+  if (x > 0) 1L
 }
 f()
 
@@ -62,7 +62,7 @@ f()
 # expect: RY130
 f <- function(x = NULL) {
   if (is.null(x) || is.na(x)) stop("x required")
-  x$field
+  if (x > 0) 1L
 }
 f()
 
@@ -71,8 +71,9 @@ f()
 for (i in 1:2) {
   read_field <- function(x = NULL) {
     if (is.null(x)) stop("x required")
-    x$field
+    if (x > 0) 1L
   }
+  read_field()
 }
 
 ## case: a warning guard does not narrow the continuation
@@ -429,11 +430,13 @@ f <- function(a) {
 
 ## case: a !length(x) return guard narrows a NULL default
 # no-diag
-f <- function(x = NULL) { if (!length(x)) return(0L); x + 1L }
+f <- function(x = NULL) { if (!length(x)) return(0L); if (x > 0) 1L }
+f()
 
 ## case: a length(x) == 0 return guard narrows a NULL default
 # no-diag
-f <- function(x = NULL) { if (length(x) == 0) return(0L); x + 1L }
+f <- function(x = NULL) { if (length(x) == 0) return(0L); if (x > 0) 1L }
+f()
 
 ## case: both branches replacing NULL with a function make it callable
 # no-diag

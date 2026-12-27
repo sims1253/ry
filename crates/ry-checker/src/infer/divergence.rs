@@ -49,10 +49,23 @@ impl Checker {
     }
 
     pub(crate) fn user_fn_diverges_return_blind(&self, function: &UserFn) -> bool {
+        let mut visited = HashSet::new();
+        let mut hit_cycle = false;
+        self.user_fn_diverges_cached(function, None, &mut visited, &mut hit_cycle)
+    }
+
+    fn user_fn_diverges_cached(
+        &self,
+        function: &UserFn,
+        member: Option<&str>,
+        visited: &mut HashSet<String>,
+        hit_cycle: &mut bool,
+    ) -> bool {
         if function.body.is_empty() {
             return false;
         }
         let body_ptr = std::sync::Arc::as_ptr(&function.body).cast::<Stmt>() as usize;
+        let visited_was_empty = visited.is_empty();
         let can_cache =
             self.executed_attachments.is_empty() && self.selective_attached_bindings.is_empty();
         let eager_attachments_pending = !self.eager_attachments.is_empty() && self.runs_eagerly();
@@ -67,20 +80,28 @@ impl Checker {
             if let Some(&res) = cache.acyclic.get(&body_ptr) {
                 return res;
             }
-            if let Some(&res) = cache.root.get(&body_ptr) {
+            if visited_was_empty && let Some(&res) = cache.root.get(&body_ptr) {
                 return res;
             }
         }
+        if let Some(member) = member {
+            visited.insert(member.to_string());
+        }
         let mut writes = helper_divergence_writes(function);
-        let mut visited = HashSet::new();
-        let mut hit_cycle = false;
+        let mut local_hit_cycle = false;
         let diverges = self.block_diverges_with_visited(
             &function.body,
-            &mut visited,
+            visited,
             DivergenceView::ReturnBlind,
             Some(&mut writes),
-            &mut hit_cycle,
+            &mut local_hit_cycle,
         );
+        if let Some(member) = member {
+            visited.remove(member);
+        }
+        if local_hit_cycle {
+            *hit_cycle = true;
+        }
         if can_cache {
             let mut cache = self.fn_diverges_cache.borrow_mut();
             cache.sync(
@@ -89,9 +110,9 @@ impl Checker {
                 self.namespace.as_deref(),
                 eager_attachments_pending,
             );
-            if !hit_cycle {
+            if !local_hit_cycle {
                 cache.acyclic.insert(body_ptr, diverges);
-            } else {
+            } else if visited_was_empty {
                 cache.root.insert(body_ptr, diverges);
             }
         }
@@ -427,59 +448,7 @@ impl Checker {
                 *hit_cycle = true;
                 return false;
             }
-            if function.body.is_empty() {
-                return false;
-            }
-            let body_ptr = std::sync::Arc::as_ptr(&function.body).cast::<Stmt>() as usize;
-            let visited_was_empty = visited.is_empty();
-            let can_cache =
-                self.executed_attachments.is_empty() && self.selective_attached_bindings.is_empty();
-            let eager_attachments_pending =
-                !self.eager_attachments.is_empty() && self.runs_eagerly();
-            if can_cache {
-                let mut cache = self.fn_diverges_cache.borrow_mut();
-                cache.sync(
-                    std::sync::Arc::as_ptr(&self.fn_table) as usize,
-                    self.search_path_epoch,
-                    self.namespace.as_deref(),
-                    eager_attachments_pending,
-                );
-                if let Some(&res) = cache.acyclic.get(&body_ptr) {
-                    return res;
-                }
-                if visited_was_empty && let Some(&res) = cache.root.get(&body_ptr) {
-                    return res;
-                }
-            }
-            visited.insert(member.to_string());
-            let mut writes = helper_divergence_writes(function);
-            let mut local_hit_cycle = false;
-            let diverges = self.block_diverges_with_visited(
-                &function.body,
-                visited,
-                DivergenceView::ReturnBlind,
-                Some(&mut writes),
-                &mut local_hit_cycle,
-            );
-            visited.remove(member);
-            if local_hit_cycle {
-                *hit_cycle = true;
-            }
-            if can_cache {
-                let mut cache = self.fn_diverges_cache.borrow_mut();
-                cache.sync(
-                    std::sync::Arc::as_ptr(&self.fn_table) as usize,
-                    self.search_path_epoch,
-                    self.namespace.as_deref(),
-                    eager_attachments_pending,
-                );
-                if !local_hit_cycle {
-                    cache.acyclic.insert(body_ptr, diverges);
-                } else if visited_was_empty {
-                    cache.root.insert(body_ptr, diverges);
-                }
-            }
-            return diverges;
+            return self.user_fn_diverges_cached(function, Some(member), visited, hit_cycle);
         }
         self.resolve_typeshed_sig_for_head(&parsed)
             .is_some_and(|signature| signature.no_return)

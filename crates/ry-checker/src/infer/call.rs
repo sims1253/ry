@@ -128,7 +128,7 @@ impl Checker {
                 mask |= crate::scope::REBIND_OPAQUE;
             }
         }
-        mask |= write_set_rebind_mask(&direct_writes);
+        mask |= direct_writes.rebind_mask();
         if direct_writes.names.is_empty()
             && !direct_writes.opaque
             && crate::collect::node_installs_bindings(AstNode::Expr(func))
@@ -199,7 +199,7 @@ impl Checker {
         if self.fn_table.may_install_bindings || self.fn_table.capture_writes.opaque {
             crate::scope::REBIND_OPAQUE
         } else {
-            write_set_rebind_mask(&self.fn_table.capture_writes)
+            self.fn_table.capture_writes.rebind_mask()
         }
     }
 
@@ -1908,10 +1908,6 @@ fn triple_bang_splice_operand(arg: &Arg) -> Option<&Expr> {
     Some(operand.as_ref())
 }
 
-fn write_set_rebind_mask(writes: &crate::collect::WriteSet) -> u8 {
-    writes.rebind_mask()
-}
-
 fn env_member_target_rebind_bit(target: &Expr) -> u8 {
     let Expr::Index { kind, args, .. } = target else {
         return 0;
@@ -1987,7 +1983,7 @@ fn direct_body_outward_rebind(params: &[Param], body: &[Stmt], fn_table: &FnTabl
         ControlFlow::<(), Descend>::Continue(Descend::Into)
     });
     DirectRebind {
-        mask: mask | write_set_rebind_mask(&writes),
+        mask: mask | writes.rebind_mask(),
         callees: callees.into_iter().collect(),
     }
 }

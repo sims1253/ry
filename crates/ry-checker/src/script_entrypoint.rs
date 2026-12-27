@@ -227,22 +227,6 @@ impl ScriptSourceGraph {
             if depth >= budgets.max_depth || expanded >= budgets.max_files {
                 continue;
             }
-            if !self.summaries.contains_key(&current) {
-                if steps >= budgets.max_steps {
-                    break;
-                }
-                steps += 1;
-                match load_source_file(&current, sources, Some(&self.parsed_disk)) {
-                    Ok((file, from_disk)) => {
-                        self.summaries
-                            .insert(current.clone(), summarize_file(&file, source_formals));
-                        if from_disk {
-                            self.parsed_disk.insert(current.clone(), file);
-                        }
-                    }
-                    Err(_) => continue,
-                }
-            }
             let calls = self
                 .summaries
                 .get(&current)
@@ -321,29 +305,13 @@ impl ScriptSourceGraph {
     }
 
     /// Return the exact source file snapshot cached in `parsed_disk` for `path`, if any.
-    pub(crate) fn source_file_for(&self, path: &str) -> Option<Arc<SourceFile>> {
+    pub(crate) fn disk_file_for(&self, path: &str) -> Option<&Arc<SourceFile>> {
         if let Some(identity) = ry_config::scoped_path_identity(Path::new(path))
             && let Some(file) = self.parsed_disk.get(&identity)
         {
-            return Some(Arc::clone(file));
+            return Some(file);
         }
-        self.parsed_disk
-            .values()
-            .find(|file| file.path == path)
-            .cloned()
-    }
-
-    /// Return the exact source text cached in `parsed_disk` for `path`, if any.
-    pub(crate) fn source_text_for(&self, path: &str) -> Option<&str> {
-        if let Some(identity) = ry_config::scoped_path_identity(Path::new(path))
-            && let Some(file) = self.parsed_disk.get(&identity)
-        {
-            return Some(file.source.as_str());
-        }
-        self.parsed_disk
-            .values()
-            .find(|file| file.path == path)
-            .map(|file| file.source.as_str())
+        self.parsed_disk.values().find(|file| file.path == path)
     }
 }
 
@@ -875,7 +843,7 @@ struct SavedFileState {
 }
 
 impl Checker {
-    fn rebuild_file_indexes(&mut self, stmts: &[Stmt]) {
+    pub(crate) fn rebuild_file_indexes(&mut self, stmts: &[Stmt]) {
         self.vacuous_guards.clear();
         self.vacuous_helpers.clear();
         self.vacuous_map_results.clear();
@@ -934,56 +902,12 @@ impl Checker {
         sources: Arc<ScriptSources>,
         graph: Option<Arc<ScriptSourceGraph>>,
     ) -> (Scope, ScriptEntrypointReport) {
-        self.path = file.path.clone();
-        self.native_path.clone_from(&file.native_path);
-        self.source.clone_from(&file.source);
-        self.declaration_findings.clear();
-        self.reset_attachments(&file.stmts);
-        self.escaped_operator_bindings = self
-            .external_bindings
-            .iter()
-            .chain(self.imported_from.keys())
-            .any(|name| crate::infer::custom_operator::escaped_name_may_mask_operator(name));
-        self.escaped_slot_bindings = self
-            .external_bindings
-            .iter()
-            .chain(self.imported_from.keys())
-            .any(|name| crate::infer::custom_operator::escaped_name_may_mask_slot(name));
-        if let Some(types) = &mut self.assignment_types {
-            types.clear();
-        }
-        if let Some(capture) = &mut self.use_capture {
-            capture.clear();
-        }
         self.diagnostics.clear();
         self.fn_table = Arc::new(FnTable::default());
         self.return_slots = Arc::new(ReturnSlots::default());
         self.known_vars = Arc::new(std::collections::HashSet::new());
         self.clear_fn_table_caches();
-        self.reset_opacity_capture();
-        self.rebuild_file_indexes(&file.stmts);
-        self.load_hook_frames.clear();
-        self.lazy_context_depth = 0;
-        self.closure_depth = 0;
-        self.network_load_context_file = false;
-
-        let encoding_flagged = self.emit_encoding_diagnostics(file);
-        self.emit_parse_errors(file);
-        let misparsed =
-            !file.parse_errors.is_empty() || file.syntax_violations.iter().any(|v| v.misparsed);
-        if !encoding_flagged && !misparsed {
-            self.declaration_findings
-                .extend(self.declarations.reports_for(&file.path));
-        }
-
-        let semantic_start = self.diagnostics.len();
-        let mut scope = self.top_level_scope();
-        if self.capture_references {
-            self.reference_capture = Some(Box::new(crate::reference_facts::ReferenceCapture::new(
-                file,
-            )));
-            self.start_reference_scope(&mut scope, crate::whole_file_span(&file.source));
-        }
+        let (invalid_source, semantic_start, mut scope) = self.begin_file_emit(file, false);
         let entry_id = entry_identity(file);
         let graph = match graph {
             Some(graph) => graph,
@@ -1014,28 +938,7 @@ impl Checker {
             .into_report();
         self.superassigned_captures.pop();
 
-        if encoding_flagged || misparsed {
-            self.diagnostics.truncate(semantic_start);
-            self.declaration_findings.clear();
-            self.reset_opacity_capture();
-        } else {
-            self.diagnostics
-                .extend(crate::diagnostics::invalid_suppression_diagnostics(
-                    &file.comments,
-                    &file.source,
-                    &self.path,
-                ));
-        }
-        if self.capture_scopes {
-            let record = crate::ScopeRecord {
-                kind: crate::ScopeRecordKind::Top,
-                name: None,
-                span: crate::whole_file_span(&self.source),
-                params: Vec::new(),
-                scope: scope.clone(),
-            };
-            self.scope_records.push(record);
-        }
+        self.finish_file_emit(file, invalid_source, semantic_start, &scope);
         (scope, report)
     }
 

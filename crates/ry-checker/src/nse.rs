@@ -69,11 +69,12 @@ impl Checker {
         let mut tidy_args = Vec::new();
         let mut uncertain_tag = false;
         let mut unsupported_control = false;
+        let bindings = match_params(&sig.params, args);
         for (index, argument) in args.iter().enumerate() {
             if index == data_index {
                 continue;
             }
-            let mode = argument_eval_mode(sig, args, index).unwrap_or(EvalMode::Normal);
+            let mode = eval_mode_for_arg(sig, &bindings, index).unwrap_or(EvalMode::Normal);
             let injection = argument_supports_injection(sig, args, index);
             let inferred = match mode {
                 EvalMode::Normal => self.infer(&argument.value, scope),

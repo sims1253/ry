@@ -431,16 +431,7 @@ fn assertion_is_provenanced(signature: &FunctionSig, assertion: &AssertionSpec) 
 fn vctrs_size_equals_r_length(ty: &RType) -> bool {
     !ty.class.is_unknown()
         && !ty.class.has_known_class()
-        && matches!(
-            ty.mode,
-            Mode::Logical
-                | Mode::Integer
-                | Mode::Double
-                | Mode::Complex
-                | Mode::Character
-                | Mode::Raw
-                | Mode::List
-        )
+        && (ty.mode.is_atomic() || ty.mode == Mode::List)
 }
 
 fn literal_nonneg_len(expr: &Expr) -> Option<usize> {
@@ -486,52 +477,10 @@ fn json_rtype(mode: &str, length: &str, class: &[&str]) -> ry_typeshed::JsonRTyp
     }
 }
 
-/// Built-in assertion contracts for vendored `checkmate` and `vctrs` stubs
-/// until `r-typeshed` emits explicit `assertion` metadata (#1018).
+/// Built-in assertion contract for `checkmate::assert_environment` until
+/// `r-typeshed` emits explicit `assertion` metadata for it (#1018).
 fn builtin_package_assertion_spec(package: &str, function: &str) -> Option<AssertionSpec> {
-    let checkmate_scalar = |mode: &str, na_ok: bool| AssertionSpec {
-        subject_param: "x".to_string(),
-        target: json_rtype(mode, "1", &[]),
-        allow_null_param: Some("null.ok".to_string()),
-        allow_na_param: na_ok.then(|| "na.ok".to_string()),
-        collect_param: Some("add".to_string()),
-        length_param: None,
-        allow_missing_param: None,
-        ptype_param: None,
-        choices_param: None,
-        provenance: ry_typeshed::AssertionProvenance {
-            kind: AssertionProvenanceKind::CheckmateAssert,
-            fingerprint_params: vec!["add".to_string()],
-        },
-    };
-    let checkmate_vec = |mode: &str, class: &[&str], has_len: bool| AssertionSpec {
-        subject_param: "x".to_string(),
-        target: json_rtype(mode, "unknown", class),
-        allow_null_param: Some("null.ok".to_string()),
-        allow_na_param: None,
-        collect_param: Some("add".to_string()),
-        length_param: has_len.then(|| "len".to_string()),
-        allow_missing_param: Some("any.missing".to_string()),
-        ptype_param: None,
-        choices_param: None,
-        provenance: ry_typeshed::AssertionProvenance {
-            kind: AssertionProvenanceKind::CheckmateAssert,
-            fingerprint_params: vec!["add".to_string()],
-        },
-    };
     match (package, function) {
-        ("checkmate", "assert_string") => Some(checkmate_scalar("character", true)),
-        ("checkmate", "assert_flag") => Some(checkmate_scalar("logical", true)),
-        ("checkmate", "assert_int" | "assert_count" | "assert_number") => {
-            Some(checkmate_scalar("numeric", true))
-        }
-        ("checkmate", "assert_character") => Some(checkmate_vec("character", &[], true)),
-        ("checkmate", "assert_logical") => Some(checkmate_vec("logical", &[], true)),
-        ("checkmate", "assert_numeric") => Some(checkmate_vec("numeric", &[], true)),
-        ("checkmate", "assert_integer") => Some(checkmate_vec("integer", &[], true)),
-        ("checkmate", "assert_double") => Some(checkmate_vec("double", &[], true)),
-        ("checkmate", "assert_list") => Some(checkmate_vec("list", &[], true)),
-        ("checkmate", "assert_data_frame") => Some(checkmate_vec("list", &["data.frame"], false)),
         ("checkmate", "assert_environment") => Some(AssertionSpec {
             subject_param: "x".to_string(),
             target: json_rtype("environment", "unknown", &[]),
@@ -545,66 +494,6 @@ fn builtin_package_assertion_spec(package: &str, function: &str) -> Option<Asser
             provenance: ry_typeshed::AssertionProvenance {
                 kind: AssertionProvenanceKind::CheckmateAssert,
                 fingerprint_params: vec!["add".to_string()],
-            },
-        }),
-        ("checkmate", "assert_function") => Some(AssertionSpec {
-            subject_param: "x".to_string(),
-            target: json_rtype("function", "unknown", &[]),
-            allow_null_param: Some("null.ok".to_string()),
-            allow_na_param: None,
-            collect_param: Some("add".to_string()),
-            length_param: None,
-            allow_missing_param: None,
-            ptype_param: None,
-            choices_param: None,
-            provenance: ry_typeshed::AssertionProvenance {
-                kind: AssertionProvenanceKind::CheckmateAssert,
-                fingerprint_params: vec!["add".to_string()],
-            },
-        }),
-        ("checkmate", "assert_choice") => Some(AssertionSpec {
-            subject_param: "x".to_string(),
-            target: json_rtype("opaque", "unknown", &[]),
-            allow_null_param: Some("null.ok".to_string()),
-            allow_na_param: None,
-            collect_param: Some("add".to_string()),
-            length_param: None,
-            allow_missing_param: None,
-            ptype_param: None,
-            choices_param: Some("choices".to_string()),
-            provenance: ry_typeshed::AssertionProvenance {
-                kind: AssertionProvenanceKind::CheckmateAssert,
-                fingerprint_params: vec!["add".to_string()],
-            },
-        }),
-        ("vctrs", "vec_assert") => Some(AssertionSpec {
-            subject_param: "x".to_string(),
-            target: json_rtype("opaque", "unknown", &[]),
-            allow_null_param: None,
-            allow_na_param: None,
-            collect_param: None,
-            length_param: Some("size".to_string()),
-            allow_missing_param: None,
-            ptype_param: Some("ptype".to_string()),
-            choices_param: None,
-            provenance: ry_typeshed::AssertionProvenance {
-                kind: AssertionProvenanceKind::VctrsAssert,
-                fingerprint_params: vec!["arg".to_string(), "call".to_string()],
-            },
-        }),
-        ("vctrs", "vec_check_size") => Some(AssertionSpec {
-            subject_param: "x".to_string(),
-            target: json_rtype("opaque", "unknown", &[]),
-            allow_null_param: None,
-            allow_na_param: None,
-            collect_param: None,
-            length_param: Some("size".to_string()),
-            allow_missing_param: None,
-            ptype_param: None,
-            choices_param: None,
-            provenance: ry_typeshed::AssertionProvenance {
-                kind: AssertionProvenanceKind::VctrsAssert,
-                fingerprint_params: vec!["arg".to_string(), "call".to_string()],
             },
         }),
         _ => None,

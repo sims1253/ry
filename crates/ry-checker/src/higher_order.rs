@@ -252,11 +252,6 @@ impl Checker {
         ))
     }
 
-    /// Per-builtin result-type computation. Used by both pass 2 (pure,
-    /// via `infer_discarding`) and pass 3 (diagnostic-emitting). This is
-    /// the pass-3 entry point: it calls `self.infer` on data
-    /// arguments (which may emit RY010 etc.) before computing the
-    /// element type.
     #[allow(clippy::too_many_arguments)]
     fn infer_ho_result(
         &mut self,

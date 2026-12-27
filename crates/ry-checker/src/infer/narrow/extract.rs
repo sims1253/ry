@@ -3,13 +3,6 @@ use ry_core::walk::{AstNode, Descend, Walk, walk_expr};
 use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
-/// Extract a type narrowing from an `if` condition expression.
-/// Recognizes:
-///   * `is.numeric(x)` / `is.double(x)` / `is.integer(x)` /
-///     `is.character(x)` / `is.logical(x)` / `is.complex(x)` /
-///     `is.list(x)` / `is.function(x)` / `is.null(x)`
-///   * negated forms of all the predicates above
-///
 /// The variable named by a predicate's first argument, if that argument is
 /// a bare identifier.
 pub(super) fn first_arg_ident(args: &[Arg]) -> Option<String> {
@@ -258,12 +251,12 @@ pub(super) fn non_null_then(var: String) -> Narrowing {
     }
 }
 
-/// The facts a true conjunct contributes to a conjunction: the
-/// non-NULL facts below, or a proven length lower bound.
+/// The facts a true conjunct contributes to a conjunction: `!is.null(x)`,
+/// a proven length lower bound, or the facts of a nested conjunction.
 pub(super) fn conjunct_then_facts(conjunct: Narrowing) -> Vec<Narrowing> {
     let is_bound = |fact: &Narrowing| matches!(fact, Narrowing::LengthAtLeast { .. });
     match conjunct {
-        fact if is_bound(&fact) => vec![fact],
+        fact if is_bound(&fact) || is_non_null_fact(&fact) => vec![fact],
         // A nested conjunction (`a && length(x) > 1L && b`) keeps its
         // bounds alongside its non-NULL facts.
         Narrowing::Compound { base, on_true, .. }
@@ -275,17 +268,20 @@ pub(super) fn conjunct_then_facts(conjunct: Narrowing) -> Vec<Narrowing> {
         {
             on_true
         }
-        conjunct => non_null_then_facts(conjunct),
+        _ => Vec::new(),
     }
 }
 
-/// The facts a false disjunct contributes to a disjunction: the
-/// non-NULL facts below, or a proven length lower bound
-/// (`length(x) <= 1L || is.null(y)`, issue #838). A nested chain's
-/// scalar base is dropped: the outer chain recomputes it over every leaf.
+/// The facts a false disjunct contributes to a disjunction: `is.null(x)`,
+/// a proven length lower bound (`length(x) <= 1L || is.null(y)`, issue #838),
+/// or the facts of a nested disjunction. A nested chain's scalar base is
+/// dropped: the outer chain recomputes it over every leaf.
 pub(super) fn disjunct_else_facts(disjunct: Narrowing) -> Vec<Narrowing> {
     let is_bound = |fact: &Narrowing| matches!(fact, Narrowing::LengthAtLeast { .. });
     match disjunct {
+        Narrowing::Positive { var, target } if target.mode == Mode::Null => {
+            vec![Narrowing::Negative { var, target }]
+        }
         Narrowing::Compound {
             base,
             on_true,
@@ -297,22 +293,6 @@ pub(super) fn disjunct_else_facts(disjunct: Narrowing) -> Vec<Narrowing> {
                 .all(|fact| is_bound(fact) || is_non_null_fact(fact)) =>
         {
             on_false
-        }
-        disjunct => non_null_else_facts(disjunct),
-    }
-}
-
-/// The non-NULL facts a true conjunct proves: `!is.null(x)`, or the
-/// facts of a nested conjunction or length guard.
-pub(super) fn non_null_then_facts(conjunct: Narrowing) -> Vec<Narrowing> {
-    match conjunct {
-        fact if is_non_null_fact(&fact) => vec![fact],
-        Narrowing::Compound { base, on_true, .. }
-            if matches!(*base, Narrowing::None)
-                && !on_true.is_empty()
-                && on_true.iter().all(is_non_null_fact) =>
-        {
-            on_true
         }
         _ => Vec::new(),
     }
@@ -371,27 +351,6 @@ pub(super) fn may_assign(expr: &Expr, name: &str) -> bool {
     .is_break()
 }
 
-/// The non-NULL facts a false disjunct proves: `is.null(x)`, or the facts
-/// of a nested disjunction.
-pub(super) fn non_null_else_facts(disjunct: Narrowing) -> Vec<Narrowing> {
-    match disjunct {
-        Narrowing::Positive { var, target } if target.mode == Mode::Null => {
-            vec![Narrowing::Negative { var, target }]
-        }
-        Narrowing::Compound {
-            base,
-            on_true,
-            on_false,
-        } if matches!(*base, Narrowing::None)
-            && on_true.is_empty()
-            && on_false.iter().all(is_non_null_fact) =>
-        {
-            on_false
-        }
-        _ => Vec::new(),
-    }
-}
-
 pub(super) fn is_non_null_fact(fact: &Narrowing) -> bool {
     matches!(fact, Narrowing::Negative { target, .. } if target.mode == Mode::Null)
 }
@@ -415,12 +374,6 @@ pub(super) fn non_empty_length_guard_var(expr: &Expr) -> Option<String> {
     }
 }
 
-/// A whole-number literal as a count, for the length-comparison
-/// guard shapes (see [`super::whole_number_literal`]).
-pub(super) fn literal_count(expr: &Expr) -> Option<usize> {
-    whole_number_literal(expr)
-}
-
 /// The length lower bound a comparison against `length(var)` proves
 /// on the path where it evaluates to `truth`: `length(x) > 1L` true,
 /// or `length(x) <= 1L` false, both prove at least two elements.
@@ -431,7 +384,7 @@ pub(super) fn length_lower_bound_fact(expr: &Expr, truth: bool) -> Option<Narrow
     };
     // Normalize to `length(var) <op> k`, flipping a literal-left form.
     let (var, op, k) = match (length_guard_var(lhs), length_guard_var(rhs)) {
-        (Some(var), _) => (var, *op, literal_count(rhs)?),
+        (Some(var), _) => (var, *op, whole_number_literal(rhs)?),
         (None, Some(var)) => {
             let flipped = match op {
                 BinOpKind::Lt => BinOpKind::Gt,
@@ -440,7 +393,7 @@ pub(super) fn length_lower_bound_fact(expr: &Expr, truth: bool) -> Option<Narrow
                 BinOpKind::Ge => BinOpKind::Le,
                 _ => return None,
             };
-            (var, flipped, literal_count(lhs)?)
+            (var, flipped, whole_number_literal(lhs)?)
         }
         (None, None) => return None,
     };
@@ -836,79 +789,29 @@ impl Checker {
         );
     }
 
-    /// The shared RY132 gate for `pkg::name` / `pkg:::name` in value and
-    /// call-head positions, mirroring RY123's lexical and operator-rebind
-    /// guards.
-    pub(crate) fn maybe_check_undeclared_namespace_access(
-        &mut self,
-        name: &str,
-        span: Span,
+    /// Resolve the package of an unshadowed, non-rebound `pkg::name` /
+    /// `pkg:::name` namespace access, or `None` when the syntax is local,
+    /// quoted, caught inside a probe, or runs through a rebound `::`/`:::`.
+    fn qualified_namespace_access_package<'a>(
+        &self,
+        name: &'a str,
         scope: &Scope,
-    ) {
-        if self.package_facts.declared_packages.is_none()
-            || self.caught_namespace_probe_depth > 0
+    ) -> Option<&'a str> {
+        if self.caught_namespace_probe_depth > 0
             || !has_double_colon(name)
             || super::call::is_user_infix_name(name)
             || self.qualified_name_bound_locally(name, scope)
         {
-            return;
-        }
-        if name.starts_with('`') && name.ends_with('`') && name.len() >= 2 {
-            return;
-        }
-        let Some((package, _)) = crate::resolve::split_qualified(name) else {
-            return;
-        };
-        let operator = match crate::semantic_lists::rsplit_double_colon(name) {
-            Some((pkg_raw, _)) if pkg_raw.ends_with(':') => ":::",
-            _ => "::",
-        };
-        if ops_chooser::operator_rebound(self, operator, scope) {
-            return;
-        }
-        self.check_declared_package_dependency(package, span);
-    }
-
-    /// The shared RY123 access gate for value and call-head positions:
-    /// the cheap empty-fact check runs first (the set is empty in
-    /// almost all inference), then the qualified spelling must not be
-    /// bound locally under either position's rule.
-    pub(crate) fn maybe_check_failed_namespace_access(
-        &mut self,
-        name: &str,
-        span: Span,
-        scope: &Scope,
-    ) {
-        if scope.failed_namespaces.is_empty()
-            || !has_double_colon(name)
-            || super::call::is_user_infix_name(name)
-            || self.qualified_name_bound_locally(name, scope)
-        {
-            return;
-        }
-        self.check_failed_namespace_access(name, span, scope);
-    }
-
-    /// RY123: a `pkg::name` / `pkg:::name` access whose package is proven
-    /// unloaded on this branch. A rebound `::`/`:::` operator runs instead
-    /// of the namespace lookup, so it proves nothing.
-    pub(crate) fn check_failed_namespace_access(&mut self, name: &str, span: Span, scope: &Scope) {
-        if scope.failed_namespaces.is_empty() || self.caught_namespace_probe_depth > 0 {
-            return;
+            return None;
         }
         // A fully backticked `` `pkg::f` `` is one lexical symbol, not
         // an access; the parser keeps its ticks (a real access arrives
         // decoded, e.g. `` `my::pkg`::f `` as `my::pkg::f`, which
         // `split_qualified` keys on the literal `my::pkg`).
         if name.starts_with('`') && name.ends_with('`') && name.len() >= 2 {
-            return;
+            return None;
         }
-        let Some((package, _)) = crate::resolve::split_qualified(name) else {
-            return;
-        };
-        if !scope.failed_namespaces.contains(package) {
-            return;
-        }
+        let (package, _) = crate::resolve::split_qualified(name)?;
         // The operator is the split `split_qualified` made: `:::`
         // only when the raw package part ends in a third colon, so a
         // quoted package containing `:::` (`` `a:::b`::c ``) still
@@ -918,6 +821,46 @@ impl Checker {
             _ => "::",
         };
         if ops_chooser::operator_rebound(self, operator, scope) {
+            return None;
+        }
+        Some(package)
+    }
+
+    /// The shared RY132 gate for `pkg::name` / `pkg:::name` in value and
+    /// call-head positions, mirroring RY123's lexical and operator-rebind
+    /// guards.
+    pub(crate) fn maybe_check_undeclared_namespace_access(
+        &mut self,
+        name: &str,
+        span: Span,
+        scope: &Scope,
+    ) {
+        if self.package_facts.declared_packages.is_none() {
+            return;
+        }
+        let Some(package) = self.qualified_namespace_access_package(name, scope) else {
+            return;
+        };
+        self.check_declared_package_dependency(package, span);
+    }
+
+    /// The shared RY123 access gate for value and call-head positions:
+    /// the cheap empty-fact check runs first (the set is empty in
+    /// almost all inference), then the qualified spelling must not be
+    /// bound locally or rebound via `::`/`:::`.
+    pub(crate) fn maybe_check_failed_namespace_access(
+        &mut self,
+        name: &str,
+        span: Span,
+        scope: &Scope,
+    ) {
+        if scope.failed_namespaces.is_empty() {
+            return;
+        }
+        let Some(package) = self.qualified_namespace_access_package(name, scope) else {
+            return;
+        };
+        if !scope.failed_namespaces.contains(package) {
             return;
         }
         self.emit(

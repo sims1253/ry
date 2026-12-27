@@ -436,19 +436,6 @@ impl BodyBoundNames {
     }
 }
 
-/// Whether `params` or `body` may bind `target` in the function's own frame
-/// (including `box::use(...)` attachments inside the body).
-fn body_binds_name(params: &[Param], body: &[Stmt], target: &str) -> bool {
-    let target = semantic_argument_name(target);
-    params
-        .iter()
-        .any(|param| semantic_argument_name(&param.name) == target)
-        || body
-            .iter()
-            .any(|statement| statement_binds(statement, target))
-        || crate::box_imports::stmts_may_attach_name(body, target)
-}
-
 /// If `body` unconditionally dispatches via `UseMethod("generic")` or
 /// `UseMethod("generic", object)` before any early exit or rebinding of the
 /// dispatched formal, return `(formal_index, required_base_symbol)` where
@@ -505,7 +492,13 @@ pub(crate) fn use_method_dispatch_formal(
 /// Whether `params` or `body` may bind `return` in the function's own frame
 /// (including `box::use(...)` attachments inside the body).
 pub(super) fn body_may_mask_return(params: &[Param], body: &[Stmt]) -> bool {
-    body_binds_name(params, body, "return")
+    params
+        .iter()
+        .any(|param| semantic_argument_name(&param.name) == "return")
+        || body
+            .iter()
+            .any(|statement| statement_binds(statement, "return"))
+        || crate::box_imports::stmts_may_attach_name(body, "return")
 }
 
 fn statement_force_flow(

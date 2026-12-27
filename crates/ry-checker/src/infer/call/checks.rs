@@ -503,23 +503,23 @@ impl Checker {
                     .base_database_symbol_visible_bare(name, crate::resolve::StubLookup::Ordinary);
                 let known = (base_visible && self.typeshed.functions.contains_key(name))
                     || self.fn_table.functions.binds(name)
-                    || self.bare_loaded.iter().any(|pkg| {
-                        !self.excluded_namespace_import(pkg, name)
-                            && self.package_may_attach_name(
-                                pkg,
-                                name,
-                                crate::resolve::StubLookup::Ordinary,
-                            )
-                            && self.package_is_known(pkg)
-                            && self
-                                .package_typeshed(pkg)
-                                .is_some_and(|t| t.functions.contains_key(name))
-                    })
+                    || self.bare_loaded_defines_function(name)
                     || (base_visible && self.typeshed.has_ambient_function(name));
                 known.then(|| format!("the function `{name}`"))
             }
             _ => None,
         }
+    }
+
+    pub(crate) fn bare_loaded_defines_function(&self, name: &str) -> bool {
+        self.bare_loaded.iter().any(|pkg| {
+            !self.excluded_namespace_import(pkg, name)
+                && self.package_may_attach_name(pkg, name, crate::resolve::StubLookup::Ordinary)
+                && self.package_is_known(pkg)
+                && self
+                    .package_typeshed(pkg)
+                    .is_some_and(|t| t.functions.contains_key(name))
+        })
     }
 
     /// RY127: `list(rep(v, n))` as one argument of a base `c()` (or the
@@ -1043,19 +1043,9 @@ impl Checker {
     /// or atomic vector, where base subsetting applies.
     fn plain_index_receiver(&self, name: &str, scope: &Scope) -> bool {
         self.plain_list_receiver(name, scope)
-            || scope.get(name).is_some_and(|ty| {
-                ty.class.known
-                    && ty.class.len == 0
-                    && matches!(
-                        ty.mode,
-                        Mode::Logical
-                            | Mode::Integer
-                            | Mode::Double
-                            | Mode::Complex
-                            | Mode::Character
-                            | Mode::Raw
-                    )
-            })
+            || scope
+                .get(name)
+                .is_some_and(|ty| ty.class.known && ty.class.len == 0 && ty.mode.is_atomic())
     }
 
     /// RY094: `sprintf` / `gettextf` with a literal format string that

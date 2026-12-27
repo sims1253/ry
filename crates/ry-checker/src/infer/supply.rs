@@ -359,11 +359,9 @@ impl FormalSupplyWalk<'_, '_> {
                 (point.alive, point.alive)
             }
             AtomOutcome::Test { then, else_ } => {
-                self.walk_cond_silently(cond, point);
                 (self.arm_state(point, then), self.arm_state(point, else_))
             }
             AtomOutcome::Mention => {
-                self.walk_cond_silently(cond, point);
                 let silent = self.arm_state(point, Supply::Supplied);
                 (silent, silent)
             }
@@ -467,13 +465,6 @@ impl FormalSupplyWalk<'_, '_> {
             else_point,
             else_.is_some_and(|arm| self.checker.expr_diverges_full(arm)),
         );
-    }
-
-    /// Walk a condition that contains a supply test without reporting reads.
-    fn walk_cond_silently(&mut self, cond: &Expr, point: &mut SupplyPoint) {
-        let mut silent = point.clone();
-        silent.alive = Some(Supply::Supplied);
-        self.walk_expr(cond, &mut silent);
     }
 
     /// The arm-entry state for a decoded fact. A dead promise stays dead,

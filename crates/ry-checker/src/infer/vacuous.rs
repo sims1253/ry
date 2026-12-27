@@ -28,22 +28,6 @@ mod continuations;
 use continuations::stmt_list_span;
 pub(crate) use continuations::{assignment_root_name, index_statement_continuations, stmt_span};
 
-/// The identifier inside `is.na(<ident>)`, when the call has exactly one
-/// unnamed argument.
-fn sole_is_na_ident(expr: &Expr) -> Option<&Expr> {
-    let Expr::Call { func, args, .. } = expr else {
-        return None;
-    };
-    if ident_name(func)? != "is.na" {
-        return None;
-    }
-    let [argument] = args.as_slice() else {
-        return None;
-    };
-    (argument.name.is_none() && matches!(argument.value, Expr::Ident { .. }))
-        .then_some(&argument.value)
-}
-
 /// One armed guard awaiting its downstream demand. The first
 /// stub-declared parameter type inside `accept` that rejects one of
 /// `vacuous_modes` for `var` fires RY110 at `all_span`.
@@ -98,8 +82,6 @@ pub(crate) struct VacuousMapProvenance {
 struct VacuousAllSite<'a> {
     var: &'a Expr,
     all_span: Span,
-    /// The `is.na(x)` argument of the `all()` operand.
-    all_arg: &'a Expr,
     /// Modes the chain's predicates over `var` cover.
     covered_modes: Vec<Mode>,
     /// The first covering predicate's bare name, for the message.
@@ -119,7 +101,7 @@ fn vacuous_all_site<'a>(
 ) -> Option<VacuousAllSite<'a>> {
     let mut leaves = Vec::new();
     collect_or_leaves(chain, &mut leaves);
-    let mut all_leaf: Option<(&Expr, Span, &Expr)> = None;
+    let mut all_leaf: Option<(&Expr, Span)> = None;
     for leaf in &leaves {
         let Expr::Call { func, args, span } = leaf else {
             continue;
@@ -131,13 +113,13 @@ fn vacuous_all_site<'a>(
             // `any(is.na(x))` is FALSE over empty, so only `all` accepts.
             let var = bare_all_is_na_var(checker, name, args, scope)?;
             match all_leaf {
-                Some((first, _, _)) if !same_ident(first, var) => return None,
+                Some((first, _)) if !same_ident(first, var) => return None,
                 Some(_) => {}
-                None => all_leaf = Some((var, *span, &args[0].value)),
+                None => all_leaf = Some((var, *span)),
             }
         }
     }
-    let (var, all_span, all_arg) = all_leaf?;
+    let (var, all_span) = all_leaf?;
     let mut covered_modes = Vec::new();
     let mut predicate_name: Option<String> = None;
     for leaf in &leaves {
@@ -153,9 +135,6 @@ fn vacuous_all_site<'a>(
         let Some(target) = narrow_predicate_target(bare) else {
             continue;
         };
-        if target.class.has_known_class() {
-            continue;
-        }
         let [argument] = args.as_slice() else {
             continue;
         };
@@ -168,7 +147,7 @@ fn vacuous_all_site<'a>(
         if !checker.resolves_to_base_lenient(name, scope) {
             continue;
         }
-        covered_modes.extend(modes_of_target(&target));
+        covered_modes.extend(super::types::modes_of(&target));
         predicate_name.get_or_insert_with(|| bare.to_string());
     }
     if covered_modes.is_empty() {
@@ -177,7 +156,6 @@ fn vacuous_all_site<'a>(
     Some(VacuousAllSite {
         var,
         all_span,
-        all_arg,
         covered_modes,
         predicate_name: predicate_name.unwrap_or_else(|| "is.numeric".to_string()),
     })
@@ -246,34 +224,7 @@ fn bare_all_is_na_var<'a>(
 /// union.
 fn narrow_predicate_target(name: &str) -> Option<RType> {
     let target = narrow::predicate_target(name)?;
-    is_storage_mode(target.mode).then_some(target)
-}
-
-/// The single mode and union members a predicate's target covers.
-fn modes_of_target(target: &RType) -> Vec<Mode> {
-    match target.mode {
-        Mode::Union => target
-            .members
-            .as_ref()
-            .map(|members| members.iter().map(|m| m.mode).collect())
-            .unwrap_or_default(),
-        mode => vec![mode],
-    }
-}
-
-fn is_storage_mode(mode: Mode) -> bool {
-    matches!(
-        mode,
-        Mode::Logical
-            | Mode::Integer
-            | Mode::Double
-            | Mode::Complex
-            | Mode::Character
-            | Mode::Raw
-            | Mode::List
-            | Mode::Function
-            | Mode::Union
-    )
+    narrow::is_mode_predicate(&target).then_some(target)
 }
 
 /// The empty modes the guard admits vacuously: modes that fail every
@@ -527,12 +478,10 @@ impl Checker {
     /// makes the accept definite: `is.na` keeps `x`'s length, so `all()`
     /// sees an empty vector.
     fn arm_vacuous_guard(&mut self, site: &VacuousAllSite<'_>, accept: Span, scope: &Scope) {
-        let definite = sole_is_na_ident(site.all_arg).is_some_and(|var| {
-            !self.test_binding_is_open_world(var, scope)
-                && scope
-                    .get(ident_name(var).unwrap_or_default())
-                    .is_some_and(|ty| ty.length == Length::Zero)
-        });
+        let definite = !self.test_binding_is_open_world(site.var, scope)
+            && ident_name(site.var)
+                .and_then(|name| scope.get(name))
+                .is_some_and(|ty| ty.length == Length::Zero);
         self.arm_vacuous_guard_parsed(
             site.var,
             site.all_span,

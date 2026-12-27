@@ -443,8 +443,7 @@ impl Checker {
     }
 
     /// Walk a function body, collecting its explicit `return(...)` /
-    /// `invisible(...)` types and then its implicit return (see
-    /// [`Checker::trailing_return_type`]) into `returns`.
+    /// `invisible(...)` types and its implicit trailing return into `returns`.
     ///
     /// A trailing bare expression's value comes from its statement walk
     /// instead of a second inference, which doubled the work per level of
@@ -478,21 +477,11 @@ impl Checker {
             Some(Stmt::Expr(_) | Stmt::If { .. } | Stmt::FunctionDef { .. }) => {
                 tail.filter(|_| !scope.unreachable)
             }
-            _ => self.trailing_return_type(body, scope, depth),
+            _ => None,
         };
         returns.extend(implicit);
     }
 
-    /// Extract the implicit return type of a function body's trailing
-    /// statement. Handles both `Stmt::Expr(e)` (a bare expression) and
-    /// `Stmt::FunctionDef` (a bare function literal in statement
-    /// position, which is how the parser represents the trailing
-    /// function in `function() { function() { 1L } }`).
-    ///
-    /// Returns `None` when the body is empty, the last statement is not
-    /// an expression-like form, or the trailing expression is a
-    /// `return(...)` call (which [`Checker::walk_literal_returns`]
-    /// already counted).
     /// Reuse the refined pass-2 return slot for a top-level function literal
     /// when pass-2 `infer_definition_return` and pass-3
     /// `build_function_signature` are guaranteed to produce the identical
@@ -577,70 +566,6 @@ impl Checker {
                 params: vec![RType::unknown(); params.len()],
                 return_type: Box::new(rt),
             })))
-        }
-    }
-
-    pub(crate) fn trailing_return_type(
-        &mut self,
-        body: &[Stmt],
-        scope: &mut Scope,
-        depth: usize,
-    ) -> Option<RType> {
-        // Recurses once per `else if` arm and per nesting level.
-        let walk_depth = self.walk_depth;
-        self.walk_depth = walk_depth + 1;
-        let result = ry_core::stack::grow_depth(walk_depth, || {
-            self.trailing_return_type_inner(body, scope, depth)
-        });
-        self.walk_depth = walk_depth;
-        result
-    }
-
-    fn trailing_return_type_inner(
-        &mut self,
-        body: &[Stmt],
-        scope: &mut Scope,
-        depth: usize,
-    ) -> Option<RType> {
-        // `walk_stmt` marks paths after an unconditional return/throw as
-        // unreachable. Such a syntactic tail is not an implicit return and
-        // must not be joined into the function's result.
-        if scope.unreachable {
-            return None;
-        }
-        let last = body.last()?;
-        match last {
-            Stmt::Expr(e) => {
-                if is_return_call(e) {
-                    None
-                } else {
-                    let t = self.infer_discarding(e, scope);
-                    (!scope.unreachable).then_some(t)
-                }
-            }
-            Stmt::FunctionDef { params, body, .. } => {
-                // A trailing bare function definition is the implicit
-                // return value. Build it as a function literal so the
-                // signature is attached.
-                Some(self.function_value_from_literal(params, body, scope, depth))
-            }
-            Stmt::If { then, else_, .. } => {
-                // An `if` statement as the trailing element is the implicit
-                // return value: the join of its branches' tail types.
-                // Without an `else`, R returns NULL on the FALSE arm.
-                let then_t = self.trailing_return_type(then, &mut scope.clone(), depth);
-                let else_t = match else_ {
-                    Some(block) => self.trailing_return_type(block, &mut scope.clone(), depth),
-                    None => Some(RType::new(Mode::Null, Length::Zero)),
-                };
-                match (then_t, else_t) {
-                    (Some(a), Some(b)) => Some(a.join(b)),
-                    (Some(a), None) => Some(a),
-                    (None, Some(b)) => Some(b),
-                    (None, None) => None,
-                }
-            }
-            _ => None,
         }
     }
 

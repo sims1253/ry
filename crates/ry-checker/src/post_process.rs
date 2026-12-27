@@ -618,13 +618,6 @@ mod tests {
         diagnostics[0].confidence
     }
 
-    #[test]
-    fn package_tests_path_demotes_confidence_one_tier() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = package_tree(&temp, "tests");
-        assert_eq!(demoted_at(&path, temp.path()), Confidence::Medium);
-    }
-
     /// All five support trees demote. `R/` does not.
     #[test]
     fn every_support_tree_demotes_and_r_source_does_not() {

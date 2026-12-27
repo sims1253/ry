@@ -866,6 +866,19 @@ impl Checker {
         stmt_span: Span,
         scope: &mut Scope,
     ) -> RType {
+        let is_super_assign = crate::symbols::is_super_assign_stmt(stmt_span, value);
+        self.walk_assign(target, value, stmt_span, is_super_assign, true, scope)
+    }
+
+    fn walk_assign(
+        &mut self,
+        target: &Expr,
+        value: &Expr,
+        assign_span: Span,
+        is_super_assign: bool,
+        is_stmt: bool,
+        scope: &mut Scope,
+    ) -> RType {
         self.drop_scalar_facts_for_complex_assignment(target, value, scope);
         if !scope.uncertainty.ops_environment
             && !ops_chooser::ordinary_assignment(self, target, value)
@@ -883,14 +896,15 @@ impl Checker {
         let pre_slot_receiver_origin = self.slot_write_receiver_origin(target, scope);
         let prev_deferred = deferred_fn.map(|span| self.symbol_set_deferred_fn_span(Some(span)));
         let rhs_value_origin = if self.tracking_value_origins()
+            && !is_super_assign
             && binding_name(target).is_some()
-            && !crate::symbols::is_super_assign_stmt(stmt_span, value)
         {
             self.binding_via_origin(value, scope)
         } else {
             None
         };
-        let vt = if let Expr::Function { params, body, span } = value
+        let vt = if is_stmt
+            && let Expr::Function { params, body, span } = value
             && !self.discarding
             && !scope.uncertainty.effects
             && self.pipe_argument_types.is_empty()
@@ -915,28 +929,36 @@ impl Checker {
             self.symbol_set_deferred_fn_span(prev);
         }
         let rhs_unseen = std::mem::take(&mut self.tail_unseen_exit_nulls);
+        let base_assign =
+            !is_super_assign && ops_chooser::base_assignment(self, target, value, scope);
+        let known_string = condition_string_literal(value, scope)
+            .filter(|_| !scope.uncertainty.literal_values && !scope.uncertainty.effects)
+            .filter(|_| base_assign)
+            .map(Arc::<str>::from);
+        let track_stmt_facts = is_stmt || !is_super_assign;
         // The value keeps list origin whenever its inferred mode
         // is `List` — broader than the stubs' `mode: list`
         // declarations, since a user-defined list-returning
         // function marks its binding too.
-        let value_has_list_origin = scope_marked_origin || every_mode_is_list(&vt);
-        let known_string = condition_string_literal(value, scope)
-            .filter(|_| !scope.uncertainty.literal_values && !scope.uncertainty.effects)
-            .filter(|_| ops_chooser::base_assignment(self, target, value, scope))
-            .map(Arc::<str>::from);
+        let value_has_list_origin =
+            track_stmt_facts && (scope_marked_origin || every_mode_is_list(&vt));
         // `has_x <- !is.null(x)` lets `if (has_x)` narrow like the
         // predicate until either name is written.
-        let condition_alias = matches!(target, Expr::Ident { .. })
+        let condition_alias = is_stmt
+            && matches!(target, Expr::Ident { .. })
             && !matches!(extract_builtin_type_narrowing(value), Narrowing::None)
-            && ops_chooser::base_assignment(self, target, value, scope);
-        let function_alias = self.function_alias_target(value, scope);
+            && base_assign;
+        let function_alias = is_stmt
+            .then(|| self.function_alias_target(value, scope))
+            .flatten();
         // A plain identifier assignment copies the current value,
         // including a proven vector alternative retained after a
         // loop join. Capture this before assigning the target:
         // Scope::insert correctly clears the target's old facts.
-        let loop_vector_alias = matches!(value, Expr::Ident { name, .. }
-            if scope.loop_vector_bindings.contains(name))
-            && ops_chooser::base_assignment(self, target, value, scope);
+        let loop_vector_alias = is_stmt
+            && matches!(value, Expr::Ident { name, .. }
+                if scope.loop_vector_bindings.contains(name))
+            && base_assign;
         let declaration_alias_definition = function_alias.as_ref().and_then(|alias| {
             let span = scope.lexical_definition(alias)?;
             self.fn_table
@@ -944,8 +966,10 @@ impl Checker {
                 .get(&FunctionId::new(&self.path, span))
                 .map(|_| span)
         });
-        let literal_function = ops_chooser::literal_function(self, value, scope);
-        let plain_vector = ops_chooser::plain_vector(self, value, scope);
+        let literal_function = is_stmt
+            .then(|| ops_chooser::literal_function(self, value, scope))
+            .flatten();
+        let plain_vector = is_stmt && ops_chooser::plain_vector(self, value, scope);
         // A rebound name no longer carries any armed
         // vacuous-all guard (RY110): later demands receive the
         // new value, not the guarded one. Complex targets
@@ -954,13 +978,15 @@ impl Checker {
         // mode -- and superassignment conservatively counts too.
         // A rebind also voids `map`-family guard-helper
         // provenance over the name (issue #479).
-        if let Some(root) = vacuous::assignment_root_name(target) {
-            self.note_vacuous_guard_rebind(root);
-            self.note_vacuous_map_rebind(root);
+        if is_stmt {
+            if let Some(root) = vacuous::assignment_root_name(target) {
+                self.note_vacuous_guard_rebind(root);
+                self.note_vacuous_map_rebind(root);
+            }
+            // A fresh `result <- map(data, helper)` verdict binding
+            // records its provenance for the `all(result)` hooks.
+            self.note_vacuous_map_result(target, value, scope);
         }
-        // A fresh `result <- map(data, helper)` verdict binding
-        // records its provenance for the `all(result)` hooks.
-        self.note_vacuous_map_result(target, value, scope);
         let slot_receiver_origin =
             self.resolve_slot_write_receiver_origin(pre_slot_receiver_origin, target, scope);
         if self.try_assign_value(
@@ -971,7 +997,11 @@ impl Checker {
             scope,
         ) && let Some(name) = binding_name(target)
         {
-            if !crate::symbols::is_super_assign_stmt(stmt_span, value) {
+            if is_super_assign {
+                if !is_stmt {
+                    self.record_symbol_superassign(name, span_of(target));
+                }
+            } else {
                 let fn_literal_span = crate::symbols::unwrap_fn_literal_span(value);
                 self.record_symbol_binding(name, span_of(target), fn_literal_span);
                 if self.tracking_value_origins() && matches!(target, Expr::Ident { .. }) {
@@ -979,7 +1009,7 @@ impl Checker {
                         name.to_string(),
                         crate::value_origin::ValueOrigin::binding(
                             &self.path,
-                            stmt_span,
+                            assign_span,
                             name,
                             rhs_value_origin,
                         ),
@@ -989,7 +1019,8 @@ impl Checker {
             // Preserve ordinary raw-key scope inference. Only the
             // opt-in declaration identity uses the decoded spelling
             // of an unescaped backtick identifier.
-            let binding = if !self.discarding
+            let binding = if is_stmt
+                && !self.discarding
                 && self.declarations.has_contracts()
                 && matches!(target, Expr::Ident { .. })
                 && !name.contains('\\')
@@ -1004,7 +1035,7 @@ impl Checker {
             if condition_alias {
                 scope.set_condition_alias(name, value);
             }
-            if self.capture_references {
+            if is_stmt && self.capture_references {
                 self.install_reference_definition(
                     scope,
                     name,
@@ -1018,7 +1049,7 @@ impl Checker {
             if loop_vector_alias {
                 scope.mark_loop_vector(name);
             }
-            if let Expr::Function { span, .. } = value {
+            if !is_super_assign && let Expr::Function { span, .. } = value {
                 // Only the file frame resolves calls through the
                 // collected function table. A literal bound in any
                 // child frame shadows a same-named stub for later
@@ -1255,19 +1286,7 @@ impl Checker {
                 // A function from a loaded package (e.g. purrr's
                 // `map` used as a value) resolves to a function too.
                 // Equally shadowable by a mask.
-                if self.bare_loaded.iter().any(|pkg| {
-                    !self.excluded_namespace_import(pkg, name)
-                        && self.package_may_attach_name(
-                            pkg,
-                            name,
-                            crate::resolve::StubLookup::Ordinary,
-                        )
-                        && self.package_is_known(pkg)
-                        && self
-                            .package_typeshed(pkg)
-                            .map(|t| t.functions.contains_key(name))
-                            .unwrap_or(false)
-                }) {
+                if self.bare_loaded_defines_function(name) {
                     return if function_values_may_be_shadowed {
                         RType::unknown()
                     } else {
@@ -1475,7 +1494,7 @@ impl Checker {
         // A skipped custom call may install active bindings, so even a later
         // assignment cannot make identifier reads trustworthy again. This is
         // expression uncertainty, not a model of rebound control syntax.
-        if scope.uncertainty.effects && !is_scalar_literal(e) {
+        if scope.uncertainty.effects {
             return RType::unknown();
         }
 
@@ -1571,103 +1590,14 @@ impl Checker {
                 // return the RHS type. R's `<-` returns the assigned
                 // value (invisibly).
                 if matches!(*op, BinOpKind::Assign | BinOpKind::SuperAssign) {
-                    self.drop_scalar_facts_for_complex_assignment(lhs, rhs, scope);
-                    if !scope.uncertainty.ops_environment
-                        && !ops_chooser::ordinary_assignment(self, lhs, rhs)
-                    {
-                        scope.invalidate_ops_environment();
-                    }
-                    let class_write = self.prepare_class_attribute(lhs, rhs, scope);
-                    let deferred_fn = match rhs.as_ref() {
-                        Expr::Function { span, .. } if !self.discarding => Some(*span),
-                        _ => None,
-                    };
-                    let pre_slot_receiver_origin = self.slot_write_receiver_origin(lhs, scope);
-                    let prev_deferred =
-                        deferred_fn.map(|span| self.symbol_set_deferred_fn_span(Some(span)));
-                    let rhs_value_origin = if self.tracking_value_origins()
-                        && *op == BinOpKind::Assign
-                        && binding_name(lhs).is_some()
-                    {
-                        self.binding_via_origin(rhs, scope)
-                    } else {
-                        None
-                    };
-                    let rt = self.infer(rhs, scope);
-                    if let Some(prev) = prev_deferred {
-                        self.symbol_set_deferred_fn_span(prev);
-                    }
-                    let rhs_unseen = std::mem::take(&mut self.tail_unseen_exit_nulls);
-                    let known_string = condition_string_literal(rhs, scope)
-                        .filter(|_| !scope.uncertainty.literal_values && !scope.uncertainty.effects)
-                        .filter(|_| {
-                            *op == BinOpKind::Assign
-                                && !ops_chooser::operator_rebound(self, "<-", scope)
-                                && !ops_chooser::operator_rebound(self, "=", scope)
-                        })
-                        .map(Arc::<str>::from);
-                    let slot_receiver_origin = self.resolve_slot_write_receiver_origin(
-                        pre_slot_receiver_origin,
+                    return self.walk_assign(
                         lhs,
+                        rhs,
+                        *span,
+                        *op == BinOpKind::SuperAssign,
+                        false,
                         scope,
                     );
-                    if self.try_assign_value(
-                        lhs,
-                        rt.clone(),
-                        class_write,
-                        slot_receiver_origin.as_ref(),
-                        scope,
-                    ) && let Some(name) = binding_name(lhs)
-                    {
-                        if *op == BinOpKind::SuperAssign {
-                            self.record_symbol_superassign(name, span_of(lhs));
-                        } else {
-                            let fn_literal_span = crate::symbols::unwrap_fn_literal_span(rhs);
-                            self.record_symbol_binding(name, span_of(lhs), fn_literal_span);
-                            if self.tracking_value_origins()
-                                && matches!(lhs.as_ref(), Expr::Ident { .. })
-                            {
-                                scope.set_value_origin(
-                                    name.to_string(),
-                                    crate::value_origin::ValueOrigin::binding(
-                                        &self.path,
-                                        *span,
-                                        name,
-                                        rhs_value_origin,
-                                    ),
-                                );
-                            }
-                        }
-                        if let Some(value) = known_string {
-                            scope.set_known_string(name, value);
-                        }
-                        if *op == BinOpKind::Assign
-                            && let Expr::Function { span, .. } = rhs.as_ref()
-                        {
-                            if self.enclosing_formals.is_empty() && scope.is_file_frame() {
-                                scope.mark_bound_function_definition(name.to_string(), *span);
-                            } else {
-                                scope.mark_lexical_function(name.to_string(), *span);
-                            }
-                        }
-                    }
-                    if matches!(lhs.as_ref(), Expr::Ident { name, .. } if name.contains('\\')) {
-                        self.invalidate_declaration_identities(scope);
-                    }
-                    if let Expr::Function { params, body, span } = rhs.as_ref()
-                        && !self.discarding
-                    {
-                        self.enter_function_body(
-                            binding_name(lhs),
-                            true,
-                            params,
-                            body,
-                            *span,
-                            scope,
-                        );
-                    }
-                    self.tail_unseen_exit_nulls = rhs_unseen;
-                    return rt;
                 }
                 // `:` sequence operator: when both operands are
                 // integer-valued literals we can pin the result length

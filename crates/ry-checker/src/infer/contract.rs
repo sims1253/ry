@@ -326,50 +326,10 @@ fn derive_from_stmts<'a>(
             }
             Stmt::Return {
                 value: Some(inner), ..
-            } => {
-                syntax.return_call = true;
-                // Lowering drops parentheses/braces inside `return((...))`.
-                syntax.braces_or_parens = true;
-                if let Some(formal) = resolve_formal(inner, params, locals) {
-                    return DeriveStep::Found(CallContract::Identity {
-                        formal,
-                        syntax: *syntax,
-                    });
-                }
-                if let Some((formal, demand, arithmetic)) =
-                    extract_demand(inner, params, locals, syntax)
-                {
-                    return DeriveStep::Found(CallContract::Demand {
-                        formal,
-                        demand,
-                        arithmetic,
-                        syntax: *syntax,
-                    });
-                }
-                return DeriveStep::Stop;
-            }
+            } => return derive_from_return(inner, params, locals, syntax),
             Stmt::Expr(expr) => {
                 if let Some(inner) = return_call_value(expr) {
-                    syntax.return_call = true;
-                    // Lowering drops parentheses/braces inside `return((...))`.
-                    syntax.braces_or_parens = true;
-                    if let Some(formal) = resolve_formal(inner, params, locals) {
-                        return DeriveStep::Found(CallContract::Identity {
-                            formal,
-                            syntax: *syntax,
-                        });
-                    }
-                    if let Some((formal, demand, arithmetic)) =
-                        extract_demand(inner, params, locals, syntax)
-                    {
-                        return DeriveStep::Found(CallContract::Demand {
-                            formal,
-                            demand,
-                            arithmetic,
-                            syntax: *syntax,
-                        });
-                    }
-                    return DeriveStep::Stop;
+                    return derive_from_return(inner, params, locals, syntax);
                 }
                 if let Expr::Block {
                     body: inner_stmts, ..
@@ -406,6 +366,32 @@ fn derive_from_stmts<'a>(
         }
     }
     DeriveStep::Continue
+}
+
+fn derive_from_return(
+    inner: &Expr,
+    params: &[Param],
+    locals: &FxMap<&str, StraightLineBinding>,
+    syntax: &mut ContractSyntax,
+) -> DeriveStep {
+    syntax.return_call = true;
+    // Lowering drops parentheses/braces inside `return((...))`.
+    syntax.braces_or_parens = true;
+    if let Some(formal) = resolve_formal(inner, params, locals) {
+        return DeriveStep::Found(CallContract::Identity {
+            formal,
+            syntax: *syntax,
+        });
+    }
+    if let Some((formal, demand, arithmetic)) = extract_demand(inner, params, locals, syntax) {
+        return DeriveStep::Found(CallContract::Demand {
+            formal,
+            demand,
+            arithmetic,
+            syntax: *syntax,
+        });
+    }
+    DeriveStep::Stop
 }
 
 impl CallContract {

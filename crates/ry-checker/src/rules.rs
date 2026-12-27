@@ -94,8 +94,7 @@ impl RuleExample {
                 return Err(format!("invalid support path `{path}`"));
             }
             let (dir, file) = match path.rsplit_once('/') {
-                Some((dir, file)) if !dir.is_empty() => (Some(dir), file),
-                Some(_) => return Err(format!("invalid support path `{path}`")),
+                Some((dir, file)) => (Some(dir), file),
                 None => (None, path),
             };
             let repeated = match file.split_once('.') {
@@ -137,13 +136,6 @@ pub const INVALID_IGNORE: &str = "RY112";
 pub const UNUSED_IGNORE: &str = "RY113";
 /// Source nested deeper than ry analyzes; the file is not checked.
 pub const NESTING_LIMIT: &str = "RY129";
-
-/// Whether `code` reports without preview mode or an explicit selection.
-/// [`status`] is the registry's single policy source; `SeverityFilter::effective`
-/// expands it per tier (stable: on, preview: with `preview`, opt-in: off).
-pub fn enabled_by_default(code: &str) -> bool {
-    status(code) == RuleStatus::Stable
-}
 
 /// The registry status of `code`; unregistered codes count as stable.
 pub fn status(code: &str) -> RuleStatus {
@@ -746,7 +738,6 @@ mod tests {
         use ry_config::Config;
         let code = TEST_PREVIEW.code;
         assert_eq!(status(code), RuleStatus::Preview);
-        assert!(!enabled_by_default(code));
         let warning = Some(Severity::Warning);
         let effective =
             |cfg: Config, code| crate::filter_from_config(&cfg).effective(code, Severity::Warning);

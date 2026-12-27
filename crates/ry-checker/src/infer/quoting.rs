@@ -199,7 +199,8 @@ impl Checker {
             // capture helper (enquo()/substitute()/...) uses the shape on
             // purpose, so RY109 stays quiet there.
             if let Some(span) = first_executed_identifier(self, default, &param.name) {
-                let forced_in_body = guaranteed_force_before_replacement(self, body, &param.name);
+                let forced_in_body =
+                    first_executed_identifier_in_stmts(self, body, &param.name).is_some();
                 if forced_in_body {
                     self.emit(
                         Severity::Warning,
@@ -245,7 +246,7 @@ impl Checker {
 
                 let mut forced = None;
                 for statement in &body[..assign_index] {
-                    forced = definitely_forced_identifier_in_stmt(self, statement, &param.name);
+                    forced = first_executed_identifier_in_stmt(self, statement, &param.name);
                     if forced.is_some() || !statement_preserves_binding(statement, &param.name) {
                         break;
                     }
@@ -272,59 +273,6 @@ impl Checker {
 // arguments only under a reviewed forcing contract, only the taken branch
 // of a literal `if`, the dispatch object but not subscripts) and stop at
 // the first identifier forced in evaluation order.
-fn guaranteed_force_before_replacement(checker: &Checker, body: &[Stmt], wanted: &str) -> bool {
-    for statement in body {
-        if definitely_forced_identifier_in_stmt(checker, statement, wanted).is_some() {
-            return true;
-        }
-        if !statement_preserves_binding(statement, wanted) {
-            // Check the statement's own force before dropping certainty about
-            // the binding. Unknown calls and other promise reads may replace it.
-            return false;
-        }
-    }
-    false
-}
-
-/// Find a force that is guaranteed when this statement executes. Conditional
-/// branch bodies and loop bodies are not guaranteed to run; their conditions
-/// (and a for-loop's iterator) are.
-fn definitely_forced_identifier_in_stmt(
-    checker: &Checker,
-    statement: &Stmt,
-    wanted: &str,
-) -> Option<Span> {
-    ry_core::stack::grow(|| definitely_forced_identifier_in_stmt_inner(checker, statement, wanted))
-}
-
-fn definitely_forced_identifier_in_stmt_inner(
-    checker: &Checker,
-    statement: &Stmt,
-    wanted: &str,
-) -> Option<Span> {
-    match statement {
-        Stmt::Assign { value, .. } | Stmt::Expr(value) => {
-            definitely_forced_identifier(checker, value, wanted)
-        }
-        Stmt::If {
-            cond, then, else_, ..
-        } => match cond {
-            Expr::Logical(true, span) => {
-                guaranteed_force_before_replacement(checker, then, wanted).then_some(*span)
-            }
-            Expr::Logical(false, span) => else_.as_ref().and_then(|statements| {
-                guaranteed_force_before_replacement(checker, statements, wanted).then_some(*span)
-            }),
-            _ => definitely_forced_identifier(checker, cond, wanted),
-        },
-        Stmt::While { cond, .. } => definitely_forced_identifier(checker, cond, wanted),
-        Stmt::For { iter, .. } => definitely_forced_identifier(checker, iter, wanted),
-        Stmt::Return { value, .. } => value
-            .as_ref()
-            .and_then(|value| definitely_forced_identifier(checker, value, wanted)),
-        Stmt::FunctionDef { .. } => None,
-    }
-}
 
 // Exhaustive classification keeps newly parsed operators from silently gaining
 // an eager evaluation contract. Pipes and `%in%` are calls with lazy arguments.
@@ -358,74 +306,13 @@ fn opaque_binary_operator(op: &BinOpKind) -> bool {
     }
 }
 
-fn definitely_forced_identifier(checker: &Checker, expr: &Expr, wanted: &str) -> Option<Span> {
-    ry_core::stack::grow(|| definitely_forced_identifier_inner(checker, expr, wanted))
-}
-
-fn definitely_forced_identifier_inner(
-    checker: &Checker,
-    expr: &Expr,
-    wanted: &str,
-) -> Option<Span> {
-    match expr {
-        Expr::BinOp { op, .. } if opaque_binary_operator(op) => None,
-        Expr::If {
-            cond, then, else_, ..
-        } => match cond.as_ref() {
-            Expr::Logical(true, _) => definitely_forced_identifier(checker, then, wanted),
-            Expr::Logical(false, _) => else_
-                .as_ref()
-                .and_then(|else_| definitely_forced_identifier(checker, else_, wanted)),
-            _ => definitely_forced_identifier(checker, cond, wanted),
-        },
-        Expr::BinOp {
-            lhs,
-            rhs,
-            op: op @ (BinOpKind::AndAnd | BinOpKind::OrOr),
-            ..
-        } => definitely_forced_identifier(checker, lhs, wanted).or_else(|| {
-            // Only these literal operands guarantee evaluation of the RHS.
-            matches!(
-                (op, lhs.as_ref()),
-                (BinOpKind::AndAnd, Expr::Logical(true, _))
-                    | (BinOpKind::OrOr, Expr::Logical(false, _))
-            )
-            .then(|| definitely_forced_identifier(checker, rhs, wanted))
-            .flatten()
-        }),
-        // Keep guaranteed traversal through wrappers; falling back to the
-        // possible-dependency walker here would inspect untaken inner branches.
-        Expr::UnaryOp { expr, .. } => definitely_forced_identifier(checker, expr, wanted),
-        Expr::BinOp { lhs, rhs, op, .. } => {
-            if matches!(op, BinOpKind::Assign | BinOpKind::SuperAssign) {
-                definitely_forced_identifier(checker, rhs, wanted)
-            } else {
-                first_reference_in_order(
-                    checker,
-                    [lhs.as_ref(), rhs.as_ref()],
-                    wanted,
-                    definitely_forced_identifier,
-                )
-            }
-        }
-        // Index methods can ignore subscript promises. Only the object is
-        // forced before dispatch, so subscripts supply no force guarantee.
-        Expr::Index { base, .. } => definitely_forced_identifier(checker, base, wanted),
-        Expr::Block { body, span } => {
-            guaranteed_force_before_replacement(checker, body, wanted).then_some(*span)
-        }
-        _ => first_executed_identifier(checker, expr, wanted),
-    }
-}
-
 fn first_reference_in_order<'a>(
     checker: &Checker,
     expressions: impl IntoIterator<Item = &'a Expr>,
     wanted: &str,
-    visit: fn(&Checker, &Expr, &str) -> Option<Span>,
 ) -> Option<Span> {
     for expression in expressions {
-        if let Some(span) = visit(checker, expression, wanted) {
+        if let Some(span) = first_executed_identifier(checker, expression, wanted) {
             return Some(span);
         }
         if !expression_preserves_binding(expression, wanted) {
@@ -614,22 +501,29 @@ fn first_executed_identifier_inner(checker: &Checker, expr: &Expr, wanted: &str)
         Expr::Call { func, args, .. } => {
             first_executed_identifier(checker, func, wanted).or_else(|| {
                 let argument = forced_argument(checker, func, args)?;
-                definitely_forced_identifier(checker, argument, wanted)
+                first_executed_identifier(checker, argument, wanted)
             })
         }
-
+        Expr::BinOp {
+            lhs,
+            rhs,
+            op: op @ (BinOpKind::AndAnd | BinOpKind::OrOr),
+            ..
+        } => first_executed_identifier(checker, lhs, wanted).or_else(|| {
+            // Only these literal operands guarantee evaluation of the RHS.
+            matches!(
+                (op, lhs.as_ref()),
+                (BinOpKind::AndAnd, Expr::Logical(true, _))
+                    | (BinOpKind::OrOr, Expr::Logical(false, _))
+            )
+            .then(|| first_executed_identifier(checker, rhs, wanted))
+            .flatten()
+        }),
         Expr::BinOp { lhs, rhs, op, .. } => {
-            if matches!(op, BinOpKind::AndAnd | BinOpKind::OrOr) {
-                definitely_forced_identifier(checker, expr, wanted)
-            } else if matches!(op, BinOpKind::Assign | BinOpKind::SuperAssign) {
+            if matches!(op, BinOpKind::Assign | BinOpKind::SuperAssign) {
                 first_executed_identifier(checker, rhs, wanted)
             } else {
-                first_reference_in_order(
-                    checker,
-                    [lhs.as_ref(), rhs.as_ref()],
-                    wanted,
-                    first_executed_identifier,
-                )
+                first_reference_in_order(checker, [lhs.as_ref(), rhs.as_ref()], wanted)
             }
         }
         Expr::UnaryOp { expr, .. } => first_executed_identifier(checker, expr, wanted),

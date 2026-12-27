@@ -514,24 +514,9 @@ impl S7Operators {
                 imported_from,
                 name,
             } => {
-                let own = BindingKey {
-                    namespace: namespace.clone(),
-                    name: name.clone(),
-                };
-                let target = if self.classes.contains_key(&own) {
-                    Some(own)
-                } else {
-                    imported_from.as_ref().and_then(|pkg| {
-                        let imported = BindingKey {
-                            namespace: Some(pkg.clone()),
-                            name: name.clone(),
-                        };
-                        self.classes.contains_key(&imported).then_some(imported)
-                    })
-                };
-                if let Some(key) = target
+                if let Some((key, defs)) =
+                    resolve_named_entry(&self.classes, namespace, imported_from, name)
                     && visited.insert(key.clone())
-                    && let Some(defs) = self.classes.get(&key)
                 {
                     for def in defs {
                         self.collect_referenced_keys(def, visited);
@@ -577,23 +562,7 @@ impl S7Operators {
         imported_from: &Option<String>,
         name: &str,
     ) -> Option<&'a [Class]> {
-        let own = BindingKey {
-            namespace: namespace.clone(),
-            name: name.to_string(),
-        };
-        if let Some(found) = self.classes.get(&own) {
-            return Some(found.as_slice());
-        }
-        if let Some(pkg) = imported_from {
-            let imported = BindingKey {
-                namespace: Some(pkg.clone()),
-                name: name.to_string(),
-            };
-            if let Some(found) = self.classes.get(&imported) {
-                return Some(found.as_slice());
-            }
-        }
-        None
+        resolve_named_entry(&self.classes, namespace, imported_from, name).map(|(_, defs)| defs)
     }
 
     /// Collect all S3 class names that have an S7 operator bridge installed by
@@ -761,7 +730,7 @@ fn removal_active_at(
     if path == rem_file {
         rem_offset <= span.end
     } else {
-        path != added_in || added_in == rem_file
+        path != added_in
     }
 }
 
@@ -782,6 +751,30 @@ fn operator_active_at(op: &Operator, path: &str, span: Span, at_top_level: bool)
     )
 }
 
+fn resolve_named_entry<'a>(
+    classes: &'a FxMap<BindingKey, Vec<Class>>,
+    namespace: &Option<String>,
+    imported_from: &Option<String>,
+    name: &str,
+) -> Option<(&'a BindingKey, &'a [Class])> {
+    let own = BindingKey {
+        namespace: namespace.clone(),
+        name: name.to_string(),
+    };
+    if let Some((key, defs)) = classes.get_key_value(&own) {
+        return Some((key, defs.as_slice()));
+    }
+    imported_from.as_ref().and_then(|pkg| {
+        let imported = BindingKey {
+            namespace: Some(pkg.clone()),
+            name: name.to_string(),
+        };
+        classes
+            .get_key_value(&imported)
+            .map(|(key, defs)| (key, defs.as_slice()))
+    })
+}
+
 fn resolve_single_binding<'a>(
     classes: &'a FxMap<BindingKey, Vec<Class>>,
     class: &'a Class,
@@ -794,20 +787,8 @@ fn resolve_single_binding<'a>(
     else {
         return None;
     };
-    let own = BindingKey {
-        namespace: namespace.clone(),
-        name: name.clone(),
-    };
-    let found = classes.get(&own).or_else(|| {
-        imported_from.as_ref().and_then(|pkg| {
-            classes.get(&BindingKey {
-                namespace: Some(pkg.clone()),
-                name: name.clone(),
-            })
-        })
-    });
-    match found.map(Vec::as_slice) {
-        Some([single]) => Some(single),
+    match resolve_named_entry(classes, namespace, imported_from, name) {
+        Some((_, [single])) => Some(single),
         _ => None,
     }
 }
@@ -1339,19 +1320,19 @@ impl S7Collector<'_> {
         }
     }
 
-    fn is_base_return(&self, func: &Expr) -> bool {
+    fn is_base_call_of(&self, func: &Expr, names: &[&str]) -> bool {
         let Some(raw) = ident_name(func) else {
             return false;
         };
         if let Some((pkg, member)) = crate::resolve::split_qualified(raw) {
-            return pkg == "base" && semantic_argument_name(member) == "return";
+            return pkg == "base" && names.contains(&semantic_argument_name(member));
         }
         let bare = semantic_argument_name(raw);
-        bare == "return" && !self.is_return_shadowed()
+        names.contains(&bare) && !self.is_fn_shadowed(bare)
     }
 
-    fn is_return_shadowed(&self) -> bool {
-        self.checker.fn_table.known_vars.contains("return")
+    fn is_fn_shadowed(&self, bare: &str) -> bool {
+        self.checker.fn_table.known_vars.contains(bare)
             || self.fn_scopes.iter().enumerate().any(|(idx, frame)| {
                 let is_innermost = idx + 1 == self.fn_scopes.len();
                 let fns = if is_innermost {
@@ -1359,42 +1340,20 @@ impl S7Collector<'_> {
                 } else {
                     &frame.all_local_fns
                 };
-                fns.contains("return") || frame.shadowed_fns.contains("return")
+                fns.contains(bare) || frame.shadowed_fns.contains(bare)
             })
     }
 
     fn is_unconditional_return(&self, stmt: &Stmt) -> bool {
         match stmt {
-            Stmt::Return { .. } => !self.is_return_shadowed(),
-            Stmt::Expr(Expr::Call { func, .. }) => self.is_base_return(func),
+            Stmt::Return { .. } => !self.is_fn_shadowed("return"),
+            Stmt::Expr(Expr::Call { func, .. }) => self.is_base_call_of(func, &["return"]),
             _ => false,
         }
     }
 
     fn is_base_non_invoking_wrapper(&self, func: &Expr) -> bool {
-        let Some(raw) = ident_name(func) else {
-            return false;
-        };
-        if let Some((pkg, member)) = crate::resolve::split_qualified(raw) {
-            return pkg == "base"
-                && matches!(semantic_argument_name(member), "return" | "invisible");
-        }
-        let bare = semantic_argument_name(raw);
-        if !matches!(bare, "return" | "invisible") {
-            return false;
-        }
-        if self.checker.fn_table.known_vars.contains(bare) {
-            return false;
-        }
-        !self.fn_scopes.iter().enumerate().any(|(idx, frame)| {
-            let is_innermost = idx + 1 == self.fn_scopes.len();
-            let fns = if is_innermost {
-                &frame.defined_fns
-            } else {
-                &frame.all_local_fns
-            };
-            fns.contains(bare) || frame.shadowed_fns.contains(bare)
-        })
+        self.is_base_call_of(func, &["return", "invisible"])
     }
 
     fn s7_name(&self, expr: &Expr, wanted: &str) -> bool {

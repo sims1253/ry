@@ -317,7 +317,7 @@ impl Checker {
                 })
                 .filter(|(generic, _)| {
                     crate::semantic_lists::is_group_generic(generic)
-                        || is_operator_generic(generic)
+                        || crate::semantic_lists::OPERATORS.contains(&generic.as_str())
                         || params.first().is_some_and(|p| p.name == "x")
                 });
             if let Some((generic, class)) = looks_like_s3 {

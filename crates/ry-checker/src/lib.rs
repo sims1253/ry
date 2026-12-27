@@ -715,8 +715,8 @@ pub struct Checker {
     /// Per-`(FnTable, search_path_epoch, namespace)` memo for return-blind
     /// project function divergence (`infer/divergence.rs`).
     fn_diverges_cache: std::cell::RefCell<FnDivergesCache>,
-    /// Current recursion depth across `walk_stmt`/`infer`/`infer_stmt_value`/
-    /// `trailing_return_type` for depth-gated `stack::grow_depth`.
+    /// Current recursion depth across `walk_stmt`/`infer`/`infer_stmt_value`
+    /// for depth-gated `stack::grow_depth`.
     walk_depth: usize,
     /// Spans of top-level `f <- function(...)` definitions whose lexical
     /// binding's `fn_sig` is provably unread during the current pass-3 walk.
@@ -798,7 +798,7 @@ impl FnRebindCache {
 
 impl Checker {
     pub fn new(path: &str) -> Self {
-        Self::with_tables_impl(
+        Self::with_shared_tables(
             path,
             Arc::new(FnTable::default()),
             Arc::new(ReturnSlots::default()),
@@ -846,16 +846,6 @@ impl Checker {
         }
         self.box_package_cache.clear();
         self.reset_attachments(&file.stmts);
-        self.escaped_operator_bindings = self
-            .external_bindings
-            .iter()
-            .chain(self.imported_from.keys())
-            .any(|name| infer::custom_operator::escaped_name_may_mask_operator(name));
-        self.escaped_slot_bindings = self
-            .external_bindings
-            .iter()
-            .chain(self.imported_from.keys())
-            .any(|name| infer::custom_operator::escaped_name_may_mask_slot(name));
         self.diagnostics.clear();
         // Spans are per-file, so a cached pipe-chain verdict from a
         // previous file must not answer for this one.
@@ -892,7 +882,7 @@ impl Checker {
     //
     // [`into_tables`]: Checker::into_tables
     pub(crate) fn with_tables(path: &str, fn_table: FnTable, return_slots: ReturnSlots) -> Self {
-        Self::with_tables_impl(path, Arc::new(fn_table), Arc::new(return_slots))
+        Self::with_shared_tables(path, Arc::new(fn_table), Arc::new(return_slots))
     }
 
     // Construct a checker that SHARES the given tables by `Arc` handle
@@ -901,19 +891,6 @@ impl Checker {
     // Sharing optimization: per-file diagnostic emission clones
     // only the refcounted handle, not the tables themselves.
     pub(crate) fn with_shared_tables(
-        path: &str,
-        fn_table: Arc<FnTable>,
-        return_slots: Arc<ReturnSlots>,
-    ) -> Self {
-        Self::with_tables_impl(path, fn_table, return_slots)
-    }
-
-    /// Shared private constructor: builds a checker with the given
-    /// (already-shared) tables and the standard default field list.
-    /// The three public/crate constructors differ only in table
-    /// ownership, so they delegate here rather than re-listing every
-    /// field (keeps the field list in one place).
-    fn with_tables_impl(
         path: &str,
         fn_table: Arc<FnTable>,
         return_slots: Arc<ReturnSlots>,
@@ -1362,78 +1339,35 @@ impl Checker {
         }
     }
 
-    fn emit_diagnostics_inner(&mut self, file: &SourceFile, keep_final_scope: bool) -> Scope {
+    /// Shared pre-walk setup for `emit_diagnostics_inner` and
+    /// `emit_script_entrypoint`: resets per-file state, rebuilds file indexes,
+    /// emits encoding/parse errors, and constructs the top-level scope.
+    pub(crate) fn begin_file_emit(
+        &mut self,
+        file: &SourceFile,
+        network_load_context_file: bool,
+    ) -> (bool, usize, Scope) {
         self.path = file.path.clone();
         self.native_path.clone_from(&file.native_path);
         self.source.clone_from(&file.source);
         self.declaration_findings.clear();
-        self.dead_fn_sig_spans.clear();
-        if !keep_final_scope
-            && !self.capture_scopes
-            && self.assignment_types.is_none()
-            && self.use_capture.is_none()
-        {
-            self.index_dead_fn_sig_spans(&file.stmts);
-        }
         self.reset_attachments(&file.stmts);
-        self.escaped_operator_bindings = self
-            .external_bindings
-            .iter()
-            .chain(self.imported_from.keys())
-            .any(|name| infer::custom_operator::escaped_name_may_mask_operator(name));
-        self.escaped_slot_bindings = self
-            .external_bindings
-            .iter()
-            .chain(self.imported_from.keys())
-            .any(|name| infer::custom_operator::escaped_name_may_mask_slot(name));
         if let Some(types) = &mut self.assignment_types {
             types.clear();
         }
         if let Some(capture) = &mut self.use_capture {
             capture.clear();
         }
-        // RY110 state is per-run: guards armed in this walk consume
-        // demands in this walk, against this file's continuation and
-        // shadow ranges. The guard-helper registry (issue #479) builds
-        // here from the file's own top-level definitions, before the
-        // walk, so use-before-def order cannot hide a helper.
-        self.vacuous_guards.clear();
-        self.vacuous_helpers.clear();
-        self.vacuous_map_results.clear();
-        self.stmt_continuations.clear();
-        self.formal_shadows.clear();
-        self.formal_reads.clear();
-        self.assertion_probe_spans.clear();
         // Opacity statistics describe only the latest check (#809).
         self.reset_opacity_capture();
-        infer::vacuous::index_statement_continuations(
-            &file.stmts,
-            &mut self.stmt_continuations,
-            &mut self.formal_shadows,
-        );
-        infer::index_formal_reads(&file.stmts, &mut self.formal_reads);
-        self.index_vacuous_helpers(&file.stmts);
-        self.dynamic_closure_literals = Default::default();
-        infer::dynamic_closure::index_dynamic_closure_literals(
-            &file.stmts,
-            &mut self.dynamic_closure_literals,
-        );
-        self.network_guarded_spans.clear();
-        self.network_wrapper_cache.clear();
+        self.rebuild_file_indexes(&file.stmts);
         // Push/pop-balanced per file today; reset anyway so an early
         // unwind can never leak load-time framing into the next file.
         self.load_hook_frames.clear();
         self.lazy_context_depth = 0;
         self.closure_depth = 0;
-        self.network_load_context_file = infer::network::load_context_file(
-            &self.path,
-            self.package_facts.source_package.is_some(),
-        );
-        infer::network::index_guarded_spans(
-            &file.stmts,
-            &self.stmt_continuations,
-            &mut self.network_guarded_spans,
-        );
+        self.network_load_context_file = network_load_context_file;
+
         // Encoding problems come first: an undecodable or BOM-prefixed
         // file is the most fundamental way input can be malformed, and
         // R's parser rejects it before any syntax consideration.
@@ -1441,7 +1375,8 @@ impl Checker {
         self.emit_parse_errors(file);
         let misparsed =
             !file.parse_errors.is_empty() || file.syntax_violations.iter().any(|v| v.misparsed);
-        if !encoding_flagged && !misparsed {
+        let invalid_source = encoding_flagged || misparsed;
+        if !invalid_source {
             self.declaration_findings
                 .extend(self.declarations.reports_for(&file.path));
         }
@@ -1467,15 +1402,21 @@ impl Checker {
             self.reference_capture = Some(Box::new(reference_facts::ReferenceCapture::new(file)));
             self.start_reference_scope(&mut scope, whole_file_span(&file.source));
         }
-        let superassigned = self
-            .namespace_superassigned
-            .as_deref()
-            .unwrap_or(&self.fn_table.superassigned)
-            .clone();
-        self.superassigned_captures.push(superassigned);
-        self.walk_block(&file.stmts, &mut scope, None);
-        self.superassigned_captures.pop();
-        if encoding_flagged || misparsed {
+        (invalid_source, semantic_start, scope)
+    }
+
+    /// Shared post-walk teardown for `emit_diagnostics_inner` and
+    /// `emit_script_entrypoint`: truncates semantic diagnostics on invalid
+    /// sources or appends invalid-suppression diagnostics, and records the
+    /// top-level scope snapshot when enabled.
+    pub(crate) fn finish_file_emit(
+        &mut self,
+        file: &SourceFile,
+        invalid_source: bool,
+        semantic_start: usize,
+        scope: &Scope,
+    ) {
+        if invalid_source {
             self.diagnostics.truncate(semantic_start);
             // Declarations are semantic claims too. A repaired AST cannot
             // establish their attachment or a call/return mismatch.
@@ -1503,6 +1444,32 @@ impl Checker {
             };
             self.scope_records.push(record);
         }
+    }
+
+    fn emit_diagnostics_inner(&mut self, file: &SourceFile, keep_final_scope: bool) -> Scope {
+        self.dead_fn_sig_spans.clear();
+        if !keep_final_scope
+            && !self.capture_scopes
+            && self.assignment_types.is_none()
+            && self.use_capture.is_none()
+        {
+            self.index_dead_fn_sig_spans(&file.stmts);
+        }
+        let network_load_context_file = infer::network::load_context_file(
+            &file.path,
+            self.package_facts.source_package.is_some(),
+        );
+        let (invalid_source, semantic_start, mut scope) =
+            self.begin_file_emit(file, network_load_context_file);
+        let superassigned = self
+            .namespace_superassigned
+            .as_deref()
+            .unwrap_or(&self.fn_table.superassigned)
+            .clone();
+        self.superassigned_captures.push(superassigned);
+        self.walk_block(&file.stmts, &mut scope, None);
+        self.superassigned_captures.pop();
+        self.finish_file_emit(file, invalid_source, semantic_start, &scope);
         scope
     }
 
@@ -1870,6 +1837,11 @@ impl Checker {
     }
 
     fn refresh_escaped_bindings(&mut self) {
+        self.escaped_operator_bindings = self
+            .external_bindings
+            .iter()
+            .chain(self.imported_from.keys())
+            .any(|name| infer::custom_operator::escaped_name_may_mask_operator(name));
         self.escaped_slot_bindings = self
             .external_bindings
             .iter()

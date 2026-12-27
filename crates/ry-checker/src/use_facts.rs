@@ -208,19 +208,28 @@ impl UseCapture {
     }
 }
 
+/// Whether `source[span]` spells `name`, ignoring spacing and surrounding
+/// quotes: `` `f` ``, `"f"`, and `pkg :: f` spell their bare forms.
+pub(crate) fn source_written_as(source: &str, span: Span, name: &str) -> bool {
+    if span.start >= span.end {
+        return false;
+    }
+    fn spelling(text: &str) -> impl Iterator<Item = char> + '_ {
+        text.chars()
+            .filter(|c| !c.is_whitespace() && !matches!(c, '`' | '"' | '\''))
+    }
+    source
+        .get(span.start..span.end)
+        .is_some_and(|written| spelling(written).eq(spelling(name)))
+}
+
 impl Checker {
     /// Whether `span` spells `name` in the source, so the site is one the
     /// user wrote rather than one a rewrite synthesized. Spacing and name
     /// quotes do not count: `` `f` ``, `"f"` and `pkg :: f` spell their
     /// bare forms.
     pub(crate) fn written_as(&self, span: Span, name: &str) -> bool {
-        fn spelling(text: &str) -> impl Iterator<Item = char> + '_ {
-            text.chars()
-                .filter(|c| !c.is_whitespace() && !matches!(c, '`' | '"' | '\''))
-        }
-        self.source
-            .get(span.start..span.end)
-            .is_some_and(|written| spelling(written).eq(spelling(name)))
+        source_written_as(&self.source, span, name)
     }
 
     /// Record the type an identifier read had and where it came from.

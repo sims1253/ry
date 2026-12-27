@@ -410,7 +410,7 @@ impl Checker {
         } else {
             HashSet::new()
         };
-        for (&name, &(then_t, else_t)) in &branch_types {
+        let resolve_origins = |scope: &Scope, name: &str| {
             let original_origin = scope.binding_origin(name);
             let then_origin =
                 if narrowed.contains(name) && then_scope.narrowed_bindings.contains(name) {
@@ -445,6 +445,17 @@ impl Checker {
                 then_value_origin,
                 else_value_origin,
             );
+            (
+                original_origin,
+                then_origin,
+                else_origin,
+                original_value_origin,
+                merged_value_origin,
+            )
+        };
+        for (&name, &(then_t, else_t)) in &branch_types {
+            let (original_origin, then_origin, else_origin, _, merged_value_origin) =
+                resolve_origins(scope, name);
             let (merged, merged_origin) = match (then_t, else_t) {
                 (Some(a), Some(b)) => {
                     let joined = a.clone().join(b.clone());
@@ -513,44 +524,17 @@ impl Checker {
             .cloned()
             .collect();
         for name in origin_names {
-            let original_origin = scope.binding_origin(&name);
-            let then_origin =
-                if narrowed.contains(&name) && then_scope.narrowed_bindings.contains(&name) {
-                    original_origin
-                } else {
-                    then_scope.binding_origin(&name)
-                };
-            let else_origin = if !has_else
-                || (narrowed.contains(&name) && else_scope.narrowed_bindings.contains(&name))
-            {
-                original_origin
-            } else {
-                else_scope.binding_origin(&name)
-            };
+            let (
+                original_origin,
+                then_origin,
+                else_origin,
+                original_value_origin,
+                merged_value_origin,
+            ) = resolve_origins(scope, &name);
             let joined_origin = then_origin.join(else_origin);
             if joined_origin != original_origin {
                 scope.set_binding_origin(name.clone(), joined_origin);
             }
-            let original_value_origin = scope.value_origin(&name).cloned();
-            let then_value_origin =
-                if narrowed.contains(&name) && then_scope.narrowed_bindings.contains(&name) {
-                    original_value_origin.as_ref()
-                } else {
-                    then_scope.value_origin(&name)
-                };
-            let else_value_origin = if !has_else
-                || (narrowed.contains(&name) && else_scope.narrowed_bindings.contains(&name))
-            {
-                original_value_origin.as_ref()
-            } else {
-                else_scope.value_origin(&name)
-            };
-            let merged_value_origin = super::branch::join_feasible_value_origin(
-                then_vo_reaches,
-                else_vo_reaches,
-                then_value_origin,
-                else_value_origin,
-            );
             if merged_value_origin != original_value_origin {
                 match merged_value_origin {
                     Some(vo) => scope.set_value_origin(name, vo),

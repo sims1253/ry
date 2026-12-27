@@ -305,7 +305,7 @@ fn collect_top_level_stmts(
                 body,
                 ..
             } => {
-                if source_matches(source, *name_span, name) {
+                if crate::use_facts::source_written_as(source, *name_span, name) {
                     let key = (pkg.map(str::to_string), canonical_key(name).to_string());
                     let id = SymbolId::new(path, *name_span, SymbolKind::Variable);
                     file_vars.entry(key).or_insert(id);
@@ -373,7 +373,7 @@ fn record_top_level_assign(
         Expr::Ident { name, span } | Expr::String(name, span) => (name.as_str(), *span),
         _ => return,
     };
-    if !source_matches(source, span, name) {
+    if !crate::use_facts::source_written_as(source, span, name) {
         return;
     }
     match value {
@@ -422,21 +422,6 @@ fn record_top_level_assign(
             file_vars.entry(key).or_insert(id);
         }
     }
-}
-
-/// Whether `source[span]` matches `name` (ignoring surrounding quotes/whitespace).
-fn source_matches(source: &str, span: Span, name: &str) -> bool {
-    if span.start >= span.end {
-        return false;
-    }
-    let Some(written) = source.get(span.start..span.end) else {
-        return false;
-    };
-    fn stripped(text: &str) -> impl Iterator<Item = char> + '_ {
-        text.chars()
-            .filter(|c| !c.is_whitespace() && !matches!(c, '`' | '"' | '\''))
-    }
-    stripped(written).eq(stripped(name))
 }
 
 /// Whether `scope` is inside an NSE / data-mask / unseen-callee argument where
@@ -906,10 +891,7 @@ impl Checker {
                 let inherits_true = matched
                     .arg_for_param(4)
                     .is_some_and(|i| !matches!(args[i].value, Expr::Logical(false, _)));
-                let env_arg = matched
-                    .arg_for_param(3)
-                    .or_else(|| matched.arg_for_param(2))
-                    .map(|i| &args[i].value);
+                let env_arg = matched.arg_for_param(3).map(|i| &args[i].value);
                 if !inherits_true
                     && matched.arg_for_param(2).is_none()
                     && env_arg.is_some_and(|e| self.proven_other_environment(e, scope))
@@ -1033,7 +1015,7 @@ impl Checker {
             end: param_span.start.saturating_add(name.len()),
             ..param_span
         };
-        if !source_matches(&self.source, name_span, name) {
+        if !self.written_as(name_span, name) {
             return;
         }
         let path = self.path.clone();
@@ -1058,7 +1040,7 @@ impl Checker {
     /// enclosing frames and emit a write reference when proven. Never creates
     /// a phantom local definition.
     pub(crate) fn record_symbol_superassign(&mut self, name: &str, target_span: Span) {
-        if !self.capturing_symbols() || !source_matches(&self.source, target_span, name) {
+        if !self.capturing_symbols() || !self.written_as(target_span, name) {
             return;
         }
         let Some(capture) = self.symbol_capture.as_mut() else {
@@ -1092,7 +1074,7 @@ impl Checker {
         if !emit_here && !track_sourced {
             return;
         }
-        if !source_matches(&self.source, target_span, name) {
+        if !self.written_as(target_span, name) {
             return;
         }
         let path = self.path.clone();
@@ -1177,7 +1159,7 @@ impl Checker {
         if !self.capturing_symbols()
             || scope.uncertainty.effects
             || in_nse_context(scope)
-            || !source_matches(&self.source, span, name)
+            || !self.written_as(span, name)
         {
             return;
         }

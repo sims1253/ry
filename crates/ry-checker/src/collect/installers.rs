@@ -372,36 +372,6 @@ impl InstallerInventory {
         })
     }
 
-    /// Whether `callee` transitively calls any function with `writes_top_level`
-    /// (including through S3 method dispatch).
-    pub(crate) fn reaches_top_level(&self, start: &str) -> bool {
-        let s3_methods = self.s3_methods_by_generic();
-        let mut visited: FxSet<&str> = FxSet::default();
-        let mut queue: Vec<&str> = vec![start];
-        while let Some(name) = queue.pop() {
-            if !visited.insert(name) {
-                continue;
-            }
-            if let Some(effects) = self.fn_effects.get(name) {
-                if effects.writes_top_level {
-                    return true;
-                }
-                for callee in &effects.callees {
-                    queue.push(callee.as_str());
-                }
-                for generic in &effects.external_generics {
-                    if let Some(methods) = s3_methods.get(generic.as_str()) {
-                        queue.extend(methods.iter().copied());
-                    }
-                }
-            }
-            if let Some(methods) = s3_methods.get(name) {
-                queue.extend(methods.iter().copied());
-            }
-        }
-        false
-    }
-
     /// Whether a binding installer can reach the evaluation frame of
     /// `function(params) body`.
     pub(crate) fn frame_is_tainted(
@@ -434,6 +404,18 @@ impl InstallerInventory {
         if !in_package && local.writes_top_level {
             return true;
         }
+        let top_level_writers = (!in_package).then(|| self.top_level_reaching_fns());
+        let reaches_top_level = |name: &str| {
+            top_level_writers.as_ref().is_some_and(|writers| {
+                writers.contains(name)
+                    || (!name.is_empty()
+                        && writers.iter().any(|writer| {
+                            writer
+                                .strip_prefix(name)
+                                .is_some_and(|rest| rest.starts_with('.'))
+                        }))
+            })
+        };
         // A string-named invocation (e.g. `lapply(1L, "configure")`) inside this
         // frame can invoke a caller-frame-writing (or in scripts, top-level-writing)
         // helper.
@@ -441,7 +423,7 @@ impl InstallerInventory {
             self.fn_effects
                 .get(name)
                 .is_some_and(|effects| effects.writes_caller_frame)
-                || (!in_package && self.reaches_top_level(name))
+                || reaches_top_level(name)
         }) {
             return true;
         }
@@ -457,7 +439,7 @@ impl InstallerInventory {
             .collect();
         if self.fn_effects.iter().any(|(name, effects)| {
             s3_generic_in_str_set(name, &generic_callees)
-                && (effects.writes_caller_frame || (!in_package && self.reaches_top_level(name)))
+                && (effects.writes_caller_frame || reaches_top_level(name))
         }) {
             return true;
         }
@@ -469,7 +451,7 @@ impl InstallerInventory {
             {
                 return true;
             }
-            if !in_package && self.reaches_top_level(callee) {
+            if reaches_top_level(callee) {
                 return true;
             }
         }

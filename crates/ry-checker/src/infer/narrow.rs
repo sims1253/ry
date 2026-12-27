@@ -10,7 +10,8 @@ pub(crate) use extract::literal_require_namespace_package;
 pub(crate) use apply::apply_narrowing;
 use apply::*;
 pub(crate) use apply::{
-    NarrowingBranch, apply_failed_namespace_branch, apply_narrowing_branch, join_failed_namespaces,
+    NarrowingBranch, apply_failed_namespace_branch, apply_narrowing_branch, is_mode_predicate,
+    join_failed_namespaces,
 };
 use extract::*;
 pub(crate) use extract::{UnseenReads, extract_builtin_type_narrowing};

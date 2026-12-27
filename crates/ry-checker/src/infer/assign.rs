@@ -268,10 +268,14 @@ impl Checker {
                 // nested list schemas in place; invalidate the root plain list
                 // after inferring `target` so pre-write diagnostics on the
                 // target still fire while downstream reads drop stale fields.
-                if !matches!(base.as_ref(), Expr::Ident { .. }) {
-                    invalidate_nested_plain_list_root(base, scope);
+                if let Expr::Ident { name, .. } = base.as_ref() {
+                    if let Some(mut root_type) = scope.get(name).cloned()
+                        && clear_string_values_deep(&mut root_type)
+                    {
+                        scope.insert(name.clone(), root_type);
+                    }
                 } else {
-                    clear_string_values_on_target_root(base, scope);
+                    invalidate_nested_plain_list_root(base, scope);
                 }
             }
             // `f(x, ...) <- v` calls `f<-`, never the getter `f`, so only
@@ -361,14 +365,7 @@ impl Checker {
         };
         if args.len() != 1
             || args[0].name.as_deref().is_some_and(|name| name != "x")
-            || scope.data_mask_unknown
-            || ry_typeshed::has_user_stub(&self.user_stubs, "base")
-            || !self.resolves_to_base("class<-", scope)
-            || self.literal_bindings_may_be_shadowed(
-                ["class<-", "`class<-`"],
-                &HashSet::new(),
-                scope,
-            )
+            || !self.base_setter_is_unmasked("class<-", scope)
         {
             scope.insert(name.clone(), RType::unknown());
             return true;
@@ -381,10 +378,8 @@ impl Checker {
         };
         // A dynamic class may select a storage-coercing intrinsic class. R
         // applies those coercions only to singleton class vectors.
-        if matches!(class_write, ClassLiteral::Unknown)
-            || singleton.is_some_and(|class| {
-                crate::semantic_lists::CLASS_ASSIGNMENT_COERCERS.contains(&class)
-            })
+        if singleton
+            .is_some_and(|class| crate::semantic_lists::CLASS_ASSIGNMENT_COERCERS.contains(&class))
         {
             scope.insert(name.clone(), RType::unknown());
             return true;
@@ -395,7 +390,10 @@ impl Checker {
                 let classes: Vec<&str> = classes.iter().map(String::as_str).collect();
                 ClassVector::from_slice(&classes)
             }
-            ClassLiteral::Unknown => ClassVector::unknown(),
+            ClassLiteral::Unknown => {
+                scope.insert(name.clone(), RType::unknown());
+                return true;
+            }
         };
         scope.insert(name.clone(), base.with_class(class));
         true
@@ -607,16 +605,7 @@ impl Checker {
         // A storage proxy (`Sys.Date() + 1`) hides a class R keeps.
         if base.class.storage_proxy
             || !base.class.is_classless()
-            || !matches!(
-                base.mode,
-                Mode::Logical
-                    | Mode::Integer
-                    | Mode::Double
-                    | Mode::Complex
-                    | Mode::Character
-                    | Mode::Raw
-                    | Mode::List
-            )
+            || !(base.mode.is_atomic() || base.mode == Mode::List)
             || !self.base_setter_is_unmasked("length<-", scope)
         {
             return None;
@@ -1121,10 +1110,6 @@ impl Checker {
                     scope.insert(base_name.clone(), updated);
                     return true;
                 }
-                // R resolves a repeated unmatched subscript to its first
-                // occurrence for plain lists and vectors, but not for data
-                // frames or the empty name; those add one entry per
-                // occurrence.
                 // R dedups a repeated non-empty name to its first occurrence
                 // for plain lists and vectors, but not for data frames; the
                 // empty name is never matched, so it adds every time.
@@ -1633,23 +1618,6 @@ fn clear_string_values_deep(ty: &mut RType) -> bool {
         ty.members = Some(updated.into());
     }
     true
-}
-
-fn clear_string_values_on_target_root(expr: &Expr, scope: &mut Scope) {
-    let mut cursor = expr;
-    while let Some(next) = match cursor {
-        Expr::Index { base, .. } => Some(base.as_ref()),
-        Expr::Call { args, .. } => args.first().map(|arg| &arg.value),
-        _ => None,
-    } {
-        cursor = next;
-    }
-    if let Expr::Ident { name, .. } = cursor
-        && let Some(mut root_type) = scope.get(name).cloned()
-        && clear_string_values_deep(&mut root_type)
-    {
-        scope.insert(name.clone(), root_type);
-    }
 }
 
 fn remove_column_with_length(updated: &mut RType, field: &str, presence: crate::NamePresence) {

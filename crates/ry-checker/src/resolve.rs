@@ -379,7 +379,7 @@ impl Checker {
         self.base_visibility_from_flags(name, flags, lookup).visible
     }
 
-    /// Compute all three base-database placement booleans from ONE O(1)
+    /// Compute both base-database placement booleans from ONE O(1)
     /// [`ry_typeshed::StandardSymbolFlags`] lookup.
     #[inline]
     fn base_visibility_from_flags(
@@ -391,7 +391,6 @@ impl Checker {
         if flags.is_base_export() {
             return BasePlacement {
                 visible: true,
-                ahead: false,
                 in_r_search_path: false,
             };
         }
@@ -402,21 +401,18 @@ impl Checker {
             // visible.
             return BasePlacement {
                 visible: !flags.is_any_namespace_member(),
-                ahead: false,
                 in_r_search_path: false,
             };
         };
         if !self.in_package_r_namespace() {
             return BasePlacement {
                 visible: true,
-                ahead: false,
                 in_r_search_path: false,
             };
         }
         if self.imported_from.get(name).is_some_and(|pkg| pkg == owner) {
             return BasePlacement {
                 visible: true,
-                ahead: false,
                 in_r_search_path: true,
             };
         }
@@ -430,7 +426,6 @@ impl Checker {
         {
             return BasePlacement {
                 visible: true,
-                ahead: true,
                 in_r_search_path: false,
             };
         }
@@ -444,7 +439,6 @@ impl Checker {
             && self.package_may_attach_name(owner, name, lookup);
         BasePlacement {
             visible,
-            ahead: false,
             in_r_search_path: visible,
         }
     }
@@ -720,36 +714,28 @@ impl Checker {
         None
     }
 
-    /// Attached packages and the base database in R's search-path order.
-    /// Ordinary lookup reads this file's own search path, `bare_loaded`.
-    /// Schema lookup reads `loaded`, the project-wide union, so declarative
-    /// verbs resolve everywhere, like the dplyr NSE gating they share
-    /// inference with.
+    /// Attached packages and the base database in R's search-path order for
+    /// ordinary lookup (`bare_loaded`).
     fn open_stubs<'s, 'n>(
         &'s self,
         name: &'n str,
-        lookup: StubLookup,
-    ) -> impl Iterator<Item = (&'s Typeshed, SchemaProvider, Option<&'s str>)> + use<'s, 'n> {
+    ) -> impl Iterator<Item = &'s Typeshed> + use<'s, 'n> {
+        let lookup = StubLookup::Ordinary;
         let search = self.search_path_slice(lookup);
         let masks_base = move |package: &&str| self.package_masks_base(package, name, lookup);
         let fallback_rung =
             move |package: &&str| self.package_in_fallback_rung(package, name, lookup);
-        let stub = |package: &'s str| {
-            self.package_typeshed(package)
-                .map(move |typeshed| (typeshed, SchemaProvider::Package, Some(package)))
-        };
+        let stub = |package: &'s str| self.package_typeshed(package);
         let flags = self.typeshed.standard_symbol_flags(name);
         let placement = self.base_visibility_from_flags(name, flags, lookup);
-        let base_ahead = placement.ahead;
         let base_in_r_search_path = placement.in_r_search_path;
-        let base_at_baseenv = placement.visible && !base_ahead && !base_in_r_search_path;
+        let base_at_baseenv = placement.visible && !base_in_r_search_path;
         search
             .iter()
             .map(String::as_str)
             .filter(masks_base)
             .filter_map(stub)
-            .chain(base_ahead.then_some((self.typeshed.as_ref(), SchemaProvider::Base, None)))
-            .chain(base_at_baseenv.then_some((self.typeshed.as_ref(), SchemaProvider::Base, None)))
+            .chain(base_at_baseenv.then_some(self.typeshed.as_ref()))
             .chain(
                 search
                     .iter()
@@ -757,11 +743,7 @@ impl Checker {
                     .filter(fallback_rung)
                     .filter_map(stub),
             )
-            .chain(base_in_r_search_path.then_some((
-                self.typeshed.as_ref(),
-                SchemaProvider::Base,
-                None,
-            )))
+            .chain(base_in_r_search_path.then_some(self.typeshed.as_ref()))
     }
 
     /// Whether the file's namespace `import(package, except = ...)` statically
@@ -822,26 +804,6 @@ impl Checker {
             )
     }
 
-    /// Every package with a stub, for scans that may reach an unattached
-    /// package: this file's search path first, so an attached package masks
-    /// the others as in R, then the rest in the fixed order.
-    #[cfg(test)]
-    pub(crate) fn package_scan_order(&self) -> impl Iterator<Item = &str> + '_ {
-        let attached: &HashSet<String> = &self.bare_loaded;
-        // An in-file attachment that has not run yet keeps its fixed-order
-        // place, as on main, rather than outranking the packages before it.
-        let prioritized =
-            move |package: &str| attached.contains(package) && !self.attachment_pending(package);
-        self.search_path_slice(StubLookup::Ordinary)
-            .iter()
-            .map(String::as_str)
-            .filter(move |package| !self.attachment_pending(package))
-            .chain(
-                self.available_package_names()
-                    .filter(move |package| !prioritized(package)),
-            )
-    }
-
     /// Resolve only signatures that declare checker schema semantics. Unlike
     /// ordinary call resolution, a same-named base function without schema
     /// semantics does not mask an attached package's declarative verb. Skips
@@ -887,35 +849,17 @@ impl Checker {
     /// unambiguous across the candidate packages.
     pub(crate) fn resolve_predicate_sig(&self, name: &str) -> Option<FunctionSig> {
         let is_predicate = |signature: &&FunctionSig| signature.predicate.is_some();
-        if crate::semantic_lists::has_double_colon(name) {
+        if crate::semantic_lists::has_double_colon(name) || self.imported_from.contains_key(name) {
             return self
-                .resolve_typeshed_sig(name)
-                .filter(|signature| signature.predicate.is_some());
-        }
-        // An importFrom binding is one exact origin. Ambiguity counts
-        // distinct origins, not the rungs that reach the same declaration.
-        if let Some(package) = self.imported_from.get(name) {
-            if let Some(sig) = self
-                .package_typeshed_owns_qualified(package, name, QualifierOp::DoubleColon)
-                .and_then(|typeshed| typeshed.functions.get(name))
-            {
-                return sig.predicate.is_some().then(|| sig.clone());
-            }
-            if self.base_database_owns_qualified(package, name, QualifierOp::DoubleColon) {
-                return self
-                    .typeshed
-                    .functions
-                    .get(name)
-                    .filter(is_predicate)
-                    .cloned();
-            }
-            return None;
+                .resolve_typeshed_sig_ref(name)
+                .filter(is_predicate)
+                .cloned();
         }
         // Each package appears once on the search path, so one declaration
         // cannot count twice.
         let mut predicates = self
-            .open_stubs(name, StubLookup::Ordinary)
-            .filter_map(|(typeshed, _, _)| typeshed.functions.get(name))
+            .open_stubs(name)
+            .filter_map(|typeshed| typeshed.functions.get(name))
             .filter(is_predicate);
         let first = predicates.next()?;
         predicates.next().is_none().then(|| first.clone())
@@ -1113,8 +1057,8 @@ impl Checker {
             return None;
         }
         // Check attached (non-pending) packages in search-path order first,
-        // matching `package_scan_order()`, while skipping stubs that cannot
-        // declare a non-empty `eval` map for `generic`.
+        // while skipping stubs that cannot declare a non-empty `eval` map for
+        // `generic`.
         let search = self.search_path_slice(StubLookup::Ordinary);
         for pkg in search {
             let pkg = pkg.as_str();
@@ -1201,7 +1145,7 @@ impl Checker {
     }
 
     pub(crate) fn resolves_user_s3_dispatch(&self, generic: &str, first: &RType) -> bool {
-        self.user_s3_dispatch_return(generic, first).is_some()
+        self.user_s3_dispatch(generic, first).is_some()
     }
 
     /// Extra argument-matching flexibility contributed by in-scope S3 methods
@@ -1219,18 +1163,17 @@ impl Checker {
         let inspect_fn = |name: &str,
                           seen: &mut HashSet<String>,
                           out: &mut Vec<Vec<String>>,
-                          open: &mut bool,
-                          require_fn: bool| {
+                          open: &mut bool| {
             if !seen.insert(name.to_string()) {
                 return;
             }
-            if let Some(user_fn) = self.fn_table.functions.live_by_raw(name) {
+            if let Some(user_fn) = self.fn_table.functions.live_named(name) {
                 if user_fn.params.iter().any(|p| p.name == "...") {
                     *open = true;
                 } else {
                     out.push(user_fn.params.iter().map(|p| p.name.clone()).collect());
                 }
-            } else if require_fn {
+            } else {
                 // External S3method() registration whose implementation is not
                 // a live project function: its formals may accept `...` or
                 // method-specific arguments.
@@ -1242,7 +1185,7 @@ impl Checker {
         for (reg_generic, class) in self.fn_table.s3_methods.keys() {
             if reg_generic == generic {
                 let name = format!("{generic}.{class}");
-                inspect_fn(&name, &mut seen, &mut method_formals, &mut open, true);
+                inspect_fn(&name, &mut seen, &mut method_formals, &mut open);
                 if open {
                     return S3MethodAritySupport::Open;
                 }
@@ -1261,7 +1204,7 @@ impl Checker {
                         fallback.as_str()
                     }
                 };
-                inspect_fn(name, &mut seen, &mut method_formals, &mut open, true);
+                inspect_fn(name, &mut seen, &mut method_formals, &mut open);
                 if open {
                     return S3MethodAritySupport::Open;
                 }
@@ -1269,7 +1212,7 @@ impl Checker {
         }
         for registered in &self.fn_table.registered_s3_methods {
             if registered.starts_with(&prefix) {
-                inspect_fn(registered, &mut seen, &mut method_formals, &mut open, true);
+                inspect_fn(registered, &mut seen, &mut method_formals, &mut open);
                 if open {
                     return S3MethodAritySupport::Open;
                 }
@@ -1360,7 +1303,6 @@ impl Checker {
     /// binding that holds data when it looks up a call head, so only a value
     /// ry knows to be data is safe.
     fn top_level_binding_may_be_function(&self, spellings: [&str; 2], scope: &Scope) -> bool {
-        use ry_core::types::Mode;
         let table = &self.fn_table;
         if !spellings
             .iter()
@@ -1376,21 +1318,7 @@ impl Checker {
             .iter()
             .any(|spelling| table.callable_vars.contains(*spelling))
             || values.peek().is_none()
-            || values.any(|ty| {
-                !matches!(
-                    ty.mode,
-                    Mode::Logical
-                        | Mode::Integer
-                        | Mode::Double
-                        | Mode::Complex
-                        | Mode::Character
-                        | Mode::Raw
-                        | Mode::List
-                        | Mode::Null
-                        | Mode::Environment
-                        | Mode::Language
-                )
-            })
+            || values.any(|ty| ty.mode.may_be_function())
     }
 
     /// Whether the callee `name` resolves to `base::bare_name` at this call
@@ -1625,13 +1553,9 @@ impl Checker {
                     .is_some_and(|literals| literals.len() == 1 && literals.contains(&key)))
     }
 
-    pub(crate) fn user_s3_dispatch_return(&self, generic: &str, first: &RType) -> Option<RType> {
-        self.user_s3_dispatch(generic, first)
-            .map(|(result, _)| result)
-    }
-
-    /// [`Self::user_s3_dispatch_return`] with the project method the
-    /// receiver's class selects, when a project literal is selected.
+    /// Return type of user S3 dispatch for `generic` on `first`, along with
+    /// the project method the receiver's class selects, when a project literal
+    /// is selected.
     pub(crate) fn user_s3_dispatch(
         &self,
         generic: &str,
@@ -1944,7 +1868,6 @@ impl std::ops::Deref for StubSig {
 #[derive(Clone, Copy)]
 struct BasePlacement {
     visible: bool,
-    ahead: bool,
     in_r_search_path: bool,
 }
 

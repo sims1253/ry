@@ -247,20 +247,11 @@ impl Project {
         // Box overlays are keyed by physical identity. A native path keeps
         // a lossy display path from colliding with a distinct Unicode module;
         // unsaved buffers use their logical path.
-        let mut box_sources = HashMap::new();
-        if self.has_box_imports() {
-            for path in &self.open_buffer_paths {
-                if let Some(identity) = crate::box_imports::path_identity(Path::new(path)) {
-                    box_sources.insert(identity, None);
-                }
-            }
-            for (path, file) in &self.files {
-                let path = file.native_path.as_deref().unwrap_or(Path::new(path));
-                if let Some(identity) = crate::box_imports::path_identity(path) {
-                    box_sources.insert(identity, Some(Arc::clone(file)));
-                }
-            }
-        }
+        let box_sources = if self.has_box_imports() {
+            self.path_overlay_map()
+        } else {
+            HashMap::new()
+        };
         Arc::new(crate::box_imports::BoxModules::new(box_sources))
     }
 
@@ -454,60 +445,8 @@ impl Project {
 
         // Pass 3. Each emitter shares the refined tables through an `Arc`.
         // Pass 3 never mutates them.
-        let fn_table = Arc::new(std::mem::take(&mut self.fn_table));
-        let package_known_vars = Arc::new(fn_table.known_vars.clone());
-        let namespaces: HashMap<&str, SharedNamespacePool> = tables
-            .namespaces
-            .iter()
-            .map(|(package, pool)| {
-                let shared = (
-                    Arc::new(pool.known_vars.clone()),
-                    Arc::new(pool.superassigned.clone()),
-                );
-                (package.as_str(), shared)
-            })
-            .collect();
-        let return_masked_packages: Arc<HashSet<String>> = Arc::new(
-            tables
-                .namespaces
-                .iter()
-                .filter(|(_, pool)| pool.masks_return)
-                .map(|(package, _)| package.clone())
-                .collect(),
-        );
-        let return_slots = Arc::new(std::mem::take(&mut self.return_slots));
-        let loaded = Arc::new(std::mem::take(&mut self.loaded));
-        let loaded_selections = Arc::new(std::mem::take(&mut self.loaded_selections));
-        let user_stubs = Arc::clone(&self.user_stubs);
-        let declarations = Arc::clone(&self.declarations);
-
-        let emit_indices: Vec<usize> = self
-            .files
-            .iter()
-            .enumerate()
-            .filter(|(_, (path, _))| {
-                let wanted = self.capture_references
-                    || self.capture_opacity
-                    || must_emit.contains(path.as_str());
-                wanted
-                    && self
-                        .audit_emit_filter
-                        .as_ref()
-                        .is_none_or(|filter| filter.contains(path.as_str()))
-            })
-            .map(|(i, _)| i)
-            .collect();
-        let next_audit_stale_paths: HashSet<String> = match &self.audit_emit_filter {
-            Some(filter) => self
-                .files
-                .iter()
-                .filter(|(path, _)| {
-                    must_emit.contains(path.as_str()) && !filter.contains(path.as_str())
-                })
-                .map(|(path, _)| path.clone())
-                .collect(),
-            None => HashSet::new(),
-        };
+        let (emit_indices, next_audit_stale_paths) =
+            self.select_emit_indices(|path| must_emit.contains(path));
         self.emit_count = emit_indices.len();
         // Only a full pass-2 + pass-3 run re-observes every degraded stub
         // read. On a partial run, keep any earlier degraded mark so unchanged
@@ -520,71 +459,19 @@ impl Project {
         let capture_references = self.capture_references;
         let capture_opacity = self.capture_opacity;
 
+        let ctx = self.take_shared_emitter_context(Some(&tables), box_modules);
         let mut names_by_slot: HashMap<usize, Vec<&String>> = HashMap::new();
-        for (name, function) in fn_table.functions.live() {
+        for (name, function) in ctx.fn_table.functions.live() {
             names_by_slot
                 .entry(function.return_slot)
                 .or_default()
                 .push(name);
         }
-        let file_search_paths = self.build_file_search_paths();
-        let per_file: Vec<FileEmission> = emit_indices
+        let mut per_file: Vec<FileEmission> = emit_indices
             .par_iter()
             .map(|&i| {
                 let (path, file) = &self.files[i];
-                let mut emitter = Checker::with_shared_tables(
-                    path,
-                    Arc::clone(&fn_table),
-                    Arc::clone(&return_slots),
-                );
-                emitter.set_shared_declarations(Arc::clone(&declarations));
-                let namespace = self
-                    .source_package(path)
-                    .and_then(|package| namespaces.get(package));
-                emitter.set_shared_known_vars(Arc::clone(
-                    namespace.map_or(&package_known_vars, |(known_vars, _)| known_vars),
-                ));
-                emitter.set_namespace_superassigned(
-                    namespace.map(|(_, superassigned)| Arc::clone(superassigned)),
-                );
-                emitter.set_return_masked_packages(Arc::clone(&return_masked_packages));
-                emitter.set_shared_loaded(Arc::clone(&loaded));
-                emitter.set_shared_loaded_selections(Arc::clone(&loaded_selections));
-                if let Some(bare) = self.bare_loaded.get(path) {
-                    emitter.set_bare_loaded(bare.clone());
-                } else {
-                    // Direct Project users only have the declared set;
-                    // CLI installs precise per-file paths above.
-                    emitter.set_bare_loaded(loaded.as_ref().clone());
-                    emitter.set_bare_selections(Arc::clone(&loaded_selections));
-                }
-                emitter.set_user_stubs(Arc::clone(&user_stubs));
-                emitter.set_box_modules(Arc::clone(&box_modules));
-                emitter.set_external_bindings(
-                    self.external_bindings
-                        .get(path)
-                        .cloned()
-                        .unwrap_or_default(),
-                );
-                emitter
-                    .set_package_facts(self.package_facts.get(path).cloned().unwrap_or_default());
-                emitter
-                    .set_imported_from(self.imported_from.get(path).cloned().unwrap_or_default());
-                emitter.set_file_search_paths(Arc::clone(&file_search_paths));
-                emitter.set_external_s3_methods(
-                    self.external_s3_methods
-                        .get(path)
-                        .cloned()
-                        .unwrap_or_default(),
-                );
-                emitter.set_external_s3_method_functions(
-                    self.external_s3_method_functions
-                        .get(path)
-                        .cloned()
-                        .unwrap_or_default(),
-                );
-                emitter
-                    .set_load_bindings(self.load_bindings.get(path).cloned().unwrap_or_default());
+                let mut emitter = self.build_shared_emitter(path, &ctx);
                 if capture_scopes {
                     emitter.enable_scope_capture();
                 }
@@ -625,73 +512,18 @@ impl Project {
             })
             .collect();
 
-        // Every emitter is dropped, so `unwrap_or_clone` does not clone.
-        self.fn_table = Arc::unwrap_or_clone(fn_table);
-        self.return_slots = Arc::unwrap_or_clone(return_slots);
-        self.loaded = Arc::unwrap_or_clone(loaded);
-        self.loaded_selections = Arc::unwrap_or_clone(loaded_selections);
+        drop(names_by_slot);
+        self.restore_shared_emitter_context(ctx);
 
-        let mut per_file = per_file;
         for emission in &mut per_file {
             self.file_read_fns.insert(
                 emission.path.clone(),
                 std::mem::take(&mut emission.read_fns),
             );
         }
-        if capture_scopes {
-            self.scope_records = per_file
-                .iter_mut()
-                .map(|emission| (emission.path.clone(), std::mem::take(&mut emission.scopes)))
-                .collect();
-        }
+        self.harvest_captures(per_file.iter_mut());
 
-        if capture_opacity {
-            self.opacity = per_file
-                .iter_mut()
-                .filter_map(|emission| Some((emission.path.clone(), emission.opacity.take()?)))
-                .collect();
-        }
-
-        if capture_references {
-            self.reference_facts = per_file
-                .iter_mut()
-                .map(|emission| {
-                    (
-                        emission.path.clone(),
-                        std::mem::take(&mut emission.references),
-                    )
-                })
-                .collect();
-        }
-
-        // Files outside the emit set reuse their previous results, looked
-        // up by path: repeated linear scans would make an unchanged project
-        // check quadratic in its file count. A path added twice shares one
-        // cache entry, so its second copy falls back to empty results.
-        let mut cached_diagnostics: HashMap<_, _> =
-            std::mem::take(&mut self.diagnostics).into_iter().collect();
-        let mut cached_findings: HashMap<_, _> = std::mem::take(&mut self.declaration_findings)
-            .into_iter()
-            .collect();
-        // `per_file` follows `emit_indices`, which is in file order.
-        let mut emitted = per_file.into_iter().peekable();
-        let (result, declaration_findings): (Vec<_>, Vec<_>) = self
-            .files
-            .iter()
-            .enumerate()
-            .map(|(index, (path, _))| {
-                let (diagnostics, findings) =
-                    match emitted.next_if(|emission| emission.index == index) {
-                        Some(emission) => (emission.diagnostics, emission.declaration_findings),
-                        None => (
-                            cached_diagnostics.remove(path).unwrap_or_default(),
-                            cached_findings.remove(path).unwrap_or_default(),
-                        ),
-                    };
-                ((path.clone(), diagnostics), (path.clone(), findings))
-            })
-            .unzip();
-        self.declaration_findings = declaration_findings;
+        let result = self.merge_emitted_files(per_file);
 
         self.prev_loaded = Some(self.loaded.clone());
         self.prev_loaded_selections = Some(self.loaded_selections.clone());

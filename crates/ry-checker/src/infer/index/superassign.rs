@@ -31,12 +31,6 @@ pub(crate) fn infer_literal_default(e: &Expr) -> RType {
     }
 }
 
-/// True if `e` is syntactically a `return(...)` call.
-pub(crate) fn is_return_call(e: &Expr) -> bool {
-    matches!(e, Expr::Call { func, .. }
-        if matches!(func.as_ref(), Expr::Ident { name, .. } if name == "return"))
-}
-
 /// True if the string is an R operator symbol that might be referenced
 /// as a (possibly backtick-quoted) identifier, e.g. `+`, `*`, `<-`.
 /// These are commonly user-defined or package-imported operators that
@@ -47,7 +41,7 @@ pub(crate) fn is_return_call(e: &Expr) -> bool {
 /// [`crate::semantic_lists::OPERATORS`]: RY010 suppression wants every
 /// plain operator token (Logic, assignment, sequence, and access
 /// operators included), while operator S3 dispatch is modeled only for
-/// the Arith + Compare members (see [`is_operator_generic`]). The
+/// the Arith + Compare members (`crate::semantic_lists::OPERATORS`). The
 /// `%`-wrapped operators (`%%`, `%/%`, user-defined `%foo%`) are absent
 /// because the call site tests `contains('%')` before consulting this
 /// predicate, so the two lists must not be unified.
@@ -187,20 +181,6 @@ pub(crate) const NSE_SYMBOL_FNS: &[&str] = &[
 pub(crate) fn is_nse_symbol_fn(name: &str) -> bool {
     let name = crate::semantic_lists::bare_name(name);
     NSE_SYMBOL_FNS.contains(&name)
-}
-
-/// Whether `name` is an operator that ry models as an S3 generic, e.g. the
-/// `+` in `` `+.widget` ``. This is exactly the Arith + Compare operator
-/// set registered as [`crate::semantic_lists::OPERATORS`] and already used
-/// by the S3 method-name splitter, so the predicate reads that constant
-/// rather than restating the symbols; the two users cannot drift apart.
-///
-/// Membership is pinned to R's own Arith and Compare group definitions by
-/// the oracle test in `tests/semantic_lists.rs`. Logic and other operator
-/// tokens are deliberately outside the set: they are RY010-suppression
-/// operator symbols (see [`is_operator_symbol`]), not modeled generics.
-pub(crate) fn is_operator_generic(name: &str) -> bool {
-    crate::semantic_lists::OPERATORS.contains(&name)
 }
 
 /// Bind what R's dispatcher puts in every S3 method frame: `.Generic`,

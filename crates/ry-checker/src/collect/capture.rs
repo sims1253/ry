@@ -252,10 +252,7 @@ pub(super) fn parameter_is_quoted(
             captures_promise_parameter(e, parameter, stubs)
         })
     };
-    let is_quoted = body.iter().any(quotes)
-        || (parameter == "..."
-            && scan.has_frame_promise_capture_call
-            && body.iter().any(captures_promise));
+    let is_quoted = body.iter().any(quotes);
     is_quoted
         // Promise-capture helpers only make a promise safe to pass
         // unevaluated when that promise is not also used normally in
@@ -538,11 +535,7 @@ fn quotes_parameter(
     let Expr::Call { func, args, .. } = expression else {
         return false;
     };
-    (args.iter().any(|arg| is_parameter(&arg.value, parameter))
-        && captured_arguments(func, args, stubs)
-            .iter()
-            .zip(args)
-            .any(|(capture, arg)| *capture && is_parameter(&arg.value, parameter)))
+    captures_promise_parameter(expression, parameter, stubs)
         || (matches!(ident_name(func).map(bare_name), Some("bquote"))
             && args
                 .iter()
@@ -633,17 +626,20 @@ pub(crate) fn captured_arguments(
             .values()
             .any(|mode| *mode == EvalMode::CapturesPromise)
     };
+    let load_embedded = |package: &str| {
+        if package == "base" {
+            ry_typeshed::load_base_cached().ok()
+        } else {
+            ry_typeshed::load_package(package)
+        }
+    };
     let mut signatures = Vec::new();
     if let Some((package, bare)) = crate::semantic_lists::rsplit_double_colon(name) {
         let package = package.trim_end_matches(':');
         let typeshed = if let Some(user_stub) = stubs.get(package) {
             Some(user_stub)
         } else if ry_typeshed::embedded_captures_promise_packages_for(bare).contains(&package) {
-            if package == "base" {
-                ry_typeshed::load_base_cached().ok()
-            } else {
-                ry_typeshed::load_package(package)
-            }
+            load_embedded(package)
         } else {
             None
         };
@@ -659,12 +655,7 @@ pub(crate) fn captured_arguments(
         }
         let mut captured = vec![false; args.len()];
         for &package in packages {
-            let typeshed = if package == "base" {
-                ry_typeshed::load_base_cached().ok()
-            } else {
-                ry_typeshed::load_package(package)
-            };
-            if let Some(signature) = typeshed.and_then(|db| db.functions.get(name)) {
+            if let Some(signature) = load_embedded(package).and_then(|db| db.functions.get(name)) {
                 capture_signature_arguments(signature, args, &mut captured);
             }
         }
@@ -674,12 +665,7 @@ pub(crate) fn captured_arguments(
             if stubs.contains_key(package) {
                 continue;
             }
-            let typeshed = if package == "base" {
-                ry_typeshed::load_base_cached().ok()
-            } else {
-                ry_typeshed::load_package(package)
-            };
-            if let Some(signature) = typeshed.and_then(|db| db.functions.get(name)) {
+            if let Some(signature) = load_embedded(package).and_then(|db| db.functions.get(name)) {
                 signatures.push(signature);
             }
         }

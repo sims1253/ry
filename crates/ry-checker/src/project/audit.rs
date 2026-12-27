@@ -13,7 +13,6 @@ impl Project {
     ) -> Vec<(String, Vec<Diagnostic>)> {
         if !self.degraded_use.load(Ordering::Relaxed) {
             self.audit_twin = None;
-            self.audit_emit_count = 0;
             return diagnostics;
         }
         // Only paths that actually produced a diagnostic or declaration
@@ -32,7 +31,6 @@ impl Project {
             )
             .collect();
         if needed_paths.is_empty() {
-            self.audit_emit_count = 0;
             return diagnostics;
         }
         let collect_declaration_keys = |findings: &[(String, Vec<DeclarationFinding>)]| {
@@ -49,25 +47,22 @@ impl Project {
                 })
                 .collect::<HashSet<_>>()
         };
-        let (audited_diagnostics, audited_declarations, audit_emitted) =
-            match self.audit_twin.as_deref_mut() {
-                Some(audit) => {
-                    audit.audit_emit_filter = Some(needed_paths);
-                    let diags = audit.check_incremental_effective();
-                    let decls = collect_declaration_keys(&audit.declaration_findings);
-                    (diags, decls, audit.emit_count)
-                }
-                None => {
-                    let mut audit = Box::new(self.build_audit_twin());
-                    audit.audit_emit_filter = Some(needed_paths);
-                    let diags = audit.check_effective();
-                    let decls = collect_declaration_keys(&audit.declaration_findings);
-                    let emitted = audit.emit_count;
-                    self.audit_twin = Some(audit);
-                    (diags, decls, emitted)
-                }
-            };
-        self.audit_emit_count = audit_emitted;
+        let (audited_diagnostics, audited_declarations) = match self.audit_twin.as_deref_mut() {
+            Some(audit) => {
+                audit.audit_emit_filter = Some(needed_paths);
+                let diags = audit.check_incremental_effective();
+                let decls = collect_declaration_keys(&audit.declaration_findings);
+                (diags, decls)
+            }
+            None => {
+                let mut audit = Box::new(self.build_audit_twin());
+                audit.audit_emit_filter = Some(needed_paths);
+                let diags = audit.check_effective();
+                let decls = collect_declaration_keys(&audit.declaration_findings);
+                self.audit_twin = Some(audit);
+                (diags, decls)
+            }
+        };
         let mut audited: HashMap<(String, &'static str, usize, usize), crate::Confidence> =
             HashMap::new();
         for diagnostic in audited_diagnostics.into_iter().flat_map(|(_, all)| all) {

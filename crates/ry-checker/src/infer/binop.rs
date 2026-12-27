@@ -725,56 +725,40 @@ impl Checker {
         let lt = self.infer_boolean_operand(lhs, scope);
         let narrowing = self.extract_branch_narrowing(lhs, scope);
         let rhs_parameter_vector = self.short_circuit_parameter_vector(op, lhs, rhs, scope);
-        let mut rhs_loop_vector = false;
-        let rhs_origin;
-        let rt = match op {
-            BinOpKind::AndAnd | BinOpKind::OrOr => {
-                let branch = if matches!(op, BinOpKind::AndAnd) {
-                    NarrowingBranch::Then
-                } else {
-                    NarrowingBranch::Else
-                };
-                let mut rhs_scope = scope.clone();
-                apply_narrowing_branch(&mut rhs_scope, &narrowing, branch);
-                self.check_class_equality_operand(rhs, &rhs_scope);
-                // A literal FALSE `&&` or TRUE `||` never evaluates its RHS.
-                let rhs_unreachable = matches!(
-                    (op, lhs),
-                    (BinOpKind::AndAnd, Expr::Logical(false, _))
-                        | (BinOpKind::OrOr, Expr::Logical(true, _))
-                );
-                rhs_loop_vector = !rhs_unreachable && self.loop_vector_operand(rhs, &rhs_scope);
-                rhs_origin = self.value_origin_for_expr(rhs, &rhs_scope);
-                let rt = self.infer_boolean_operand(rhs, &mut rhs_scope);
-                merge_condition_assignments(scope, &rhs_scope, rhs);
-                if !rhs_unreachable {
-                    scope.uncertainty.prior_base_apply_rebinds |=
-                        rhs_scope.uncertainty.prior_base_apply_rebinds;
-                }
-                self.merge_condition_identities(scope, &rhs_scope);
-                rt
-            }
-            _ => {
-                self.check_class_equality_operand(rhs, scope);
-                rhs_origin = self.value_origin_for_expr(rhs, scope);
-                self.infer_boolean_operand(rhs, scope)
-            }
+        let branch = if matches!(op, BinOpKind::AndAnd) {
+            NarrowingBranch::Then
+        } else {
+            NarrowingBranch::Else
         };
+        let mut rhs_scope = scope.clone();
+        apply_narrowing_branch(&mut rhs_scope, &narrowing, branch);
+        self.check_class_equality_operand(rhs, &rhs_scope);
+        // A literal FALSE `&&` or TRUE `||` never evaluates its RHS.
+        let rhs_unreachable = matches!(
+            (op, lhs),
+            (BinOpKind::AndAnd, Expr::Logical(false, _))
+                | (BinOpKind::OrOr, Expr::Logical(true, _))
+        );
+        let rhs_loop_vector = !rhs_unreachable && self.loop_vector_operand(rhs, &rhs_scope);
+        let rhs_origin = self.value_origin_for_expr(rhs, &rhs_scope);
+        let rt = self.infer_boolean_operand(rhs, &mut rhs_scope);
+        merge_condition_assignments(scope, &rhs_scope, rhs);
+        if !rhs_unreachable {
+            scope.uncertainty.prior_base_apply_rebinds |=
+                rhs_scope.uncertainty.prior_base_apply_rebinds;
+        }
+        self.merge_condition_identities(scope, &rhs_scope);
         // A parameter guard relies on lazy short-circuit evaluation, so it
         // keeps its distinct warning below rather than the length-based one.
         let before = self.diagnostics.len();
-        let known_null = known_null_arithmetic_operand(lhs, &rt, scope)
-            || known_null_arithmetic_operand(rhs, &lt, scope);
-        let dispatchable_null =
-            dispatchable_null_operand(lhs, &rt) || dispatchable_null_operand(rhs, &lt);
         let result = self.infer_binop(
             op,
             lt,
             rt,
             span,
             OperandEvidence {
-                known_null,
-                dispatchable_null,
+                known_null: false,
+                dispatchable_null: false,
                 plain_vectors: false,
                 lhs_origin,
                 rhs_origin,

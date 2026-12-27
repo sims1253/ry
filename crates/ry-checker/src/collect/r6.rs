@@ -61,35 +61,24 @@ pub(crate) struct R6NameUses {
     pub(crate) introspected: bool,
 }
 
-/// Lazily computed set of non-escaping generator names, derived from
-/// `generators`, `inherits`, and `uses`. Reset whenever the inventory changes.
-#[derive(Debug, Default)]
-struct NonEscapingCache(std::sync::OnceLock<FxSet<String>>);
+/// Lazily computed derived cache that resets on clone and is ignored by
+/// equality.
+#[derive(Debug)]
+struct LazyCache<T>(std::sync::OnceLock<T>);
 
-impl Clone for NonEscapingCache {
+impl<T> Default for LazyCache<T> {
+    fn default() -> Self {
+        Self(std::sync::OnceLock::new())
+    }
+}
+
+impl<T> Clone for LazyCache<T> {
     fn clone(&self) -> Self {
         Self::default()
     }
 }
 
-impl PartialEq for NonEscapingCache {
-    fn eq(&self, _other: &Self) -> bool {
-        true
-    }
-}
-
-/// Lazily computed result of [`InstallerInventory::top_level_tainted`],
-/// derived from `installers` and `uses`. Reset whenever the inventory changes.
-#[derive(Debug, Default)]
-struct TopLevelTaintedCache(std::sync::OnceLock<bool>);
-
-impl Clone for TopLevelTaintedCache {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
-impl PartialEq for TopLevelTaintedCache {
+impl<T> PartialEq for LazyCache<T> {
     fn eq(&self, _other: &Self) -> bool {
         true
     }
@@ -118,8 +107,8 @@ pub(crate) struct R6Inventory {
     pub(crate) runtime_dispatch: bool,
     /// Target-frame summary of binding installers across the project (#978).
     pub(crate) installers: InstallerInventory,
-    non_escaping: NonEscapingCache,
-    top_level_tainted: TopLevelTaintedCache,
+    non_escaping: LazyCache<FxSet<String>>,
+    top_level_tainted: LazyCache<bool>,
 }
 
 impl R6Inventory {
@@ -157,8 +146,8 @@ impl R6Inventory {
         self.runtime_dispatch |= other.runtime_dispatch;
         self.installers.extend(&other.installers);
         self.probed.extend(other.probed.iter().cloned());
-        self.non_escaping = NonEscapingCache::default();
-        self.top_level_tainted = TopLevelTaintedCache::default();
+        self.non_escaping = LazyCache::default();
+        self.top_level_tainted = LazyCache::default();
     }
 
     /// What other files' R6 member and S4 slot diagnostics depend on, for
@@ -360,16 +349,15 @@ impl Checker {
         let Some(bare_head) = is_r6_class_head(func) else {
             return;
         };
-        let generator = r6_generator(
+        let (generator, inherit) = r6_generator_and_inherit(
             args,
             bare_head,
             self.namespace_may_mask_return() || self.file_box_masks_return,
             self.package_facts.source_package.clone(),
         );
-        let inherit = r6_inherit_target(args);
         let name = symbol(name);
         let inventory = &mut Arc::make_mut(&mut self.fn_table).r6;
-        inventory.non_escaping = NonEscapingCache::default();
+        inventory.non_escaping = LazyCache::default();
         if let Some(parent) = inherit {
             inventory.inherits.insert(name.clone(), parent);
         }
@@ -461,7 +449,7 @@ impl Checker {
             collect_file_installers(stmts, self.package_facts.source_package.as_deref());
         let inventory = &mut Arc::make_mut(&mut self.fn_table).r6;
         inventory.installers.extend(&installers);
-        inventory.top_level_tainted = TopLevelTaintedCache::default();
+        inventory.top_level_tainted = LazyCache::default();
     }
 }
 
@@ -709,44 +697,42 @@ fn note_r6_modified(target: &Expr, uses: &mut FxMap<String, R6NameUses>, replace
     }
 }
 
-/// The direct `inherit = Parent` binding name of an `R6Class()` call when
+/// The member set an `R6Class()` call proves (or `None` when any argument
+/// keeps it open) and its direct `inherit = Parent` binding name when
 /// `parent_env` is absent and formals match cleanly.
-fn r6_inherit_target(args: &[Arg]) -> Option<String> {
-    let names: Vec<&str> = R6_CLASS_FORMALS.to_vec();
-    let matches = match_arguments(&names, args);
-    if !matches.unmatched_named.is_empty() || matches.param_for_arg.iter().any(Option::is_none) {
-        return None;
-    }
-    let argument = |formal: &str| {
-        let index = R6_CLASS_FORMALS.iter().position(|name| *name == formal)?;
-        matches.arg_for_param(index).map(|index| &args[index].value)
-    };
-    if argument("parent_env").is_some() {
-        return None;
-    }
-    match argument("inherit") {
-        Some(Expr::Ident { name, .. }) => Some(symbol(name)),
-        _ => None,
-    }
-}
-
-/// The member set an `R6Class()` call proves, or `None` when any argument
-/// keeps it open.
-fn r6_generator(
+fn r6_generator_and_inherit(
     args: &[Arg],
     bare_head: bool,
     namespace_masks_return: bool,
     source_package: Option<String>,
-) -> Option<R6Generator> {
-    let names: Vec<&str> = R6_CLASS_FORMALS.to_vec();
-    let matches = match_arguments(&names, args);
+) -> (Option<R6Generator>, Option<String>) {
+    let matches = match_arguments(R6_CLASS_FORMALS, args);
     if !matches.unmatched_named.is_empty() || matches.param_for_arg.iter().any(Option::is_none) {
-        return None;
+        return (None, None);
     }
     let argument = |formal: &str| {
         let index = R6_CLASS_FORMALS.iter().position(|name| *name == formal)?;
         matches.arg_for_param(index).map(|index| &args[index].value)
     };
+    // `inherit` is looked up in `parent_env`, which may not be the frame
+    // the generator is bound in.
+    if argument("parent_env").is_some() {
+        return (None, None);
+    }
+    let inherit_target = match argument("inherit") {
+        Some(Expr::Ident { name, .. }) => Some(symbol(name)),
+        _ => None,
+    };
+    let generator = r6_generator(&argument, bare_head, namespace_masks_return, source_package);
+    (generator, inherit_target)
+}
+
+fn r6_generator<'a>(
+    argument: &impl Fn(&str) -> Option<&'a Expr>,
+    bare_head: bool,
+    namespace_masks_return: bool,
+    source_package: Option<String>,
+) -> Option<R6Generator> {
     // Settings that let instances gain or lose members, or that drop the
     // class attribute the instance type stands for.
     let literal_true = |value: Option<&Expr>| match value {
@@ -758,11 +744,6 @@ fn r6_generator(
         || !literal_true(argument("class"))
         || !literal_true(argument("portable"))
     {
-        return None;
-    }
-    // `inherit` is looked up in `parent_env`, which may not be the frame
-    // the generator is bound in.
-    if argument("parent_env").is_some() {
         return None;
     }
     let inherit = match argument("inherit") {

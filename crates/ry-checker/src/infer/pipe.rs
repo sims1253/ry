@@ -183,19 +183,30 @@ impl Checker {
             && !self.in_leading_dot_chain
             && is_leading_dot_chain(self, lhs)
         {
-            let previous = scope.replace_binding_only(".", Some(RType::unknown()));
-            self.in_leading_dot_chain = true;
-            let lhs_t = self.infer(lhs, scope);
-            self.in_leading_dot_chain = false;
-            let _ = self.infer_pipe_with_lhs_type(lhs, rhs, span, lhs_t, None, form, scope);
-            scope.replace_binding_only(".", previous);
-            self.tail_unseen_exit_nulls.clear();
-            return RType::scalar(Mode::Function);
+            return self.infer_leading_dot_chain(lhs, rhs, span, form, scope);
         }
         // Infer the LHS so diagnostics fire on it (e.g. unbound name).
         let lhs_origin = self.value_origin_for_expr(lhs, scope);
         let lhs_t = self.infer(lhs, scope);
         self.infer_pipe_with_lhs_type(lhs, rhs, span, lhs_t, lhs_origin.as_ref(), form, scope)
+    }
+
+    fn infer_leading_dot_chain(
+        &mut self,
+        lhs: &Expr,
+        rhs: &Expr,
+        span: Span,
+        form: PipeForm,
+        scope: &mut Scope,
+    ) -> RType {
+        let previous = scope.replace_binding_only(".", Some(RType::unknown()));
+        self.in_leading_dot_chain = true;
+        let lhs_t = self.infer(lhs, scope);
+        self.in_leading_dot_chain = false;
+        let _ = self.infer_pipe_with_lhs_type(lhs, rhs, span, lhs_t, None, form, scope);
+        scope.replace_binding_only(".", previous);
+        self.tail_unseen_exit_nulls.clear();
+        RType::scalar(Mode::Function)
     }
 
     /// Infer a pipe RHS after its LHS has already been inferred in `scope`.
@@ -340,22 +351,7 @@ impl Checker {
         // magrittr forms (magrittr's lambda construction is kind-
         // independent), so the dot binds as the chain's parameter.
         if !self.in_leading_dot_chain && is_leading_dot_chain(self, lhs) {
-            let previous = scope.replace_binding_only(".", Some(RType::unknown()));
-            self.in_leading_dot_chain = true;
-            let lhs_t = self.infer(lhs, scope);
-            self.in_leading_dot_chain = false;
-            let _ = self.infer_pipe_with_lhs_type(
-                lhs,
-                rhs,
-                span_of(rhs),
-                lhs_t,
-                None,
-                PipeForm::Magrittr,
-                scope,
-            );
-            scope.replace_binding_only(".", previous);
-            self.tail_unseen_exit_nulls.clear();
-            return RType::scalar(Mode::Function);
+            return self.infer_leading_dot_chain(lhs, rhs, span_of(rhs), PipeForm::Magrittr, scope);
         }
         let lhs_origin = self.value_origin_for_expr(lhs, scope);
         let lhs_t = self.infer(lhs, scope);

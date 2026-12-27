@@ -513,10 +513,6 @@ pub(crate) fn node_installs_bindings(node: AstNode<'_>) -> bool {
             let mut writes = WriteSet::default();
             collect_callable_binding_write(func, args, &mut writes);
             writes.opaque
-                || matches!(func.as_ref(), Expr::Ident { name, .. } if bare_name(name) == "do.call")
-                    && args.first().is_some_and(|first| {
-                        matches!(&first.value, Expr::String(name, _) if installs_bindings(name))
-                    })
         }
         _ => false,
     }

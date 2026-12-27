@@ -529,7 +529,6 @@ impl ModuleLoad {
             Stmt::Expr(Expr::Call { func, args, .. })
                 if ident_name(func) == Some("box::export") =>
             {
-                self.tags_open |= tagged;
                 self.top_level_export_calls += 1;
                 for argument in args {
                     match static_name(&argument.value) {
@@ -757,9 +756,7 @@ pub(crate) fn box_member<'a>(
         return None;
     };
     let object = match scope.box_objects.get(ident_name(base)?)? {
-        object @ (BoxObject::Package(_)
-        | BoxObject::Module(_)
-        | BoxObject::Attached(Some(BoxCallable::Function(_)))) => object.clone(),
+        object @ (BoxObject::Package(_) | BoxObject::Module(_)) => object.clone(),
         // Other attachments keep their value's ordinary `$` inference.
         _ => return None,
     };
@@ -1105,8 +1102,7 @@ impl Checker {
         RType::new(Mode::Null, Length::Zero)
     }
 
-    /// Exact `$` lookup on a box object. A module inventory can prove a
-    /// missing export; package metadata remains open-world.
+    /// Exact `$` lookup on a box object.
     pub(crate) fn infer_box_member(
         &mut self,
         object: &BoxObject,

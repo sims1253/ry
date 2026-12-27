@@ -741,7 +741,7 @@ impl Checker {
                     && self.scalar_call_argument_is_classless(rhs, scope)
             }
             Expr::UnaryOp { op, expr, .. } => {
-                self.scalar_call_unary_operator_is_base(*op, scope)
+                self.scalar_call_operator_is_base(op.symbol(), scope)
                     && self.scalar_call_argument_is_classless(expr, scope)
             }
             _ => false,
@@ -755,11 +755,6 @@ impl Checker {
             && self.bare_loaded.is_empty()
             && !ops_chooser::syntax_rebound(self, scope)
             && !ops_chooser::operator_rebound(self, symbol, scope)
-    }
-
-    fn scalar_call_unary_operator_is_base(&self, op: UnaryOpKind, scope: &Scope) -> bool {
-        let symbol = op.symbol();
-        self.scalar_call_operator_is_base(symbol, scope)
     }
 
     fn scalar_by_construction_local(&self, expr: &Expr, scope: &Scope) -> Option<String> {

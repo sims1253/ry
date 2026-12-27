@@ -159,14 +159,6 @@ pub(crate) fn eval_mode_for_arg(
     sig.eval.get(parameter).copied()
 }
 
-pub(crate) fn argument_eval_mode(
-    sig: &FunctionSig,
-    args: &[Arg],
-    index: usize,
-) -> Option<EvalMode> {
-    eval_mode_for_arg(sig, &match_params(&sig.params, args), index)
-}
-
 /// Find the data argument by formal binding, including named arguments.
 /// Without an explicit source, only an unmasked first formal supplies data.
 /// Quoting helpers such as `vars(...)` have no data argument.

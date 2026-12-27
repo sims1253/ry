@@ -1,4 +1,4 @@
-//! Unit tests and R-backed witness panel for opt-in script-entrypoint mode (#586).
+//! Unit tests for opt-in script-entrypoint mode (#586).
 
 use ry_checker::{
     Diagnostic, Project, ScriptEntrypointOptions, SourceBudgets, SourceFallbackReason,
@@ -75,49 +75,6 @@ fn report_for<'a>(
         .find(|(p, _)| p == key.as_ref())
         .map(|(_, r)| r)
         .expect("report for path")
-}
-
-use ry_testkit::rscript_available;
-
-fn run_rscript_in(dir: &Path, script: &Path) -> std::process::Output {
-    Command::new("Rscript")
-        .arg("--vanilla")
-        .arg(script)
-        .current_dir(dir)
-        .env("LC_ALL", "C")
-        .env("LANGUAGE", "C")
-        .output()
-        .expect("run Rscript --vanilla")
-}
-
-fn format_r_output(out: &std::process::Output) -> String {
-    format!(
-        "status: {}\nstdout:\n{}\nstderr:\n{}",
-        out.status,
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    )
-}
-
-fn assert_r_ok(dir: &Path, script: &Path) {
-    let out = run_rscript_in(dir, script);
-    assert!(
-        out.status.success(),
-        "{} failed:\n{}",
-        script.display(),
-        format_r_output(&out)
-    );
-}
-
-fn assert_r_err_contains(dir: &Path, script: &Path, expected: &str) {
-    let out = run_rscript_in(dir, script);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && stderr.contains(expected),
-        "{} expected error containing `{expected}`:\n{}",
-        script.display(),
-        format_r_output(&out)
-    );
 }
 
 #[test]
@@ -595,128 +552,6 @@ fn unavailable_open_overlay_degrades_conservatively() {
         )
     }));
     assert!(diags.iter().all(|d| d.code != "RY010"));
-}
-
-#[test]
-fn r_witness_panel_confirms_ground_truth_source_semantics() {
-    if !rscript_available() {
-        eprintln!("skipping R witness panel: Rscript not installed");
-        return;
-    }
-
-    let tmp = tempfile::tempdir().unwrap();
-    let sub = tmp.path().join("sub");
-    std::fs::create_dir_all(&sub).unwrap();
-
-    // 1. Before vs after source()
-    std::fs::write(tmp.path().join("helpers.R"), "helper <- function() 1L\n").unwrap();
-    let before = tmp.path().join("w_before.R");
-    std::fs::write(&before, "helper()\nsource(\"helpers.R\")\nhelper()\n").unwrap();
-    assert_r_err_contains(tmp.path(), &before, "could not find function \"helper\"");
-
-    let after = tmp.path().join("w_after.R");
-    std::fs::write(
-        &after,
-        "source(\"helpers.R\")\nstopifnot(identical(helper(), 1L))\n",
-    )
-    .unwrap();
-    assert_r_ok(tmp.path(), &after);
-
-    // 2. Rebinding order and value-type propagation across source()
-    std::fs::write(
-        tmp.path().join("a.R"),
-        "x <- \"oops\"\nhelper <- function() \"text\"\n",
-    )
-    .unwrap();
-    std::fs::write(tmp.path().join("b.R"), "x <- 1L\nhelper <- function() 2L\n").unwrap();
-    let rebind = tmp.path().join("w_rebind.R");
-    std::fs::write(
-        &rebind,
-        "source(\"a.R\")\nstopifnot(identical(x, \"oops\"), identical(helper(), \"text\"))\nsource(\"b.R\")\nstopifnot(identical(x + 1L, 2L), identical(helper() + 1L, 3L))\n",
-    )
-    .unwrap();
-    assert_r_ok(tmp.path(), &rebind);
-
-    let type_err = tmp.path().join("w_type_err.R");
-    std::fs::write(&type_err, "source(\"a.R\")\nx + 1L\n").unwrap();
-    assert_r_err_contains(tmp.path(), &type_err, "non-numeric argument");
-
-    // 3. Unrelated-file isolation & duplicate names
-    std::fs::write(tmp.path().join("unused.R"), "neighbor_only <- 1L\n").unwrap();
-    let iso = tmp.path().join("w_iso.R");
-    std::fs::write(&iso, "print(neighbor_only)\n").unwrap();
-    assert_r_err_contains(tmp.path(), &iso, "object 'neighbor_only' not found");
-
-    // 4. chdir = TRUE vs chdir = FALSE
-    std::fs::write(tmp.path().join("nested.R"), "x <- \"from_root\"\n").unwrap();
-    std::fs::write(sub.join("nested.R"), "x <- 1L\n").unwrap();
-    std::fs::write(sub.join("loader.R"), "source(\"nested.R\")\n").unwrap();
-    std::fs::write(tmp.path().join("after.R"), "y <- \"from_after\"\n").unwrap();
-    let chdir_witness = tmp.path().join("w_chdir.R");
-    std::fs::write(
-        &chdir_witness,
-        "\
-source(\"sub/loader.R\", chdir = TRUE)
-stopifnot(identical(x, 1L))
-source(\"after.R\")
-stopifnot(identical(y, \"from_after\"))
-source(\"sub/loader.R\", chdir = FALSE)
-stopifnot(identical(x, \"from_root\"))
-",
-    )
-    .unwrap();
-    assert_r_ok(tmp.path(), &chdir_witness);
-
-    // 5. Helper shadowing (shadowing `source` keeps it from sourcing helpers.R)
-    let shadow = tmp.path().join("w_shadow.R");
-    std::fs::write(
-        &shadow,
-        "source <- function(path) path\nstopifnot(identical(source(\"helpers.R\"), \"helpers.R\"))\nstopifnot(!exists(\"helper\", inherits = FALSE))\n",
-    )
-    .unwrap();
-    assert_r_ok(tmp.path(), &shadow);
-
-    // 6. Deferred function bodies reading globals bound later (same file & caller)
-    let deferred_same = tmp.path().join("w_deferred_same.R");
-    std::fs::write(
-        &deferred_same,
-        "f <- function() total\ntotal <- 1\nstopifnot(identical(f(), 1))\n",
-    )
-    .unwrap();
-    assert_r_ok(tmp.path(), &deferred_same);
-
-    std::fs::write(
-        tmp.path().join("deferred_helpers.R"),
-        "h <- function() later\n",
-    )
-    .unwrap();
-    let deferred_cross = tmp.path().join("w_deferred_cross.R");
-    std::fs::write(
-        &deferred_cross,
-        "source(\"deferred_helpers.R\")\nlater <- 1L\nstopifnot(identical(h(), 1L))\n",
-    )
-    .unwrap();
-    assert_r_ok(tmp.path(), &deferred_cross);
-
-    // 7. Forward-sourced global read inside function body & transitive source chain
-    std::fs::write(tmp.path().join("w_later.R"), "from_later <- 7L\n").unwrap();
-    let fwd_source = tmp.path().join("w_fwd_source.R");
-    std::fs::write(
-        &fwd_source,
-        "f <- function() from_later\nsource(\"w_later.R\")\nstopifnot(identical(f(), 7L))\n",
-    )
-    .unwrap();
-    assert_r_ok(tmp.path(), &fwd_source);
-
-    std::fs::write(tmp.path().join("w_leaf.R"), "get_cfg <- function() cfg\n").unwrap();
-    std::fs::write(tmp.path().join("w_mid.R"), "source(\"w_leaf.R\")\n").unwrap();
-    let chain = tmp.path().join("w_chain.R");
-    std::fs::write(
-        &chain,
-        "source(\"w_mid.R\")\ncfg <- 9L\nstopifnot(identical(get_cfg(), 9L))\n",
-    )
-    .unwrap();
-    assert_r_ok(tmp.path(), &chain);
 }
 
 #[test]

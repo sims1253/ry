@@ -298,20 +298,9 @@ pub(crate) fn standalone_check_provably_rejects(actual: &RType, expected: &RType
         }
     }
 
-    fn length_bounds(length: Length) -> (usize, Option<usize>) {
-        match length {
-            Length::Zero => (0, Some(0)),
-            Length::One => (1, Some(1)),
-            Length::Known(n) => (n, Some(n)),
-            Length::Nonempty => (1, None),
-            Length::AtLeast(n) => (n, None),
-            Length::Unknown => (0, None),
-        }
-    }
-
     fn lengths_overlap(actual: Length, expected: Length) -> bool {
-        let (min_a, max_a) = length_bounds(actual);
-        let (min_b, max_b) = length_bounds(expected);
+        let (min_a, max_a) = (actual.min_possible(), actual.exact());
+        let (min_b, max_b) = (expected.min_possible(), expected.exact());
         max_b.is_none_or(|upper| min_a <= upper) && max_a.is_none_or(|upper| min_b <= upper)
     }
 
@@ -422,30 +411,15 @@ pub(crate) fn longest_arg_length(arg_types: &[RType]) -> Length {
         return Length::Zero;
     }
     let mut min_len: usize = 0;
-    let mut max_len: Option<usize> = Some(0);
+    let mut exact = true;
     for t in arg_types {
-        let (lo, hi) = match t.length {
-            Length::Zero => (0, Some(0)),
-            Length::One => (1, Some(1)),
-            Length::Known(n) => (n, Some(n)),
-            Length::Nonempty => (1, None),
-            Length::AtLeast(n) => (n, None),
-            Length::Unknown => (0, None),
-        };
-        min_len = min_len.max(lo);
-        max_len = match (max_len, hi) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            _ => None,
-        };
+        min_len = min_len.max(t.length.min_possible());
+        exact &= t.length.exact().is_some();
     }
-    match (min_len, max_len) {
-        (0, Some(0)) => Length::Zero,
-        (1, Some(1)) => Length::One,
-        (n, Some(m)) if n == m => Length::Known(n),
-        (0, None) => Length::Unknown,
-        (1, None) => Length::Nonempty,
-        (n, None) => Length::AtLeast(n),
-        (n, Some(_)) => Length::AtLeast(n),
+    if exact {
+        crate::exact_length(min_len)
+    } else {
+        Length::lower_bound(min_len)
     }
 }
 
@@ -453,10 +427,6 @@ pub(crate) fn longest_arg_length(arg_types: &[RType]) -> Length {
 /// list. Each named arg becomes a column keyed by its name; positional
 /// args get R's auto-generated `[[i]]` names (1-indexed). Returns `None`
 /// if there are no args at all (an empty list has no useful schema).
-///
-/// The arg-type vector and the arg list must be the same length; if they
-/// differ (which shouldn't happen but we guard anyway) we zip by the
-/// shorter one to avoid index panics.
 pub(crate) fn build_named_schema(arg_types: &[RType], args: &[Arg]) -> Option<ColumnSchema> {
     if args.is_empty() {
         return None;
@@ -468,12 +438,6 @@ pub(crate) fn build_named_schema(arg_types: &[RType], args: &[Arg]) -> Option<Co
         let name = match a.name.as_deref() {
             Some(n) if !n.is_empty() => n.to_owned(),
             _ => {
-                // R auto-generates `[[1]]`, `[[2]], ... for unnamed list
-                // elements. We count only unnamed slots (named args do
-                // not consume positional indices in R's `list()`, but
-                // they do in `data.frame()`; for v1 we use a simple
-                // running counter over all args, which matches the
-                // common case and avoids surprising schema gaps).
                 positional += 1;
                 format!("[[{}]]", positional)
             }

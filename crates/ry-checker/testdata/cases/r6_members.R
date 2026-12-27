@@ -312,7 +312,7 @@ x$answer()
 # no-diag
 G <- R6::R6Class(public = list(answer = function() 42L))
 x <- G$new()
-x$"answer"()
+x$`an\x73wer`()
 
 ## case: a $.default method may answer any member
 # no-diag

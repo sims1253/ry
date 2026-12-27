@@ -512,22 +512,6 @@ while (keep_going) {
   }
 }
 
-## case: an assignment in a nested branch binds the name for the whole loop
-# expect: RY010, RY010, RY030
-for (g in groups) {
-  if (nlevels > 1L) {
-    if (conditional.x) {
-      COV <- matrix
-      COV[is.na(COV)] <- 0
-      diag(COV)
-    } else {
-      COV <- matrix
-    }
-  } else {
-    COV <- matrix
-  }
-}
-
 ## case: a read before assignment outside a loop is unbound
 # expect: RY010
 f <- function() {

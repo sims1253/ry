@@ -181,8 +181,6 @@ pub(crate) fn type_after_classless_subassignment(
     result.value_facts = ry_core::types::ValueFacts::default();
     result.string_values = None;
     result.mode = match kind {
-        // `$<- NULL` on a NULL or atomic base stays NULL; `$<-` with a
-        // value coerces an atomic LHS to a list with a warning.
         IndexKind::Dollar | IndexKind::Double
             if matches!(base.mode, Mode::Null) && definitely_null =>
         {

@@ -948,10 +948,6 @@ mod tests {
                 right.condition_aliases.iter().collect::<BTreeMap<_, _>>()
             )
         );
-        assert_eq!(
-            left.uncertainty.literal_values,
-            right.uncertainty.literal_values
-        );
         assert_eq!(left.literal_functions.len(), right.literal_functions.len());
         for (name, function) in &left.literal_functions {
             assert_eq!(
@@ -961,19 +957,9 @@ mod tests {
         }
         assert_eq!(left.loop_frame, right.loop_frame);
         assert_eq!(left.unreachable, right.unreachable);
-        assert_eq!(left.uncertainty.effects, right.uncertainty.effects);
-        assert_eq!(
-            left.uncertainty.dynamic_bindings,
-            right.uncertainty.dynamic_bindings
-        );
-        assert_eq!(
-            left.uncertainty.ops_environment,
-            right.uncertainty.ops_environment
-        );
-        assert_eq!(
-            left.uncertainty.escaped_slot_names,
-            right.uncertainty.escaped_slot_names
-        );
+        assert_eq!(left.uncertainty, right.uncertainty);
+        assert_eq!(left.numbered_dots, right.numbered_dots);
+        assert_eq!(left.branch_only_base_shadow, right.branch_only_base_shadow);
         assert_eq!(left.search_path_unknown, right.search_path_unknown);
         assert_eq!(left.partial_stub_open, right.partial_stub_open);
         assert_eq!(left.data_mask_unknown, right.data_mask_unknown);

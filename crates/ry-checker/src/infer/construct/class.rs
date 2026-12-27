@@ -80,34 +80,9 @@ impl Checker {
     }
 
     fn infer_methods_new(&mut self, args: &[Arg], scope: &mut Scope) -> RType {
-        let matched = match_argument_names(
-            &["Class", "..."],
-            args.iter().map(|arg| arg.name.as_deref()),
-        );
-        let Some(class_index) = matched.arg_for_param(0) else {
+        let Some(class_index) = unique_constructor_arg_index(args, "Class", false) else {
             return Self::infer_unknown_constructor(scope);
         };
-        let exact = args
-            .iter()
-            .filter(|arg| arg.name.as_deref() == Some("Class"))
-            .count();
-        let partial = args
-            .iter()
-            .filter(|arg| {
-                arg.name
-                    .as_deref()
-                    .is_some_and(|name| !name.is_empty() && "Class".starts_with(name))
-            })
-            .count();
-        if exact > 1
-            || (exact == 0 && partial > 1)
-            || args.iter().any(|arg| {
-                matches!(&arg.value, Expr::Ident { name, .. } if name == "...")
-                    || matches!(&arg.value, Expr::Unknown(_) | Expr::Missing(_))
-            })
-        {
-            return Self::infer_unknown_constructor(scope);
-        }
         // Class is forced before initialization. Retain the existing dots
         // traversal until initializer laziness has a complete effect model.
         self.infer(&args[class_index].value, scope);
@@ -149,39 +124,10 @@ impl Checker {
     /// the real formal before inspecting attributes, so an opaque payload
     /// cannot be replaced by a later positional argument.
     pub(crate) fn infer_structure_call(&mut self, args: &[Arg], scope: &mut Scope) -> RType {
-        let matched = match_argument_names(
-            &[".Data", "..."],
-            args.iter().map(|arg| arg.name.as_deref()),
-        );
-        let Some(payload) = matched.arg_for_param(0) else {
+        let Some(payload) = unique_constructor_arg_index(args, ".Data", true) else {
             self.infer_args_for_diagnostics(args, scope);
             return RType::unknown();
         };
-        let exact_payloads = args
-            .iter()
-            .filter(|arg| arg.name.as_deref() == Some(".Data"))
-            .count();
-        let partial_payloads = args
-            .iter()
-            .filter(|arg| {
-                arg.name
-                    .as_deref()
-                    .is_some_and(|name| !name.is_empty() && ".Data".starts_with(name))
-            })
-            .count();
-        // The matcher tolerates duplicate names for ordinary diagnostics;
-        // constructor facts must not pick one side of an invalid binding.
-        if exact_payloads > 1
-            || (exact_payloads == 0 && partial_payloads > 1)
-            || args.iter().enumerate().any(|(index, arg)| {
-                matches!(&arg.value, Expr::Ident { name, .. } if name == "...")
-                    || matches!(&arg.value, Expr::Unknown(_) | Expr::Missing(_))
-                    || (index != payload && arg.name.is_none())
-            })
-        {
-            self.infer_args_for_diagnostics(args, scope);
-            return RType::unknown();
-        }
         // R forces .Data before constructing list(...), even when its named
         // actual occurs after attributes in source order.
         let mut base_type = self.infer(&args[payload].value, scope);
@@ -388,35 +334,9 @@ impl Checker {
     /// report as `ClassLiteral::Unknown` (a dynamic class) leaves the
     /// class open-world, so neither establishes dispatch.
     fn structure_args_attach_known_class(&self, args: &[Arg], scope: &Scope) -> bool {
-        let matched = match_argument_names(
-            &[".Data", "..."],
-            args.iter().map(|arg| arg.name.as_deref()),
-        );
-        let Some(payload) = matched.arg_for_param(0) else {
+        let Some(payload) = unique_constructor_arg_index(args, ".Data", true) else {
             return false;
         };
-        let exact_payloads = args
-            .iter()
-            .filter(|arg| arg.name.as_deref() == Some(".Data"))
-            .count();
-        let partial_payloads = args
-            .iter()
-            .filter(|arg| {
-                arg.name
-                    .as_deref()
-                    .is_some_and(|name| !name.is_empty() && ".Data".starts_with(name))
-            })
-            .count();
-        if exact_payloads > 1
-            || (exact_payloads == 0 && partial_payloads > 1)
-            || args.iter().enumerate().any(|(index, arg)| {
-                matches!(&arg.value, Expr::Ident { name, .. } if name == "...")
-                    || matches!(&arg.value, Expr::Unknown(_) | Expr::Missing(_))
-                    || (index != payload && arg.name.is_none())
-            })
-        {
-            return false;
-        }
         // A literal NULL payload degrades the whole construction to
         // `unknown` in the constructor stage; other payloads cannot be
         // proven NULL read-only, and only a provable one matters here.
@@ -449,34 +369,9 @@ impl Checker {
     /// outside [`crate::semantic_lists::PLAIN_NEW_CLASSES`] (those lower
     /// to the payload's own plain shape).
     fn methods_new_args_attach_known_class(&self, args: &[Arg]) -> bool {
-        let matched = match_argument_names(
-            &["Class", "..."],
-            args.iter().map(|arg| arg.name.as_deref()),
-        );
-        let Some(class_index) = matched.arg_for_param(0) else {
+        let Some(class_index) = unique_constructor_arg_index(args, "Class", false) else {
             return false;
         };
-        let exact = args
-            .iter()
-            .filter(|arg| arg.name.as_deref() == Some("Class"))
-            .count();
-        let partial = args
-            .iter()
-            .filter(|arg| {
-                arg.name
-                    .as_deref()
-                    .is_some_and(|name| !name.is_empty() && "Class".starts_with(name))
-            })
-            .count();
-        if exact > 1
-            || (exact == 0 && partial > 1)
-            || args.iter().any(|arg| {
-                matches!(&arg.value, Expr::Ident { name, .. } if name == "...")
-                    || matches!(&arg.value, Expr::Unknown(_) | Expr::Missing(_))
-            })
-        {
-            return false;
-        }
         matches!(
             &args[class_index].value,
             Expr::String(class, _)
@@ -693,4 +588,39 @@ impl Checker {
         }
         RType::new(mode, Length::Unknown).with_class(ClassVector::empty())
     }
+}
+
+fn unique_constructor_arg_index(
+    args: &[Arg],
+    formal: &str,
+    reject_extra_unnamed: bool,
+) -> Option<usize> {
+    let matched =
+        match_argument_names(&[formal, "..."], args.iter().map(|arg| arg.name.as_deref()));
+    let target = matched.arg_for_param(0)?;
+    let exact = args
+        .iter()
+        .filter(|arg| arg.name.as_deref() == Some(formal))
+        .count();
+    let partial = args
+        .iter()
+        .filter(|arg| {
+            arg.name
+                .as_deref()
+                .is_some_and(|name| !name.is_empty() && formal.starts_with(name))
+        })
+        .count();
+    // The matcher tolerates duplicate names for ordinary diagnostics;
+    // constructor facts must not pick one side of an invalid binding.
+    if exact > 1
+        || (exact == 0 && partial > 1)
+        || args.iter().enumerate().any(|(index, arg)| {
+            matches!(&arg.value, Expr::Ident { name, .. } if name == "...")
+                || matches!(&arg.value, Expr::Unknown(_) | Expr::Missing(_))
+                || (reject_extra_unnamed && index != target && arg.name.is_none())
+        })
+    {
+        return None;
+    }
+    Some(target)
 }

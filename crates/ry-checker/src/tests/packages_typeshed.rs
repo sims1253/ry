@@ -454,25 +454,53 @@ fn attachments_inside_functions_rank_below_top_level_ones() {
 
 #[test]
 fn eager_package_scans_skip_attachments_that_have_not_run() {
+    let stub = |eval_param: &str| {
+        let json = format!(
+            r#"{{
+                "version": "1.0.0",
+                "package": "custom",
+                "functions": {{
+                    "custom_gen": {{
+                        "params": [{{"name": "{eval_param}", "required": true}}],
+                        "eval": {{"{eval_param}": "data_mask"}},
+                        "return": {{"mode": "opaque", "length": "unknown"}}
+                    }}
+                }}
+            }}"#
+        );
+        serde_json::from_str::<ry_typeshed::Typeshed>(&json).expect("parse stub")
+    };
     let mut checker = Checker::new("test.R");
-    checker.set_bare_loaded(HashSet::from(["Matrix".into(), "lubridate".into()]));
-    checker.set_attach_order(vec!["Matrix".into(), "lubridate".into()]);
+    checker.set_user_stubs(Arc::new(BTreeMap::from([
+        ("pkgA".into(), stub("from_a")),
+        ("pkgB".into(), stub("from_b")),
+    ])));
+    checker.set_external_s3_methods(HashSet::from([("custom_gen".into(), "cls".into())]));
+    checker.set_bare_loaded(HashSet::from(["pkgA".into(), "pkgB".into()]));
+    checker.set_attach_order(vec!["pkgA".into(), "pkgB".into()]);
     checker.eager_attachments = checker.attach_order.iter().cloned().collect();
-    let first = |checker: &Checker| checker.package_scan_order().next().map(str::to_owned);
     checker.executed_attachments = HashMap::from([
-        ("Matrix".into(), ry_workspace::AttachmentSelection::All),
-        ("lubridate".into(), ry_workspace::AttachmentSelection::All),
+        ("pkgA".into(), ry_workspace::AttachmentSelection::All),
+        ("pkgB".into(), ry_workspace::AttachmentSelection::All),
     ]);
-    assert_eq!(first(&checker).as_deref(), Some("lubridate"));
-    // Eager code before `library(lubridate)` runs scans Matrix first.
+    let sig = checker
+        .resolve_user_s3_inherited_sig_fast("custom_gen")
+        .expect("should resolve");
+    assert!(sig.eval.contains_key("from_b"));
+    // Eager code before `library(pkgB)` runs scans pkgA first.
     checker.executed_attachments =
-        HashMap::from([("Matrix".into(), ry_workspace::AttachmentSelection::All)]);
-    assert_eq!(first(&checker).as_deref(), Some("Matrix"));
-    assert!(
-        checker
-            .package_scan_order()
-            .any(|package| package == "lubridate")
-    );
+        HashMap::from([("pkgA".into(), ry_workspace::AttachmentSelection::All)]);
+    let sig = checker
+        .resolve_user_s3_inherited_sig_fast("custom_gen")
+        .expect("should resolve");
+    assert!(sig.eval.contains_key("from_a"));
+    // Pending `pkgB` is still reachable in the fallback scan when it is the
+    // only provider of the generic.
+    checker.set_user_stubs(Arc::new(BTreeMap::from([("pkgB".into(), stub("from_b"))])));
+    let sig = checker
+        .resolve_user_s3_inherited_sig_fast("custom_gen")
+        .expect("should resolve from fallback scan");
+    assert!(sig.eval.contains_key("from_b"));
 }
 
 #[test]

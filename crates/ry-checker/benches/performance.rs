@@ -288,64 +288,6 @@ fn warm_edit_library(c: &mut Criterion) {
     });
 }
 
-// ---------------------------------------------------------------------------
-// Legacy LSP edit simulation (kept for comparison with the above)
-// ---------------------------------------------------------------------------
-
-fn lsp_edit_sim(c: &mut Criterion) {
-    let sources = glue_sources();
-    let parsed: Vec<(String, Arc<SourceFile>)> = parse_sources(&sources)
-        .into_iter()
-        .map(|(path, file)| (path, Arc::new(file)))
-        .collect();
-    let edited_index = sources
-        .iter()
-        .position(|(path, _)| path.ends_with("glue.R"))
-        .unwrap_or(0);
-    let (edited_path, original) = &sources[edited_index];
-    let edited_sources = [
-        format!("{original}\n.ry_bench_value <- 1L\n"),
-        format!("{original}\n.ry_bench_value <- 2L\n"),
-    ];
-    let mut parser = RParser::new().expect("initialize R parser");
-    let mut edit = 0usize;
-    let mut project = Project::new();
-    for (path, file) in &parsed {
-        project.add_file_arc(path.clone(), Arc::clone(file));
-    }
-    black_box(project.check_incremental());
-
-    c.bench_function("lsp_edit_sim", |b| {
-        b.iter(|| {
-            edit ^= 1;
-            let changed = Arc::new(
-                parser
-                    .parse(edited_path, black_box(&edited_sources[edit]))
-                    .expect("reparse edited glue source"),
-            );
-            // Model the LSP's all-document cache snapshot: unchanged files
-            // clone only Arc handles, while the changed AST is forwarded to
-            // the persistent Project and deep-cloned once into its cache.
-            let cached_files: Vec<_> = parsed
-                .iter()
-                .map(|(path, file)| {
-                    (
-                        path.clone(),
-                        if path == edited_path {
-                            Arc::clone(&changed)
-                        } else {
-                            Arc::clone(file)
-                        },
-                    )
-                })
-                .collect();
-            black_box(cached_files);
-            project.update_file(edited_path.clone(), Arc::clone(&changed));
-            black_box(project.check_incremental());
-        });
-    });
-}
-
 /// Editing one callee should not refine unrelated functions sharing its caller file.
 fn warm_edit_sparse_callers(c: &mut Criterion) {
     let mut callers = "caller <- function() leaf()\n".to_string();
@@ -388,6 +330,6 @@ criterion_group! {
         .measurement_time(Duration::from_secs(3));
     targets = parse_large, check_project_glue, check_single_synthetic, check_branch_scopes, check_selected_branch_scopes, check_if_expression_scopes,
               warm_edit_dependent, warm_edit_leaf, warm_edit_library,
-              lsp_edit_sim, warm_edit_sparse_callers
+              warm_edit_sparse_callers
 }
 criterion_main!(performance);

@@ -166,17 +166,7 @@ impl Checker {
         };
         if ry_typeshed::has_user_stub(&self.user_stubs, "base")
             || scope.function_alias(name).is_some()
-            || !args.iter().all(|arg| {
-                matches!(
-                    arg.value,
-                    Expr::Logical(..)
-                        | Expr::Integer(..)
-                        | Expr::Double(..)
-                        | Expr::String(..)
-                        | Expr::Null(..)
-                        | Expr::Na(..)
-                )
-            })
+            || !args.iter().all(|arg| is_scalar_literal(&arg.value))
         {
             return false;
         }

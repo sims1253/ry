@@ -1542,6 +1542,7 @@ fn is_supported_nested_record_root(ty: &RType) -> bool {
 
 fn receiver_is_classless(ty: &RType) -> bool {
     !ty.class.storage_proxy
+        && ty.class.is_classless()
         && match ty.mode {
             Mode::Union => ty.members.as_ref().is_some_and(|members| {
                 !members.is_empty()
@@ -1549,7 +1550,7 @@ fn receiver_is_classless(ty: &RType) -> bool {
                         .iter()
                         .all(|member| member.class.is_classless() && !member.class.storage_proxy)
             }),
-            _ => ty.class.is_classless(),
+            _ => true,
         }
 }
 

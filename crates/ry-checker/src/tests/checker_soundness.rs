@@ -14,8 +14,9 @@ fn f127_unpruned_fixpoint_defers_recursive_fn_reading_external_bottom() {
     let src = "\
         a <- function() z()\n\
         f <- function(n) if (n == 0L) { a(); y() } else f(n - 1L)\n\
-        y <- function() \"hello\"\n\
+        y <- function() zz()\n\
         z <- function() 1L\n\
+        zz <- function() \"hello\"\n\
         out <- f(3L)\n\
         bad <- out + 1L\n";
     let (diags, scope) = check_with_scope(src);

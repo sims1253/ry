@@ -268,12 +268,6 @@ impl Checker {
     }
 }
 
-// The force and identifier functions below do not use `ry_core::walk`.
-// They pick individual children of a node by laziness rules (call
-// arguments only under a reviewed forcing contract, only the taken branch
-// of a literal `if`, the dispatch object but not subscripts) and stop at
-// the first identifier forced in evaluation order.
-
 // Exhaustive classification keeps newly parsed operators from silently gaining
 // an eager evaluation contract. Pipes and `%in%` are calls with lazy arguments.
 fn opaque_binary_operator(op: &BinOpKind) -> bool {
@@ -306,6 +300,11 @@ fn opaque_binary_operator(op: &BinOpKind) -> bool {
     }
 }
 
+// The force and identifier functions below do not use `ry_core::walk`.
+// They pick individual children of a node by laziness rules (call
+// arguments only under a reviewed forcing contract, only the taken branch
+// of a literal `if`, the dispatch object but not subscripts) and stop at
+// the first identifier forced in evaluation order.
 fn first_reference_in_order<'a>(
     checker: &Checker,
     expressions: impl IntoIterator<Item = &'a Expr>,

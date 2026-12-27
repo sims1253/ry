@@ -1213,3 +1213,17 @@ row_count <- function(data, count = NULL) {
   if (is.na(count)) 1 else 2
 }
 row_count(iris)
+
+## case: else arm of negated is.null narrows non-NULL union to NULL
+# no-diag
+h1 <- function(p) {
+  x <- if (p) "a" else list(1)
+  if (!is.null(x)) 1 else x + 1
+}
+
+## case: positive is.null narrows non-NULL union to NULL
+# no-diag
+h2 <- function(p) {
+  x <- if (p) "a" else list(1)
+  if (is.null(x)) x + 1 else 1
+}

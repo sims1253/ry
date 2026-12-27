@@ -155,10 +155,11 @@ pub(super) fn apply_single_narrowing_branch<'a>(
                         // shape.
                         Mode::Null => target.mode != Mode::Null,
                         Mode::Union => {
-                            // Existing union: only narrow if it contains the
-                            // predicate's mode (the predicate confirms one
-                            // member); otherwise leave untouched.
-                            target.mode == Mode::Union
+                            // Existing union: narrow when the predicate matches
+                            // a union member, or when proving `NULL` (where the
+                            // inferred union may have omitted a reachable NULL
+                            // and `x + 1` / `sqrt(x)` stay legal on NULL).
+                            matches!(target.mode, Mode::Union | Mode::Null)
                                 || existing
                                     .members
                                     .as_ref()

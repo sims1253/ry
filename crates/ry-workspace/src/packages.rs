@@ -103,11 +103,6 @@ pub struct NamespaceMetadata {
     pub s3_method_functions: HashMap<(String, String), String>,
 }
 
-/// Fast-path parser for standard R `NAMESPACE` files consisting solely of
-/// static directive calls (`export`, `import`, `importFrom`, `S3method`,
-/// `useDynLib`, `exportPattern`, `exportClass*`, `exportMethods`,
-/// `importClassesFrom`, `importMethodsFrom`). Returns `None` on any complex
-/// R syntax (`if`, `for`, escapes, backticks, computed expressions, unknown
 #[derive(Debug)]
 enum NsVal<'a> {
     Name(&'a str),
@@ -324,6 +319,11 @@ fn apply_namespace_directive<A: NamespaceArg>(
     true
 }
 
+/// Fast-path parser for standard R `NAMESPACE` files consisting solely of
+/// static directive calls (`export`, `import`, `importFrom`, `S3method`,
+/// `useDynLib`, `exportPattern`, `exportClass*`, `exportMethods`,
+/// `importClassesFrom`, `importMethodsFrom`). Returns `None` on any complex
+/// R syntax (`if`, `for`, escapes, backticks, computed expressions, unknown
 /// directives) so the caller falls back to full tree-sitter parsing and
 /// [`namespace_metadata`].
 pub fn parse_namespace_fast(src: &str) -> Option<NamespaceMetadata> {

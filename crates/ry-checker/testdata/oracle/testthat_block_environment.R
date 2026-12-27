@@ -6,9 +6,7 @@
 # parent chain stays readable and `<<-` climbs past the fresh
 # environment. Ordinary braced arguments keep R's caller evaluation
 # (#350): identity({x <- 1}) writes through. The script errors at the
-# same-block shadowing call, so the file as a whole is must-flag; ry's
-# pinned diagnostics live in the `testthat_block_environment_oracle`
-# unit test.
+# same-block shadowing call, so the file as a whole is must-flag.
 library(testthat)
 
 prob <- function(x) sum(x)
@@ -26,7 +24,7 @@ test_that("block B calls the file-level generic", {
   prob(1:2)
 })
 
-# oracle: must-error RY070 — a same-block binding is the call-time value
+# A same-block binding is the call-time value
 # (R errors "could not find function \"shadowed\"").
 test_that("same-block shadowing is a real error", {
   shadowed <- 1

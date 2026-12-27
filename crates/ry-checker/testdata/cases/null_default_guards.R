@@ -147,7 +147,7 @@ f()
 ## case: an is.null() operand of a return guard's || excludes the NULL default
 # expect: RY130, RY130
 # The code after the guard runs only when every operand is FALSE, whatever
-# the other operand tests (gt `ooxml_vMerge`, #692). RY032 is the `||`
+# the other operand tests (gt `ooxml_vMerge`, #692). RY130 is the `||`
 # length warning on `val == 1`.
 vmerge <- function(val = NULL) {
   if (is.null(val) || val == 1) {

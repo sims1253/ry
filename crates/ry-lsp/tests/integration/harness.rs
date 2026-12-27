@@ -340,21 +340,19 @@ pub fn cli_diagnostics(
     diagnostics
 }
 
-/// Normalize an LSP `publishDiagnostics` message into sorted `Published`
-/// entries so comparison is order-independent.
-pub fn published_from_lsp(message: &Value, path: &Path, root: &Path) -> Vec<Published> {
-    let relative = normalize_path(path, root);
-    let source = std::fs::read_to_string(path).unwrap_or_default();
-    let mut diags: Vec<_> = message
-        .pointer("/params/diagnostics")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
+/// Normalize an LSP `diagnostics` array for `relative`/`source` into sorted
+/// `Published` entries so comparison is order-independent.
+pub fn published_from_lsp_diagnostics(
+    diagnostics: &[Value],
+    relative: &str,
+    source: &str,
+) -> Vec<Published> {
+    let mut diags: Vec<_> = diagnostics
         .iter()
         .map(|value| {
             let start = &value["range"]["start"];
             let position = normalize_position(
-                &source,
+                source,
                 &ObservedPosition {
                     line: start["line"].as_u64().unwrap_or(0) as u32,
                     character: start["character"].as_u64().unwrap_or(0) as u32,
@@ -363,7 +361,7 @@ pub fn published_from_lsp(message: &Value, path: &Path, root: &Path) -> Vec<Publ
             )
             .expect("diagnostic start position must normalize");
             Published {
-                path: relative.clone(),
+                path: relative.to_string(),
                 code: value["code"].as_str().unwrap_or("").to_string(),
                 severity: match value["severity"].as_u64() {
                     Some(1) => "error",
@@ -381,4 +379,17 @@ pub fn published_from_lsp(message: &Value, path: &Path, root: &Path) -> Vec<Publ
         .collect();
     diags.sort();
     diags
+}
+
+/// Normalize an LSP `publishDiagnostics` message into sorted `Published`
+/// entries so comparison is order-independent.
+pub fn published_from_lsp(message: &Value, path: &Path, root: &Path) -> Vec<Published> {
+    let relative = normalize_path(path, root);
+    let source = std::fs::read_to_string(path).unwrap_or_default();
+    let diagnostics = message
+        .pointer("/params/diagnostics")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    published_from_lsp_diagnostics(diagnostics, &relative, &source)
 }

@@ -96,12 +96,6 @@ expression: rows
       line: 106
       message: "`class()` returns a character vector, so this comparison is not length-1 for a multi-class object and the enclosing condition errors; use `!inherits(x, \"tbl\")`"
       severity: warning
-- case: "RY103: one report per comparison under &&"
-  diagnostics:
-    - code: RY103
-      line: 110
-      message: "`class()` returns a character vector, so this comparison is not length-1 for a multi-class object and the enclosing condition errors; use `!inherits(x, t)`"
-      severity: warning
 - case: "RY103: inherits() is silent"
   diagnostics: []
 - case: "RY103: class(x)[1] comparison is silent"
@@ -115,13 +109,13 @@ expression: rows
 - case: "RY105: length of a scalar reduction compared with zero"
   diagnostics:
     - code: RY105
-      line: 139
+      line: 135
       message: "`sum()` always returns a single value, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
 - case: "RY105: scalar reduction through a local binding"
   diagnostics:
     - code: RY105
-      line: 145
+      line: 141
       message: "`n` is a length-1 integer, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
 - case: "RY105: classed scalar local is silent"
@@ -143,7 +137,7 @@ expression: rows
 - case: "RY105: classless scalar local compared with zero"
   diagnostics:
     - code: RY105
-      line: 201
+      line: 197
       message: "`x` is a length-1 integer, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
 - case: "RY105: parameter with a scalar default is silent"
@@ -157,7 +151,7 @@ expression: rows
 - case: "RY105: file.path() of scalar literals through a binding"
   diagnostics:
     - code: RY105
-      line: 231
+      line: 227
       message: "`p` is a length-1 character, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
 - case: "RY105: seq_len() of a runtime row count is silent"
@@ -169,7 +163,7 @@ expression: rows
 - case: "RY105: subset of an empty atomic vector has length one"
   diagnostics:
     - code: RY105
-      line: 257
+      line: 253
       message: "`first` is a length-1 character, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
 - case: "RY105: subset of an empty list is silent"
@@ -181,43 +175,43 @@ expression: rows
 - case: "RY105: length greater than a negative bound"
   diagnostics:
     - code: RY105
-      line: 284
+      line: 280
       message: "`sum()` always returns a single value, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
 - case: "RY105: length less than a negative bound"
   diagnostics:
     - code: RY105
-      line: 288
+      line: 284
       message: "`sum()` always returns a single value, so `length(...)` is 1 here and this length guard is always FALSE"
       severity: warning
 - case: "RY105: length equal to a negative bound"
   diagnostics:
     - code: RY105
-      line: 292
+      line: 288
       message: "`sum()` always returns a single value, so `length(...)` is 1 here and this length guard is always FALSE"
       severity: warning
 - case: "RY105: length not equal to a negative bound"
   diagnostics:
     - code: RY105
-      line: 296
+      line: 292
       message: "`sum()` always returns a single value, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
 - case: "RY105: negative integer bound"
   diagnostics:
     - code: RY105
-      line: 300
+      line: 296
       message: "`sum()` always returns a single value, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
 - case: "RY105: negative bound on the left"
   diagnostics:
     - code: RY105
-      line: 304
+      line: 300
       message: "`sum()` always returns a single value, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
 - case: "RY105: negated zero bound"
   diagnostics:
     - code: RY105
-      line: 309
+      line: 305
       message: "`sum()` always returns a single value, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
 - case: "RY105: positive bound is silent"
@@ -229,7 +223,7 @@ expression: rows
 - case: "RY105: plus-spelled zero bound"
   diagnostics:
     - code: RY105
-      line: 326
+      line: 322
       message: "`sum()` always returns a single value, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
 - case: "RY105: which.max() is silent"
@@ -243,103 +237,103 @@ expression: rows
 - case: "RY107: any() equal to zero negates the result"
   diagnostics:
     - code: RY107
-      line: 352
+      line: 348
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is TRUE exactly when the call is FALSE (`NA` when it is `NA`); the comparison was probably meant for the elements: `any(x == 0)`"
       severity: warning
 - case: "RY107: any() not equal to one negates the result"
   diagnostics:
     - code: RY107
-      line: 356
+      line: 352
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is TRUE exactly when the call is FALSE (`NA` when it is `NA`); the comparison was probably meant for the elements: `any(x != 1)`"
       severity: warning
 - case: "RY107: all() at most zero negates the result"
   diagnostics:
     - code: RY107
-      line: 360
+      line: 356
       message: "`all()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is TRUE exactly when the call is FALSE (`NA` when it is `NA`); the comparison was probably meant for the elements: `all(x <= 0)`"
       severity: warning
 - case: "RY107: all() less than one negates the result"
   diagnostics:
     - code: RY107
-      line: 364
+      line: 360
       message: "`all()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is TRUE exactly when the call is FALSE (`NA` when it is `NA`); the comparison was probably meant for the elements: `all(x < 1)`"
       severity: warning
 - case: "RY107: any() greater than one is always FALSE"
   diagnostics:
     - code: RY107
-      line: 368
+      line: 364
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always FALSE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `any(x > 1)`"
       severity: warning
 - case: "RY107: any() less than zero is always FALSE"
   diagnostics:
     - code: RY107
-      line: 372
+      line: 368
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always FALSE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `any(x < 0)`"
       severity: warning
 - case: "RY107: all() at least zero is always TRUE"
   diagnostics:
     - code: RY107
-      line: 376
+      line: 372
       message: "`all()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always TRUE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `all(x >= 0)`"
       severity: warning
 - case: "RY107: any() equal to two is always FALSE"
   diagnostics:
     - code: RY107
-      line: 380
+      line: 376
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always FALSE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `any(x == 2)`"
       severity: warning
 - case: "RY107: any() greater than a negative bound is always TRUE"
   diagnostics:
     - code: RY107
-      line: 386
+      line: 382
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always TRUE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `any(x > -1)`"
       severity: warning
 - case: "RY107: any() at least a negative bound is always TRUE"
   diagnostics:
     - code: RY107
-      line: 390
+      line: 386
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always TRUE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `any(x >= -1)`"
       severity: warning
 - case: "RY107: any() not equal to a negative bound is always TRUE"
   diagnostics:
     - code: RY107
-      line: 394
+      line: 390
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always TRUE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `any(x != -1)`"
       severity: warning
 - case: "RY107: any() less than a negative bound is always FALSE"
   diagnostics:
     - code: RY107
-      line: 398
+      line: 394
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always FALSE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `any(x < -1)`"
       severity: warning
 - case: "RY107: any() at most a negative bound is always FALSE"
   diagnostics:
     - code: RY107
-      line: 402
+      line: 398
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always FALSE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `any(x <= -1)`"
       severity: warning
 - case: "RY107: any() equal to a negative bound is always FALSE"
   diagnostics:
     - code: RY107
-      line: 406
+      line: 402
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always FALSE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `any(x == -1)`"
       severity: warning
 - case: "RY107: all() greater than a negative integer bound"
   diagnostics:
     - code: RY107
-      line: 410
+      line: 406
       message: "`all()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always TRUE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `all(x > -1L)`"
       severity: warning
 - case: "RY107: negative bound on the left of any()"
   diagnostics:
     - code: RY107
-      line: 414
+      line: 410
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always TRUE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `any(x > -1)`"
       severity: warning
 - case: "RY107: any() greater than a negative fraction"
   diagnostics:
     - code: RY107
-      line: 418
+      line: 414
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always TRUE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `any(x > -0.5)`"
       severity: warning
 - case: "RY107: classed local argument is silent"
@@ -359,25 +353,25 @@ expression: rows
 - case: "RY107: literal vector argument"
   diagnostics:
     - code: RY107
-      line: 458
+      line: 454
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is TRUE exactly when the call is FALSE (`NA` when it is `NA`); the comparison was probably meant for the elements: `any(c(TRUE, FALSE) == 0)`"
       severity: warning
 - case: "RY107: plain local argument"
   diagnostics:
     - code: RY107
-      line: 462
+      line: 458
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is TRUE exactly when the call is FALSE (`NA` when it is `NA`); the comparison was probably meant for the elements: `any(d == 0)`"
       severity: warning
 - case: "RY107: argument with a computed class"
   diagnostics:
     - code: RY107
-      line: 467
+      line: 463
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is TRUE exactly when the call is FALSE (`NA` when it is `NA`); the comparison was probably meant for the elements: `any(d == 0)`"
       severity: warning
 - case: "RY107: parameter with a classed default"
   diagnostics:
     - code: RY107
-      line: 472
+      line: 468
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is TRUE exactly when the call is FALSE (`NA` when it is `NA`); the comparison was probably meant for the elements: `any(x == 0)`"
       severity: warning
 - case: "RY107: negated power bound is silent"
@@ -387,7 +381,7 @@ expression: rows
 - case: "RY107: plus-spelled literal bound"
   diagnostics:
     - code: RY107
-      line: 487
+      line: 483
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always FALSE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `any(x > 2)`"
       severity: warning
 - case: "RY107: plus over a parameter is silent"
@@ -419,13 +413,13 @@ expression: rows
 - case: "RY107: locally redefined any() is silent"
   diagnostics:
     - code: RY002
-      line: 551
+      line: 547
       message: "`if` condition has length 2; R requires a length-1 condition"
       severity: warning
 - case: "RY107: base::any() keeps the scalar premise"
   diagnostics:
     - code: RY107
-      line: 555
+      line: 551
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is TRUE exactly when the call is FALSE (`NA` when it is `NA`); the comparison was probably meant for the elements: `any(v == 0)`"
       severity: warning
 - case: "RY107: foreign-qualified any() is silent"
@@ -433,27 +427,27 @@ expression: rows
 - case: "RY107: comparison inside length() is left to RY093"
   diagnostics:
     - code: RY093
-      line: 563
+      line: 559
       message: "comparison is inside `length()`; compare `length(x)` instead"
       severity: warning
     - code: RY010
-      line: 563
+      line: 559
       message: "variable `x` is not bound in this scope"
       severity: warning
 - case: "RY107: comparison inside abs() is left to RY100"
   diagnostics:
     - code: RY100
-      line: 567
+      line: 563
       message: comparison directly inside a numeric math function is usually a parenthesization mistake; compare the math result instead
       severity: warning
     - code: RY010
-      line: 567
+      line: 563
       message: "variable `x` is not bound in this scope"
       severity: warning
 - case: "RY107: wrapped length of any() is left to RY105"
   diagnostics:
     - code: RY105
-      line: 571
+      line: 567
       message: "`any()` always returns a single value, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
 - case: negation before >= is not diagnosed
@@ -465,13 +459,13 @@ expression: rows
 - case: "RY127: nested list(rep()) appended to a flat list through a $ receiver"
   diagnostics:
     - code: RY127
-      line: 592
+      line: 588
       message: "`list(rep(...))` inside `c()` contributes one element holding the whole repeated vector, not one flat element per repetition; write `rep(list(...), n)` for flat elements"
       severity: warning
 - case: "RY127: nested list(rep()) as append() values"
   diagnostics:
     - code: RY127
-      line: 597
+      line: 593
       message: "`list(rep(...))` inside `append()` contributes one element holding the whole repeated vector, not one flat element per repetition; write `rep(list(...), n)` for flat elements"
       severity: warning
 - case: "RY127: the flat rep(list()) form is silent"
@@ -495,7 +489,7 @@ expression: rows
 - case: "RY127: a plain rep() sibling still proves flat elements"
   diagnostics:
     - code: RY127
-      line: 648
+      line: 644
       message: "`list(rep(...))` inside `c()` contributes one element holding the whole repeated vector, not one flat element per repetition; write `rep(list(...), n)` for flat elements"
       severity: warning
 - case: "RY127: a classed first sibling may dispatch c() and is silent"
@@ -505,7 +499,7 @@ expression: rows
 - case: "RY127: sibling length.out overrides a zero times"
   diagnostics:
     - code: RY127
-      line: 662
+      line: 658
       message: "`list(rep(...))` inside `c()` contributes one element holding the whole repeated vector, not one flat element per repetition; write `rep(list(...), n)` for flat elements"
       severity: warning
 - case: "RY127: sibling length.out zero contributes nothing"
@@ -517,13 +511,13 @@ expression: rows
 - case: "RY127: positional [[2]] past a named \"[[02]]\" key still proves"
   diagnostics:
     - code: RY127
-      line: 680
+      line: 676
       message: "`list(rep(...))` inside `c()` contributes one element holding the whole repeated vector, not one flat element per repetition; write `rep(list(...), n)` for flat elements"
       severity: warning
 - case: "RY127: a double-spelled [[2]] sibling index proves the same slot"
   diagnostics:
     - code: RY127
-      line: 685
+      line: 681
       message: "`list(rep(...))` inside `c()` contributes one element holding the whole repeated vector, not one flat element per repetition; write `rep(list(...), n)` for flat elements"
       severity: warning
 - case: "RY127: mixed named/unnamed schema keys are not positions"
@@ -531,39 +525,39 @@ expression: rows
 - case: "RY127: the unnamed tail of a mixed list peeks by position"
   diagnostics:
     - code: RY127
-      line: 695
+      line: 691
       message: "`list(rep(...))` inside `c()` contributes one element holding the whole repeated vector, not one flat element per repetition; write `rep(list(...), n)` for flat elements"
       severity: warning
 - case: "RY128: a proven negative scalar diag() dimension errors"
   diagnostics:
     - code: RY128
-      line: 699
+      line: 695
       message: "`diag()` treats a length-one numeric `x` as a matrix dimension, and this `x` is proven negative, so R errors with \"invalid 'nrow' value (< 0)\"; pass `nrow=` to use it as a diagonal entry"
       severity: error
 - case: "RY128: an explicit negative nrow errors"
   diagnostics:
     - code: RY128
-      line: 703
+      line: 699
       message: "`nrow` is proven negative, so `diag()` errors with \"invalid 'nrow' value (< 0)\" before any matrix is built"
       severity: error
 - case: "RY128: entries mode and vector diagonals stay silent"
   diagnostics: []
-- case: "RY002: a length lower bound from a guard reaches the condition"
+- case: "RY002: a length lower bound from joined branches reaches the condition"
   diagnostics:
     - code: RY002
-      line: 715
+      line: 711
       message: "`if` condition has length at least 2; R requires a length-1 condition"
       severity: warning
 - case: "RY001: a guarded length lower bound reaches an if condition"
   diagnostics:
     - code: RY001
-      line: 719
+      line: 715
       message: "`if` condition is `opaque<len=2+>:?`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
 - case: "RY001: a guarded length lower bound reaches a switch selector"
   diagnostics:
     - code: RY001
-      line: 723
+      line: 719
       message: "`switch` EXPR is `opaque<len=2+>:?`, which is not a length-1 vector; R errors with \"EXPR must be a length 1 vector\""
       severity: warning
 - case: "RY001: weaker or rebound length guards stay silent"

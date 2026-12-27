@@ -250,19 +250,38 @@ fn hover_handles_utf16_and_report_chunks() {
     // Line 0: prose with astral emoji
     // Line 1: ```{r}
     // Line 2: msg <- "😀"
-    // Line 3: val <- paste0(msg, "é")
+    // Line 3: val <- paste0("😀", msg, "é")
     // Line 4: out <- val
     // Line 5: ```
-    let source = "Note 😀\n```{r}\nmsg <- \"😀\"\nval <- paste0(msg, \"é\")\nout <- val\n```\n";
+    let source =
+        "Note 😀\n```{r}\nmsg <- \"😀\"\nval <- paste0(\"😀\", msg, \"é\")\nout <- val\n```\n";
     let path = fixture.write_file("report.qmd", source).unwrap();
     let uri = file_uri(&path);
     let (mut session, server) = spawn_session(&[fixture.root()], json!({}), None);
     session.open(&uri, 1, source).unwrap();
 
-    // Hover `msg` inside `paste0(msg, "é")` on line 3, UTF-16 col 14.
-    let read = hover(&mut session, &uri, 3, 14).expect("hover on identifier in qmd chunk");
+    // Hover `msg` after an astral emoji on line 3, UTF-16 col 20
+    // (scalar col 19, UTF-8 byte col 22).
+    let read_response = session
+        .request(
+            "textDocument/hover",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": 3, "character": 20}
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        read_response["contents"]["kind"], "markdown",
+        "{read_response}"
+    );
+    let read = read_response["contents"]["value"].as_str().unwrap();
     assert!(read.contains("msg: character<len=1>"), "{read}");
     assert!(read.contains("Inferred."), "{read}");
+    assert_eq!(
+        read_response["range"],
+        json!({"start": {"line": 3, "character": 20}, "end": {"line": 3, "character": 23}})
+    );
 
     // Hover `paste0` on line 3, UTF-16 col 7.
     let call = hover(&mut session, &uri, 3, 7).expect("hover on call head in qmd chunk");

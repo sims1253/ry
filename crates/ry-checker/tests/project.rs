@@ -4,34 +4,13 @@
 
 use ry_checker::Project;
 use ry_core::RParser;
-use ry_typeshed::{Typeshed, load_package};
+use ry_typeshed::load_package;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 fn parse(path: &str, src: &str) -> ry_core::SourceFile {
     let mut p = RParser::new().unwrap();
     p.parse(path, src).unwrap()
-}
-
-fn callback_project(sources: &[(&str, &str)]) -> Project {
-    let mut project = Project::new();
-    for &(path, source) in sources {
-        project.add_file(path.into(), parse(path, source));
-    }
-    project
-}
-
-fn generated_user_stubs(enabled: bool) -> Arc<BTreeMap<String, Typeshed>> {
-    let mut stubs = BTreeMap::new();
-    if enabled {
-        stubs.insert(
-            "dplyr".to_string(),
-            load_package("dplyr")
-                .expect("embedded dplyr typeshed")
-                .clone(),
-        );
-    }
-    Arc::new(stubs)
 }
 
 #[test]
@@ -195,14 +174,17 @@ fn return_chains_cross_files_in_either_name_order() {
 
 #[test]
 fn recursive_returns_keep_their_base_case_across_files() {
-    let mut project = callback_project(&[
+    let mut project = Project::new();
+    for (path, source) in [
         (
             "g.R",
             "g <- function(n) {\n  if (n == 0L) return(\"done\")\n  h(n - 1L)\n}",
         ),
         ("h.R", "h <- function(n) g(n)"),
         ("use.R", "h(2L) + 1L"),
-    ]);
+    ] {
+        project.add_file(path.into(), parse(path, source));
+    }
     let diagnostics: Vec<_> = project.check().into_iter().flat_map(|(_, d)| d).collect();
     assert!(
         diagnostics.iter().any(|d| d.code == "RY040"),
@@ -633,7 +615,12 @@ fn no_op_environment_reinstall_does_not_re_emit() {
     );
 
     // The same holds for stubs installed as the identical Arc.
-    let stubs = generated_user_stubs(true);
+    let stubs = Arc::new(BTreeMap::from([(
+        "dplyr".to_string(),
+        load_package("dplyr")
+            .expect("embedded dplyr typeshed")
+            .clone(),
+    )]));
     project.set_user_stubs(Arc::clone(&stubs));
     let _ = project.check_incremental();
     assert!(project.emit_count >= 1, "installing new stubs must re-emit");

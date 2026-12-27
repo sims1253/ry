@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
@@ -9,9 +9,7 @@ const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 /// A framed JSON-RPC client owning a real stdio server process.
 pub struct JsonRpcProcess {
     child: Child,
-    reader: BufReader<ChildStdout>,
-    writer: ChildStdin,
-    next_id: u64,
+    client: JsonRpcClient,
 }
 
 impl JsonRpcProcess {
@@ -42,60 +40,29 @@ impl JsonRpcProcess {
         };
         Ok(Self {
             child,
-            reader: BufReader::new(stdout),
-            writer,
-            next_id: 1,
+            client: JsonRpcClient::new(stdout, writer),
         })
     }
 
     pub fn request(&mut self, method: &str, params: Value) -> io::Result<u64> {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.send(&json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        }))?;
-        Ok(id)
+        self.client.request(method, params)
     }
 
     /// Send a request with no `params` member, as `shutdown` requires.
     pub fn request_without_params(&mut self, method: &str) -> io::Result<u64> {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.send(&json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-        }))?;
-        Ok(id)
+        self.client.request_without_params(method)
     }
 
     pub fn notify(&mut self, method: &str, params: Value) -> io::Result<()> {
-        self.send(&json!({
-            "jsonrpc": "2.0",
-            "method": method,
-            "params": params,
-        }))
+        self.client.notify(method, params)
     }
 
     pub fn send(&mut self, message: &Value) -> io::Result<()> {
-        self.send_pipelined(std::slice::from_ref(message))
-    }
-
-    /// Write several messages in one write, as a pipelining client does.
-    pub fn send_pipelined(&mut self, messages: &[Value]) -> io::Result<()> {
-        let mut frames = Vec::new();
-        for message in messages {
-            frames.extend(encode(message)?);
-        }
-        self.writer.write_all(&frames)?;
-        self.writer.flush()
+        self.client.send(message)
     }
 
     fn receive(&mut self) -> io::Result<Value> {
-        decode_blocking(&mut self.reader)
+        self.client.receive()
     }
 
     /// Wait for the server process to exit on its own, with stdin still open.
@@ -166,9 +133,7 @@ impl JsonRpcProcess {
             },
             64,
         )?;
-        let id = self.next_id;
-        self.next_id += 1;
-        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": "shutdown"}))?;
+        let id = self.request_without_params("shutdown")?;
         let response = self.receive_until(|message| message.get("id") == Some(&json!(id)), 64)?;
         if let Some(error) = response.get("error") {
             return Err(io::Error::other(format!("shutdown failed: {error}")));
@@ -199,7 +164,7 @@ fn kill_and_wait(child: &mut Child) {
 /// A framed JSON-RPC client over arbitrary byte streams, used with
 /// `ry_lsp::spawn_with` and in-process pipes or a child's stdio. A reader
 /// thread decodes server output, so every receive can carry a deadline.
-pub struct JsonRpcClient {
+pub(crate) struct JsonRpcClient {
     incoming: std::sync::mpsc::Receiver<io::Result<Value>>,
     writer: Box<dyn Write + Send>,
     next_id: u64,
@@ -288,23 +253,6 @@ impl JsonRpcClient {
             )),
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(server_output_closed()),
         }
-    }
-
-    pub fn receive_until(
-        &mut self,
-        mut predicate: impl FnMut(&Value) -> bool,
-        message_limit: usize,
-    ) -> io::Result<Value> {
-        for _ in 0..message_limit {
-            let message = self.receive()?;
-            if predicate(&message) {
-                return Ok(message);
-            }
-        }
-        Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("no matching JSON-RPC message in {message_limit} messages"),
-        ))
     }
 }
 

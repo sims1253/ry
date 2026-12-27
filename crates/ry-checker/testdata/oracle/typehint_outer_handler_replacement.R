@@ -2,7 +2,7 @@
 # A literal message() signals a condition, and a caller's calling handler
 # can rebind a name the signalling frame resolves: `cls("after")` reaches
 # the replacement. Audited base calls therefore keep scalar facts but drop
-# declaration identities (tests/declarations.rs).
+# declaration identities.
 run <- function() {
   cls <- function(x) { stopifnot(identical(class(x), "integer")); x }
   message("hi")

@@ -61,13 +61,6 @@ fn lengths_overlap_respects_lattice_order_for_assertions() {
     // Nonempty (e.g. after `length(x) > 0` or `unique(...)`) overlaps `One`:
     // standalone rlang scalar assertions must neither emit RY092 nor mark
     // following code unreachable (#923).
-    let src = "check_string <- function(x, arg = NULL, call = NULL) invisible(NULL)\n\
-               f <- function(x) {\n\
-                 if (is.character(x) && length(x) > 0L) {\n\
-                   check_string(x)\n\
-                   y <- 1 + 'a'\n\
-                 }\n\
-               }\n";
     let stub = r#"{
         "schema_version": "2",
         "package": "rlang",
@@ -115,7 +108,6 @@ fn lengths_overlap_respects_lattice_order_for_assertions() {
         bad_diags.iter().any(|d| d.code == "RY092"),
         "AtLeast(2) must not overlap One: {bad_diags:?}"
     );
-    let _ = src;
 }
 
 #[test]

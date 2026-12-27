@@ -101,9 +101,10 @@ fn user_quoting_functions_discard_all_diagnostics_for_quoted_parameters() {
     );
     assert!(
         diagnostics.iter().all(|diagnostic| {
-            !["n", "numeric", "A", "B", "D", "E", "F", "unbound_name"]
-                .iter()
-                .any(|name| diagnostic.message.contains(&format!("`{name}`")))
+            diagnostic.code != "RY040"
+                && !["n", "numeric", "A", "B", "D", "E", "F", "unbound_name"]
+                    .iter()
+                    .any(|name| diagnostic.message.contains(&format!("`{name}`")))
         }),
         "quoted user-function arguments must emit no diagnostics: {diagnostics:?}"
     );

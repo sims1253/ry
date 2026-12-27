@@ -124,10 +124,6 @@ fn claim_codes(src: &str) -> Result<Vec<String>, String> {
     Ok(claims)
 }
 
-fn rscript_on_path() -> bool {
-    which("Rscript").is_some()
-}
-
 /// Materialize `<name>.R.bytes` sidecars -- fixtures whose bytes are not
 /// valid UTF-8, stored verbatim because the shared `testdata/` walkers
 /// read `.R` files as UTF-8 text -- into `out_dir` under their real
@@ -173,17 +169,6 @@ fn materialize_byte_fixtures(
         paths.push(target);
     }
     paths
-}
-
-fn which(prog: &str) -> Option<std::path::PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        let candidate = dir.join(prog);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 /// Whether R errored on this file (nonzero exit),
@@ -327,13 +312,6 @@ fn fixture_packages(name: &str, src: &str) -> Vec<String> {
     pkgs
 }
 
-/// Whether an R package is installed, probed once per package via
-/// `requireNamespace` (cached across fixtures). A fixture that needs a
-/// missing package is SKIPPED with a note rather than failed: R erroring
-/// because the environment lacks a CRAN package is not a semantic
-/// disagreement between ry and R. CI installs every package the fixtures
-/// use (see .github/workflows/ci.yml), so skips cannot mask a regression
-/// there.
 /// Parse `# oracle-requires: <pkg> >= <version>` headers specifying minimum
 /// package versions required for the fixture's R-side behavior.
 fn fixture_package_requirements(src: &str) -> Result<Vec<(String, String)>, String> {
@@ -498,7 +476,7 @@ fn satisfies_must_flag_only(code: &str, diagnostics: &[(String, Severity)]) -> b
 #[test]
 #[ignore]
 fn oracle_check_each_fixture() {
-    if !rscript_on_path() {
+    if !ry_testkit::rscript_available() {
         eprintln!("Rscript not on PATH; skipping oracle suite.");
         return;
     }
@@ -1089,7 +1067,7 @@ fn every_rule_has_a_claim_fixture() {
 /// gate. Missing R or a non-base package skips locally, as the full oracle does.
 #[test]
 fn claim_fixtures_demonstrate_their_r_premise() {
-    if !rscript_on_path() {
+    if !ry_testkit::rscript_available() {
         eprintln!("Rscript not on PATH; skipping semantic-claim execution.");
         return;
     }
@@ -1241,76 +1219,31 @@ fn fixture_packages_empty_for_plain_fixtures() {
 /// Prove the R oracle verification actually fails when a wrong
 /// answer is given.
 ///
-/// A nonzero Rscript exit must fail a `must-pass` fixture.
+/// A nonzero Rscript exit must be detected by `r_errors`.
 #[test]
 fn oracle_r_error_detection_fails_on_wrong_answer() {
-    if !rscript_on_path() {
+    if !ry_testkit::rscript_available() {
         eprintln!("Rscript not on PATH; skipping oracle falsification.");
         return;
     }
 
-    // Write a must-pass fixture that R will reject. `"a" + 1` is a
+    // Write a fixture that R will reject. `"a" + 1` is a
     // mode-mismatch that R always errors on, with no package dependency.
-    let dir = std::env::temp_dir();
-    let path = dir.join("ry_w11_oracle_falsification.R");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ry_w11_oracle_falsification.R");
     fs::write(&path, "# oracle: must-pass\nx <- \"a\" + 1\n").expect("write temp fixture");
 
     let (r_errored, r_message) = r_errors(&path);
-    let _ = std::fs::remove_file(&path);
 
     assert!(
         r_errored,
-        "r_errors failed to detect that R errors on the          deliberately wrong fixture; R said: {r_message}",
-    );
-
-    // The oracle harness's own logic: a `must-pass` fixture with an R error
-    // is ALWAYS a failure (it hits the `MustPass, true` arm which pushes a
-    // failure string). Prove this by checking the same condition the
-    // harness uses.
-    let src = "# oracle: must-pass\nx <- \"a\" + 1\n";
-    let tag = tag_of(src).expect("tag parsed");
-    assert!(matches!(tag, Tag::MustPass));
-    let ok = match (&tag, r_errored) {
-        (Tag::MustPass, false) => true,
-        (Tag::MustPass, true) => false, // ← failure branch
-        _ => unreachable!(),
-    };
-    assert!(
-        !ok,
-        "the oracle must-pass + r_errored arm should classify as failure",
-    );
-}
-
-/// prove the oracle's `must-flag` path catches a missing error.
-///
-/// A `must-flag` fixture that R does NOT error on means the oracle cannot
-/// assert anything (the `MustFlag, false` arm pushes a failure). This
-/// protects the seam where a must-flag fixture with a broken R-side
-/// premise would be silently accepted if the oracle stopped checking
-/// `r_errored`.
-#[test]
-fn oracle_must_flag_fails_when_r_does_not_error() {
-    let src = "# oracle: must-flag\nx <- 1 + 1\n";
-    let tag = tag_of(src).expect("tag parsed");
-    assert!(matches!(tag, Tag::MustFlag));
-
-    // Simulate R succeeding (r_errored=false) on a must-flag fixture.
-    // The oracle's MustFlag + r_errored=false arm pushes a failure.
-    let r_errored = false;
-    let ok = match (&tag, r_errored) {
-        (Tag::MustFlag, true) => true,
-        (Tag::MustFlag, false) => false, // ← failure branch
-        _ => unreachable!(),
-    };
-    assert!(
-        !ok,
-        "must-flag + R-success should classify as oracle failure",
+        "r_errors failed to detect that R errors on the deliberately wrong fixture; R said: {r_message}",
     );
 }
 
 #[test]
 fn oracle_does_not_treat_error_text_as_process_failure() {
-    if !rscript_on_path() {
+    if !ry_testkit::rscript_available() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();

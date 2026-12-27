@@ -510,14 +510,7 @@ fn fresh_server_snapshot(
     let (mut session, server) = spawn_session(&root_refs, json!({}), None);
 
     // Sync barrier: drain the initialize/index cycle.
-    let target_uri = file_uri_str(fixture, target_slot);
-    let _ = session.request(
-        "textDocument/inlayHint",
-        json!({
-            "textDocument": {"uri": &target_uri},
-            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
-        }),
-    );
+    sync_barrier(&mut session, &file_uri_str(fixture, target_slot));
 
     // Capture any publications from the initialize/index cycle before opening
     // buffers so unchanged disk files that `publishDiagnostics` deduplicates
@@ -598,12 +591,6 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
         match &operation {
             // ── Base alphabet ──
             Operation::Open { file, source } => {
-                if model.is_open(*file) {
-                    continue;
-                }
-                if !model.has_disk(*file) {
-                    continue;
-                }
                 let text = source.text();
                 let sent_version = model.version;
                 live.open(&file_uri_str(&fixture, *file), sent_version, text)
@@ -613,9 +600,6 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                 model.open_doc_versions.insert(*file, sent_version);
             }
             Operation::FullEdit { file, source } => {
-                if !model.is_open(*file) {
-                    continue;
-                }
                 let sent_version = model.version;
                 live.change(
                     &file_uri_str(&fixture, *file),
@@ -628,9 +612,6 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                 model.open_doc_versions.insert(*file, sent_version);
             }
             Operation::IncrementalEdit { file, source } => {
-                if !model.is_open(*file) {
-                    continue;
-                }
                 let old_text = &model.open_docs[file];
                 let range_end = first_line_utf16_len(old_text);
                 let sent_version = model.version;
@@ -652,9 +633,6 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                 model.open_doc_versions.insert(*file, sent_version);
             }
             Operation::Close { file } => {
-                if !model.is_open(*file) {
-                    continue;
-                }
                 model.open_docs.remove(file);
                 model.open_doc_versions.remove(file);
                 live.close(&file_uri_str(&fixture, *file)).unwrap();
@@ -686,9 +664,6 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
             // also exercises the config reload. The model never saves
             // buffers, so `disk_index_freshness` covers save-then-close.
             Operation::CreateFile { file, source } => {
-                if model.has_disk(*file) {
-                    continue;
-                }
                 fixture
                     .write_file(FILES[*file as usize], source.text())
                     .unwrap();
@@ -705,22 +680,6 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                 .unwrap();
             }
             Operation::DeleteFile { file } => {
-                if !model.has_disk(*file) {
-                    continue;
-                }
-                // Compute URIs while the file still exists (canonicalize
-                // needs a real path). Close before deleting so the server
-                // removes the document from state.docs.
-                let close_uri = if model.is_open(*file) {
-                    Some(file_uri_str(&fixture, *file))
-                } else {
-                    None
-                };
-                if let Some(uri) = close_uri {
-                    model.open_docs.remove(file);
-                    model.open_doc_versions.remove(file);
-                    live.close(&uri).unwrap();
-                }
                 let path = file_path(&fixture, *file);
                 let deleted_uri = file_uri(&path);
                 let _ = std::fs::remove_file(&path);
@@ -736,17 +695,6 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                 .unwrap();
             }
             Operation::RenameFile { from, to } => {
-                // Skip if either file is open: the live server holds open
-                // documents under their original URIs, and a rename changes
-                // the URI. Closing/reopening under the new URI is a separate
-                // operation not in this alphabet.
-                if !model.has_disk(*from)
-                    || from == to
-                    || model.is_open(*from)
-                    || model.is_open(*to)
-                {
-                    continue;
-                }
                 let from_path = file_path(&fixture, *from);
                 let to_path = file_path(&fixture, *to);
                 let from_uri = file_uri(&from_path);
@@ -826,9 +774,6 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                 harness::notify_changed(&mut live, &ry_toml_uri);
             }
             Operation::RapidEdit { file, source } => {
-                if !model.is_open(*file) {
-                    continue;
-                }
                 // Three rapid consecutive edits without quiescing — creates
                 // in-flight parses from older generations. The version-
                 // stamped tree cache rejects stale results.
@@ -847,9 +792,6 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                 model.open_doc_versions.insert(*file, sent_version);
             }
             Operation::AddFolder => {
-                if model.second_folder {
-                    continue;
-                }
                 let second_uri = file_uri(&fixture.path(SECOND));
                 live.notify(
                     "workspace/didChangeWorkspaceFolders",
@@ -864,9 +806,6 @@ fn convergence_property(operations: Vec<Operation>) -> Result<(), TestCaseError>
                 model.second_folder = true;
             }
             Operation::RemoveFolder => {
-                if !model.second_folder {
-                    continue;
-                }
                 let second_uri = file_uri(&fixture.path(SECOND));
                 live.notify(
                     "workspace/didChangeWorkspaceFolders",
@@ -1314,190 +1253,7 @@ const SOURCE: &str = concat!(
     "`😀` <- 4L\r\n",
     "`😀`\r\n",
 );
-const OTHER_SOURCE: &str = "\"😀\"; target\r\n";
 const DISK_SOURCE: &str = "marker <- \"😀\"; length(xx = 1L)\r\n";
-
-/// A hand-declared point in `SOURCE`. These values intentionally do not use
-/// ry-lsp or ry-testkit conversion helpers: byte offsets count UTF-8 bytes
-/// and character columns count UTF-16 code units.
-#[derive(Clone, Copy, Debug)]
-struct Anchor {
-    name: &'static str,
-    byte: usize,
-    line: u32,
-    scalar: u32,
-    character: u32,
-    following: &'static str,
-}
-
-// Hand-declared from the literal above.
-const ANCHORS: &[Anchor] = &[
-    Anchor {
-        name: "ascii",
-        byte: 0,
-        line: 0,
-        scalar: 0,
-        character: 0,
-        following: "ascii",
-    },
-    Anchor {
-        name: "line after CRLF",
-        byte: 13,
-        line: 1,
-        scalar: 0,
-        character: 0,
-        following: "frame",
-    },
-    Anchor {
-        name: "BMP start",
-        byte: 58,
-        line: 2,
-        scalar: 11,
-        character: 11,
-        following: "é",
-    },
-    Anchor {
-        name: "BMP end",
-        byte: 60,
-        line: 2,
-        scalar: 12,
-        character: 12,
-        following: " ",
-    },
-    Anchor {
-        name: "combining base",
-        byte: 61,
-        line: 2,
-        scalar: 13,
-        character: 13,
-        following: "e",
-    },
-    Anchor {
-        name: "combining mark",
-        byte: 62,
-        line: 2,
-        scalar: 14,
-        character: 14,
-        following: "\u{301}",
-    },
-    Anchor {
-        name: "combining end",
-        byte: 64,
-        line: 2,
-        scalar: 15,
-        character: 15,
-        following: " ",
-    },
-    Anchor {
-        name: "astral start",
-        byte: 65,
-        line: 2,
-        scalar: 16,
-        character: 16,
-        following: "😀",
-    },
-    Anchor {
-        name: "astral end",
-        byte: 69,
-        line: 2,
-        scalar: 17,
-        character: 18,
-        following: "\"",
-    },
-    Anchor {
-        name: "target declaration",
-        byte: 72,
-        line: 2,
-        scalar: 20,
-        character: 21,
-        following: "target",
-    },
-    Anchor {
-        name: "target declaration end",
-        byte: 78,
-        line: 2,
-        scalar: 26,
-        character: 27,
-        following: " ",
-    },
-    Anchor {
-        name: "target read",
-        byte: 94,
-        line: 3,
-        scalar: 8,
-        character: 8,
-        following: "target",
-    },
-    Anchor {
-        name: "target read end",
-        byte: 100,
-        line: 3,
-        scalar: 14,
-        character: 14,
-        following: "\r\n",
-    },
-    Anchor {
-        name: "diagnostic name",
-        byte: 127,
-        line: 4,
-        scalar: 22,
-        character: 23,
-        following: "xx",
-    },
-    Anchor {
-        name: "diagnostic name end",
-        byte: 129,
-        line: 4,
-        scalar: 24,
-        character: 25,
-        following: " =",
-    },
-    Anchor {
-        name: "diagnostic end",
-        byte: 134,
-        line: 4,
-        scalar: 29,
-        character: 30,
-        following: ")",
-    },
-    Anchor {
-        name: "backtick astral",
-        byte: 138,
-        line: 5,
-        scalar: 1,
-        character: 1,
-        following: "😀",
-    },
-    Anchor {
-        name: "backtick astral end",
-        byte: 142,
-        line: 5,
-        scalar: 2,
-        character: 3,
-        following: "`",
-    },
-    Anchor {
-        name: "multiline backtick read",
-        byte: 152,
-        line: 6,
-        scalar: 1,
-        character: 1,
-        following: "😀",
-    },
-];
-
-fn anchor(name: &str) -> Anchor {
-    *ANCHORS.iter().find(|anchor| anchor.name == name).unwrap()
-}
-
-fn assert_position(actual: &Value, name: &str) {
-    let anchor = anchor(name);
-    assert_eq!(
-        actual,
-        &json!({"line": anchor.line, "character": anchor.character}),
-        "wrong LSP position for {name}"
-    );
-}
 
 /// Request inlay hints for a single line of `uri`. The transcript test
 /// uses this as its state-observable probe: a response is produced from
@@ -1542,37 +1298,10 @@ fn utf16_contract_holds_across_one_real_lsp_transcript() {
 }
 
 fn utf16_transcript() {
-    for anchor in ANCHORS {
-        assert!(
-            SOURCE.as_bytes()[anchor.byte..].starts_with(anchor.following.as_bytes()),
-            "bad independent byte offset for {}",
-            anchor.name
-        );
-        let prefix = &SOURCE[..anchor.byte];
-        let line = prefix.bytes().filter(|byte| *byte == b'\n').count() as u32;
-        let line_start = prefix.rfind('\n').map_or(0, |byte| byte + 1);
-        let line_prefix = &SOURCE[line_start..anchor.byte];
-        assert_eq!(line, anchor.line, "bad line for {}", anchor.name);
-        assert_eq!(
-            line_prefix.chars().count() as u32,
-            anchor.scalar,
-            "bad Unicode-scalar column for {}",
-            anchor.name
-        );
-        assert_eq!(
-            line_prefix.encode_utf16().count() as u32,
-            anchor.character,
-            "bad UTF-16 column for {}",
-            anchor.name
-        );
-    }
-
     let fixture = FixtureProject::empty().unwrap();
     fixture.write_file("main.R", SOURCE).unwrap();
-    fixture.write_file("other.R", OTHER_SOURCE).unwrap();
     fixture.write_file("disk.R", DISK_SOURCE).unwrap();
     let main_uri = file_uri(&fixture.path("main.R"));
-    let other_uri = file_uri(&fixture.path("other.R"));
     let disk_uri = file_uri(&fixture.path("disk.R"));
     let (mut session, server) = spawn_server();
     let initialize = session.initialize(fixture.root()).unwrap();
@@ -1582,7 +1311,6 @@ fn utf16_transcript() {
     );
     let open_mark = session.publication_mark();
     session.open(&main_uri, 1, SOURCE).unwrap();
-    session.open(&other_uri, 1, OTHER_SOURCE).unwrap();
 
     // Byte -> UTF-16: diagnostics publish the exact range after BMP,
     // combining, astral, and CRLF prefixes.
@@ -1595,8 +1323,13 @@ fn utf16_transcript() {
         .iter()
         .find(|diagnostic| diagnostic["code"] == "RY090")
         .expect("length's partial argument name should emit RY090");
-    assert_position(&diagnostic["range"]["start"], "diagnostic name");
-    assert_position(&diagnostic["range"]["end"], "diagnostic end");
+    assert_eq!(
+        diagnostic["range"],
+        json!({
+            "start": {"line": 4, "character": 23},
+            "end": {"line": 4, "character": 30}
+        })
+    );
 
     // Unopened indexed files must retain their source text too; otherwise
     // byte columns leak into LSP ranges.

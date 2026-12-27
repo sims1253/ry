@@ -12,11 +12,6 @@
 # coverage rollback from the former unconditional numeric demand, which
 # false-positived on the NULL- and character-target forms).
 is_castable_or_na <- function(x) is.numeric(x) || all(is.na(x))
-check_cast_args <- function(args) {
-  valid <- map_lgl(args, is_castable_or_na)
-  if (!all(valid)) stop("All arguments must be numeric or NA")
-  vctrs::vec_cast(args, double())
-}
 # The guard admits zero-length non-numeric input vacuously.
 stopifnot(identical(is_castable_or_na(character()), TRUE))
 stopifnot(identical(is_castable_or_na(raw(0)), TRUE))

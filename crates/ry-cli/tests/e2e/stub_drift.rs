@@ -48,7 +48,7 @@ fn run(version: Option<&str>, config: Option<&str>) -> Vec<String> {
 #[test]
 fn major_drift_drops_return_types_but_keeps_formals() {
     // The fixtures below sit around this release; move them with it.
-    assert_eq!(ry_typeshed_audited("vctrs"), "0.7.4");
+    assert_eq!(ry_typeshed::audited_version("vctrs").unwrap(), "0.7.4");
     let trusted = ["RY070", "RY090"];
     // Audited release, a patch or minor away, and unreadable versions keep
     // the stub's types.
@@ -93,7 +93,7 @@ fn explain_typeshed_shows_the_drift() {
         output.stdout()
     };
     // The machine's own libraries may list other drift; check vctrs's line.
-    let audited = ry_typeshed_audited("vctrs");
+    let audited = ry_typeshed::audited_version("vctrs").unwrap();
     let text = explain(None);
     assert!(text.contains(&format!("  vctrs {audited}\n")), "{text}");
     assert!(
@@ -233,8 +233,8 @@ fn a_degraded_stub_only_ever_checks_less() {
         ),
     ];
     for (package, exports, drifted, source, audited_findings, drifted_findings) in cases {
-        let audited = ry_typeshed_audited(package);
-        let trusted = findings(package, exports, &audited, source);
+        let audited = ry_typeshed::audited_version(package).unwrap();
+        let trusted = findings(package, exports, audited, source);
         assert_eq!(trusted, audited_findings, "{package} {audited}");
         let degraded = findings(package, exports, drifted, source);
         assert_eq!(degraded, drifted_findings, "{package} {drifted}");
@@ -243,13 +243,6 @@ fn a_degraded_stub_only_ever_checks_less() {
             "{package}: {degraded:?} not within {trusted:?}"
         );
     }
-}
-
-/// The audited release of `package`, from the vendored versions file.
-fn ry_typeshed_audited(package: &str) -> String {
-    let versions: serde_json::Value =
-        serde_json::from_str(include_str!("../../../ry-typeshed/upstream-versions.json")).unwrap();
-    versions[package].as_str().unwrap().to_string()
 }
 
 #[test]

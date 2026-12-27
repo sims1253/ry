@@ -1,37 +1,19 @@
 //! LSP integration tests for opt-in script-entrypoint mode (#586).
 
 use crate::harness::{
-    file_uri, join_session, notify_changed, notify_created, notify_deleted, open_published,
-    spawn_watching_session, sync_barrier,
+    file_uri, join_session, normalize_diagnostics, notify_changed, notify_created, notify_deleted,
+    open_published, spawn_watching_session, sync_barrier,
 };
 use ry_testkit::FixtureProject;
 use serde_json::{Value, json};
 
 fn diag_codes(params: &Value) -> Vec<String> {
-    params.get("params").unwrap_or(params)["diagnostics"]
+    params["params"]["diagnostics"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|d| d["code"].as_str().unwrap_or("").to_string())
         .collect()
-}
-
-fn normalized_diags(params: &Value) -> Vec<(Value, Value, Value, Value)> {
-    let mut diags: Vec<_> = params.get("params").unwrap_or(params)["diagnostics"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|d| {
-            (
-                d["range"].clone(),
-                d["severity"].clone(),
-                d["code"].clone(),
-                d["message"].clone(),
-            )
-        })
-        .collect();
-    diags.sort_by_key(|d| format!("{d:?}"));
-    diags
 }
 
 #[test]
@@ -87,10 +69,9 @@ fn lsp_entrypoint_mode_tracks_unsaved_sourced_overlay_and_watched_file_edits() {
     let after_close = session
         .published_diagnostics_after(&entry_uri, mark)
         .unwrap();
-    let after_close_diags = normalized_diags(&after_close);
     assert_eq!(
-        after_close_diags,
-        normalized_diags(&initial),
+        normalize_diagnostics(&after_close),
+        normalize_diagnostics(&initial),
         "closing helpers.R must restore initial diagnostics exactly: {after_close:#?}"
     );
     assert!(

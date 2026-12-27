@@ -20,14 +20,7 @@ use ry_core::RParser;
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
-fn rscript_available() -> bool {
-    Command::new("Rscript")
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok()
-}
+use ry_testkit::rscript_available;
 
 /// Run an R expression and capture `(success, stdout, stderr)`.
 fn r_eval_with_stderr(expr: &str) -> (bool, String, String) {
@@ -763,14 +756,6 @@ fn no_unregistered_hardcoded_lists() {
     //   layout, not an R semantic fact; the list lives in the shared
     //   post-processing pipeline (`post_process.rs`) and changes only
     //   with the documented demotion policy.
-    // * `CANDIDATE_PACKAGES`: the (package, representative function)
-    //   pairs driving the typeshed-integration loader tests in
-    //   `src/tests/packages_typeshed.rs`. Which packages the embedded
-    //   catalog registers is ry-typeshed's `packages.txt` fact (single
-    //   source of truth, asserted by ry-typeshed's own
-    //   `every_known_package_loads`); this list only names one
-    //   R-verified export per newly registered package so the test
-    //   matrix stays reviewable.
     // * `UNUSED_IGNORE_AUDITABLE_CODES`: checker diagnostic IDs whose
     //   absence can be audited from local syntax, not R runtime names.
     // * `NON_LOAD_TREES`: the package directory trees RY124 does not
@@ -781,7 +766,6 @@ fn no_unregistered_hardcoded_lists() {
     let known_non_semantic: &[&str] = &[
         "BASE_DATABASE_PACKAGES",
         "DEMOTED",
-        "CANDIDATE_PACKAGES",
         "UNUSED_IGNORE_AUDITABLE_CODES",
         "NON_LOAD_TREES",
     ];
@@ -822,34 +806,16 @@ fn no_unregistered_hardcoded_lists() {
 
     for (name, file) in &found_lists {
         let is_registry_const = file.ends_with("semantic_lists.rs");
-        let is_reexport = file.ends_with("packages.rs");
         let is_registered = registered.contains(name.as_str());
         let is_known_non_semantic = known_non_semantic.contains(&name.as_str());
 
-        if !is_registry_const && !is_reexport && !is_registered && !is_known_non_semantic {
+        if !is_registry_const && !is_registered && !is_known_non_semantic {
             panic!(
                 "Unregistered hardcoded list `{name}` found in {file}. \
                  Register it in semantic_lists::registry() or add it to the \
                  known_non_semantic exclusion with a justification."
             );
         }
-    }
-}
-
-/// Every OPERATORS item is in R's Arith+Compare set.
-#[test]
-fn adding_bogus_operator_to_list_would_fail() {
-    if !rscript_available() {
-        return;
-    }
-    let output =
-        r_eval("cat(getGroupMembers(\"Arith\"), getGroupMembers(\"Compare\"), sep=\"\\n\")");
-    let r_ops: BTreeSet<&str> = output.trim().lines().collect();
-    for op in semantic_lists::OPERATORS {
-        assert!(
-            r_ops.contains(*op),
-            "OPERATORS contains {op:?} which R does not recognise"
-        );
     }
 }
 

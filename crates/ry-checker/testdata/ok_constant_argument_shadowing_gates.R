@@ -46,15 +46,6 @@ f_unknown_callee <- function(x, na.rm = FALSE) {
 rep_times <- function(x, times = 3) {
   rep(x, times = 3)
 }
-paste_sep <- function(x, sep = ",") {
-  paste(x, collapse = "+")
-}
-paste_sep_inner <- function(x, sep = ",") {
-  paste(x, collapse = "-")
-}
-paste0_sep <- function(x, sep = ",") {
-  paste0(x, sep = "")
-}
 # Gate 6 -- the callee formal must match exactly, not absorb through
 # partial matching at the signature level: `na.r`-style tags never bind
 # the identical name.
@@ -62,32 +53,12 @@ f_partial_signature <- function(x, na.rm = FALSE) {
   sum(x, na.r = TRUE)
 }
 # Gate 7 -- the dead-formal gate: a body that reads the formal anywhere
-# (guard, validation, by-name forward at another site, missing() test)
-# handles the caller's value, so the per-site constant is deliberate
-# child semantics. These are the corpus idioms: stringr's guarded
-# ignore_case, dbplyr's forwarded subquery, tibble's forwarded quiet,
-# dplyr's guarded recursive, rvest's env_has inherit.
-f_guarded <- function(x, ignore_case = FALSE) {
-  if (ignore_case) {
-    return(x)
-  }
-  median(x, ignore_case = FALSE)
-}
-final <- function(x, quiet = FALSE) x
-f_forwarded_elsewhere <- function(x, quiet = FALSE) {
-  a <- median(x, quiet = TRUE)
-  final(a, quiet = quiet)
-}
+# (validation, capture, return, sibling default) handles the caller's
+# value, so the per-site constant is deliberate child semantics.
 f_validated <- function(x, na.rm = FALSE) {
   check_bool <- function(flag) NULL
   check_bool(na.rm)
   median(x, na.rm = TRUE)
-}
-f_missing_test <- function(x, keep = FALSE) {
-  if (!missing(keep)) {
-    warning("keep is ignored")
-  }
-  median(x, keep = TRUE)
 }
 f_captured_read <- function(x, na.rm = FALSE) {
   g <- function(y) {

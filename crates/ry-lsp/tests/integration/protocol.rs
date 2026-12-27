@@ -101,6 +101,12 @@ fn cli_and_run_with_publish_the_same_single_root_matrix() {
             Expect::Parity,
         ),
         (
+            fixture("filtering/exclude"),
+            "excluded.R",
+            &[][..],
+            Expect::Quiet,
+        ),
+        (
             fixture("filtering/baseline"),
             "diagnostic.R",
             &[][..],
@@ -348,4 +354,8 @@ fn cross_mode_subprocess_framing_survives_multi_round_exchange() {
         .unwrap();
     assert_eq!(shutdown_response["result"], Value::Null);
     client.notify("exit", Value::Null).unwrap();
+    let status = client
+        .wait_for_exit(std::time::Duration::from_secs(5))
+        .unwrap();
+    assert!(status.success(), "server exited with {status}");
 }

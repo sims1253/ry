@@ -72,6 +72,32 @@ impl FnInstallerEffects {
     }
 }
 
+/// Lazily cached reverse-reachability set of functions that write to the
+/// global/namespace frame. Purely derived from `fn_effects`; ignored by
+/// `PartialEq`/`Eq` and reset on `Clone` or `InstallerInventory::extend`.
+#[derive(Default)]
+struct TopLevelWritersCache(std::sync::OnceLock<FxSet<String>>);
+
+impl std::fmt::Debug for TopLevelWritersCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<cache>")
+    }
+}
+
+impl Clone for TopLevelWritersCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for TopLevelWritersCache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for TopLevelWritersCache {}
+
 /// Project-wide summary of binding installers and call edges relevant to R6 trust.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct InstallerInventory {
@@ -106,6 +132,7 @@ pub(crate) struct InstallerInventory {
     pub(crate) top_level_callable_helpers: FxSet<String>,
     /// Per-function installer effects keyed by bare semantic function name.
     pub(crate) fn_effects: FxMap<String, FnInstallerEffects>,
+    top_level_writers_cache: TopLevelWritersCache,
 }
 
 /// Fingerprint of installer facts for incremental re-emission in `Project`.
@@ -186,6 +213,7 @@ impl InstallerInventory {
                 .or_default()
                 .extend(effects);
         }
+        self.top_level_writers_cache.0.take();
     }
 
     /// Whether an installer that can reach the top-level / namespace frame runs
@@ -195,14 +223,6 @@ impl InstallerInventory {
     /// environment/quote helper is masked by a potentially callable top-level
     /// or dynamic binding.
     pub(crate) fn top_level_tainted(&self, uses: &FxMap<String, R6NameUses>) -> bool {
-        self.top_level_tainted_with(uses, None)
-    }
-
-    fn top_level_tainted_with(
-        &self,
-        uses: &FxMap<String, R6NameUses>,
-        precomputed_writers: Option<&FxSet<&str>>,
-    ) -> bool {
         if self.any_frame || self.top_level_writes_top {
             return true;
         }
@@ -215,14 +235,7 @@ impl InstallerInventory {
         }) {
             return true;
         }
-        let owned_writers;
-        let top_level_writers = match precomputed_writers {
-            Some(writers) => writers,
-            None => {
-                owned_writers = self.top_level_reaching_fns();
-                &owned_writers
-            }
-        };
+        let top_level_writers = self.top_level_writers();
         // If a function that installs into `parent.frame()` or reaches the
         // namespace/global frame escapes as a value (referenced outside call
         // position, e.g. `lapply(1L, configure)` or `lapply(1L, "configure")`),
@@ -292,10 +305,28 @@ impl InstallerInventory {
         methods
     }
 
+    /// Cached set of functions that directly or transitively write to the
+    /// global/namespace frame, computed once per finalized inventory.
+    fn top_level_writers(&self) -> &FxSet<String> {
+        self.top_level_writers_cache.0.get_or_init(|| {
+            self.top_level_reaching_fns()
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        })
+    }
+
     /// Compute the exact set of functions that directly or transitively write
     /// to the global/namespace frame in O(V + E) using reverse call edges
     /// (including S3 method dispatch edges).
     fn top_level_reaching_fns(&self) -> FxSet<&str> {
+        if !self
+            .fn_effects
+            .values()
+            .any(|effects| effects.writes_top_level)
+        {
+            return FxSet::default();
+        }
         let s3_methods = self.s3_methods_by_generic();
         let mut reverse_edges: FxMap<&str, Vec<&str>> = FxMap::default();
         let mut queue: Vec<&str> = Vec::new();
@@ -349,7 +380,7 @@ impl InstallerInventory {
     fn any_installer_fn_escaped(
         &self,
         uses: &FxMap<String, R6NameUses>,
-        top_level_writers: &FxSet<&str>,
+        top_level_writers: &FxSet<String>,
     ) -> bool {
         self.fn_effects.iter().any(|(name, effects)| {
             if !(effects.writes_caller_frame || top_level_writers.contains(name.as_str())) {
@@ -404,9 +435,13 @@ impl InstallerInventory {
         if !in_package && local.writes_top_level {
             return true;
         }
-        let top_level_writers = (!in_package).then(|| self.top_level_reaching_fns());
+        if string_refs.is_empty() && local.callees.is_empty() && local.external_generics.is_empty()
+        {
+            return false;
+        }
+        let top_level_writers = (!in_package).then(|| self.top_level_writers());
         let reaches_top_level = |name: &str| {
-            top_level_writers.as_ref().is_some_and(|writers| {
+            top_level_writers.is_some_and(|writers| {
                 writers.contains(name)
                     || (!name.is_empty()
                         && writers.iter().any(|writer| {
@@ -466,10 +501,9 @@ impl InstallerInventory {
             .map(|(name, _)| name.clone())
             .collect();
         caller_frame_fns.sort();
-        let top_level_writers = self.top_level_reaching_fns();
-        let top_level_tainted = self.top_level_tainted_with(uses, Some(&top_level_writers));
-        let mut top_level_writing_fns: Vec<String> =
-            top_level_writers.into_iter().map(str::to_string).collect();
+        let top_level_writers = self.top_level_writers();
+        let top_level_tainted = self.top_level_tainted(uses);
+        let mut top_level_writing_fns: Vec<String> = top_level_writers.iter().cloned().collect();
         top_level_writing_fns.sort();
         InstallerFingerprint {
             top_level_tainted,

@@ -34,40 +34,31 @@ rm -f "$sentinel"
 trap - EXIT INT TERM
 
 fail=0
-tested=0
 
-# Only test .txt variants — .full.txt files are gitignored and never
+# Only test the .txt variant — .full.txt files are gitignored and never
 # committed, so there is no committed baseline to drift against.
-for variant in "glue.txt"; do
-    path="$reports_dir/$variant"
-    if [[ ! -f "$path" ]]; then
-        echo "FAIL: expected report variant $variant does not exist"
-        fail=1
-        continue
-    fi
-
-    cp "$path" "$path.bak"
-    trap 'cp "$path.bak" "$path" 2>/dev/null; rm -f "$path.bak"' EXIT
-    trap 'cp "$path.bak" "$path" 2>/dev/null; rm -f "$path.bak"; exit 130' INT TERM
-
-    echo "DRIFT_DETECTED" >> "$path"
-
-    tested=$((tested + 1))
-    if "$run_sh" --local --check 2>/dev/null; then
-        echo "FAIL: corrupted $variant was not detected"
-        fail=1
-    else
-        echo "PASS: corrupted $variant detected"
-    fi
-
-    cp "$path.bak" "$path"
-    rm -f "$path.bak"
-    trap - EXIT INT TERM
-done
-
-if [[ $tested -eq 0 ]]; then
-    echo "FAIL: no report variants were tested"
-    fail=1
+variant="glue.txt"
+path="$reports_dir/$variant"
+if [[ ! -f "$path" ]]; then
+    echo "FAIL: expected report variant $variant does not exist"
+    exit 1
 fi
+
+cp "$path" "$path.bak"
+trap 'cp "$path.bak" "$path" 2>/dev/null; rm -f "$path.bak"' EXIT
+trap 'cp "$path.bak" "$path" 2>/dev/null; rm -f "$path.bak"; exit 130' INT TERM
+
+echo "DRIFT_DETECTED" >> "$path"
+
+if "$run_sh" --local --check 2>/dev/null; then
+    echo "FAIL: corrupted $variant was not detected"
+    fail=1
+else
+    echo "PASS: corrupted $variant detected"
+fi
+
+cp "$path.bak" "$path"
+rm -f "$path.bak"
+trap - EXIT INT TERM
 
 exit $fail

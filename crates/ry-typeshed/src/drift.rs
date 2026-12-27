@@ -112,17 +112,6 @@ impl DegradedMark {
         }))
     }
 
-    pub(crate) fn consult(&self) -> bool {
-        self.0.as_ref().is_some_and(|claims| {
-            if claims.return_type || claims.params {
-                claims.used.store(true, Ordering::Relaxed);
-                true
-            } else {
-                false
-            }
-        })
-    }
-
     pub(crate) fn consult_return(&self) -> bool {
         self.0.as_ref().is_some_and(|claims| {
             if claims.return_type {
@@ -272,16 +261,27 @@ mod tests {
         )
         .unwrap();
         let used = Arc::new(AtomicBool::new(false));
-        assert!(!stub.degraded && !stub.functions["f"].is_degraded());
+        assert!(
+            !stub.degraded
+                && !stub.functions["f"].is_return_degraded()
+                && !stub.functions["f"].are_params_degraded()
+        );
         let degraded = stub.degraded(&used);
         assert!(!used.load(Ordering::Relaxed));
-        assert!(degraded.degraded && degraded.functions["f"].is_degraded());
+        assert!(
+            degraded.degraded
+                && degraded.functions["f"].is_return_degraded()
+                && degraded.functions["f"].are_params_degraded()
+        );
         // Reading the mark records the use.
         assert!(used.load(Ordering::Relaxed));
         let mut unmarked = degraded.clone();
         unmarked.degraded = false;
         unmarked.functions.get_mut("f").unwrap().degraded = DegradedMark::default();
-        assert!(!unmarked.functions["f"].is_degraded());
+        assert!(
+            !unmarked.functions["f"].is_return_degraded()
+                && !unmarked.functions["f"].are_params_degraded()
+        );
         assert_eq!(
             serde_json::to_value(&unmarked).unwrap(),
             serde_json::to_value(&stub).unwrap()
@@ -348,9 +348,10 @@ mod tests {
             .degraded_below_trust(crate::ProvenanceTier::FormalsAudited, &used_formals)
             .expect("explicit_authored should degrade");
         assert!(deg_formals.degraded);
-        assert!(!deg_formals.functions["fully_audited"].is_degraded());
-        assert!(!deg_formals.functions["return_audited"].is_degraded());
-        assert!(!deg_formals.functions["inherited_formals"].is_degraded());
+        for name in ["fully_audited", "return_audited", "inherited_formals"] {
+            assert!(!deg_formals.functions[name].is_return_degraded());
+            assert!(!deg_formals.functions[name].are_params_degraded());
+        }
         assert!(!used_formals.load(Ordering::Relaxed));
         assert!(deg_formals.functions["explicit_authored"].is_return_degraded());
         assert!(used_formals.load(Ordering::Relaxed));
@@ -361,7 +362,8 @@ mod tests {
         let deg_audited = stub
             .degraded_below_trust(crate::ProvenanceTier::Audited, &used_audited)
             .expect("non-audited entries should degrade");
-        assert!(!deg_audited.functions["fully_audited"].is_degraded());
+        assert!(!deg_audited.functions["fully_audited"].is_return_degraded());
+        assert!(!deg_audited.functions["fully_audited"].are_params_degraded());
         assert!(!deg_audited.functions["return_audited"].is_return_degraded());
         assert!(!used_audited.load(Ordering::Relaxed));
         assert!(deg_audited.functions["return_audited"].are_params_degraded());

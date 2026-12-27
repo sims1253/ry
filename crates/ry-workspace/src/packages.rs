@@ -8,6 +8,7 @@ use ry_core::SourceFile;
 use ry_core::ast::{Expr, Stmt};
 use ry_core::walk::{AstNode, Descend, Walk, walk_stmts};
 use ry_typeshed::Typeshed;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -102,6 +103,222 @@ pub struct NamespaceMetadata {
     pub s3_method_functions: HashMap<(String, String), String>,
 }
 
+#[derive(Debug)]
+enum NsVal<'a> {
+    Name(&'a str),
+    Bool(bool),
+    Null,
+    NameList(Vec<&'a str>),
+}
+
+trait NamespaceArg {
+    fn arg_name(&self) -> Option<&str>;
+    fn is_true(&self) -> bool;
+    fn static_name(&self) -> Option<Cow<'_, str>>;
+    fn export_name(&self) -> Option<Cow<'_, str>>;
+    fn except_names(&self) -> Option<BTreeSet<String>>;
+}
+
+impl NamespaceArg for (Option<&str>, NsVal<'_>) {
+    fn arg_name(&self) -> Option<&str> {
+        self.0
+    }
+
+    fn is_true(&self) -> bool {
+        matches!(self.1, NsVal::Bool(true))
+    }
+
+    fn static_name(&self) -> Option<Cow<'_, str>> {
+        match &self.1 {
+            NsVal::Name(name) => Some(Cow::Borrowed(*name)),
+            _ => None,
+        }
+    }
+
+    fn export_name(&self) -> Option<Cow<'_, str>> {
+        self.static_name()
+    }
+
+    fn except_names(&self) -> Option<BTreeSet<String>> {
+        match &self.1 {
+            NsVal::Null => Some(BTreeSet::new()),
+            NsVal::Name(one) => Some(BTreeSet::from([(*one).to_owned()])),
+            NsVal::NameList(items) => Some(items.iter().map(|s| (*s).to_owned()).collect()),
+            NsVal::Bool(_) => None,
+        }
+    }
+}
+
+impl NamespaceArg for ry_core::ast::Arg {
+    fn arg_name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    fn is_true(&self) -> bool {
+        matches!(self.value, Expr::Logical(true, _))
+    }
+
+    fn static_name(&self) -> Option<Cow<'_, str>> {
+        static_name(&self.value).map(Cow::Owned)
+    }
+
+    fn export_name(&self) -> Option<Cow<'_, str>> {
+        match &self.value {
+            Expr::Ident { name, .. } if name.starts_with('`') => {
+                ry_core::parser::decode_r_quoted_name(name).map(Cow::Owned)
+            }
+            Expr::Ident { name, .. } | Expr::String(name, _) => Some(Cow::Borrowed(name.as_str())),
+            _ => None,
+        }
+    }
+
+    fn except_names(&self) -> Option<BTreeSet<String>> {
+        static_string_vector(&self.value, &|_| true, true)
+    }
+}
+
+/// Apply one parsed NAMESPACE directive to `metadata`, returning `false` if
+/// `directive` is unknown to the static NAMESPACE reducer.
+fn apply_namespace_directive<A: NamespaceArg>(
+    directive: &str,
+    args: &[A],
+    metadata: &mut NamespaceMetadata,
+    unknown_imports: &mut BTreeSet<String>,
+) -> bool {
+    match directive {
+        "useDynLib" => {
+            metadata.native_routine_prefixes.extend(
+                args.iter()
+                    .filter(|arg| arg.arg_name() == Some(".fixes"))
+                    .filter_map(A::static_name)
+                    .filter(|prefix| !prefix.is_empty())
+                    .map(Cow::into_owned),
+            );
+            let registered = args
+                .iter()
+                .any(|arg| arg.arg_name() == Some(".registration") && arg.is_true());
+            metadata.native_registration |= registered;
+            if registered && let Some(library) = args.first().and_then(A::static_name) {
+                let prefix = args.iter().find(|arg| arg.arg_name() == Some(".fixes"));
+                if let Some(prefix) = prefix.map_or(Some(String::new()), |arg| {
+                    arg.static_name().map(Cow::into_owned)
+                }) {
+                    metadata
+                        .registered_native_libraries
+                        .push((library.into_owned(), prefix));
+                }
+            }
+            metadata.native_routines.extend(
+                args.iter()
+                    .skip(1)
+                    .filter(|arg| arg.arg_name().is_none())
+                    .filter_map(A::static_name)
+                    .map(Cow::into_owned),
+            );
+        }
+        "importFrom" => {
+            if let Some(package) = args.first().and_then(A::static_name) {
+                for binding in args.iter().skip(1).filter_map(A::static_name) {
+                    let binding = binding.into_owned();
+                    metadata.imported_bindings.insert(binding.clone());
+                    metadata
+                        .imported_from
+                        .insert(binding, package.as_ref().to_owned());
+                }
+            }
+        }
+        "import" => {
+            // `import(pkg, except = ...)` lists package names positionally;
+            // named arguments such as `except = foo` are exclusions, not
+            // imported packages (#925).
+            let packages: Vec<String> = args
+                .iter()
+                .filter(|arg| arg.arg_name().is_none())
+                .filter_map(A::static_name)
+                .map(Cow::into_owned)
+                .collect();
+            let named: Vec<_> = args.iter().filter(|arg| arg.arg_name().is_some()).collect();
+            let excluded = match named.as_slice() {
+                [] => Some(BTreeSet::new()),
+                [arg] if arg.arg_name() == Some("except") => arg.except_names(),
+                _ => None,
+            };
+            match excluded {
+                Some(excluded) => {
+                    for package in &packages {
+                        if unknown_imports.contains(package) {
+                            continue;
+                        }
+                        metadata
+                            .whole_imports
+                            .entry(package.clone())
+                            .and_modify(|existing| {
+                                existing.retain(|name| excluded.contains(name));
+                            })
+                            .or_insert_with(|| excluded.clone());
+                    }
+                }
+                // An unevaluable `except` may re-import names an earlier or
+                // later known directive excluded, so the package's effective
+                // exclusions are unknown: drop any recorded entry so consumers
+                // fall back conservatively.
+                None => {
+                    unknown_imports.extend(packages.iter().cloned());
+                    for package in &packages {
+                        metadata.whole_imports.remove(package);
+                    }
+                }
+            }
+            metadata.imported_packages.extend(packages);
+        }
+        "export" => {
+            for arg in args {
+                if arg.arg_name().is_some() {
+                    metadata.dynamic_exports = true;
+                    continue;
+                }
+                match arg.export_name() {
+                    Some(name) => {
+                        metadata.exports.insert(name.into_owned());
+                    }
+                    None => metadata.dynamic_exports = true,
+                }
+            }
+        }
+        "exportPattern" => {
+            metadata.export_patterns = true;
+            metadata.dynamic_exports = true;
+        }
+        "exportClass" | "exportClasses" | "exportClassPattern" | "exportMethods" => {
+            metadata.dynamic_exports = true;
+        }
+        "importClassesFrom" | "importMethodsFrom" => {}
+        "S3method" => {
+            if let (Some(generic), Some(class)) = (
+                args.first().and_then(A::static_name),
+                args.get(1).and_then(A::static_name),
+            ) {
+                // `S3method(pkg::generic, class)` registers a method for the
+                // bare generic that calls dispatch through.
+                let generic = generic
+                    .rsplit_once("::")
+                    .map_or(generic.as_ref(), |(_, bare)| bare);
+                let class = class.into_owned();
+                metadata
+                    .s3_methods
+                    .insert((generic.to_owned(), class.clone()));
+                if let Some(fun) = args.get(2).and_then(A::static_name) {
+                    metadata
+                        .s3_method_functions
+                        .insert((generic.to_owned(), class), fun.into_owned());
+                }
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
 /// Fast-path parser for standard R `NAMESPACE` files consisting solely of
 /// static directive calls (`export`, `import`, `importFrom`, `S3method`,
 /// `useDynLib`, `exportPattern`, `exportClass*`, `exportMethods`,
@@ -117,14 +334,6 @@ pub fn parse_namespace_fast(src: &str) -> Option<NamespaceMetadata> {
     let mut pos = 0usize;
     let mut metadata = NamespaceMetadata::default();
     let mut unknown_imports: BTreeSet<String> = BTreeSet::new();
-
-    #[derive(Debug)]
-    enum NsVal<'a> {
-        Name(&'a str),
-        Bool(bool),
-        Null,
-        NameList(Vec<&'a str>),
-    }
 
     fn is_ident_start(b: u8) -> bool {
         b.is_ascii_alphabetic() || b == b'.'
@@ -329,14 +538,12 @@ pub fn parse_namespace_fast(src: &str) -> Option<NamespaceMetadata> {
             let mut arg_name: Option<&str> = None;
             if let Some(ident) = parse_plain_ident(src, &mut pos) {
                 if !is_reserved_word(ident) {
-                    let after_ident = pos;
                     skip_ws_and_comments(bytes, &mut pos);
                     if bytes.get(pos) == Some(&b'=') && bytes.get(pos + 1) != Some(&b'=') {
                         pos += 1;
                         arg_name = Some(ident);
                     } else {
                         pos = arg_start;
-                        let _ = after_ident;
                     }
                 } else {
                     pos = arg_start;
@@ -369,144 +576,8 @@ pub fn parse_namespace_fast(src: &str) -> Option<NamespaceMetadata> {
             return None;
         }
 
-        match directive {
-            "useDynLib" => {
-                let mut registered = false;
-                let mut fixes_arg: Option<&NsVal<'_>> = None;
-                for (name, val) in &args {
-                    if *name == Some(".fixes") {
-                        if let NsVal::Name(prefix) = val
-                            && !prefix.is_empty()
-                        {
-                            metadata
-                                .native_routine_prefixes
-                                .insert((*prefix).to_owned());
-                        }
-                        if fixes_arg.is_none() {
-                            fixes_arg = Some(val);
-                        }
-                    } else if *name == Some(".registration") && matches!(val, NsVal::Bool(true)) {
-                        registered = true;
-                    }
-                }
-                metadata.native_registration |= registered;
-                if registered && let Some((_, NsVal::Name(library))) = args.first() {
-                    let prefix = match fixes_arg {
-                        None => Some(String::new()),
-                        Some(NsVal::Name(p)) => Some((*p).to_owned()),
-                        _ => None,
-                    };
-                    if let Some(prefix) = prefix {
-                        metadata
-                            .registered_native_libraries
-                            .push(((*library).to_owned(), prefix));
-                    }
-                }
-                for (name, val) in args.iter().skip(1) {
-                    if name.is_none()
-                        && let NsVal::Name(routine) = val
-                    {
-                        metadata.native_routines.insert((*routine).to_owned());
-                    }
-                }
-            }
-            "importFrom" => {
-                if let Some((_, NsVal::Name(package))) = args.first() {
-                    for (_, val) in args.iter().skip(1) {
-                        if let NsVal::Name(binding) = val {
-                            metadata.imported_bindings.insert((*binding).to_owned());
-                            metadata
-                                .imported_from
-                                .insert((*binding).to_owned(), (*package).to_owned());
-                        }
-                    }
-                }
-            }
-            "import" => {
-                let packages: Vec<String> = args
-                    .iter()
-                    .filter(|(name, _)| name.is_none())
-                    .filter_map(|(_, val)| match val {
-                        NsVal::Name(pkg) => Some((*pkg).to_owned()),
-                        _ => None,
-                    })
-                    .collect();
-                let named: Vec<_> = args.iter().filter(|(name, _)| name.is_some()).collect();
-                let excluded = match named.as_slice() {
-                    [] => Some(BTreeSet::new()),
-                    [(Some("except"), NsVal::Null)] => Some(BTreeSet::new()),
-                    [(Some("except"), NsVal::Name(one))] => {
-                        Some(BTreeSet::from([(*one).to_owned()]))
-                    }
-                    [(Some("except"), NsVal::NameList(items))] => {
-                        Some(items.iter().map(|s| (*s).to_owned()).collect())
-                    }
-                    _ => None,
-                };
-                match excluded {
-                    Some(excluded) => {
-                        for package in &packages {
-                            if unknown_imports.contains(package) {
-                                continue;
-                            }
-                            metadata
-                                .whole_imports
-                                .entry(package.clone())
-                                .and_modify(|existing| {
-                                    existing.retain(|name| excluded.contains(name));
-                                })
-                                .or_insert_with(|| excluded.clone());
-                        }
-                    }
-                    None => {
-                        unknown_imports.extend(packages.iter().cloned());
-                        for package in &packages {
-                            metadata.whole_imports.remove(package);
-                        }
-                    }
-                }
-                metadata.imported_packages.extend(packages);
-            }
-            "export" => {
-                for (name, val) in &args {
-                    if name.is_some() {
-                        metadata.dynamic_exports = true;
-                        continue;
-                    }
-                    match val {
-                        NsVal::Name(exported) => {
-                            metadata.exports.insert((*exported).to_owned());
-                        }
-                        _ => {
-                            metadata.dynamic_exports = true;
-                        }
-                    }
-                }
-            }
-            "exportPattern" => {
-                metadata.export_patterns = true;
-                metadata.dynamic_exports = true;
-            }
-            "exportClass" | "exportClasses" | "exportClassPattern" | "exportMethods" => {
-                metadata.dynamic_exports = true;
-            }
-            "importClassesFrom" | "importMethodsFrom" => {}
-            "S3method" => {
-                if let (Some((_, NsVal::Name(generic))), Some((_, NsVal::Name(class)))) =
-                    (args.first(), args.get(1))
-                {
-                    let generic = generic.rsplit_once("::").map_or(*generic, |(_, bare)| bare);
-                    metadata
-                        .s3_methods
-                        .insert((generic.to_owned(), (*class).to_owned()));
-                    if let Some((_, NsVal::Name(fun))) = args.get(2) {
-                        metadata
-                            .s3_method_functions
-                            .insert((generic.to_owned(), (*class).to_owned()), (*fun).to_owned());
-                    }
-                }
-            }
-            _ => return None,
+        if !apply_namespace_directive(directive, &args, &mut metadata, &mut unknown_imports) {
+            return None;
         }
     }
     Some(metadata)
@@ -539,148 +610,13 @@ pub fn namespace_metadata(file: &SourceFile) -> NamespaceMetadata {
         } else {
             name.clone()
         };
-        match directive.as_str() {
-            "useDynLib" => {
-                metadata.native_routine_prefixes.extend(
-                    args.iter()
-                        .filter(|arg| arg.name.as_deref() == Some(".fixes"))
-                        .filter_map(|arg| static_name(&arg.value))
-                        .filter(|prefix| !prefix.is_empty()),
-                );
-                let registered = args.iter().any(|arg| {
-                    arg.name.as_deref() == Some(".registration")
-                        && matches!(&arg.value, Expr::Logical(true, _))
-                });
-                metadata.native_registration |= registered;
-                if registered
-                    && let Some(library) = args.first().and_then(|arg| static_name(&arg.value))
-                {
-                    let prefix = args
-                        .iter()
-                        .find(|arg| arg.name.as_deref() == Some(".fixes"));
-                    if let Some(prefix) =
-                        prefix.map_or(Some(String::new()), |arg| static_name(&arg.value))
-                    {
-                        metadata.registered_native_libraries.push((library, prefix));
-                    }
-                }
-                metadata.native_routines.extend(
-                    args.iter()
-                        .skip(1)
-                        .filter(|arg| arg.name.is_none())
-                        .filter_map(|arg| static_name(&arg.value)),
-                );
-            }
-            "importFrom" => {
-                if let Some(package) = args.first().and_then(|arg| static_name(&arg.value)) {
-                    for binding in args
-                        .iter()
-                        .skip(1)
-                        .filter_map(|arg| static_name(&arg.value))
-                    {
-                        metadata.imported_bindings.insert(binding.clone());
-                        metadata.imported_from.insert(binding, package.clone());
-                    }
-                }
-            }
-            "import" => {
-                // `import(pkg, except = ...)` lists package names positionally;
-                // named arguments such as `except = foo` are exclusions, not
-                // imported packages (#925).
-                let packages: Vec<String> = args
-                    .iter()
-                    .filter(|arg| arg.name.is_none())
-                    .filter_map(|arg| static_name(&arg.value))
-                    .collect();
-                let named: Vec<_> = args.iter().filter(|arg| arg.name.is_some()).collect();
-                let excluded = match named.as_slice() {
-                    [] => Some(BTreeSet::new()),
-                    [arg] if arg.name.as_deref() == Some("except") => {
-                        static_except_names(&arg.value)
-                    }
-                    _ => None,
-                };
-                match excluded {
-                    Some(excluded) => {
-                        for package in &packages {
-                            if unknown_imports.contains(package) {
-                                continue;
-                            }
-                            metadata
-                                .whole_imports
-                                .entry(package.clone())
-                                .and_modify(|existing| {
-                                    existing.retain(|name| excluded.contains(name));
-                                })
-                                .or_insert_with(|| excluded.clone());
-                        }
-                    }
-                    // An unevaluable `except` may re-import names an earlier
-                    // or later known directive excluded, so the package's
-                    // effective exclusions are unknown: drop any recorded
-                    // entry so consumers fall back conservatively.
-                    None => {
-                        unknown_imports.extend(packages.iter().cloned());
-                        for package in &packages {
-                            metadata.whole_imports.remove(package);
-                        }
-                    }
-                }
-                metadata.imported_packages.extend(packages);
-            }
-            "export" => {
-                for arg in args {
-                    if arg.name.is_some() {
-                        metadata.dynamic_exports = true;
-                        continue;
-                    }
-                    let decoded = match &arg.value {
-                        Expr::Ident { name, .. } if name.starts_with('`') => {
-                            ry_core::parser::decode_r_quoted_name(name)
-                        }
-                        Expr::Ident { name, .. } | Expr::String(name, _) => Some(name.clone()),
-                        _ => None,
-                    };
-                    match decoded {
-                        Some(name) => {
-                            metadata.exports.insert(name);
-                        }
-                        None => metadata.dynamic_exports = true,
-                    }
-                }
-            }
-            "exportPattern" => {
-                metadata.export_patterns = true;
-                metadata.dynamic_exports = true;
-            }
-            "exportClass" | "exportClasses" | "exportClassPattern" | "exportMethods" => {
-                metadata.dynamic_exports = true;
-            }
-            "importClassesFrom" | "importMethodsFrom" => {}
-            "S3method" => {
-                let generic = args.first().and_then(|arg| static_name(&arg.value));
-                if let (Some(generic), Some(class)) = (
-                    &generic,
-                    args.get(1).and_then(|arg| static_name(&arg.value)),
-                ) {
-                    // `S3method(pkg::generic, class)` registers a method
-                    // for the bare generic that calls dispatch through.
-                    let generic = generic
-                        .rsplit_once("::")
-                        .map_or(generic.as_str(), |(_, bare)| bare);
-                    metadata
-                        .s3_methods
-                        .insert((generic.to_string(), class.clone()));
-                    if let Some(fun) = args.get(2).and_then(|arg| static_name(&arg.value)) {
-                        metadata
-                            .s3_method_functions
-                            .insert((generic.to_string(), class), fun);
-                    }
-                }
-            }
-            _ => {
-                metadata.dynamic_exports = true;
-            }
+        if !apply_namespace_directive(
+            directive.as_str(),
+            args,
+            &mut metadata,
+            &mut unknown_imports,
+        ) {
+            metadata.dynamic_exports = true;
         }
     }
     metadata
@@ -900,17 +836,21 @@ impl<'a> AttachCall<'a> {
     }
 }
 
-/// Statically extract a character vector from an evaluated `include.only` or
-/// `exclude` argument expression. Returns `Some(names)` for string literals,
-/// `NULL`, `character()`, `character(0)` / `character(0L)`, and unshadowed
-/// `c(...)` / `base::c(...)` combinations with no named arguments. Unlike
-/// NAMESPACE `import(..., except = ...)`, bare identifiers are variable reads
-/// and return `None`.
+/// Statically extract a character vector from an evaluated `include.only` /
+/// `exclude` argument expression or a NAMESPACE `import(..., except = ...)`
+/// argument. Returns `Some(names)` for string literals (plus bare identifiers
+/// when `allow_bare_ident` is true), `NULL`, `character()`, `character(0)` /
+/// `character(0L)`, and unshadowed `c(...)` / `base::c(...)` combinations with
+/// no named arguments.
 fn static_string_vector(
     expr: &Expr,
     is_unshadowed: &impl Fn(&str) -> bool,
+    allow_bare_ident: bool,
 ) -> Option<BTreeSet<String>> {
     match expr {
+        Expr::Ident { name, .. } if allow_bare_ident => {
+            Some(BTreeSet::from([unquote_ident(name).to_string()]))
+        }
         Expr::String(name, _) => Some(BTreeSet::from([name.clone()])),
         Expr::Null(_) => Some(BTreeSet::new()),
         Expr::Call { func, args, .. } => {
@@ -928,7 +868,11 @@ fn static_string_vector(
                     if arg.name.is_some() {
                         return None;
                     }
-                    names.extend(static_string_vector(&arg.value, is_unshadowed)?);
+                    names.extend(static_string_vector(
+                        &arg.value,
+                        is_unshadowed,
+                        allow_bare_ident,
+                    )?);
                 }
                 return Some(names);
             }
@@ -955,6 +899,25 @@ fn static_string_vector(
     }
 }
 
+fn invalid_attach_call<'a>(kind: AttachCallKind, has_dots: bool) -> AttachCall<'a> {
+    AttachCall {
+        kind,
+        valid_match: false,
+        has_dots,
+        conflicting_filters: false,
+        package_arg: None,
+        help_arg: None,
+        package: None,
+        character_only: TriBool::Unknown,
+        logical_return: match kind {
+            AttachCallKind::Require => TriBool::True,
+            AttachCallKind::Library => TriBool::Unknown,
+        },
+        attach_required: TriBool::Unknown,
+        selection: AttachmentSelection::Dynamic,
+    }
+}
+
 fn tri_bool_from_arg(arg: Option<&ry_core::ast::Arg>, default: TriBool) -> TriBool {
     match arg {
         None => default,
@@ -977,42 +940,12 @@ pub fn parse_attach_call<'a>(
         .iter()
         .any(|arg| matches!(&arg.value, Expr::Ident { name, .. } if name == "..."));
     if has_dots {
-        return Some(AttachCall {
-            kind,
-            valid_match: false,
-            has_dots: true,
-            conflicting_filters: false,
-            package_arg: None,
-            help_arg: None,
-            package: None,
-            character_only: TriBool::Unknown,
-            logical_return: match kind {
-                AttachCallKind::Require => TriBool::True,
-                AttachCallKind::Library => TriBool::Unknown,
-            },
-            attach_required: TriBool::Unknown,
-            selection: AttachmentSelection::Dynamic,
-        });
+        return Some(invalid_attach_call(kind, true));
     }
     let formals = kind.formals();
     let matched = ry_core::args::match_arguments(formals, args);
     if !matched.is_one_to_one() {
-        return Some(AttachCall {
-            kind,
-            valid_match: false,
-            has_dots: false,
-            conflicting_filters: false,
-            package_arg: None,
-            help_arg: None,
-            package: None,
-            character_only: TriBool::Unknown,
-            logical_return: match kind {
-                AttachCallKind::Require => TriBool::True,
-                AttachCallKind::Library => TriBool::Unknown,
-            },
-            attach_required: TriBool::Unknown,
-            selection: AttachmentSelection::Dynamic,
-        });
+        return Some(invalid_attach_call(kind, false));
     }
     let bound = |formal: &str| -> Option<usize> {
         let formal_index = formals.iter().position(|candidate| *candidate == formal)?;
@@ -1049,15 +982,18 @@ pub fn parse_attach_call<'a>(
     } else {
         match (include_only_arg, exclude_arg) {
             (None, None) => AttachmentSelection::All,
-            (Some(idx), None) => static_string_vector(&args[idx].value, &is_unshadowed).map_or(
-                AttachmentSelection::Dynamic,
-                AttachmentSelection::IncludeOnly,
-            ),
-            (None, Some(idx)) => match static_string_vector(&args[idx].value, &is_unshadowed) {
-                Some(names) if names.is_empty() => AttachmentSelection::All,
-                Some(names) => AttachmentSelection::Exclude(names),
-                None => AttachmentSelection::Dynamic,
-            },
+            (Some(idx), None) => static_string_vector(&args[idx].value, &is_unshadowed, false)
+                .map_or(
+                    AttachmentSelection::Dynamic,
+                    AttachmentSelection::IncludeOnly,
+                ),
+            (None, Some(idx)) => {
+                match static_string_vector(&args[idx].value, &is_unshadowed, false) {
+                    Some(names) if names.is_empty() => AttachmentSelection::All,
+                    Some(names) => AttachmentSelection::Exclude(names),
+                    None => AttachmentSelection::Dynamic,
+                }
+            }
             (Some(_), Some(_)) => unreachable!("checked conflicting_filters above"),
         }
     };
@@ -1141,6 +1077,32 @@ pub fn stmts_attached_packages(
     };
     let mut seen_conditional = BTreeSet::new();
 
+    fn record_nested_node(
+        node: AstNode<'_>,
+        user_stubs: &BTreeMap<String, Typeshed>,
+        has_detach: bool,
+        locked: &BTreeSet<String>,
+        seen_conditional: &mut BTreeSet<String>,
+        selections: &mut BTreeMap<String, AttachmentSelection>,
+    ) -> ControlFlow<(), Descend> {
+        if let AstNode::Expr(Expr::Call { func, args, .. }) = node
+            && let Some(name) = call_head_name(func)
+            && let Some(call) = parse_attach_call(name, args, |_| true)
+        {
+            for (package, selection) in call.attached_entries(user_stubs) {
+                if !has_detach && locked.contains(package) {
+                    continue;
+                }
+                seen_conditional.insert(package.to_string());
+                selections
+                    .entry(package.to_string())
+                    .and_modify(|existing| *existing = existing.join(&selection))
+                    .or_insert(selection);
+            }
+        }
+        ControlFlow::Continue(Descend::Into)
+    }
+
     fn record_nested_expr(
         expr: &Expr,
         user_stubs: &BTreeMap<String, Typeshed>,
@@ -1150,22 +1112,14 @@ pub fn stmts_attached_packages(
         selections: &mut BTreeMap<String, AttachmentSelection>,
     ) {
         let _ = ry_core::walk::walk_expr(expr, Walk::ALL, |node: AstNode<'_>, _: usize| {
-            if let AstNode::Expr(Expr::Call { func, args, .. }) = node
-                && let Some(name) = call_head_name(func)
-                && let Some(call) = parse_attach_call(name, args, |_| true)
-            {
-                for (package, selection) in call.attached_entries(user_stubs) {
-                    if !has_detach && locked.contains(package) {
-                        continue;
-                    }
-                    seen_conditional.insert(package.to_string());
-                    selections
-                        .entry(package.to_string())
-                        .and_modify(|existing| *existing = existing.join(&selection))
-                        .or_insert(selection);
-                }
-            }
-            ControlFlow::<(), Descend>::Continue(Descend::Into)
+            record_nested_node(
+                node,
+                user_stubs,
+                has_detach,
+                locked,
+                seen_conditional,
+                selections,
+            )
         });
     }
 
@@ -1285,25 +1239,14 @@ pub fn stmts_attached_packages(
                         std::slice::from_ref(stmt),
                         Walk::ALL,
                         |node: AstNode<'_>, _: usize| {
-                            if let AstNode::Expr(Expr::Call { func, args, .. }) = node
-                                && let Some(name) = call_head_name(func)
-                                && let Some(call) = parse_attach_call(name, args, |_| true)
-                            {
-                                for (package, selection) in call.attached_entries(user_stubs) {
-                                    if !has_detach && locked.contains(package) {
-                                        continue;
-                                    }
-                                    seen_conditional.insert(package.to_string());
-                                    result
-                                        .selections
-                                        .entry(package.to_string())
-                                        .and_modify(|existing| {
-                                            *existing = existing.join(&selection)
-                                        })
-                                        .or_insert(selection);
-                                }
-                            }
-                            ControlFlow::<(), Descend>::Continue(Descend::Into)
+                            record_nested_node(
+                                node,
+                                user_stubs,
+                                has_detach,
+                                locked,
+                                seen_conditional,
+                                &mut result.selections,
+                            )
                         },
                     );
                 }
@@ -1329,27 +1272,6 @@ pub fn file_attached_packages(
     pre_attached: &BTreeSet<String>,
 ) -> FileAttachedPackages {
     stmts_attached_packages(&file.stmts, user_stubs, pre_attached)
-}
-
-/// Find packages attached by `library()` or `require()` calls.
-///
-/// `requireNamespace()` is deliberately excluded: it makes `pkg::name`
-/// available but does not place `name` on R's search path. Walks every
-/// subtree including function bodies: an attachment counts wherever the
-/// call appears.
-pub fn attached_packages(file: &SourceFile) -> HashSet<String> {
-    let mut packages = HashSet::new();
-    let _ = walk_stmts(&file.stmts, Walk::ALL, |node: AstNode<'_>, _: usize| {
-        if let AstNode::Expr(Expr::Call { func, args, .. }) = node
-            && let Some(name) = call_head_name(func)
-            && let Some(call) = parse_attach_call(name, args, |_| true)
-            && let Some(package) = call.package
-        {
-            packages.insert(package.to_string());
-        }
-        ControlFlow::<(), Descend>::Continue(Descend::Into)
-    });
-    packages
 }
 
 /// Transparent base wrappers that unconditionally evaluate their expression
@@ -1381,47 +1303,6 @@ fn unquote_ident(name: &str) -> &str {
         .unwrap_or(name)
 }
 
-/// Statically extract the excluded binding names from an `import(..., except = ...)`
-/// argument. Returns `Some(empty)` for provably empty exclusions (`NULL`,
-/// `character(0)`, `character()`, `c()`), and `None` when the expression
-/// cannot be evaluated statically.
-fn static_except_names(expr: &Expr) -> Option<BTreeSet<String>> {
-    match expr {
-        Expr::Ident { name, .. } => Some(BTreeSet::from([unquote_ident(name).to_string()])),
-        Expr::String(name, _) => Some(BTreeSet::from([name.clone()])),
-        Expr::Null(_) => Some(BTreeSet::new()),
-        Expr::Call { func, args, .. } => {
-            let Expr::Ident { name, .. } = func.as_ref() else {
-                return None;
-            };
-            match name.as_str() {
-                "c" | "base::c" => {
-                    let mut names = BTreeSet::new();
-                    for arg in args {
-                        if arg.name.is_some() {
-                            return None;
-                        }
-                        names.extend(static_except_names(&arg.value)?);
-                    }
-                    Some(names)
-                }
-                "character" | "base::character" => match args.as_slice() {
-                    [] => Some(BTreeSet::new()),
-                    [arg]
-                        if (arg.name.is_none() || arg.name.as_deref() == Some("length"))
-                            && matches!(arg.value, Expr::Integer(0, _) | Expr::Double(0.0, _)) =>
-                    {
-                        Some(BTreeSet::new())
-                    }
-                    _ => None,
-                },
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1429,8 +1310,13 @@ mod tests {
     fn assert_exact(src: &str, expected: &[&str]) {
         let mut parser = ry_core::RParser::new().unwrap();
         let file = parser.parse("attach_test.R", src).unwrap();
-        let expected: HashSet<String> = expected.iter().map(|name| name.to_string()).collect();
-        assert_eq!(attached_packages(&file), expected, "attached from `{src}`");
+        let expected: BTreeSet<String> = expected.iter().map(|name| name.to_string()).collect();
+        let actual: BTreeSet<String> =
+            file_attached_packages(&file, &BTreeMap::new(), &BTreeSet::new())
+                .selections
+                .into_keys()
+                .collect();
+        assert_eq!(actual, expected, "attached from `{src}`");
     }
 
     /// An attachment counts wherever the call appears: the walker uses

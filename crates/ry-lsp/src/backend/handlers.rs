@@ -192,8 +192,6 @@ impl Backend {
         if state.docs.change(&uri, params.content_changes, version) {
             state.diag_generation = state.diag_generation.wrapping_add(1);
             self.send(Work::Publish(path));
-            #[cfg(feature = "test-util")]
-            crate::test_seam::signal(Seam::DidChange);
         }
     }
 

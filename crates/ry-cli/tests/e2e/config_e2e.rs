@@ -35,48 +35,80 @@ fn ry_check(path: &Path) -> CliOutput {
     check().arg(path).run()
 }
 
-/// User stubs load from config-relative `typeshed` dirs, a `--typeshed` dir
-/// wins over the config's, and a malformed stub warns without hiding a
-/// valid sibling. Each case only resolves `bar()` through the integer stub.
+/// User stubs load from config-relative `typeshed` dirs (even when checked
+/// from a subdirectory), a `--typeshed` dir wins over the config's, and a
+/// malformed stub warns without hiding a valid sibling. Each positive case
+/// asserts a stub-dependent `RY040` (`bar() + 1L` with a `character` stub),
+/// which cannot fire if stub loading silently fails.
 #[test]
 fn user_stub_dirs_resolve_relative_to_config_and_cli_wins() {
     let integer = stub("foo", "bar", "integer");
     let character = stub("foo", "bar", "character");
-    // (files besides use.R, extra args, stub warning naming a file)
-    let cases: [(Files, &[&str], Option<&str>); 3] = [
+    // (files besides sub/use.R, extra args from sub/, expect RY040, stub warning naming a file)
+    let cases: [(Files, &[&str], bool, Option<&str>); 4] = [
+        // Config-relative `typeshed = ["stubs"]` resolves relative to `ry.toml`, not `sub/`.
         (
             &[
                 ("ry.toml", b"typeshed = [\"stubs\"]\n"),
-                ("stubs/foo.json", integer.as_bytes()),
+                ("stubs/foo.json", character.as_bytes()),
             ],
             &[],
+            true,
             None,
         ),
+        // CLI `--typeshed` (character) overrides config's integer stub -> emits RY040.
+        (
+            &[
+                ("ry.toml", b"typeshed = [\"config-stubs\"]\n"),
+                ("config-stubs/foo.json", integer.as_bytes()),
+                ("cli-stubs/foo.json", character.as_bytes()),
+            ],
+            &["--typeshed", "../cli-stubs"],
+            true,
+            None,
+        ),
+        // CLI `--typeshed` (integer) overrides config's character stub -> clean.
         (
             &[
                 ("ry.toml", b"typeshed = [\"config-stubs\"]\n"),
                 ("config-stubs/foo.json", character.as_bytes()),
                 ("cli-stubs/foo.json", integer.as_bytes()),
             ],
-            &["--typeshed", "cli-stubs"],
+            &["--typeshed", "../cli-stubs"],
+            false,
             None,
         ),
+        // Malformed sibling stub warns without hiding valid `foo.json` (character -> RY040).
         (
             &[
                 ("ry.toml", b"typeshed = [\"stubs\"]\n"),
                 ("stubs/bad.json", b"not json"),
-                ("stubs/foo.json", integer.as_bytes()),
+                ("stubs/foo.json", character.as_bytes()),
             ],
             &[],
+            true,
             Some("bad.json"),
         ),
     ];
-    for (files, args, warning) in cases {
+    for (files, args, expect_ry040, warning) in cases {
         let tmp = tempfile::tempdir().unwrap();
         write(tmp.path(), files);
-        write(tmp.path(), &[("use.R", b"library(foo)\nx <- bar() + 1L\n")]);
-        let output = check_in(tmp.path(), &[args, &["use.R"]].concat());
-        assert!(output.stdout().is_empty(), "{args:?}: {output:?}");
+        write(
+            tmp.path(),
+            &[("sub/use.R", b"library(foo)\nx <- bar() + 1L\n")],
+        );
+        let sub = tmp.path().join("sub");
+        let output = check_in(&sub, &[args, &["use.R"]].concat());
+        if expect_ry040 {
+            assert!(!output.success(), "{args:?}: {output:?}");
+            assert!(
+                output.stdout().contains("RY040"),
+                "expected stub-driven RY040 for {args:?}: {output:?}"
+            );
+        } else {
+            assert!(output.success(), "{args:?}: {output:?}");
+            assert!(output.stdout().is_empty(), "{args:?}: {output:?}");
+        }
         let warned = output.stderr().contains("ry: warning:");
         assert_eq!(warned, warning.is_some(), "{args:?}: {output:?}");
         if let Some(file) = warning {

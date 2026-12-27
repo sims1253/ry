@@ -180,9 +180,6 @@ jobs:
           pkg_name=$(jq -r '.name' editors/code/package.json)
           ext_id="${pkg_publisher}.${pkg_name}"
 
-          # Extract RY_EXTENSION_ID from constants.ts
-          ts_id=$(grep 'RY_EXTENSION_ID' editors/code/src/common/constants.ts | sed 's/.*= "//;s/".*//')
-
           # Extract from README marketplace link
           readme_id=$(grep -oP 'itemName=\K[^")\s]+' README.md | head -1)
 
@@ -191,15 +188,10 @@ jobs:
           perf_id=$(grep -oP 'getExtension\("\K[^"]+' editors/code/test/performance.cjs)
 
           echo "package.json: ${ext_id}"
-          echo "constants.ts: ${ts_id}"
           echo "README.md:    ${readme_id}"
           echo "e2e.test.ts:  ${e2e_id}"
           echo "performance:  ${perf_id}"
 
-          if [[ "${ext_id}" != "${ts_id}" ]]; then
-            echo "ERROR: package.json (${ext_id}) != constants.ts (${ts_id})"
-            exit 1
-          fi
           if [[ "${ext_id}" != "${readme_id}" ]]; then
             echo "ERROR: package.json (${ext_id}) != README.md (${readme_id})"
             exit 1

@@ -38,9 +38,7 @@ pub fn unquote_r_string(raw: &str) -> String {
     process_r_escapes(inner)
 }
 
-/// Decode a quoted R argument name. `Arg::name` retains the source token,
-/// unlike `Expr::String`, so callers that use names as binding identities
-/// must not compare its raw backticks or escapes with runtime names.
+/// Decode a quoted or backticked R name token into its runtime spelling.
 /// Return `None` when the tolerant escape decoder cannot prove the name.
 pub fn decode_r_quoted_name(raw: &str) -> Option<String> {
     let bytes = raw.as_bytes();
@@ -89,8 +87,6 @@ fn has_unescaped_unicode_escape(inner: &str) -> bool {
 /// `"backslash-n + multibyte char` where the trailing byte is inside
 /// a multi-byte character).
 ///
-/// Both `lower_namespace` and `unquote_r_string` call this helper so the
-/// two string-stripping call sites share one boundary-safe code path.
 /// Escape processing is NOT performed here; callers that need
 /// R escape handling apply it to the returned slice.
 fn strip_quotes_at_boundaries(raw: &str) -> &str {

@@ -164,7 +164,7 @@ The `registry` dispatch input defaults to `both`; select `marketplace` or
 ### Prerequisites
 
 - Marketplace identity verified: `scholzmx.ry-checker` across `package.json`,
-  `constants.ts`, `README.md`, and both test-suite `getExtension` lookups
+  `README.md`, and both test-suite `getExtension` lookups
   (enforced by the `publisher-consistency` job). The release workflow packages
   Open VSX separately as `scholzmx.ry`, preserving its existing listing.
 - Core binary release tag exists with verified artifacts.

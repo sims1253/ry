@@ -132,31 +132,8 @@ fn custom_typeshed_value(stubs: &BTreeMap<String, ry_typeshed::Typeshed>) -> Val
     json!(packages)
 }
 
-pub(crate) fn source_span(source: &str, span: Span) -> Value {
-    if span.start > span.end
-        || span.end > source.len()
-        || !source.is_char_boundary(span.start)
-        || !source.is_char_boundary(span.end)
-    {
-        return Value::Null;
-    }
-    let position = |offset| {
-        let before = &source[..offset];
-        let line_start = before.rfind('\n').map_or(0, |index| index + 1);
-        [
-            before.bytes().filter(|byte| *byte == b'\n').count() + 1,
-            source[line_start..offset].chars().count() + 1,
-        ]
-    };
-    json!({
-        "bytes": [span.start, span.end],
-        "start": position(span.start),
-        "end": position(span.end),
-    })
-}
-
-/// [`source_span`] for many spans of one source: line starts are indexed
-/// once instead of rescanning from the file start for each span.
+/// Indexed line-start table for formatting many [`Span`]s of one source
+/// without rescanning from byte 0 on each span.
 pub(crate) struct SourceSpans<'s> {
     source: &'s str,
     line_starts: Vec<usize>,
@@ -205,6 +182,7 @@ fn scope_kind(kind: ScopeRecordKind) -> &'static str {
 }
 
 fn export_scopes(file: &SourceFile, mut records: Vec<ScopeRecord>) -> Vec<Value> {
+    let spans = SourceSpans::new(&file.source);
     records.sort_by_key(|record| (record.span.start, record.span.end, scope_kind(record.kind)));
     records.dedup_by(|a, b| a.kind == b.kind && a.span == b.span);
     let mut function_locals = HashMap::new();
@@ -237,7 +215,7 @@ fn export_scopes(file: &SourceFile, mut records: Vec<ScopeRecord>) -> Vec<Value>
             };
             let span = site
                 .filter(|span| span.start < span.end)
-                .map(|span| source_span(&file.source, span))
+                .map(|span| spans.span(span))
                 .unwrap_or(Value::Null);
             let callee_alias = record
                 .scope
@@ -268,7 +246,7 @@ fn export_scopes(file: &SourceFile, mut records: Vec<ScopeRecord>) -> Vec<Value>
             "snapshot_kind": "scope_exit",
             "span": if record.kind == ScopeRecordKind::Top ||
                 (record.span.start < record.span.end && function_locals.contains_key(&record.span.start)) {
-                source_span(&file.source, record.span)
+                spans.span(record.span)
             } else { Value::Null },
             "data_mask_unknown": record.scope.data_mask_unknown,
             "search_path_unknown": record.scope.search_path_unknown,
@@ -280,6 +258,7 @@ fn export_scopes(file: &SourceFile, mut records: Vec<ScopeRecord>) -> Vec<Value>
 
 fn export_references(file: &SourceFile, facts: ry_checker::ReferenceFacts) -> (Value, Value) {
     use ry_checker::{ReferenceDefinitionKind, ReferenceResolution};
+    let spans = SourceSpans::new(&file.source);
     let definitions: Vec<_> = facts
         .definitions
         .into_iter()
@@ -291,14 +270,14 @@ fn export_references(file: &SourceFile, facts: ry_checker::ReferenceFacts) -> (V
                     ReferenceDefinitionKind::Assignment => "assignment",
                     ReferenceDefinitionKind::Formal => "formal",
                 },
-                "scope_span": source_span(&file.source, definition.scope_span),
-                "span": source_span(&file.source, definition.span),
+                "scope_span": spans.span(definition.scope_span),
+                "span": spans.span(definition.span),
             })
         })
         .collect();
     let references: Vec<_> = facts.references.into_iter().map(|reference| json!({
         "name": reference.name,
-        "span": source_span(&file.source, reference.span),
+        "span": spans.span(reference.span),
         "snapshot_kind": "reference",
         "resolution_status": match reference.resolution {
             ReferenceResolution::Resolved => "resolved",
@@ -312,8 +291,8 @@ fn export_references(file: &SourceFile, facts: ry_checker::ReferenceFacts) -> (V
         "blocker": reference.blocker.map(|blocker| json!({
             "kind": blocker.kind,
             "cause": blocker.cause,
-            "span": blocker.span.map(|span| source_span(&file.source, span)),
-            "scope_span": source_span(&file.source, blocker.scope_span),
+            "span": blocker.span.map(|span| spans.span(span)),
+            "scope_span": spans.span(blocker.scope_span),
         })),
     })).collect();
     (json!(definitions), json!(references))
@@ -698,28 +677,37 @@ mod tests {
 
     #[test]
     fn invalid_byte_boundaries_never_become_source_spans() {
-        assert!(source_span("é", Span::new(1, 2, 0, 1)).is_null());
-        assert!(source_span("x", Span::new(0, 2, 0, 0)).is_null());
-        assert!(source_span("x", Span::new(1, 0, 0, 1)).is_null());
-        assert_eq!(
-            source_span("é", Span::new(0, 2, 0, 0))["end"],
-            json!([1, 2])
-        );
+        let accented = SourceSpans::new("é");
+        let ascii = SourceSpans::new("x");
+        assert!(accented.span(Span::new(1, 2, 0, 1)).is_null());
+        assert!(ascii.span(Span::new(0, 2, 0, 0)).is_null());
+        assert!(ascii.span(Span::new(1, 0, 0, 1)).is_null());
+        assert_eq!(accented.span(Span::new(0, 2, 0, 0))["end"], json!([1, 2]));
     }
 
     #[test]
-    fn indexed_spans_match_source_span() {
+    fn indexed_spans_compute_multiline_utf8_positions() {
         let source = "a <- 1\nnaïve <- f(x)\n\n  g()\n";
         let spans = SourceSpans::new(source);
-        for start in 0..=source.len() {
-            for end in start.saturating_sub(1)..=source.len() + 1 {
-                let span = Span::new(start, end, 0, 0);
-                assert_eq!(
-                    spans.span(span),
-                    source_span(source, span),
-                    "{start}..{end}"
-                );
-            }
-        }
+        let naive_start = source.find("naïve").unwrap();
+        let naive_end = naive_start + "naïve".len();
+        assert_eq!(
+            spans.span(Span::new(naive_start, naive_end, 0, 0)),
+            json!({
+                "bytes": [naive_start, naive_end],
+                "start": [2, 1],
+                "end": [2, 6],
+            })
+        );
+        let g_start = source.find("g()").unwrap();
+        let g_end = g_start + 3;
+        assert_eq!(
+            spans.span(Span::new(g_start, g_end, 0, 0)),
+            json!({
+                "bytes": [g_start, g_end],
+                "start": [4, 3],
+                "end": [4, 6],
+            })
+        );
     }
 }

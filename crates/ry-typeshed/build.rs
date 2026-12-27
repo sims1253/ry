@@ -17,7 +17,6 @@ struct Flags {
     format_template: bool,
     eval: bool,
     schema_semantics: bool,
-    assertion: bool,
     attaches: bool,
     datasets: bool,
 }
@@ -57,7 +56,6 @@ fn scan_flags(json: &str) -> Flags {
         schema_semantics: json.contains("\"schema_effect\"")
             || json.contains("\"data_mask\"")
             || json.contains("\"tidy_select\""),
-        assertion: json.contains("\"assertion\""),
         attaches: json.contains("\"attaches\""),
         datasets: json.contains("\"datasets\""),
     }
@@ -417,16 +415,13 @@ fn main() {
     for (name, flags) in &packages {
         let blob = format!("{name}.json.deflate");
         specs.push_str(&format!(
-            "PackageSpec::new({name:?}, include_bytes!({blob:?}), StubFlags {{ injects: {}, captures_promise: {}, s3_methods: {}, partial: {}, network_call: {}, format_template: {}, eval: {}, schema_semantics: {}, assertion: {}, attaches: {}, datasets: {} }}),\n",
+            "PackageSpec::new({name:?}, include_bytes!({blob:?}), StubFlags {{ injects: {}, s3_methods: {}, partial: {}, network_call: {}, format_template: {}, schema_semantics: {}, attaches: {}, datasets: {} }}),\n",
             flags.injects,
-            flags.captures_promise,
             flags.s3_methods,
             flags.partial,
             flags.network_call,
             flags.format_template,
-            flags.eval,
             flags.schema_semantics,
-            flags.assertion,
             flags.attaches,
             flags.datasets,
         ));
@@ -435,24 +430,8 @@ fn main() {
     emit_filtered_slice(&mut specs, "PACKAGES_WITH_INJECTS", &packages, |f| {
         f.injects
     });
-    emit_filtered_slice(
-        &mut specs,
-        "PACKAGES_WITH_CAPTURES_PROMISE",
-        &packages,
-        |f| f.captures_promise,
-    );
     emit_filtered_slice(&mut specs, "PACKAGES_WITH_S3_METHODS", &packages, |f| {
         f.s3_methods
-    });
-    emit_filtered_slice(&mut specs, "PACKAGES_WITH_EVAL", &packages, |f| f.eval);
-    emit_filtered_slice(
-        &mut specs,
-        "PACKAGES_WITH_SCHEMA_SEMANTICS",
-        &packages,
-        |f| f.schema_semantics,
-    );
-    emit_filtered_slice(&mut specs, "PACKAGES_WITH_ASSERTION", &packages, |f| {
-        f.assertion
     });
     specs.push_str("static EMBEDDED_EVAL_FUNCTIONS: &[(&str, &[&str])] = &[\n");
     for (fn_name, mut pkgs) in eval_functions {

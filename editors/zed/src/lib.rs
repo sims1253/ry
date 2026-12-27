@@ -216,96 +216,63 @@ mod test {
     /// `ry-cli-<target>` but the binary inside is `ry`.
     #[test]
     fn test_github_release_details() {
-        // --- macOS (aarch64) ---
-        assert_eq!(
-            GithubReleaseDetails::new(
-                zed_extension_api::Os::Mac,
-                zed_extension_api::Architecture::Aarch64,
-                String::from("0.8.0"),
-            ),
-            GithubReleaseDetails {
-                asset_name: String::from("ry-cli-aarch64-apple-darwin.tar.gz"),
-                downloaded_file_type: zed_extension_api::DownloadedFileType::GzipTar,
-                downloaded_directory: String::from("ry-0.8.0"),
-                downloaded_binary_path: String::from("ry-0.8.0/ry-cli-aarch64-apple-darwin/ry")
-            }
-        );
+        use zed_extension_api::{Architecture, DownloadedFileType, Os};
 
-        // --- macOS (x86_64) ---
-        assert_eq!(
-            GithubReleaseDetails::new(
-                zed_extension_api::Os::Mac,
-                zed_extension_api::Architecture::X8664,
-                String::from("0.8.0"),
+        let cases = [
+            (
+                Os::Mac,
+                Architecture::Aarch64,
+                "ry-cli-aarch64-apple-darwin.tar.gz",
+                DownloadedFileType::GzipTar,
+                "ry-0.8.0/ry-cli-aarch64-apple-darwin/ry",
             ),
-            GithubReleaseDetails {
-                asset_name: String::from("ry-cli-x86_64-apple-darwin.tar.gz"),
-                downloaded_file_type: zed_extension_api::DownloadedFileType::GzipTar,
-                downloaded_directory: String::from("ry-0.8.0"),
-                downloaded_binary_path: String::from("ry-0.8.0/ry-cli-x86_64-apple-darwin/ry")
-            }
-        );
+            (
+                Os::Mac,
+                Architecture::X8664,
+                "ry-cli-x86_64-apple-darwin.tar.gz",
+                DownloadedFileType::GzipTar,
+                "ry-0.8.0/ry-cli-x86_64-apple-darwin/ry",
+            ),
+            (
+                Os::Linux,
+                Architecture::Aarch64,
+                "ry-cli-aarch64-unknown-linux-gnu.tar.gz",
+                DownloadedFileType::GzipTar,
+                "ry-0.8.0/ry-cli-aarch64-unknown-linux-gnu/ry",
+            ),
+            (
+                Os::Linux,
+                Architecture::X8664,
+                "ry-cli-x86_64-unknown-linux-gnu.tar.gz",
+                DownloadedFileType::GzipTar,
+                "ry-0.8.0/ry-cli-x86_64-unknown-linux-gnu/ry",
+            ),
+            (
+                Os::Windows,
+                Architecture::Aarch64,
+                "ry-cli-aarch64-pc-windows-msvc.zip",
+                DownloadedFileType::Zip,
+                "ry-0.8.0/ry.exe",
+            ),
+            (
+                Os::Windows,
+                Architecture::X8664,
+                "ry-cli-x86_64-pc-windows-msvc.zip",
+                DownloadedFileType::Zip,
+                "ry-0.8.0/ry.exe",
+            ),
+        ];
 
-        // --- Linux (aarch64) ---
-        assert_eq!(
-            GithubReleaseDetails::new(
-                zed_extension_api::Os::Linux,
-                zed_extension_api::Architecture::Aarch64,
-                String::from("0.8.0"),
-            ),
-            GithubReleaseDetails {
-                asset_name: String::from("ry-cli-aarch64-unknown-linux-gnu.tar.gz"),
-                downloaded_file_type: zed_extension_api::DownloadedFileType::GzipTar,
-                downloaded_directory: String::from("ry-0.8.0"),
-                downloaded_binary_path: String::from(
-                    "ry-0.8.0/ry-cli-aarch64-unknown-linux-gnu/ry"
-                )
-            }
-        );
-
-        // --- Linux (x86_64) ---
-        assert_eq!(
-            GithubReleaseDetails::new(
-                zed_extension_api::Os::Linux,
-                zed_extension_api::Architecture::X8664,
-                String::from("0.8.0"),
-            ),
-            GithubReleaseDetails {
-                asset_name: String::from("ry-cli-x86_64-unknown-linux-gnu.tar.gz"),
-                downloaded_file_type: zed_extension_api::DownloadedFileType::GzipTar,
-                downloaded_directory: String::from("ry-0.8.0"),
-                downloaded_binary_path: String::from("ry-0.8.0/ry-cli-x86_64-unknown-linux-gnu/ry")
-            }
-        );
-
-        // --- Windows (aarch64) ---
-        assert_eq!(
-            GithubReleaseDetails::new(
-                zed_extension_api::Os::Windows,
-                zed_extension_api::Architecture::Aarch64,
-                String::from("0.8.0"),
-            ),
-            GithubReleaseDetails {
-                asset_name: String::from("ry-cli-aarch64-pc-windows-msvc.zip"),
-                downloaded_file_type: zed_extension_api::DownloadedFileType::Zip,
-                downloaded_directory: String::from("ry-0.8.0"),
-                downloaded_binary_path: String::from("ry-0.8.0/ry.exe")
-            }
-        );
-
-        // --- Windows (x86_64) ---
-        assert_eq!(
-            GithubReleaseDetails::new(
-                zed_extension_api::Os::Windows,
-                zed_extension_api::Architecture::X8664,
-                String::from("0.8.0"),
-            ),
-            GithubReleaseDetails {
-                asset_name: String::from("ry-cli-x86_64-pc-windows-msvc.zip"),
-                downloaded_file_type: zed_extension_api::DownloadedFileType::Zip,
-                downloaded_directory: String::from("ry-0.8.0"),
-                downloaded_binary_path: String::from("ry-0.8.0/ry.exe")
-            }
-        );
+        for (os, arch, asset_name, downloaded_file_type, downloaded_binary_path) in cases {
+            assert_eq!(
+                GithubReleaseDetails::new(os, arch, String::from("0.8.0")),
+                GithubReleaseDetails {
+                    asset_name: String::from(asset_name),
+                    downloaded_file_type,
+                    downloaded_directory: String::from("ry-0.8.0"),
+                    downloaded_binary_path: String::from(downloaded_binary_path),
+                }
+            );
+        }
     }
 }

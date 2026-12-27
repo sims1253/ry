@@ -20,8 +20,10 @@ pub const STANDARD_PACKAGES: &[&str] = &[
     "utils",
 ];
 
+/// FxHash-style 64-bit hasher (the rustc-hash algorithm) for internal maps
+/// keyed by short R identifiers and package/symbol names.
 #[derive(Default)]
-pub(crate) struct FxHasher(u64);
+pub struct FxHasher(u64);
 
 impl FxHasher {
     const K: u64 = 0x517c_c1b7_2722_0a95;
@@ -60,6 +62,21 @@ impl Hasher for FxHasher {
     #[inline]
     fn write_u8(&mut self, i: u8) {
         self.add(u64::from(i));
+    }
+
+    #[inline]
+    fn write_u16(&mut self, i: u16) {
+        self.add(u64::from(i));
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.add(u64::from(i));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.add(i);
     }
 
     #[inline]

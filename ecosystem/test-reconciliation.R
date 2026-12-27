@@ -6,7 +6,6 @@
 # fixtures and asserts the exit status for each combination of finding status
 # and delta direction.
 
-suppressPackageStartupChars <- function(x) x
 library(jsonlite)
 
 repo_root <- normalizePath(Sys.getenv("RY_REPO_ROOT", "."), mustWork = TRUE)
@@ -14,7 +13,6 @@ source(file.path(repo_root, "ecosystem", "reconcile.R"))
 
 tmp <- tempfile()
 dir.create(tmp)
-on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
 
 write_report <- function(package, entries, report_prefix = "") {
   path <- file.path(tmp, paste0(report_prefix, package, ".root.txt"))

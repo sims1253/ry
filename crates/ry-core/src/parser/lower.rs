@@ -164,14 +164,8 @@ impl RParser {
     /// Lower an `if_statement` in expression position (e.g. the RHS of
     /// `x <- if (cond) 1L else 2L`). Unlike `lower_if` which produces a
     /// `Stmt::If`, this produces an `Expr::If` whose branches are
-    /// lowered as expressions (the last expression in a braced body
-    /// becomes the branch's value).
-    ///
-    /// Side effects in intermediate statements within a braced branch
-    /// (e.g. `if (cond) { y <- 1; y + 1 }`) are NOT walked for
-    /// diagnostics in this path. Users who need full diagnostics should
-    /// use the statement form. The type inference is correct regardless
-    /// (the branch type is the last expression's type).
+    /// lowered as expressions (braced branches lower to `Expr::Block`
+    /// so intermediate statements remain intact for checking).
     fn lower_if_expr<'t>(
         &self,
         n: Node<'t>,
@@ -507,7 +501,7 @@ impl RParser {
             NodeKind::Call => self.lower_call(n, src, ids, cursors, depth),
             NodeKind::BinaryOperator => self.lower_binary(n, src, ids, cursors, depth),
             NodeKind::ExtractOperator => self.lower_extract(n, src, ids, cursors, depth),
-            NodeKind::NamespaceOperator => self.lower_namespace(n, src, ids, cursors),
+            NodeKind::NamespaceOperator => self.lower_namespace(n, src, ids),
             NodeKind::UnaryOperator => self.lower_unary(n, src, ids, cursors, depth),
             NodeKind::Subset => self.lower_index(n, src, ids, cursors, depth, IndexKind::Single),
             NodeKind::Subset2 => self.lower_index(n, src, ids, cursors, depth, IndexKind::Double),
@@ -883,13 +877,7 @@ impl RParser {
     /// Both `::` (exported) and `:::` (internal/unexported) are
     /// preserved. Quoted namespace components carry their semantic R names;
     /// the span retains their original source spelling.
-    fn lower_namespace<'t>(
-        &self,
-        n: Node<'t>,
-        src: &str,
-        ids: &GrammarIds,
-        cursors: &mut CursorPool<'t>,
-    ) -> Option<Expr> {
+    fn lower_namespace(&self, n: Node, src: &str, ids: &GrammarIds) -> Option<Expr> {
         let span = self.span(n);
         let lhs = match n.child_by_field_id(ids.f_lhs) {
             Some(lhs) => lhs,
@@ -916,13 +904,10 @@ impl RParser {
             Some(t) => decode_name_token(t),
             None => return Some(Expr::Unknown(span)),
         };
-        // Detect the operator (`::` vs `:::`) by scanning the node's
-        // anonymous children. We preserve it so the checker can tell
+        // Preserve the operator (`::` vs `:::`) so the checker can tell
         // exported (`::`) from internal (`:::`) references if needed,
         // while the span retains the original source spelling.
-        let mut cursor = cursors.take(n);
-        let op = namespace_op(n, src, &mut cursor).unwrap_or("::");
-        cursors.put(cursor);
+        let op = namespace_op(n, src, ids).unwrap_or("::");
         let mut full_name = String::with_capacity(pkg.len() + op.len() + name.len());
         full_name.push_str(&pkg);
         full_name.push_str(op);

@@ -332,8 +332,6 @@ pub struct ResolvedEnvironment {
 /// `Collate:` (or OS-specific `Collate.unix:` / `Collate.windows:`) field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackageCollate {
-    /// Canonical package root containing `DESCRIPTION` and `R/`.
-    pub root: PathBuf,
     /// `R/`-relative file paths (normalized with `/`) in collation order.
     pub files: Vec<String>,
 }
@@ -835,7 +833,7 @@ fn resolve_workspace_context_with_libraries(
                 Some(existing) if existing != &root => single_package_root = false,
                 Some(_) => {}
             }
-            description_cache
+            let desc = description_cache
                 .entry(root.clone())
                 .or_insert_with(|| read_description_packages(&root, overlays));
             let source_bindings = source_binding_cache
@@ -843,7 +841,7 @@ fn resolve_workspace_context_with_libraries(
                 .or_insert_with(|| source_package_namespace_bindings(&root, &files))
                 .clone();
             file_bindings.extend(source_bindings.bindings.iter().cloned());
-            if let Some(package) = source_package_name(&root, overlays) {
+            if let Some(package) = desc.package.clone() {
                 for pkg in packages::attaching(&package, user_stubs) {
                     file_pre_attached.insert(pkg.to_string(), AttachmentSelection::All);
                     file_external_attached.insert(pkg.to_string(), AttachmentSelection::All);
@@ -916,13 +914,11 @@ fn resolve_workspace_context_with_libraries(
                     .source_package
                     .clone_from(&source_package);
                 if !is_nested_package && let Some(own_package) = &source_package {
-                    let allowed =
-                        Arc::clone(declared_r_cache.entry(root.clone()).or_insert_with(|| {
-                            let desc = description_cache
-                                .entry(root.clone())
-                                .or_insert_with(|| read_description_packages(&root, overlays));
-                            desc.allowed_for_r(own_package)
-                        }));
+                    let allowed = Arc::clone(
+                        declared_r_cache
+                            .entry(root.clone())
+                            .or_insert_with(|| desc.allowed_for_r(own_package)),
+                    );
                     file_package_facts.declared_packages = Some(allowed);
                 }
             } else if package_vignette_file
@@ -932,12 +928,7 @@ fn resolve_workspace_context_with_libraries(
                 let allowed = Arc::clone(
                     declared_vignette_cache
                         .entry(root.clone())
-                        .or_insert_with(|| {
-                            let desc = description_cache
-                                .entry(root.clone())
-                                .or_insert_with(|| read_description_packages(&root, overlays));
-                            desc.allowed_for_vignettes(own_package)
-                        }),
+                        .or_insert_with(|| desc.allowed_for_vignettes(own_package)),
                 );
                 file_package_facts.declared_packages = Some(allowed);
             }
@@ -956,17 +947,12 @@ fn resolve_workspace_context_with_libraries(
                 // Packages that rely on DESCRIPTION Depends may omit a
                 // NAMESPACE (Quarto/Shiny projects commonly do). Depends are
                 // attached before package code runs, unlike Imports.
-                let depends = description_cache
-                    .entry(root.clone())
-                    .or_insert_with(|| read_description_packages(&root, overlays))
-                    .depends
-                    .clone();
-                for dep in packages::with_attached(depends, user_stubs) {
+                for dep in packages::with_attached(desc.depends.clone(), user_stubs) {
                     file_pre_attached.insert(dep.clone(), AttachmentSelection::All);
                     file_external_attached.insert(dep, AttachmentSelection::All);
                 }
             }
-            if source_package_lazy_data(&root, overlays) {
+            if desc.lazy_data {
                 let datasets = dataset_cache
                     .entry(root.clone())
                     .or_insert_with(|| source_package_datasets(&root, &files, max_serialized_bytes))
@@ -1004,18 +990,14 @@ fn resolve_workspace_context_with_libraries(
                 // DESCRIPTION Suggests as their working set. Imports remain
                 // excluded: they only provide bare names through explicit
                 // NAMESPACE directives.
-                let dependencies = description_cache
-                    .entry(root.clone())
-                    .or_insert_with(|| read_description_packages(&root, overlays))
-                    .clone();
-                for dep in packages::with_attached(dependencies.depends.clone(), user_stubs) {
+                for dep in packages::with_attached(desc.depends.clone(), user_stubs) {
                     file_pre_attached.insert(dep, AttachmentSelection::All);
                 }
                 let test_dependencies = packages::with_attached(
-                    dependencies
-                        .depends
-                        .into_iter()
-                        .chain(dependencies.suggests)
+                    desc.depends
+                        .iter()
+                        .chain(desc.suggests.iter())
+                        .cloned()
                         .collect(),
                     user_stubs,
                 );
@@ -1244,10 +1226,7 @@ fn resolve_workspace_context_with_libraries(
         description_cache
             .get(pkg_root)
             .and_then(|desc| desc.collate.clone())
-            .map(|files| PackageCollate {
-                root: pkg_root.clone(),
-                files,
-            })
+            .map(|files| PackageCollate { files })
     });
     // When a direct `resolve_workspace_context*` call spans multiple project
     // library scopes (sibling `uvr`/`rv`/`renv` roots), `stub_drift` retains
@@ -1513,6 +1492,8 @@ fn collect_dynamic_bindings_stmts(stmts: &[Stmt], found: &mut SourceBindings) {
 
 #[derive(Default, Clone)]
 struct DescriptionPackages {
+    package: Option<String>,
+    lazy_data: bool,
     depends: HashSet<String>,
     imports: HashSet<String>,
     suggests: HashSet<String>,
@@ -1682,8 +1663,19 @@ fn read_description_packages(root: &Path, overlays: &MetadataOverlays) -> Descri
             .map(str::to_string)
             .collect()
     };
+    let package = fields
+        .get("Package")
+        .map(|value| value.trim())
+        .filter(|name| !name.is_empty())
+        .map(str::to_string);
+    let lazy_data = fields.get("LazyData").is_some_and(|value| {
+        let trimmed = value.trim();
+        trimmed.eq_ignore_ascii_case("true") || trimmed.eq_ignore_ascii_case("yes")
+    });
     let collate = active_collate_field(&fields, target_os_type()).map(parse_collate_field);
     DescriptionPackages {
+        package,
+        lazy_data,
         depends: packages("Depends"),
         imports: packages("Imports"),
         suggests: packages("Suggests"),
@@ -1763,27 +1755,6 @@ fn is_testthat_helper(path: &Path) -> bool {
             path.extension().and_then(|ext| ext.to_str()),
             Some("R") | Some("r")
         )
-}
-
-fn source_package_name(root: &Path, overlays: &MetadataOverlays) -> Option<String> {
-    read_metadata_text(&root.join("DESCRIPTION"), overlays)?
-        .lines()
-        .find_map(|line| line.strip_prefix("Package:"))
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-}
-
-fn source_package_lazy_data(root: &Path, overlays: &MetadataOverlays) -> bool {
-    read_metadata_text(&root.join("DESCRIPTION"), overlays)
-        .and_then(|description| {
-            description
-                .lines()
-                .find_map(|line| line.strip_prefix("LazyData:"))
-                .map(str::trim)
-                .map(str::to_ascii_lowercase)
-        })
-        .is_some_and(|value| matches!(value.as_str(), "true" | "yes"))
 }
 
 /// Dataset source files conventionally introduce the file stem as a package

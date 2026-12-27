@@ -1430,12 +1430,12 @@ impl IndexWriter {
                 .collect();
             let effective_fallback = effective_fallback_root(&root, &group_files);
             let resolution_root = group_resolution_root(key.as_deref(), effective_fallback);
-            match resolve_group_live(
+            match ry_workspace::resolve_group_with_overlays(
                 key.as_deref(),
-                effective_fallback,
-                &refs,
+                refs,
                 &config,
                 &stubs,
+                effective_fallback,
                 &overlays,
             ) {
                 Ok(context) => (
@@ -1729,38 +1729,17 @@ impl IndexWriter {
         )> = Vec::new();
         for job in jobs {
             let effective_fallback = effective_fallback_root(&job.ctx.root, &job.files);
-            let resolution_root =
-                group_resolution_root(job.package_root.as_deref(), effective_fallback);
-            let cache_hit = job
-                .cached_workspace
-                .as_ref()
-                .zip(job.cached_input.as_ref())
-                .is_some_and(|(_, input)| input.matches(&resolution_root, &job.files, &overlays));
-            let (workspace, pending_context_update) = if cache_hit {
-                (job.cached_workspace.expect("checked above"), None)
-            } else {
-                let refs: Vec<&SourceFile> =
-                    job.files.iter().map(|(_, _, file)| file.as_ref()).collect();
-                match resolve_group_live(
-                    job.package_root.as_deref(),
-                    effective_fallback,
-                    &refs,
-                    job.ctx.session.config(),
-                    job.ctx.session.stubs(),
-                    &overlays,
-                ) {
-                    Ok(context) => {
-                        let input_key =
-                            WorkspaceInputKey::from_inputs(resolution_root, &job.files, &overlays);
-                        let pending = Some((context.clone(), input_key));
-                        (context, pending)
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "live workspace resolution degraded");
-                        (job.cached_workspace.unwrap_or_default(), None)
-                    }
-                }
-            };
+            let (workspace, pending_context_update) = resolve_cached_workspace(
+                job.package_root.as_deref(),
+                effective_fallback,
+                &job.files,
+                job.cached_workspace,
+                job.cached_input.as_ref(),
+                job.ctx.session.config(),
+                job.ctx.session.stubs(),
+                &overlays,
+                "live workspace resolution degraded",
+            );
             let mut project = lock(&job.cache);
             let (ctx, result) = {
                 // Colliding paths get their RY117 from the per-URI pass above.

@@ -581,13 +581,9 @@ fn run_explain_typeshed() -> Result<ExitCode> {
     }
 
     let cwd = std::env::current_dir().into_diagnostic()?;
-    let config = match config::Config::discover(&cwd) {
-        Ok(Some((_path, config))) => config,
-        Ok(None) => config::Config::default(),
-        Err(error) => {
-            crate::eprintln_safe!("ry: {error}");
-            return Ok(ExitCode::FAILURE);
-        }
+    let (_config_root, config) = match pipeline::discover_config(&cwd) {
+        Ok(pair) => pair,
+        Err(code) => return Ok(code),
     };
     let mut user_stubs = std::collections::BTreeMap::new();
     let _ = writeln!(buf, "user stub directories:");
@@ -760,20 +756,11 @@ fn run_explain_packages(paths: Vec<PathBuf>, output_format: &str) -> Result<Exit
             }
         })
         .unwrap_or_else(|| cwd.clone());
-    let (config_root, cfg) = match config::Config::discover(&search_start) {
-        Ok(Some((path, cfg))) => (path.parent().map(PathBuf::from), cfg),
-        Ok(None) => (None, config::Config::default()),
-        Err(error) => {
-            crate::eprintln_safe!("ry: {error}");
-            return Ok(ExitCode::FAILURE);
-        }
+    let (config_root, cfg) = match pipeline::discover_config(&search_start) {
+        Ok(pair) => pair,
+        Err(code) => return Ok(code),
     };
-    let mut user_stubs = std::collections::BTreeMap::new();
-    for dir in &cfg.typeshed {
-        if let Ok((loaded, _warnings)) = ry_typeshed::load_stub_dir_with_warnings(dir) {
-            user_stubs.extend(loaded);
-        }
-    }
+    let user_stubs = pipeline::load_user_stubs(&cfg.typeshed);
     let mut all_paths = Vec::new();
     for root in &search_roots {
         let discovered = ry_workspace::discover_r_files(

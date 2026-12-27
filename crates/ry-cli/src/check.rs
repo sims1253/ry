@@ -2077,10 +2077,6 @@ mod tests {
             .collect();
         let names: Vec<_> = unresolved.iter().map(|d| d.message.as_str()).collect();
         assert!(names.is_empty(), "unexpected unbound names: {unresolved:?}");
-        assert!(
-            names.iter().all(|m| !m.contains("daemons")),
-            "Suggests must be attached in test contexts: {unresolved:?}"
-        );
     }
 
     #[test]

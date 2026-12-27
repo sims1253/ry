@@ -353,6 +353,15 @@ pub(crate) fn run_dump_facts(
             &cfg,
             cfg.check_test_fixtures,
         );
+        if let Some((first_path, first_error)) = found.read_errors.first() {
+            for (path, error) in &found.read_errors[1..] {
+                crate::eprintln_safe!("ry: {}: {error}", path.display());
+            }
+            return Err(miette::miette!(
+                "{}: dump-facts cannot export a complete file set after a directory read error: {first_error}",
+                first_path.display()
+            ));
+        }
         if found.truncated.max_files_hit {
             return Err(miette::miette!(
                 "{}: dump-facts cannot export a deterministic file set after max-files truncation; increase index.max-files or narrow the input",

@@ -398,3 +398,44 @@ other <- function() { x <- 1L; eval(quote(x <- \"a\"), new.env()); x }
     assert_eq!(x_mode("g2"), "character");
     assert_eq!(x_mode("other"), "integer");
 }
+
+#[cfg(unix)]
+#[test]
+fn unreadable_directory_fails_dump_facts_instead_of_claiming_complete() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("ok.R"), "x <- 1L\n").unwrap();
+    let locked = dir.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::write(locked.join("hidden.R"), "y <- 2L\n").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+
+    if fs::read_dir(&locked).is_ok() {
+        let _ = fs::set_permissions(&locked, fs::Permissions::from_mode(0o755));
+        return;
+    }
+
+    // Unreadable subdirectory inside the walk root.
+    let sub_out = invoke(dir.path(), "dump-facts", &["."]);
+    // Unreadable root directory itself.
+    let root_out = invoke(dir.path(), "dump-facts", &["locked"]);
+
+    // Restore permissions before assertions so tempdir cleanup always succeeds.
+    let _ = fs::set_permissions(&locked, fs::Permissions::from_mode(0o755));
+
+    for (label, out) in [("subdir", sub_out), ("root", root_out)] {
+        assert!(
+            !out.success(),
+            "{label}: dump-facts must fail on unreadable directory: {out:?}"
+        );
+        assert!(
+            out.stdout().trim().is_empty(),
+            "{label}: dump-facts must not emit partial JSON on read error: {out:?}"
+        );
+        assert!(
+            out.stderr().contains("locked"),
+            "{label}: stderr should name unreadable directory: {out:?}"
+        );
+    }
+}

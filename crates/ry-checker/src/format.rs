@@ -455,26 +455,30 @@ fn related_position(
     Some((line, column))
 }
 
-/// The char width of `range` on its starting `src_line` (at least 1). Multi-line
-/// spans underline to the end of `src_line`.
-fn range_char_width(src: &str, range: std::ops::Range<usize>, src_line: &str) -> usize {
-    let bounded = range.start.min(src.len());
-    let line_start = src[..bounded].rfind('\n').map_or(0, |i| i + 1);
-    let start_byte = bounded.saturating_sub(line_start).min(src_line.len());
-    let raw_width = range.end.saturating_sub(range.start);
-    let end_byte = (start_byte + raw_width).min(src_line.len());
-    let width = if end_byte > start_byte && src_line.is_char_boundary(end_byte) {
+/// The char width of `raw_width` bytes starting at `start_byte` within
+/// `src_line` (at least 1). Clamps both endpoints down to UTF-8 char
+/// boundaries so synthetic spans (e.g. `Span(0, 1)` on a leading UTF-8 BOM
+/// or multi-byte character) never panic.
+fn slice_char_width(src_line: &str, start_byte: usize, raw_width: usize) -> usize {
+    let start_byte = src_line.floor_char_boundary(start_byte.min(src_line.len()));
+    let end_byte =
+        src_line.floor_char_boundary(start_byte.saturating_add(raw_width).min(src_line.len()));
+    let width = if end_byte > start_byte {
         src_line[start_byte..end_byte].chars().count()
-    } else if end_byte > start_byte {
-        let mut clamped = end_byte;
-        while clamped > start_byte && !src_line.is_char_boundary(clamped) {
-            clamped -= 1;
-        }
-        src_line[start_byte..clamped].chars().count()
     } else {
         0
     };
     width.max(1)
+}
+
+/// The char width of `range` on its starting `src_line` (at least 1). Multi-line
+/// spans underline to the end of `src_line`.
+fn range_char_width(src: &str, range: std::ops::Range<usize>, src_line: &str) -> usize {
+    let bounded = src.floor_char_boundary(range.start.min(src.len()));
+    let line_start = src[..bounded].rfind('\n').map_or(0, |i| i + 1);
+    let start_byte = bounded.saturating_sub(line_start);
+    let raw_width = range.end.saturating_sub(range.start);
+    slice_char_width(src_line, start_byte, raw_width)
 }
 
 /// The char width of a diagnostic's span on its source line (at least
@@ -488,15 +492,8 @@ fn span_char_width(d: &Diagnostic, src_line: &str) -> usize {
     // (multi-line spans underline to the line's end) and convert to a
     // char count via the line slice. At least 1 so a zero-width span
     // still shows a single `^`.
-    let start_byte = d.span.col.min(src_line.len());
-    let raw_end = d.span.end.saturating_sub(d.span.start);
-    let end_byte = (start_byte + raw_end).min(src_line.len());
-    let width = if end_byte > start_byte {
-        src_line[start_byte..end_byte].chars().count()
-    } else {
-        0
-    };
-    width.max(1)
+    let raw_width = d.span.end.saturating_sub(d.span.start);
+    slice_char_width(src_line, d.span.col, raw_width)
 }
 
 /// Render a human-visible (1-based) character column for a diagnostic.
@@ -517,7 +514,7 @@ fn char_col_for(d: &Diagnostic, srcs: &std::collections::HashMap<String, String>
 /// Borrow the single line of `src` that contains byte offset `pos`, as a
 /// `&str` slice of the original source (no allocation).
 fn line_containing(src: &str, pos: usize) -> Option<&str> {
-    let bounded = pos.min(src.len());
+    let bounded = src.floor_char_boundary(pos.min(src.len()));
     // Start of the line: byte after the preceding '\n' (or 0).
     let start = src[..bounded].rfind('\n').map(|i| i + 1).unwrap_or(0);
     // End of the line: the next '\n' (or end of source).
@@ -838,5 +835,28 @@ mod tests {
             out.contains("x.R:1:6:"),
             "fallback should be byte col+1: {out}"
         );
+    }
+
+    #[test]
+    fn full_format_handles_synthetic_span_on_multibyte_start_and_bom() {
+        for (src, span) in [
+            ("\u{FEFF}x <- 1\n", Span::new(0, 1, 0, 0)),
+            ("é <- 1\n", Span::new(0, 1, 0, 0)),
+            ("\u{FEFF}x <- 1\n", Span::new(1, 2, 0, 1)),
+            ("é <- 1\n", Span::new(1, 2, 0, 1)),
+        ] {
+            let d = vec![Diagnostic::new(
+                Severity::Warning,
+                span,
+                "x.R",
+                "RY097",
+                "synthetic diagnostic",
+            )];
+            let mut srcs = std::collections::HashMap::new();
+            srcs.insert("x.R".to_string(), src.to_string());
+            let out = render(&d, OutputFormat::Full, &srcs);
+            assert!(out.contains("[RY097] synthetic diagnostic"), "{out}");
+            assert!(out.contains('^'), "expected caret underline: {out}");
+        }
     }
 }

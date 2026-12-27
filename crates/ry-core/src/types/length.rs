@@ -34,7 +34,7 @@ impl Length {
     /// over-approximation: `Unknown` cannot rule out zero, which is the
     /// open-world default for parameters and untracked computations.
     pub fn may_be_empty(self) -> bool {
-        matches!(self, Length::Zero | Length::Unknown)
+        self.min_possible() == 0
     }
 
     /// The canonical length claiming only "at least `n`": 0 is no
@@ -93,7 +93,7 @@ impl Length {
     /// Whether every length this variant allows is above one
     /// (`Known(n > 1)` or a lower bound of two or more).
     pub fn proven_above_one(self) -> bool {
-        matches!(self, Length::Known(n) if n > 1) || matches!(self, Length::AtLeast(_))
+        self.min_possible() > 1
     }
 
     /// Strengthen this length with a proven lower bound of `n` (a
@@ -149,5 +149,41 @@ impl fmt::Display for Length {
             Length::Nonempty => f.write_str("1+"),
             Length::AtLeast(n) => write!(f, "{n}+"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn may_be_empty_treats_known_zero_and_at_least_zero_as_empty() {
+        assert!(Length::Zero.may_be_empty());
+        assert!(Length::Known(0).may_be_empty());
+        assert!(Length::Unknown.may_be_empty());
+        assert!(Length::AtLeast(0).may_be_empty());
+
+        assert!(!Length::One.may_be_empty());
+        assert!(!Length::Known(1).may_be_empty());
+        assert!(!Length::Known(2).may_be_empty());
+        assert!(!Length::Nonempty.may_be_empty());
+        assert!(!Length::AtLeast(1).may_be_empty());
+        assert!(!Length::AtLeast(2).may_be_empty());
+    }
+
+    #[test]
+    fn proven_above_one_requires_lower_bound_above_one() {
+        assert!(!Length::Zero.proven_above_one());
+        assert!(!Length::One.proven_above_one());
+        assert!(!Length::Known(0).proven_above_one());
+        assert!(!Length::Known(1).proven_above_one());
+        assert!(!Length::Unknown.proven_above_one());
+        assert!(!Length::Nonempty.proven_above_one());
+        assert!(!Length::AtLeast(0).proven_above_one());
+        assert!(!Length::AtLeast(1).proven_above_one());
+
+        assert!(Length::Known(2).proven_above_one());
+        assert!(Length::AtLeast(2).proven_above_one());
+        assert!(Length::AtLeast(5).proven_above_one());
     }
 }

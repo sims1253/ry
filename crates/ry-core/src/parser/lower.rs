@@ -48,8 +48,8 @@ impl RParser {
             })),
             NodeKind::IfStatement => self.lower_if(n, src, ids, cursors, depth),
             NodeKind::ForStatement => self.lower_for(n, src, ids, cursors, depth),
-            NodeKind::WhileStatement => Some(self.lower_while(n, src, ids, cursors, depth)),
-            NodeKind::RepeatStatement => Some(self.lower_repeat(n, src, ids, cursors, depth)),
+            NodeKind::WhileStatement => self.lower_while(n, src, ids, cursors, depth),
+            NodeKind::RepeatStatement => self.lower_repeat(n, src, ids, cursors, depth),
             NodeKind::BracedExpression => {
                 Some(self.lower_braced_as_stmt(n, src, ids, cursors, depth))
             }
@@ -243,29 +243,29 @@ impl RParser {
         ids: &GrammarIds,
         cursors: &mut CursorPool<'t>,
         depth: usize,
-    ) -> Stmt {
+    ) -> Option<Stmt> {
         let next_depth = depth + 1;
-        let body = self.lower_block(
-            n.child_by_field_id(ids.f_body).unwrap_or(n),
-            src,
-            ids,
-            cursors,
-            next_depth,
-        );
         let cond = self
             .lower_expr(
-                n.child_by_field_id(ids.f_condition).unwrap_or(n),
+                n.child_by_field_id(ids.f_condition)?,
                 src,
                 ids,
                 cursors,
                 next_depth,
             )
             .unwrap_or(Expr::Unknown(self.span(n)));
-        Stmt::While {
+        let body = self.lower_block(
+            n.child_by_field_id(ids.f_body)?,
+            src,
+            ids,
+            cursors,
+            next_depth,
+        );
+        Some(Stmt::While {
             cond,
             body,
             span: self.span(n),
-        }
+        })
     }
 
     fn lower_repeat<'t>(
@@ -275,19 +275,19 @@ impl RParser {
         ids: &GrammarIds,
         cursors: &mut CursorPool<'t>,
         depth: usize,
-    ) -> Stmt {
+    ) -> Option<Stmt> {
         let body = self.lower_block(
-            n.child_by_field_id(ids.f_body).unwrap_or(n),
+            n.child_by_field_id(ids.f_body)?,
             src,
             ids,
             cursors,
             depth + 1,
         );
-        Stmt::While {
+        Some(Stmt::While {
             cond: Expr::Logical(true, self.span(n)),
             body,
             span: self.span(n),
-        }
+        })
     }
 
     /// Preserve a brace used in statement position as one block expression.
@@ -457,6 +457,10 @@ impl RParser {
                     "Inf" | "inf" => f64::INFINITY,
                     "-Inf" | "-inf" => f64::NEG_INFINITY,
                     "NaN" | "nan" => f64::NAN,
+                    s if s.starts_with("0x") || s.starts_with("0X") => match parse_r_hex_float(s) {
+                        Some(v) => v,
+                        None => return Some(Expr::Unknown(span)),
+                    },
                     s => match s.parse::<f64>() {
                         Ok(v) => v,
                         // Unparseable float token: yield Unknown rather
@@ -1046,6 +1050,148 @@ fn binary_expression(
     })
 }
 
+fn parse_r_hex_float(s: &str) -> Option<f64> {
+    let rest = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X"))?;
+    let (mantissa, exp) = match rest.find(['p', 'P']) {
+        Some(idx) => {
+            let exp_str = &rest[idx + 1..];
+            let (neg, digits) = if let Some(d) = exp_str.strip_prefix('-') {
+                (true, d)
+            } else if let Some(d) = exp_str.strip_prefix('+') {
+                (false, d)
+            } else {
+                (false, exp_str)
+            };
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let mut exp_val: i64 = 0;
+            for b in digits.bytes() {
+                exp_val = exp_val
+                    .saturating_mul(10)
+                    .saturating_add(i64::from(b - b'0'));
+            }
+            let signed = if neg {
+                exp_val.saturating_neg()
+            } else {
+                exp_val
+            };
+            (&rest[..idx], signed)
+        }
+        None => (rest, 0),
+    };
+
+    let (int_digits, frac_digits) = match mantissa.split_once('.') {
+        Some((int_part, frac_part)) => (int_part, frac_part),
+        None => (mantissa, ""),
+    };
+    if (int_digits.is_empty() && frac_digits.is_empty())
+        || !int_digits.bytes().all(|b| b.is_ascii_hexdigit())
+        || !frac_digits.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+
+    let hex_val = |b: u8| -> u64 {
+        match b {
+            b'0'..=b'9' => u64::from(b - b'0'),
+            b'a'..=b'f' => u64::from(b - b'a' + 10),
+            b'A'..=b'F' => u64::from(b - b'A' + 10),
+            _ => unreachable!(),
+        }
+    };
+
+    let mut mant: u64 = 0;
+    let mut kept_digits = 0usize;
+    let mut bin_exp: i64 = exp;
+    let mut sticky = false;
+
+    for b in int_digits.bytes() {
+        let d = hex_val(b);
+        if kept_digits == 0 && d == 0 {
+            continue;
+        }
+        if kept_digits < 15 {
+            mant = (mant << 4) | d;
+            kept_digits += 1;
+        } else {
+            bin_exp = bin_exp.saturating_add(4);
+            if d != 0 {
+                sticky = true;
+            }
+        }
+    }
+    for b in frac_digits.bytes() {
+        let d = hex_val(b);
+        if kept_digits == 0 && d == 0 {
+            bin_exp = bin_exp.saturating_sub(4);
+        } else if kept_digits < 15 {
+            mant = (mant << 4) | d;
+            kept_digits += 1;
+            bin_exp = bin_exp.saturating_sub(4);
+        } else if d != 0 {
+            sticky = true;
+        }
+    }
+
+    if kept_digits == 0 {
+        return Some(0.0);
+    }
+    if sticky {
+        // `kept_digits == 15` guarantees `mant >= 1 << 56`, so bit 0 is
+        // strictly below the 53-bit significand and half-way bit for every
+        // normal and subnormal rounding shift (`shift >= 4`).
+        mant |= 1;
+    }
+
+    let sig_bits = 64 - i64::from(mant.leading_zeros());
+    let unbiased_exp = bin_exp.saturating_add(sig_bits - 1);
+    if unbiased_exp > 1023 {
+        return Some(f64::INFINITY);
+    }
+    if unbiased_exp < -1075 {
+        return Some(0.0);
+    }
+
+    // Single round-to-nearest-even directly at the final IEEE-754 precision
+    // (53 bits for normals, 0..=52 bits for subnormals) to avoid double rounding.
+    let is_subnormal = unbiased_exp < -1022;
+    let target_bits = if is_subnormal {
+        unbiased_exp + 1075
+    } else {
+        53
+    };
+    let shift = sig_bits - target_bits;
+    let mut sig = if shift <= 0 {
+        mant << (-shift)
+    } else {
+        let shift_u = shift as u32;
+        let quot = mant >> shift_u;
+        let half = 1u64 << (shift_u - 1);
+        let rem = mant & ((1u64 << shift_u) - 1);
+        let round_up = rem > half || (rem == half && (quot & 1) == 1);
+        quot + u64::from(round_up)
+    };
+
+    if is_subnormal {
+        // If subnormal rounding carries into bit 52 (`1 << 52`), the bit
+        // pattern is already the smallest positive normal `2^-1022`.
+        return Some(f64::from_bits(sig));
+    }
+
+    let mut biased_exp = (unbiased_exp + 1023) as u64;
+    if sig == (1u64 << 53) {
+        sig >>= 1;
+        biased_exp += 1;
+        if biased_exp >= 2047 {
+            return Some(f64::INFINITY);
+        }
+    }
+    Some(f64::from_bits(
+        (biased_exp << 52) | (sig & ((1u64 << 52) - 1)),
+    ))
+}
+
 fn decode_name_token(raw: &str) -> String {
     let is_raw_string = raw
         .strip_prefix(['r', 'R'])
@@ -1056,5 +1202,81 @@ fn decode_name_token(raw: &str) -> String {
         decode_r_quoted_name(raw).unwrap_or_else(|| raw.to_string())
     } else {
         raw.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lower_while_and_repeat_return_none_when_body_field_is_missing() {
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_r::LANGUAGE.into())
+            .unwrap();
+        let src = "x <- 1\n";
+        let tree = parser.parse(src, None).unwrap();
+        let root = tree.root_node();
+        let ids = grammar_ids();
+        assert!(root.child_by_field_id(ids.f_body).is_none());
+
+        let r_parser = RParser::new().unwrap();
+        let mut cursors = CursorPool::new();
+        assert!(
+            r_parser
+                .lower_while(root, src, ids, &mut cursors, 0)
+                .is_none()
+        );
+        assert!(
+            r_parser
+                .lower_repeat(root, src, ids, &mut cursors, 0)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn parse_r_hex_float_handles_integers_fractions_exponents_and_extremes() {
+        assert_eq!(parse_r_hex_float("0x0"), Some(0.0));
+        assert_eq!(parse_r_hex_float("0x0.0p0"), Some(0.0));
+        assert_eq!(parse_r_hex_float("0x10"), Some(16.0));
+        assert_eq!(parse_r_hex_float("0xFF"), Some(255.0));
+        assert_eq!(parse_r_hex_float("0x1p3"), Some(8.0));
+        assert_eq!(parse_r_hex_float("0X1P-3"), Some(0.125));
+        assert_eq!(parse_r_hex_float("0x1.fp+2"), Some(7.75));
+        assert_eq!(parse_r_hex_float("0x1.8"), Some(1.5));
+        assert_eq!(parse_r_hex_float("0x.1"), Some(0.0625));
+        assert_eq!(parse_r_hex_float("0x1.fffffffffffffp+1023"), Some(f64::MAX));
+        assert_eq!(
+            parse_r_hex_float("0x1.fffffffffffff8p+1023"),
+            Some(f64::INFINITY)
+        );
+        assert_eq!(parse_r_hex_float("0x1p-1074"), Some(f64::from_bits(1)));
+        assert_eq!(parse_r_hex_float("0x1p-1075"), Some(0.0));
+        assert_eq!(
+            parse_r_hex_float("0x1.00000000000001p-1075"),
+            Some(f64::from_bits(1))
+        );
+        assert_eq!(
+            parse_r_hex_float("0x1.00000000000000000001p-1075"),
+            Some(f64::from_bits(1))
+        );
+        assert_eq!(parse_r_hex_float("0x1.8p-1074"), Some(f64::from_bits(2)));
+        assert_eq!(
+            parse_r_hex_float("0x1.fffffffffffffp-1023"),
+            Some(f64::from_bits(1u64 << 52))
+        );
+        assert_eq!(parse_r_hex_float("0x1p2000"), Some(f64::INFINITY));
+        assert_eq!(parse_r_hex_float("0x1p-2000"), Some(0.0));
+        assert_eq!(
+            parse_r_hex_float("0x10000000000000000"),
+            Some(2f64.powi(64))
+        );
+
+        for invalid in [
+            "0x", "0x.", "0xp3", "0x.p3", "0x1p", "0x1p+", "0x1px", "0x1.2.3",
+        ] {
+            assert_eq!(parse_r_hex_float(invalid), None, "{invalid}");
+        }
     }
 }

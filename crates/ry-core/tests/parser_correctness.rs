@@ -1111,3 +1111,31 @@ fn dollar_and_argument_tags_decode_escapes_and_raw_strings() {
         assert_eq!(&src[args[0].span.start..args[0].span.end], expected_raw);
     }
 }
+
+#[test]
+fn hexadecimal_double_literals_lower_to_double() {
+    for (src, expected) in [
+        ("0x10", 16.0),
+        ("0xFF", 255.0),
+        ("0x1p3", 8.0),
+        ("0x1.fp+2", 7.75),
+        ("0X1P-3", 0.125),
+        ("0x1.8", 1.5),
+        ("0x.1", 0.0625),
+    ] {
+        let file = parse(src);
+        assert!(
+            matches!(&file.stmts[..], [Stmt::Expr(Expr::Double(v, _))] if *v == expected),
+            "{src}: expected Double({expected}), got {:?}",
+            file.stmts
+        );
+    }
+}
+
+#[test]
+fn malformed_while_and_repeat_do_not_recurse() {
+    for src in ["while (TRUE)", "while ()", "repeat", "while (TRUE) {"] {
+        let file = parse(src);
+        assert!(!file.parse_errors.is_empty(), "{src}");
+    }
+}

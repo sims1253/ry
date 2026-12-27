@@ -369,7 +369,7 @@ fn has_long_left_spine(e: &Expr) -> bool {
                 let assignment = matches!(op, BinOpKind::Assign | BinOpKind::SuperAssign);
                 if assignment && is_chain_node(rhs) {
                     current = rhs;
-                } else if matches!(**lhs, Expr::BinOp { .. }) {
+                } else if is_chain_node(lhs) {
                     current = lhs;
                 } else if is_chain_node(rhs) {
                     current = rhs;
@@ -377,13 +377,21 @@ fn has_long_left_spine(e: &Expr) -> bool {
                     return false;
                 }
             }
-            // A user-defined infix operator (`a %foo% b`) lowers to a call
-            // and nests its chain in the first argument; an ordinary call
-            // is syntax-bounded.
-            Expr::Call { func, args, .. } if matches!(**func, Expr::Ident { ref name, .. } if name.starts_with('%')) => {
-                match args.first() {
-                    Some(argument) => current = &argument.value,
-                    None => return false,
+            // Binary operators lowered to `Expr::Call` (`%foo%`, `~`, `?`,
+            // `:=`) are exempt from `MAX_SYNTAX_DEPTH` along their left
+            // spine and nest their chain in the first argument; an ordinary
+            // call is syntax-bounded.
+            Expr::Call { func, args, .. } if is_binary_call(func) => {
+                if let Some(first) = args.first()
+                    && is_chain_node(&first.value)
+                {
+                    current = &first.value;
+                } else if let Some(second) = args.get(1)
+                    && is_chain_node(&second.value)
+                {
+                    current = &second.value;
+                } else {
+                    return false;
                 }
             }
             _ => return false,
@@ -392,14 +400,21 @@ fn has_long_left_spine(e: &Expr) -> bool {
     true
 }
 
-/// Whether `e` can continue a chain (a binary node or a lowered user-infix
+/// Whether `func` names an infix binary operator that lowers to `Expr::Call`
+/// (`%...%`, `~`, `?`, `:=`) rather than `Expr::BinOp`.
+fn is_binary_call(func: &Expr) -> bool {
+    matches!(
+        func,
+        Expr::Ident { name, .. } if name.starts_with('%') || matches!(name.as_str(), "~" | "?" | ":=")
+    )
+}
+
+/// Whether `e` can continue a chain (a binary node or a lowered binary-op
 /// call).
 fn is_chain_node(e: &Expr) -> bool {
     match e {
         Expr::BinOp { .. } => true,
-        Expr::Call { func, .. } => {
-            matches!(**func, Expr::Ident { ref name, .. } if name.starts_with('%'))
-        }
+        Expr::Call { func, .. } => is_binary_call(func),
         _ => false,
     }
 }
@@ -660,4 +675,58 @@ pub enum IndexKind {
     Dollar,
     /// `x@i`
     Slot,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RParser;
+
+    #[test]
+    fn deep_alternating_infix_tilde_and_help_chains_drop_without_stack_overflow() {
+        let mut alternating = String::from("a");
+        for i in 0..5_000 {
+            if i % 2 == 0 {
+                alternating.push_str(" %in% a");
+            } else {
+                alternating.push_str(" %foo% a");
+            }
+        }
+        let tilde = format!("a{}", " ~ a".repeat(5_000));
+        let help = format!("a{}", " ? a".repeat(5_000));
+
+        for (label, source) in [
+            ("alternating %in%/%foo%", alternating),
+            ("tilde chain", tilde),
+            ("help chain", help),
+        ] {
+            let file = RParser::new().unwrap().parse("chain.R", &source).unwrap();
+            assert!(
+                file.parse_errors.is_empty(),
+                "{label}: {:?}",
+                file.parse_errors
+            );
+            assert!(
+                file.syntax_violations.is_empty(),
+                "{label}: {:?}",
+                file.syntax_violations
+            );
+            let Some(Stmt::Expr(expr)) = file.stmts.first() else {
+                panic!("{label}: expected single expression statement");
+            };
+            assert!(
+                has_long_left_spine(expr),
+                "{label}: expected iterative drop spine detection"
+            );
+
+            // Drop on a small stack to catch any regression back to recursive drop glue.
+            let handle = std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn(move || drop(file))
+                .unwrap();
+            handle
+                .join()
+                .unwrap_or_else(|_| panic!("{label}: drop overflowed small stack"));
+        }
+    }
 }

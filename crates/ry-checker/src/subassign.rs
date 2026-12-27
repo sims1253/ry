@@ -265,17 +265,27 @@ pub(crate) fn type_after_classless_subassignment(
         }
         (_, Some(name), _) => {
             // Coercing an atomic receiver changes every element's mode, so
-            // the recorded types of untouched names are stale.
-            if !matches!(result.mode, Mode::List | Mode::Null) && result.mode != base.mode {
+            // the recorded types of untouched names are stale; and any atomic
+            // vector stores scalar elements of its coerced `result.mode`, never
+            // the raw uncoerced replacement `value`.
+            let is_list_or_null = matches!(result.mode, Mode::List | Mode::Null);
+            let element_type = if is_list_or_null {
+                value.clone()
+            } else if result.mode.is_atomic() {
+                RType::scalar(result.mode)
+            } else {
+                RType::unknown()
+            };
+            if !is_list_or_null && result.mode != base.mode {
                 if let Some(schema) = result.columns.as_ref() {
                     let mut schema = (**schema).clone();
                     for (_, column) in &mut schema.columns {
-                        *column = RType::scalar(result.mode);
+                        *column = element_type.clone();
                     }
                     result = result.with_columns(Arc::new(schema));
                 }
             }
-            let mut updated = type_with_assigned_column(result, &name, value.clone());
+            let mut updated = type_with_assigned_column(result, &name, element_type);
             if may_delete && let Some(schema) = updated.columns.as_ref() {
                 let mut schema = (**schema).clone();
                 schema.complete = false;

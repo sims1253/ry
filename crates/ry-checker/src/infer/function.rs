@@ -230,7 +230,7 @@ impl Checker {
                 matches!(semantic_argument_name(name), ".onLoad" | ".onAttach")
             });
         if is_load_hook {
-            self.load_hook_frames.push(self.enclosing_formals.len());
+            self.load_hook_frames.push(self.deferred_frame_depth());
         }
         let saved_executed_attachments = self.executed_attachments.clone();
         let saved_selective_bindings = self.selective_attached_bindings.clone();
@@ -770,7 +770,7 @@ impl Checker {
             .frame_is_tainted(params, body, source_package, in_package)
     }
 
-    pub(super) fn push_enclosing_formals(
+    pub(crate) fn push_enclosing_formals(
         &mut self,
         params: &[Param],
         body: &[Stmt],
@@ -798,7 +798,24 @@ impl Checker {
             body_writes: crate::collect::WriteSet::default(),
             untracked_writes: crate::collect::untracked_frame_writes(params, body),
             has_installer_write,
+            eager_callback: false,
         });
+    }
+
+    /// Number of enclosing deferred (non-eager-callback) function frames.
+    pub(crate) fn deferred_frame_depth(&self) -> usize {
+        self.enclosing_formals
+            .iter()
+            .filter(|frame| !frame.eager_callback)
+            .count()
+    }
+
+    /// Whether execution is at file top level (either directly or inside an
+    /// eager callback invoked from top level, outside any deferred function).
+    pub(crate) fn in_eager_top_level(&self) -> bool {
+        self.enclosing_formals
+            .iter()
+            .all(|frame| frame.eager_callback)
     }
 }
 

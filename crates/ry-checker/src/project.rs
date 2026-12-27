@@ -601,6 +601,9 @@ impl Project {
     /// Drop the cached script source graph and mark every file dirty so the
     /// next check re-reads sourced dependencies from disk.
     pub fn invalidate_script_sources(&mut self) {
+        if let Some(audit) = self.audit_twin.as_deref_mut() {
+            audit.invalidate_script_sources();
+        }
         self.script_source_cache = None;
         self.clear_symbol_cache();
         if self.script_entrypoint.is_some() {

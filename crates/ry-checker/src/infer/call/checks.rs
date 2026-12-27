@@ -161,42 +161,74 @@ impl Checker {
     /// missing bracket.
     pub(super) fn check_identical_list_subset(
         &mut self,
-        lookup_name: &str,
         args: &[Arg],
-        scope: &mut Scope,
+        arg_types: &[RType],
+        arg_base_list_origins: &[bool],
     ) {
-        if lookup_name == "identical"
-            && args.len() >= 2
-            && let Some(indexed) = args.iter().find(|argument| {
-                matches!(
-                    &argument.value,
-                    Expr::Index {
-                        kind: IndexKind::Single,
-                        args,
-                        ..
-                    } if args.len() == 1
-                        && matches!(args[0].value, Expr::String(_, _) | Expr::Integer(_, _) | Expr::Double(_, _))
-                )
-            })
-            && args.iter().any(|argument| {
-                !std::ptr::eq(argument, indexed)
+        if args.len() < 2 || args.iter().any(|arg| self.is_forwarded_dots(arg)) {
+            return;
+        }
+        // Full `base::identical` formals so boolean control flags
+        // (`ignore.environment = FALSE`, `num.eq = FALSE`, etc.) are never
+        // mistaken for the `x`/`y` operands being compared.
+        let bindings = match_arguments(
+            &[
+                "x",
+                "y",
+                "num.eq",
+                "single.NA",
+                "attrib.as.set",
+                "ignore.bytecode",
+                "ignore.environment",
+                "ignore.srcref",
+                "extptr.as.ref",
+            ],
+            args,
+        );
+        let (Some(x_idx), Some(y_idx)) = (bindings.arg_for_param(0), bindings.arg_for_param(1))
+        else {
+            return;
+        };
+        let is_single_bracket_subset = |arg: &Arg| {
+            matches!(
+                &arg.value,
+                Expr::Index {
+                    kind: IndexKind::Single,
+                    args,
+                    ..
+                } if args.len() == 1
                     && matches!(
-                        argument.value,
-                        Expr::Logical(_, _)
-                            | Expr::Integer(_, _)
-                            | Expr::Double(_, _)
-                            | Expr::String(_, _)
+                        args[0].value,
+                        Expr::String(_, _) | Expr::Integer(_, _) | Expr::Double(_, _)
                     )
-            })
-            && let Expr::Index { base, .. } = &indexed.value
-        {
-            let base_type = self.infer(base, scope);
-            let list_origin = matches!(base_type.mode, Mode::List)
-                || matches!(base.as_ref(), Expr::Ident { name, .. } if scope.has_list_origin(name));
-            if list_origin {
-                let message = "single-bracket list subset remains a list, so `identical()` with an atomic scalar is always FALSE; use `[[` to extract the element";
-                self.emit(Severity::Warning, indexed.span, "RY101", message);
-            }
+            )
+        };
+        let is_atomic_literal = |arg: &Arg| {
+            matches!(
+                arg.value,
+                Expr::Logical(_, _) | Expr::Integer(_, _) | Expr::Double(_, _) | Expr::String(_, _)
+            )
+        };
+        let indexed_idx =
+            if is_single_bracket_subset(&args[x_idx]) && is_atomic_literal(&args[y_idx]) {
+                x_idx
+            } else if is_single_bracket_subset(&args[y_idx]) && is_atomic_literal(&args[x_idx]) {
+                y_idx
+            } else {
+                return;
+            };
+        let indexed = &args[indexed_idx];
+        let list_origin = arg_types.get(indexed_idx).is_some_and(|ty| {
+            matches!(ty.mode, Mode::List)
+                || (matches!(ty.mode, Mode::Opaque)
+                    && arg_base_list_origins
+                        .get(indexed_idx)
+                        .copied()
+                        .unwrap_or(false))
+        });
+        if list_origin {
+            let message = "single-bracket list subset remains a list, so `identical()` with an atomic scalar is always FALSE; use `[[` to extract the element";
+            self.emit(Severity::Warning, indexed.span, "RY101", message);
         }
     }
 

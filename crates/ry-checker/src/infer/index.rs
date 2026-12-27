@@ -15,7 +15,7 @@ pub(crate) use superassign::{
 use table::{merge_subscript_assignments, table_index_receiver};
 
 fn atomic_mode(member: &RType) -> bool {
-    member.mode.is_atomic() && member.columns.is_none()
+    member.mode.is_atomic()
 }
 
 /// The conservative `$`/`[[` fallback when no schema resolves the access:
@@ -200,12 +200,11 @@ impl Checker {
                     return RType::unknown();
                 }
                 // RY061: `$` on an atomic vector is a runtime error in R
-                // ("$ operator is invalid for atomic vectors"). Only flag
-                // when we're confident the type is atomic (not opaque,
-                // not list, not function, not NULL). List-like types
-                // without a schema are fine -- the column might exist
-                // dynamically -- and atomic types *with* a schema are
-                // already covered by the schema lookup / RY060 below.
+                // ("$ operator is invalid for atomic vectors"), even when the
+                // atomic vector has names stored in `columns`. Only flag when
+                // we're confident the type is atomic (not opaque, not list,
+                // not function, not NULL); classed atomics that may dispatch
+                // to a `$.class` method were handled above.
                 if dollar_receiver_is_definitely_atomic(&bt) {
                     let mut related = Vec::new();
                     if let Some(origin) = receiver_origin {

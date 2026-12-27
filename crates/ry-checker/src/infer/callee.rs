@@ -259,7 +259,7 @@ impl Checker {
                 crate::scope::base_apply_rebind_bit(lookup_name) | crate::scope::REBIND_OPAQUE
             };
             let top_level_rebinds =
-                if !self.enclosing_formals.is_empty() && self.fn_table.unproven_top_level {
+                if !self.in_eager_top_level() && self.fn_table.unproven_top_level {
                     if self.fn_table.may_install_bindings {
                         crate::scope::REBIND_OPAQUE
                     } else {
@@ -515,7 +515,7 @@ impl Checker {
             && !self.project_defines_scalar_proof_method()
             && !self.fn_table.was_rebound_after_capture(&self.path, span)
             && (!captured
-                || (self.enclosing_formals.len() == 1 && !self.fn_table.unproven_top_level))
+                || (self.deferred_frame_depth() == 1 && !self.fn_table.unproven_top_level))
     }
 
     /// The literal a call head currently names: the exact lexical
@@ -575,7 +575,11 @@ impl Checker {
         if function.source_path != self.path || function.definition_span.start < call_span.start {
             return true;
         }
-        let Some(outer) = self.enclosing_formals.first() else {
+        let Some(outer) = self
+            .enclosing_formals
+            .iter()
+            .find(|frame| !frame.eager_callback)
+        else {
             return false;
         };
         let outer_start = outer.function_span.start;
@@ -1008,7 +1012,7 @@ impl Checker {
         }
         // An eager top-level call sees the binding installed so far. The
         // project inventory also contains later or overwritten functions.
-        if !self.discarding && self.enclosing_formals.is_empty() {
+        if !self.discarding && self.in_eager_top_level() {
             return if has_direct_stub || self.has_external_function(name) {
                 CallHeadFunctionEvidence::Suppress
             } else {

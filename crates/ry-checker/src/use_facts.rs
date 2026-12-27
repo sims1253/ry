@@ -607,3 +607,44 @@ impl Checker {
 fn definition_of(function: &crate::fn_table::UserFn) -> (String, Span) {
     (function.source_path.clone(), function.definition_span)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_from_one_visit_does_not_outlive_a_disagreeing_visit() {
+        let mut checker = Checker::new("a.R");
+        checker.source = "fn()\n".to_string();
+        checker.enable_use_capture();
+        let scope = Scope::default();
+        let head_span = Span {
+            start: 0,
+            end: 2,
+            line: 1,
+            col: 1,
+        };
+        let call_span = Span {
+            start: 0,
+            end: 4,
+            line: 1,
+            col: 1,
+        };
+        checker.record_call_head("fn", "fn", "fn", head_span, &scope);
+        // First visit attributes `NoStub`; a second visit at the same head
+        // without that reason clears the joined opacity attribution.
+        checker.record_call_result(
+            head_span,
+            call_span,
+            &RType::unknown(),
+            Some(OpacityReason::NoStub),
+        );
+        checker.record_call_result(head_span, call_span, &RType::unknown(), None);
+        let facts = checker.take_use_facts();
+        let Some(UseFact::Call(_, call)) = facts.at(head_span.start) else {
+            panic!("expected recorded call fact");
+        };
+        assert!(call.result.mode.is_unknown(), "{call:?}");
+        assert_eq!(call.opacity, None, "{call:?}");
+    }
+}

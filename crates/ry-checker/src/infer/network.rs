@@ -165,11 +165,11 @@ impl Checker {
 
     /// Whether the walk is currently evaluating load-time code: the
     /// file's top level, or directly inside a `.onLoad`/`.onAttach`
-    /// body (not inside a closure nested in one).
+    /// body (including eager callbacks invoked there, but not inside
+    /// a deferred closure nested in one).
     fn at_load_time(&self) -> bool {
-        self.lazy_context_depth == 0
-            && (self.enclosing_formals.is_empty()
-                || self.load_hook_frames.last() == Some(&self.enclosing_formals.len()))
+        let depth = self.deferred_frame_depth();
+        self.lazy_context_depth == 0 && (depth == 0 || self.load_hook_frames.last() == Some(&depth))
     }
 
     fn in_guarded_span(&self, span: Span) -> bool {

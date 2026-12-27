@@ -58,12 +58,28 @@ fn a_callee_another_file_or_loader_may_bind_is_unattributed() {
 
 #[test]
 fn a_revisit_replaces_the_reason_of_an_earlier_visit() {
-    let total = summary(
-        &[(
-            "a.R",
-            "y <- identical({ fn(); fn <- function() .Call(native); list(1L) }[1L], 1L)\n",
-        )],
-        &[],
+    let mut checker = Checker::new("a.R");
+    checker.enable_opacity_capture();
+    let span = Span {
+        start: 0,
+        end: 4,
+        line: 1,
+        col: 1,
+    };
+    checker.note_opaque_call(span, OpacityReason::NoStub, "fn");
+    checker.observe_call_opacity(span, &RType::unknown());
+    // A second visit to the same span with no attribution replaces the earlier
+    // `NoStub` entry rather than preserving stale attribution.
+    checker.observe_call_opacity(span, &RType::unknown());
+    let total = checker
+        .take_opacity(&parse_file("a.R", "fn()\n").stmts)
+        .expect("opacity capture enabled")
+        .summary();
+    assert_eq!(total.calls, 1, "observation must be recorded: {total:?}");
+    assert_eq!(total.opaque, 1, "revisit must keep call opaque: {total:?}");
+    assert!(
+        total.reasons.is_empty(),
+        "second visit must drop attributed reason: {total:?}"
     );
     assert!(!total.unstubbed.contains_key("fn"), "{total:?}");
 }

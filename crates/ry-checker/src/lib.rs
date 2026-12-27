@@ -330,6 +330,12 @@ pub(crate) struct EnclosingFormals {
     pub(crate) untracked_writes: collect::WriteSet,
     /// Whether a binding installer can reach this function's frame (#978).
     pub(crate) has_installer_write: bool,
+    /// Whether this frame belongs to an inline higher-order callback that runs
+    /// eagerly at its call site (e.g. `lapply(xs, function(x) ...)`). Lexical
+    /// formal checks (`hasArg()`, formal shadowing) still inspect it, while
+    /// execution-timing checks (load-time RY124, `runs_eagerly`, S7 ordering)
+    /// look through it to the enclosing deferred frame.
+    pub(crate) eager_callback: bool,
 }
 
 /// Which condition an assertion wrapper proves about its probe
@@ -677,10 +683,10 @@ pub struct Checker {
     // Literals whose closure later receives `environment(x) <-` (issue
     // #716) are walked without the defining frame's bindings.
     dynamic_closure_literals: infer::dynamic_closure::DynamicClosures,
-    // RY124: `enclosing_formals` lengths of the `.onLoad`/`.onAttach`
+    // RY124: `deferred_frame_depth` of the `.onLoad`/`.onAttach`
     // bodies currently being walked, so a call directly in a load hook
-    // counts as load-time execution while a closure nested in the hook
-    // (deferred until called) does not.
+    // (or in an eager callback invoked by it) counts as load-time
+    // execution while a deferred closure nested in the hook does not.
     load_hook_frames: Vec<usize>,
     // RY124: source ranges an `interactive()`/`getOption()`/`Sys.getenv()`
     // condition guards, indexed once per pass-3 run from the file's own

@@ -327,7 +327,6 @@ pub(crate) fn assertion_call_target(name: &str) -> Option<RType> {
         "assert_numeric_scalar" => Some(RType::scalar(Mode::Double)),
         "assert_logical_scalar" => Some(RType::scalar(Mode::Logical)),
         "assert_integer_scalar" => Some(RType::scalar(Mode::Integer)),
-        "assert_function" => Some(RType::scalar(Mode::Function)),
         _ => None,
     }
 }

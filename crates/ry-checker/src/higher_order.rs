@@ -907,7 +907,7 @@ impl Checker {
             .map(|rhs| vec![Stmt::Expr(rhs.clone())]);
         let mut pushed_symbol_frame = false;
         let mut prev_discarding_for_cb: Option<bool> = None;
-        let (params, body, mut fn_scope) = if let Expr::Function { params, body, span } = cb {
+        let (body, mut fn_scope) = if let Expr::Function { params, body, span } = cb {
             let mut fn_scope = scope.function_execution_scope();
             for (i, p) in params.iter().enumerate() {
                 let t = elem_types.get(i).cloned().unwrap_or(RType::unknown());
@@ -926,7 +926,12 @@ impl Checker {
                     prev_discarding_for_cb = Some(std::mem::replace(&mut self.discarding, true));
                 }
             }
-            (params.as_slice(), body.as_slice(), fn_scope)
+            self.push_enclosing_formals(params, body, *span);
+            if let Some(frame) = self.enclosing_formals.last_mut() {
+                frame.body_writes = crate::collect::frame_writes(params, body);
+                frame.eager_callback = true;
+            }
+            (body.as_slice(), fn_scope)
         } else if let Some(body) = &formula_body {
             let purrr_types = inputs
                 .iter()
@@ -948,13 +953,44 @@ impl Checker {
                     self.symbol_mark_shadowed(name);
                 }
             }
-            (&[][..], body.as_slice(), fn_scope)
+            let formula_span = span_of(cb);
+            self.enclosing_formals.push(EnclosingFormals {
+                names: [".x", ".y", "."].into_iter().map(str::to_string).collect(),
+                has_dots: true,
+                literal_defaults_only: true,
+                possible_default_writes: crate::collect::WriteSet::default(),
+                function_span: formula_span,
+                authored_defaults: FxMap::default(),
+                body_writes: crate::collect::frame_writes(&[], body),
+                untracked_writes: crate::collect::untracked_frame_writes(&[], body),
+                has_installer_write: self.frame_has_installer_write(&[], body),
+                eager_callback: true,
+            });
+            (body.as_slice(), fn_scope)
         } else {
             return None;
         };
         let mut returns = Vec::new();
         let saved_executed_attachments = self.executed_attachments.clone();
-        let frame_tainted = self.frame_has_installer_write(params, body);
+        let saved_selective_bindings = self.selective_attached_bindings.clone();
+        // Extend the enclosing `deferred_captures` set (like `infer_block_expr`)
+        // without copying outer names into `fn_scope`: a direct read of a
+        // later-bound enclosing name in this eager callback is still unbound,
+        // while a nested closure returned from the callback may capture it.
+        let enclosing_deferred = self.deferred_captures.last();
+        let assigned = assigned_names_in_body(body);
+        let extends_deferred = assigned
+            .iter()
+            .any(|name| !enclosing_deferred.is_some_and(|captures| captures.contains(name)));
+        if extends_deferred {
+            let mut captures = enclosing_deferred.cloned().unwrap_or_default();
+            captures.extend(assigned);
+            self.deferred_captures.push(captures);
+        }
+        let frame_tainted = self
+            .enclosing_formals
+            .last()
+            .is_some_and(|frame| frame.has_installer_write);
         if frame_tainted {
             self.installer_tainted_frames += 1;
         }
@@ -962,6 +998,10 @@ impl Checker {
         if frame_tainted {
             self.installer_tainted_frames -= 1;
         }
+        if extends_deferred {
+            self.deferred_captures.pop();
+        }
+        self.enclosing_formals.pop();
         if let Some(prev) = prev_discarding_for_cb {
             self.discarding = prev;
         }
@@ -969,6 +1009,7 @@ impl Checker {
             self.symbol_pop_frame();
         }
         self.executed_attachments = saved_executed_attachments;
+        self.selective_attached_bindings = saved_selective_bindings;
         Some(known_join(returns))
     }
 

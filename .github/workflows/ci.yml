@@ -95,10 +95,11 @@ jobs:
 
           while IFS= read -r path; do
             [ -n "$path" ] || continue
-            # Workspace tests machine-check docs/rules.md and editors/example-project/*;
-            # keep those inside the Rust gate. Only pure prose/editor-only paths skip Rust CI.
+            # Workspace tests machine-check docs/rules.md, editors/example-project/*,
+            # and editors/code/package.json (schema.rs); keep those inside the Rust gate.
+            # Only pure prose/editor-only paths skip Rust CI.
             case "$path" in
-              docs/rules.md|editors/example-project/*)
+              docs/rules.md|editors/example-project/*|editors/code/package.json)
                 rust=true
                 ;;
               docs/*|editors/*|README.md|CHANGELOG.md|LICENSE|LICENSE-*|CONTRIBUTING.md|.github/ISSUE_TEMPLATE/*|.github/PULL_REQUEST_TEMPLATE*)

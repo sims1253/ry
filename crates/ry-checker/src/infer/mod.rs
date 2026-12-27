@@ -260,6 +260,29 @@ impl Checker {
         result
     }
 
+    /// Function bodies remain independent analysis units even when their
+    /// definition is textually located in dead code. Walk the definition with
+    /// reachability restored, then keep the enclosing block unreachable.
+    fn walk_dead_code_function_def(
+        &mut self,
+        stmt: &Stmt,
+        scope: &mut Scope,
+        returns: Option<&mut Vec<RType>>,
+    ) {
+        if matches!(
+            stmt,
+            Stmt::FunctionDef { .. }
+                | Stmt::Assign {
+                    value: Expr::Function { .. },
+                    ..
+                }
+        ) {
+            scope.unreachable = false;
+            self.walk_stmt(stmt, scope, returns);
+            scope.unreachable = true;
+        }
+    }
+
     fn walk_stmt_inner(
         &mut self,
         s: &Stmt,
@@ -267,22 +290,7 @@ impl Checker {
         mut returns: Option<&mut Vec<RType>>,
     ) -> Option<RType> {
         if scope.unreachable {
-            // Function bodies remain independent analysis units even when
-            // their definition is textually located in dead code. Walk the
-            // definition with reachability restored, then keep the enclosing
-            // block unreachable.
-            if matches!(
-                s,
-                Stmt::FunctionDef { .. }
-                    | Stmt::Assign {
-                        value: Expr::Function { .. },
-                        ..
-                    }
-            ) {
-                scope.unreachable = false;
-                self.walk_stmt(s, scope, returns);
-                scope.unreachable = true;
-            }
+            self.walk_dead_code_function_def(s, scope, returns);
             return None;
         }
         match s {
@@ -1068,20 +1076,7 @@ impl Checker {
 
     fn infer_stmt_value_inner(&mut self, stmt: &Stmt, scope: &mut Scope) -> RType {
         if scope.unreachable {
-            // Function bodies remain independent analysis units even when
-            // their definition is textually located in dead code.
-            if matches!(
-                stmt,
-                Stmt::FunctionDef { .. }
-                    | Stmt::Assign {
-                        value: Expr::Function { .. },
-                        ..
-                    }
-            ) {
-                scope.unreachable = false;
-                self.walk_stmt(stmt, scope, None);
-                scope.unreachable = true;
-            }
+            self.walk_dead_code_function_def(stmt, scope, None);
             return RType::unknown();
         }
         match stmt {
@@ -1646,7 +1641,9 @@ impl Checker {
                         if let Some(value) = known_string {
                             scope.set_known_string(name, value);
                         }
-                        if let Expr::Function { span, .. } = rhs.as_ref() {
+                        if *op == BinOpKind::Assign
+                            && let Expr::Function { span, .. } = rhs.as_ref()
+                        {
                             if self.enclosing_formals.is_empty() && scope.is_file_frame() {
                                 scope.mark_bound_function_definition(name.to_string(), *span);
                             } else {

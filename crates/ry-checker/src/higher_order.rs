@@ -907,7 +907,7 @@ impl Checker {
             .map(|rhs| vec![Stmt::Expr(rhs.clone())]);
         let mut pushed_symbol_frame = false;
         let mut prev_discarding_for_cb: Option<bool> = None;
-        let (params, body, mut fn_scope) = if let Expr::Function { params, body, span } = cb {
+        let (body, mut fn_scope) = if let Expr::Function { params, body, span } = cb {
             let mut fn_scope = scope.function_execution_scope();
             for (i, p) in params.iter().enumerate() {
                 let t = elem_types.get(i).cloned().unwrap_or(RType::unknown());
@@ -931,7 +931,7 @@ impl Checker {
                 frame.body_writes = crate::collect::frame_writes(params, body);
                 frame.eager_callback = true;
             }
-            (params.as_slice(), body.as_slice(), fn_scope)
+            (body.as_slice(), fn_scope)
         } else if let Some(body) = &formula_body {
             let purrr_types = inputs
                 .iter()
@@ -966,7 +966,7 @@ impl Checker {
                 has_installer_write: self.frame_has_installer_write(&[], body),
                 eager_callback: true,
             });
-            (&[][..], body.as_slice(), fn_scope)
+            (body.as_slice(), fn_scope)
         } else {
             return None;
         };
@@ -987,7 +987,10 @@ impl Checker {
             captures.extend(assigned);
             self.deferred_captures.push(captures);
         }
-        let frame_tainted = self.frame_has_installer_write(params, body);
+        let frame_tainted = self
+            .enclosing_formals
+            .last()
+            .is_some_and(|frame| frame.has_installer_write);
         if frame_tainted {
             self.installer_tainted_frames += 1;
         }

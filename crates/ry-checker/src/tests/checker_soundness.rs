@@ -681,15 +681,29 @@ fn f154_f191_bare_checkmate_assert_function_uses_stub_assertion_handler() {
         "assert_function returns the asserted function, not NULL"
     );
 
-    // 5. Named/reordered `x = fn` narrows `fn`, not the first positional argument.
+    // 5a. Reordered named `x = fn` narrows `fn` itself (starting opaque so
+    // narrowing is observable).
     let (_, named_scope) = check_with_scope(
         "library(checkmate)\n\
+         fn <- get_fn()\n\
+         assert_function(null.ok = FALSE, x = fn)\n",
+    );
+    assert_eq!(
+        named_scope.get("fn").unwrap().mode,
+        Mode::Function,
+        "reordered named `x = fn` must narrow `fn` itself"
+    );
+
+    // 5b. `add = coll` collects errors instead of throwing, so `coll` must
+    // never be narrowed to function.
+    let (_, add_scope) = check_with_scope(
+        "library(checkmate)\n\
          coll <- makeAssertCollection()\n\
-         fn <- identity\n\
-         assert_function(add = coll, x = fn)\n",
+         probe <- get_fn()\n\
+         assert_function(add = coll, x = probe)\n",
     );
     assert_ne!(
-        named_scope.get("coll").unwrap().mode,
+        add_scope.get("coll").unwrap().mode,
         Mode::Function,
         "`add = coll` must never be narrowed to function"
     );

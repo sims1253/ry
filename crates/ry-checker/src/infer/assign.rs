@@ -845,7 +845,9 @@ impl Checker {
                     self.infer_subscript_args(args, false, scope);
                 }
                 for diagnostic in &mut self.diagnostics[emitted..] {
-                    diagnostic.fix = None;
+                    if diagnostic.code == "RY060" {
+                        diagnostic.fix = None;
+                    }
                 }
                 invalidate_nested_plain_list_root(base, scope);
             }

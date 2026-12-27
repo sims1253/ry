@@ -75,6 +75,12 @@ fn a_revisit_replaces_the_reason_of_an_earlier_visit() {
         .take_opacity(&parse_file("a.R", "fn()\n").stmts)
         .expect("opacity capture enabled")
         .summary();
+    assert_eq!(total.calls, 1, "observation must be recorded: {total:?}");
+    assert_eq!(total.opaque, 1, "revisit must keep call opaque: {total:?}");
+    assert!(
+        total.reasons.is_empty(),
+        "second visit must drop attributed reason: {total:?}"
+    );
     assert!(!total.unstubbed.contains_key("fn"), "{total:?}");
 }
 

@@ -113,7 +113,7 @@ jobs:
 
       - name: Run OpenCodeReview
         id: ocr
-        uses: alibaba/open-code-review@9cb5ae13aa2a842e0f03e5638e5ac2f00df56931 # v1.14.14
+        uses: alibaba/open-code-review@b4f617a60f22ba6f158e41b7a3884681cac18ce0 # v1.15.0
         with:
           llm_url: ${{ secrets.OCR_LLM_URL }}
           llm_auth_token: ${{ secrets.OCR_LLM_AUTH_TOKEN }}

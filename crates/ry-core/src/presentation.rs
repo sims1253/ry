@@ -93,10 +93,10 @@ impl Renderer {
             self.truncated = true;
             return;
         }
-        self.push(&format!("{}<len={}>", ty.mode, length(ty.length)));
+        self.push(&format!("{}<len={}>", ty.mode, length(ty.length())));
         if ty.mode == Mode::Union {
             self.push("[");
-            if let Some(members) = &ty.members {
+            if let Some(members) = ty.members() {
                 let shown = if self.compact {
                     members.len().min(3)
                 } else {
@@ -119,16 +119,11 @@ impl Renderer {
             }
             self.push("]");
         }
-        if ty.class.known {
-            if ty.class.len > 0 || !self.compact {
+        let class = ty.class();
+        if class.known() {
+            if !class.is_empty() || !self.compact {
                 self.push(if self.compact { ":" } else { " class=[" });
-                for (index, name) in ty
-                    .class
-                    .names
-                    .iter()
-                    .take(usize::from(ty.class.len))
-                    .enumerate()
-                {
+                for (index, name) in class.names_slice().iter().enumerate() {
                     if self.truncated {
                         break;
                     }
@@ -142,17 +137,17 @@ impl Renderer {
                 }
                 if !self.compact {
                     self.push("]");
-                    if ty.class.len >= 4 {
+                    if class.len() >= 4 {
                         self.push(" (may be truncated at 4 classes)");
                     }
-                } else if ty.class.len >= 4 {
+                } else if class.len() >= 4 {
                     self.push("+");
                 }
             }
         } else {
             self.push(if self.compact { ":?" } else { " class=?" });
         }
-        match &ty.columns {
+        match ty.columns() {
             Some(schema) => {
                 self.push("{");
                 let shown = if self.compact {
@@ -193,7 +188,7 @@ impl Renderer {
             None if !self.compact => self.push(" columns=?"),
             None => {}
         }
-        match &ty.fn_sig {
+        match ty.fn_sig() {
             Some(signature) => {
                 if self.compact {
                     self.push(" (params partial) -> ");
@@ -256,10 +251,9 @@ mod tests {
                 locally_constructed: false,
             }));
         let mut open = closed.clone();
-        Arc::make_mut(open.columns.as_mut().unwrap()).complete = false;
+        open.columns_mut().unwrap().complete = false;
         let mut different_fourth = closed.clone();
-        Arc::make_mut(different_fourth.columns.as_mut().unwrap()).columns[3].1 =
-            RType::scalar(Mode::Character);
+        different_fourth.columns_mut().unwrap().columns[3].1 = RType::scalar(Mode::Character);
         assert!(
             compact_hint(&closed)
                 .text

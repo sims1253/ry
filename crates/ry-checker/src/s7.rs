@@ -145,6 +145,11 @@ enum Class {
 }
 
 impl S7Operators {
+    #[inline]
+    pub(crate) fn has_class_defs(&self) -> bool {
+        !self.class_defs.is_empty()
+    }
+
     pub(crate) fn extend(&mut self, other: &Self) {
         for (binding, descriptors) in &other.classes {
             self.classes
@@ -626,7 +631,10 @@ impl S7Operators {
         if matches!(class, Class::Missing) {
             return false;
         }
-        if operand.class.is_unknown() || operand.class.guarded || operand.class.storage_proxy {
+        if operand.class().is_unknown()
+            || operand.class().guarded()
+            || operand.class().is_storage_proxy()
+        {
             return true;
         }
         match class {
@@ -634,15 +642,15 @@ impl S7Operators {
             Class::Missing => false,
             Class::Expression => operand.mode.is_unknown(),
             Class::Builtin(mode) => {
-                if operand.class.is_classless() {
+                if operand.class().is_classless() {
                     operand.mode.is_unknown() || operand.mode == *mode
                 } else {
-                    operand.class.contains(&mode.to_string())
+                    operand.class().contains(&mode.to_string())
                 }
             }
-            Class::Descriptor(ClassDescriptor::S3(name)) => operand.class.contains(name),
+            Class::Descriptor(ClassDescriptor::S3(name)) => operand.class().contains(name),
             Class::Descriptor(ClassDescriptor::S7(name)) => {
-                operand.class.contains("S7_object") && operand.class.contains(name)
+                operand.class().contains("S7_object") && operand.class().contains(name)
             }
             Class::Named {
                 namespace,
@@ -983,7 +991,7 @@ fn signatures_equivalent(
 
 fn expand_union<'a>(ty: &'a RType, out: &mut Vec<&'a RType>) {
     if ty.mode == Mode::Union
-        && let Some(members) = ty.members.as_ref().filter(|m| !m.is_empty())
+        && let Some(members) = ty.members().filter(|m| !m.is_empty())
     {
         for member in members.iter() {
             expand_union(member, out);
@@ -998,23 +1006,23 @@ fn operand_may_have_s7_bridge(
     bridged_s3: &FxSet<&str>,
     any_unresolved_s3: bool,
 ) -> bool {
-    if ty.class.is_unknown()
-        || ty.class.guarded
-        || ty.class.storage_proxy
-        || (ty.mode == Mode::Union && ty.members.as_ref().is_none_or(|m| m.is_empty()))
+    if ty.class().is_unknown()
+        || ty.class().guarded()
+        || ty.class().is_storage_proxy()
+        || (ty.mode == Mode::Union && ty.members().is_none_or(|m| m.is_empty()))
     {
         return true;
     }
-    if ty.class.is_classless() {
+    if ty.class().is_classless() {
         return false;
     }
-    if ty.class.contains("S7_object") {
+    if ty.class().contains("S7_object") {
         return true;
     }
     if any_unresolved_s3 {
         return true;
     }
-    bridged_s3.iter().any(|cls| ty.class.contains(cls))
+    bridged_s3.iter().any(|cls| ty.class().contains(cls))
 }
 
 impl Checker {
@@ -1183,10 +1191,36 @@ impl Checker {
         })
     }
 
-    pub(crate) fn collect_s7_operators(&mut self, stmts: &[Stmt]) {
-        let (attached, _, attached_selections) = self.collect_raw_attachments(stmts);
+    pub(crate) fn collect_s7_operators_with_attachments(
+        &mut self,
+        stmts: &[Stmt],
+        attached: Vec<String>,
+    ) {
+        let attached_selections: HashMap<String, ry_workspace::AttachmentSelection> =
+            if attached.is_empty() {
+                HashMap::new()
+            } else {
+                ry_workspace::packages::stmts_attached_packages(
+                    stmts,
+                    &self.user_stubs,
+                    &self.package_facts.pre_attached,
+                )
+                .selections
+                .into_iter()
+                .collect()
+            };
+        let s7_bare_in_scope = self.imported_from.values().any(|pkg| pkg == "S7")
+            || self
+                .package_facts
+                .namespace_imports
+                .as_ref()
+                .is_some_and(|imports| imports.contains_key("S7"))
+            || self.package_facts.pre_attached.contains("S7")
+            || self.bare_loaded.contains("S7")
+            || attached.iter().any(|pkg| pkg == "S7");
         let mut collector = S7Collector {
             checker: self,
+            s7_bare_in_scope,
             attached,
             attached_selections,
             inventory: S7Operators::default(),
@@ -1194,8 +1228,9 @@ impl Checker {
             seen_top_level_calls: FxSet::default(),
             in_load_hook: false,
             fn_scopes: Vec::new(),
+            depth: 0,
         };
-        collector.walk_stmts(stmts, false, None);
+        ry_core::stack::grow(|| collector.walk_stmts(stmts, false, None));
         let inventory = collector.inventory;
         Arc::make_mut(&mut self.fn_table)
             .s7_operators
@@ -1221,6 +1256,7 @@ struct FnScopeFrame {
 
 struct S7Collector<'a> {
     checker: &'a Checker,
+    s7_bare_in_scope: bool,
     attached: Vec<String>,
     attached_selections: HashMap<String, ry_workspace::AttachmentSelection>,
     inventory: S7Operators,
@@ -1229,14 +1265,15 @@ struct S7Collector<'a> {
     seen_binding_keys: FxSet<BindingKey>,
     /// Deduplicates repeated top-level calls to the same callee between removals
     /// or rebindings of existing class bindings.
-    seen_top_level_calls: FxSet<(String, bool)>,
+    seen_top_level_calls: FxSet<(&'a str, bool)>,
     in_load_hook: bool,
     /// Enclosing lexical function scopes for resolving nested helper calls and
     /// local shadowing accurately.
     fn_scopes: Vec<FnScopeFrame>,
+    depth: usize,
 }
 
-impl S7Collector<'_> {
+impl<'a> S7Collector<'a> {
     fn push_event(&mut self, event: MethodEvent) {
         if self.in_load_hook {
             self.inventory.load_hook_events.push(event);
@@ -1261,7 +1298,7 @@ impl S7Collector<'_> {
 
     fn note_reachable_callee(
         &mut self,
-        callee: &str,
+        callee: &'a str,
         current_fn: Option<&str>,
         site_offset: usize,
     ) {
@@ -1309,7 +1346,7 @@ impl S7Collector<'_> {
                 self.push_deferred_call(caller, target);
             }
         } else {
-            let key = (bare.to_string(), self.in_load_hook);
+            let key = (bare, self.in_load_hook);
             if self.seen_top_level_calls.insert(key) {
                 self.push_event(MethodEvent::Call {
                     callee: bare.to_string(),
@@ -1360,6 +1397,12 @@ impl S7Collector<'_> {
         let Some(raw) = ident_name(expr) else {
             return false;
         };
+        if !self.s7_bare_in_scope {
+            return raw.starts_with("S7::")
+                && crate::resolve::split_qualified(raw).is_some_and(|(pkg, member)| {
+                    pkg == "S7" && semantic_argument_name(member) == wanted
+                });
+        }
         if let Some((package, member)) = crate::resolve::split_qualified(raw) {
             return package == "S7" && semantic_argument_name(member) == wanted;
         }
@@ -1473,54 +1516,46 @@ impl S7Collector<'_> {
     }
 
     fn builtin_class(&self, expr: &Expr) -> Option<Class> {
-        if self.s7_name(expr, "class_any") {
-            return Some(Class::Any);
+        let raw = match expr {
+            Expr::Null(_) => return Some(Class::Builtin(Mode::Null)),
+            Expr::Ident { name, .. } => name.as_str(),
+            _ => return None,
+        };
+        if !self.s7_bare_in_scope && !raw.starts_with("S7::") {
+            return None;
         }
-        if self.s7_name(expr, "class_missing") {
-            return Some(Class::Missing);
-        }
-        if self.s7_name(expr, "class_expression") {
-            return Some(Class::Expression);
-        }
-        if matches!(expr, Expr::Null(_)) {
-            return Some(Class::Builtin(Mode::Null));
-        }
-        for (name, mode) in [
-            ("class_logical", Mode::Logical),
-            ("class_integer", Mode::Integer),
-            ("class_double", Mode::Double),
-            ("class_character", Mode::Character),
-            ("class_complex", Mode::Complex),
-            ("class_raw", Mode::Raw),
-            ("class_list", Mode::List),
-            ("class_function", Mode::Function),
-            ("class_environment", Mode::Environment),
-            ("class_call", Mode::Language),
-            ("class_name", Mode::Language),
-            ("class_language", Mode::Language),
-        ] {
-            if self.s7_name(expr, name) {
-                return Some(Class::Builtin(mode));
-            }
-        }
-        if self.s7_name(expr, "class_numeric") {
-            return Some(Class::Union(vec![
+        let candidate = match crate::resolve::split_qualified(raw) {
+            Some(("S7", member)) => semantic_argument_name(member),
+            Some(_) => return None,
+            None => semantic_argument_name(raw),
+        };
+        let class = match candidate {
+            "class_any" => Class::Any,
+            "class_missing" => Class::Missing,
+            "class_expression" => Class::Expression,
+            "class_logical" => Class::Builtin(Mode::Logical),
+            "class_integer" => Class::Builtin(Mode::Integer),
+            "class_double" => Class::Builtin(Mode::Double),
+            "class_character" => Class::Builtin(Mode::Character),
+            "class_complex" => Class::Builtin(Mode::Complex),
+            "class_raw" => Class::Builtin(Mode::Raw),
+            "class_list" => Class::Builtin(Mode::List),
+            "class_function" => Class::Builtin(Mode::Function),
+            "class_environment" => Class::Builtin(Mode::Environment),
+            "class_call" | "class_name" | "class_language" => Class::Builtin(Mode::Language),
+            "class_numeric" => Class::Union(vec![
                 Class::Builtin(Mode::Integer),
                 Class::Builtin(Mode::Double),
-            ]));
-        }
-        if self.s7_name(expr, "class_atomic") {
-            return Some(Class::Union(vec![
+            ]),
+            "class_atomic" => Class::Union(vec![
                 Class::Builtin(Mode::Logical),
                 Class::Builtin(Mode::Integer),
                 Class::Builtin(Mode::Double),
                 Class::Builtin(Mode::Complex),
                 Class::Builtin(Mode::Character),
                 Class::Builtin(Mode::Raw),
-            ]));
-        }
-        if self.s7_name(expr, "class_vector") {
-            return Some(Class::Union(vec![
+            ]),
+            "class_vector" => Class::Union(vec![
                 Class::Builtin(Mode::Logical),
                 Class::Builtin(Mode::Integer),
                 Class::Builtin(Mode::Double),
@@ -1529,22 +1564,17 @@ impl S7Collector<'_> {
                 Class::Builtin(Mode::Raw),
                 Class::Builtin(Mode::List),
                 Class::Expression,
-            ]));
-        }
-        for (name, s3_class) in [
-            ("class_data.frame", "data.frame"),
-            ("class_Date", "Date"),
-            ("class_POSIXct", "POSIXct"),
-            ("class_POSIXlt", "POSIXlt"),
-            ("class_POSIXt", "POSIXt"),
-            ("class_factor", "factor"),
-            ("class_formula", "formula"),
-        ] {
-            if self.s7_name(expr, name) {
-                return Some(Class::Descriptor(ClassDescriptor::S3(s3_class.into())));
-            }
-        }
-        None
+            ]),
+            "class_data.frame" => Class::Descriptor(ClassDescriptor::S3("data.frame".into())),
+            "class_Date" => Class::Descriptor(ClassDescriptor::S3("Date".into())),
+            "class_POSIXct" => Class::Descriptor(ClassDescriptor::S3("POSIXct".into())),
+            "class_POSIXlt" => Class::Descriptor(ClassDescriptor::S3("POSIXlt".into())),
+            "class_POSIXt" => Class::Descriptor(ClassDescriptor::S3("POSIXt".into())),
+            "class_factor" => Class::Descriptor(ClassDescriptor::S3("factor".into())),
+            "class_formula" => Class::Descriptor(ClassDescriptor::S3("formula".into())),
+            _ => return None,
+        };
+        self.s7_name(expr, candidate).then_some(class)
     }
 
     fn descriptor_bounded(&self, expr: &Expr, depth: usize, cap_as_any: bool) -> Option<Class> {
@@ -1713,10 +1743,6 @@ impl S7Collector<'_> {
         let Some(binding) = ident_name(target) else {
             return;
         };
-        let key = BindingKey {
-            namespace: self.checker.namespace.clone(),
-            name: semantic_argument_name(binding).into(),
-        };
         let explicit_s7 = self
             .class_constructor(value, 0, false)
             .or_else(|| self.builtin_class(value));
@@ -1728,6 +1754,10 @@ impl S7Collector<'_> {
             _ => None,
         });
         if let Some(class) = direct_class {
+            let key = BindingKey {
+                namespace: self.checker.namespace.clone(),
+                name: semantic_argument_name(binding).into(),
+            };
             if let Class::Descriptor(ClassDescriptor::S7(ref class_name)) = class
                 && let Some(def) = self.extract_s7_class_def(value, class_name, conditional)
             {
@@ -1769,6 +1799,10 @@ impl S7Collector<'_> {
         // Plain identifier alias (`old <- W`): resolve during replay against
         // both same-file bindings and merged cross-file class definitions.
         if let Some(rhs_raw) = ident_name(value) {
+            let key = BindingKey {
+                namespace: self.checker.namespace.clone(),
+                name: semantic_argument_name(binding).into(),
+            };
             let rhs_key = if let Some((pkg, member)) = crate::resolve::split_qualified(rhs_raw) {
                 BindingKey {
                     namespace: Some(pkg.into()),
@@ -1796,6 +1830,13 @@ impl S7Collector<'_> {
             }
             return;
         }
+        if self.inventory.class_defs.is_empty() && self.seen_binding_keys.is_empty() {
+            return;
+        }
+        let key = BindingKey {
+            namespace: self.checker.namespace.clone(),
+            name: semantic_argument_name(binding).into(),
+        };
         if let Some(def) = self.inventory.class_defs.get_mut(&key) {
             def.ambiguous = true;
         }
@@ -1927,7 +1968,7 @@ impl S7Collector<'_> {
         }
     }
 
-    fn walk_stmts(&mut self, stmts: &[Stmt], conditional: bool, current_fn: Option<&str>) {
+    fn walk_stmts(&mut self, stmts: &'a [Stmt], conditional: bool, current_fn: Option<&str>) {
         for stmt in stmts {
             self.walk_stmt(stmt, conditional, current_fn);
             if current_fn.is_some() && self.is_unconditional_return(stmt) {
@@ -1936,11 +1977,16 @@ impl S7Collector<'_> {
         }
     }
 
-    fn walk_stmt(&mut self, stmt: &Stmt, conditional: bool, current_fn: Option<&str>) {
-        ry_core::stack::grow(|| self.walk_stmt_inner(stmt, conditional, current_fn));
+    fn walk_stmt(&mut self, stmt: &'a Stmt, conditional: bool, current_fn: Option<&str>) {
+        let depth = self.depth;
+        self.depth = depth + 1;
+        ry_core::stack::grow_depth(depth, || {
+            self.walk_stmt_inner(stmt, conditional, current_fn)
+        });
+        self.depth = depth;
     }
 
-    fn walk_stmt_inner(&mut self, stmt: &Stmt, conditional: bool, current_fn: Option<&str>) {
+    fn walk_stmt_inner(&mut self, stmt: &'a Stmt, conditional: bool, current_fn: Option<&str>) {
         match stmt {
             Stmt::Assign {
                 target,
@@ -1986,8 +2032,8 @@ impl S7Collector<'_> {
 
     fn walk_assignment(
         &mut self,
-        target: &Expr,
-        value: &Expr,
+        target: &'a Expr,
+        value: &'a Expr,
         site_offset: usize,
         conditional: bool,
         current_fn: Option<&str>,
@@ -2057,11 +2103,16 @@ impl S7Collector<'_> {
         self.walk_expr(value, conditional, current_fn);
     }
 
-    fn walk_expr(&mut self, expr: &Expr, conditional: bool, current_fn: Option<&str>) {
-        ry_core::stack::grow(|| self.walk_expr_inner(expr, conditional, current_fn));
+    fn walk_expr(&mut self, expr: &'a Expr, conditional: bool, current_fn: Option<&str>) {
+        let depth = self.depth;
+        self.depth = depth + 1;
+        ry_core::stack::grow_depth(depth, || {
+            self.walk_expr_inner(expr, conditional, current_fn)
+        });
+        self.depth = depth;
     }
 
-    fn walk_expr_inner(&mut self, expr: &Expr, conditional: bool, current_fn: Option<&str>) {
+    fn walk_expr_inner(&mut self, expr: &'a Expr, conditional: bool, current_fn: Option<&str>) {
         match expr {
             Expr::Block { body, .. } => self.walk_stmts(body, conditional, current_fn),
             Expr::BinOp {

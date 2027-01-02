@@ -50,7 +50,7 @@ impl Checker {
                     arg_types[index] = self.infer(&argument.value, scope);
                 }
             }
-            if user_dispatch || (data_type.class.known && !trusted_receiver) {
+            if user_dispatch || (data_type.class().known() && !trusted_receiver) {
                 // A known custom class/method may replace join's result.
                 return Some(RType::unknown());
             }
@@ -133,8 +133,8 @@ impl Checker {
                 crate::semantic_lists::bare_name(name) == "mutate",
             ),
             SchemaEffect::GroupBy => {
-                let source_grouped = data_type.class.contains("grouped_df");
-                let source_columns = data_type.columns.clone();
+                let source_grouped = data_type.class().contains("grouped_df");
+                let source_columns = data_type.columns().cloned();
                 let mut result =
                     schema_mutated_type(data_type, &named_results, &masked_args, &[], false);
                 let group_specs = args.iter().enumerate().filter(|(index, arg)| {
@@ -166,12 +166,16 @@ impl Checker {
                 let uncertain_groups = source_grouped
                     && add.is_some_and(|arg| !matches!(arg.value, Expr::Logical(_, _)));
                 if has_group_spec || retain_groups {
-                    result.class =
-                        ClassVector::from_slice(&["grouped_df", "tbl_df", "tbl", "data.frame"]);
+                    result.set_class(ClassVector::from_slice(&[
+                        "grouped_df",
+                        "tbl_df",
+                        "tbl",
+                        "data.frame",
+                    ]));
                 } else if !uncertain_groups && !possible_group_spec {
-                    result.class = ClassVector::from_slice(&["tbl_df", "tbl", "data.frame"]);
+                    result.set_class(ClassVector::from_slice(&["tbl_df", "tbl", "data.frame"]));
                 } else {
-                    result.class = ClassVector::unknown();
+                    result.set_class(ClassVector::unknown());
                 }
                 if uncertain_groups || possible_group_spec {
                     // A dynamic .add may preserve old grouping keys. Later
@@ -270,13 +274,9 @@ impl Checker {
     /// treats a namespace that imports it as data.table-aware.
     pub(crate) fn table_index_mask_scope(&self, base_scope: &Scope, table: &RType) -> Scope {
         let mut scope = self.dplyr_data_mask_scope(base_scope, table);
-        scope.insert(
-            ".SD",
-            RType {
-                columns: None,
-                ..table.clone()
-            },
-        );
+        let mut sd = table.clone();
+        sd.set_columns(None);
+        scope.insert(".SD", sd);
         scope.insert(".N", RType::scalar(Mode::Integer));
         scope.insert(".I", RType::new(Mode::Integer, Length::Unknown));
         scope.insert(".BY", RType::unknown());
@@ -288,7 +288,7 @@ impl Checker {
                 Arc::make_mut(frame).columns_first = true;
             }
             if !frame_like(table)
-                && table.columns.is_none()
+                && table.columns().is_none()
                 && !(table.mode.is_unknown() && self.data_table_aware())
             {
                 scope.data_mask_unknown = base_scope.data_mask_unknown;
@@ -321,7 +321,7 @@ impl Checker {
             env: base_scope.bindings.clone(),
             env_unknown: false,
         };
-        let mut scope = match &df_type.columns {
+        let mut scope = match &df_type.columns() {
             Some(schema) => {
                 frame
                     .columns
@@ -333,7 +333,7 @@ impl Checker {
         scope.data_mask = Some(Arc::new(frame));
         // Some selection APIs take a character vector of column names.
         // The pronoun represents a mask, never that input's atomic storage.
-        let pronoun = if df_type.columns.is_some() && frame_like(df_type) {
+        let pronoun = if df_type.columns().is_some() && frame_like(df_type) {
             df_type.clone()
         } else {
             RType::unknown()
@@ -343,7 +343,7 @@ impl Checker {
         if !complete_frame(df_type) {
             // Any enclosing mask column this data does not list may be one
             // of its columns, which R finds before the outer mask (#933).
-            let df_columns = df_type.columns.as_ref();
+            let df_columns = df_type.columns();
             let listed = |name: &str| df_columns.is_some_and(|schema| schema.contains(name));
             for name in enclosing.into_iter().flat_map(|frame| frame.columns.iter()) {
                 if !listed(name) {
@@ -364,31 +364,25 @@ impl Checker {
 /// the audited claim and its columns go, so the result checks no more
 /// than the audited one.
 pub(crate) fn degraded_result(ty: &RType) -> RType {
-    if ty.mode != Mode::Union && ty.class.contains("data.frame") {
-        RType {
-            mode: ty.mode,
-            class: ty.class.clone(),
-            ..RType::unknown()
-        }
+    if ty.mode != Mode::Union && ty.class().contains("data.frame") {
+        RType::new(ty.mode, Length::Unknown).with_class(ty.class_owned())
     } else {
         RType::unknown()
     }
 }
 
 fn frame_like(ty: &RType) -> bool {
-    ty.class.contains("data.frame") || ty.mode == Mode::List
+    ty.class().contains("data.frame") || ty.mode == Mode::List
 }
 
 /// A frame whose schema enumerates every column, so it proves a name absent.
 fn complete_frame(ty: &RType) -> bool {
-    ty.columns.as_ref().is_some_and(|schema| schema.complete) && frame_like(ty)
+    ty.columns().is_some_and(|schema| schema.complete) && frame_like(ty)
 }
 
 fn incomplete_schema(mut data_type: RType) -> RType {
-    if let Some(schema) = &data_type.columns {
-        let mut schema = (**schema).clone();
+    if let Some(schema) = data_type.columns_mut() {
         schema.complete = false;
-        data_type.columns = Some(Arc::new(schema));
     }
     data_type
 }
@@ -419,20 +413,18 @@ fn quoted_tag_has_escapes(raw: &str) -> bool {
 }
 
 fn standard_dplyr_frame(data_type: &RType) -> bool {
-    let class = &data_type.class;
-    class.known
+    let class = data_type.class();
+    class.known()
         && class.contains("data.frame")
-        && class.names[..class.len as usize].iter().all(|name| {
+        && class.names_slice().iter().all(|name| {
             name.as_deref()
                 .is_some_and(|name| matches!(name, "data.frame" | "tbl_df" | "tbl" | "grouped_df"))
         })
 }
 
 fn drop_column(mut data_type: RType, name: &str) -> RType {
-    if let Some(schema) = &data_type.columns {
-        let mut schema = (**schema).clone();
+    if let Some(schema) = data_type.columns_mut() {
         schema.columns.retain(|(column, _)| column != name);
-        data_type.columns = Some(Arc::new(schema));
     }
     data_type
 }
@@ -455,8 +447,8 @@ fn passthrough_column<'a>(arg: &'a Arg, source: &RType) -> Option<(&'a str, RTyp
     let Expr::Ident { name, .. } = &arg.value else {
         return None;
     };
-    let ty = source.columns.as_ref()?.get(name)?;
-    (arg.name.is_none() && name != "..." && ty.columns.is_none()).then_some((name, ty))
+    let ty = source.columns()?.get(name)?;
+    (arg.name.is_none() && name != "..." && ty.columns().is_none()).then_some((name, ty))
 }
 
 fn masked_output_is_dynamic(args: &[&Arg], source: &RType) -> bool {
@@ -465,7 +457,7 @@ fn masked_output_is_dynamic(args: &[&Arg], source: &RType) -> bool {
 }
 
 fn selected_columns_from_source(data_type: &RType, expr: &Expr) -> Option<Vec<(String, RType)>> {
-    let source = data_type.columns.as_ref()?;
+    let source = data_type.columns()?;
     let mut operations = Vec::new();
     if !collect_ordered_tidy_selection(expr, false, false, &mut operations) {
         return None;
@@ -557,7 +549,7 @@ pub(crate) fn named_arg<'a>(args: &'a [Arg], name: &str) -> Option<&'a Arg> {
 
 /// Whether `ty` has a complete column schema and no groups.
 fn complete_ungrouped(ty: &RType) -> bool {
-    ty.columns.as_ref().is_some_and(|schema| schema.complete) && !ty.class.contains("grouped_df")
+    ty.columns().is_some_and(|schema| schema.complete) && !ty.class().contains("grouped_df")
 }
 
 fn schema_mutated_type(
@@ -583,7 +575,7 @@ fn schema_mutated_type(
                         schema.complete = false;
                     }
                 }
-                data_type.columns = Some(Arc::new(schema));
+                data_type.set_columns(Some(Arc::new(schema)));
             }
             // "used" and "unused" depend on reads within expressions.
             _ => data_type = incomplete_schema(data_type),
@@ -610,11 +602,11 @@ fn schema_transmuted_type(
     masked_args: &[&Arg],
 ) -> RType {
     let source_type = data_type.clone();
-    let source = data_type.columns.clone();
-    data_type.columns = Some(Arc::new(ColumnSchema {
+    let source = data_type.columns().cloned();
+    data_type.set_columns(Some(Arc::new(ColumnSchema {
         complete: complete_ungrouped(&source_type),
         ..ColumnSchema::default()
-    }));
+    })));
     for arg in masked_args {
         if arg.name.is_none()
             && let Expr::Ident { name, .. } = &arg.value
@@ -639,7 +631,7 @@ fn schema_renamed_type(
     require_names: bool,
     all_args: &[Arg],
 ) -> RType {
-    let Some(source) = data_type.columns.as_ref() else {
+    let Some(source) = data_type.columns() else {
         return data_type;
     };
     let mut schema = (**source).clone();
@@ -696,7 +688,7 @@ fn schema_renamed_type(
     }) {
         schema.complete = false;
     }
-    data_type.columns = Some(Arc::new(schema));
+    data_type.set_columns(Some(Arc::new(schema)));
     data_type
 }
 
@@ -704,7 +696,7 @@ fn schema_selected_type(data_type: RType, args: &[&Arg], rename_named: bool) -> 
     if args.is_empty() {
         return data_type;
     }
-    let Some(schema) = data_type.columns.clone() else {
+    let Some(schema) = data_type.columns().cloned() else {
         return data_type;
     };
     let mut operations = Vec::new();
@@ -748,9 +740,9 @@ fn schema_aggregate_type(
             schema.complete = false;
         }
     }
-    let class = if data_type.class.contains("grouped_df") {
+    let class = if data_type.class().contains("grouped_df") {
         ClassVector::unknown()
-    } else if data_type.class.contains("tbl_df") {
+    } else if data_type.class().contains("tbl_df") {
         ClassVector::from_slice(&["tbl_df", "tbl", "data.frame"])
     } else {
         ClassVector::single("data.frame")
@@ -817,8 +809,8 @@ fn infer_dplyr_join(arg_types: &[RType], args: &[Arg]) -> RType {
     let x_type = arg_types.first().cloned().unwrap_or_else(RType::unknown);
     let y_type = arg_types.get(1).cloned().unwrap_or_else(RType::unknown);
     // A join keeps its left input's tibble class.
-    let class = if x_type.class.contains("tbl_df") {
-        x_type.class.clone()
+    let class = if x_type.class().contains("tbl_df") {
+        x_type.class_owned()
     } else {
         ClassVector::single("data.frame")
     };
@@ -826,15 +818,15 @@ fn infer_dplyr_join(arg_types: &[RType], args: &[Arg]) -> RType {
 
     // A join can drop, duplicate, or NA-pad rows relative to either input, so
     // column lengths and constant value facts from `x` or `y` do not survive.
-    let joined_col = |ty: &RType| RType {
-        length: Length::Unknown,
-        value_facts: ry_core::types::ValueFacts::default(),
-        ..ty.clone()
+    let joined_col = |ty: &RType| {
+        ty.clone()
+            .with_length(Length::Unknown)
+            .with_value_facts(ry_core::types::ValueFacts::default())
     };
 
     let mut columns = Vec::new();
     let mut complete = true;
-    if let Some(schema) = &x_type.columns {
+    if let Some(schema) = &x_type.columns() {
         columns.extend(
             schema
                 .columns
@@ -845,7 +837,7 @@ fn infer_dplyr_join(arg_types: &[RType], args: &[Arg]) -> RType {
     } else {
         complete = false;
     }
-    if let Some(schema) = &y_type.columns {
+    if let Some(schema) = &y_type.columns() {
         let is_key = shared_join_key(args);
         let mut suffixed = Vec::new();
         for (name, ty) in &schema.columns {

@@ -13,6 +13,7 @@ use crate::{Checker, Related, Scope, UserFn};
 use ry_core::Span;
 use ry_core::ast::{Expr, IndexKind, Param};
 use ry_core::types::Mode;
+use std::sync::Arc;
 
 fn param_identifier_span(param: &Param) -> Span {
     Span {
@@ -39,16 +40,21 @@ pub(crate) enum ValueOriginKind {
 /// definition).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ValueOrigin {
-    pub(crate) path: String,
+    pub(crate) path: Arc<str>,
     pub(crate) span: Span,
     pub(crate) kind: ValueOriginKind,
     pub(crate) via: Option<Box<ValueOrigin>>,
 }
 
 impl ValueOrigin {
-    pub(crate) fn binding(path: &str, span: Span, name: &str, via: Option<ValueOrigin>) -> Self {
+    pub(crate) fn binding(
+        path: Arc<str>,
+        span: Span,
+        name: &str,
+        via: Option<ValueOrigin>,
+    ) -> Self {
         Self {
-            path: path.to_string(),
+            path,
             span,
             kind: ValueOriginKind::Binding {
                 name: name.to_string(),
@@ -57,9 +63,9 @@ impl ValueOrigin {
         }
     }
 
-    pub(crate) fn parameter(path: &str, param: &Param) -> Self {
+    pub(crate) fn parameter(path: Arc<str>, param: &Param) -> Self {
         Self {
-            path: path.to_string(),
+            path,
             span: param_identifier_span(param),
             kind: ValueOriginKind::Parameter {
                 name: param.name.clone(),
@@ -70,7 +76,7 @@ impl ValueOrigin {
 
     pub(crate) fn function_return(function: &UserFn, display_name: &str) -> Self {
         Self {
-            path: function.source_path.clone(),
+            path: Arc::from(function.source_path.as_str()),
             span: function.definition_span,
             kind: ValueOriginKind::FunctionReturn {
                 name: display_name.to_string(),
@@ -81,7 +87,7 @@ impl ValueOrigin {
 
     pub(crate) fn s4_class(path: &str, span: Span, class_name: &str) -> Self {
         Self {
-            path: path.to_string(),
+            path: Arc::from(path),
             span,
             kind: ValueOriginKind::S4Class {
                 name: class_name.to_string(),
@@ -100,7 +106,7 @@ impl ValueOrigin {
             ValueOriginKind::S4Class { name } => format!("class `{name}` is defined here"),
         };
         Related {
-            path: self.path.clone(),
+            path: self.path.to_string(),
             span: self.span,
             message,
         }

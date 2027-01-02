@@ -77,8 +77,9 @@ fn stub_ladder_reads_import_then_search_path_order() {
     // A script that ran `library(Matrix)` reaches it before base (#933).
     checker.set_attach_order(vec!["Matrix".into()]);
     checker.eager_attachments = HashSet::from(["Matrix".to_string()]);
-    checker.executed_attachments =
-        HashMap::from([("Matrix".to_string(), ry_workspace::AttachmentSelection::All)]);
+    checker.executed_attachments = [("Matrix".to_string(), ry_workspace::AttachmentSelection::All)]
+        .into_iter()
+        .collect();
     assert_eq!(from_matrix("diag", &checker), Some(true));
     // Package code reads base before an attached package it does not
     // import whole.
@@ -479,17 +480,20 @@ fn eager_package_scans_skip_attachments_that_have_not_run() {
     checker.set_bare_loaded(HashSet::from(["pkgA".into(), "pkgB".into()]));
     checker.set_attach_order(vec!["pkgA".into(), "pkgB".into()]);
     checker.eager_attachments = checker.attach_order.iter().cloned().collect();
-    checker.executed_attachments = HashMap::from([
+    checker.executed_attachments = [
         ("pkgA".into(), ry_workspace::AttachmentSelection::All),
         ("pkgB".into(), ry_workspace::AttachmentSelection::All),
-    ]);
+    ]
+    .into_iter()
+    .collect();
     let sig = checker
         .resolve_user_s3_inherited_sig_fast("custom_gen")
         .expect("should resolve");
     assert!(sig.eval.contains_key("from_b"));
     // Eager code before `library(pkgB)` runs scans pkgA first.
-    checker.executed_attachments =
-        HashMap::from([("pkgA".into(), ry_workspace::AttachmentSelection::All)]);
+    checker.executed_attachments = [("pkgA".into(), ry_workspace::AttachmentSelection::All)]
+        .into_iter()
+        .collect();
     let sig = checker
         .resolve_user_s3_inherited_sig_fast("custom_gen")
         .expect("should resolve");
@@ -512,15 +516,15 @@ fn package_loading_calls_have_distinct_return_types() {
 
     let attached = scope.get("attached").expect("attached should be bound");
     assert_eq!(attached.mode, Mode::Character);
-    assert_eq!(attached.length, Length::Nonempty);
+    assert_eq!(attached.length(), Length::Nonempty);
 
     let available = scope.get("available").expect("available should be bound");
     assert_eq!(available.mode, Mode::Logical);
-    assert_eq!(available.length, Length::One);
+    assert_eq!(available.length(), Length::One);
 
     let namespaced = scope.get("namespaced").expect("namespaced should be bound");
     assert_eq!(namespaced.mode, Mode::Logical);
-    assert_eq!(namespaced.length, Length::One);
+    assert_eq!(namespaced.length(), Length::One);
 }
 
 #[test]

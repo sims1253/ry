@@ -110,7 +110,10 @@ impl Checker {
             if !self.discarding {
                 fn_scope.set_value_origin(
                     parameter.name.clone(),
-                    crate::value_origin::ValueOrigin::parameter(&self.path, parameter),
+                    crate::value_origin::ValueOrigin::parameter(
+                        Arc::clone(&self.path_arc),
+                        parameter,
+                    ),
                 );
             }
             self.record_symbol_param(&parameter.name, parameter.span);
@@ -192,7 +195,7 @@ impl Checker {
             if !self.discarding {
                 fn_scope.set_value_origin(
                     p.name.clone(),
-                    crate::value_origin::ValueOrigin::parameter(&self.path, p),
+                    crate::value_origin::ValueOrigin::parameter(Arc::clone(&self.path_arc), p),
                 );
             }
         }
@@ -548,7 +551,7 @@ impl Checker {
                 && self.fn_table.functions.live_named(k).is_some_and(|live| {
                     scope.lexical_definition(k) == Some(live.definition_span) && {
                         let slot_rt = self.return_slots.get(live.return_slot);
-                        match &v.fn_sig {
+                        match &v.fn_sig() {
                             Some(sig) => !slot_rt.mode.is_unknown() && *sig.return_type == slot_rt,
                             None => slot_rt.mode.is_unknown(),
                         }

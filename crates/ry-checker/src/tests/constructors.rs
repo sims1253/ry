@@ -144,7 +144,7 @@ fn longest_arg_length_preserves_zero_and_lower_bounds() {
 
     let (diags, scope) = check_with_scope("df <- data.frame(a = integer(0))\nx <- df$a\n");
     assert!(diags.is_empty(), "{diags:?}");
-    assert_eq!(scope.get("x").unwrap().length, Length::Zero);
+    assert_eq!(scope.get("x").unwrap().length(), Length::Zero);
 }
 
 #[test]
@@ -160,8 +160,8 @@ fn transpose_data_frame_returns_unclassed_matrix_not_data_frame() {
     );
     let m = scope.get("m").unwrap();
     assert_eq!(m.mode, Mode::Double);
-    assert!(m.class.is_classless());
-    assert!(m.columns.is_none());
+    assert!(m.class().is_classless());
+    assert!(m.columns().is_none());
 
     // `$` on t(df) must report RY061 (atomic vector).
     let dollar_diags = check("df <- data.frame(a = 1)\nt(df)$a\n");
@@ -177,9 +177,9 @@ fn data_frame_named_atomic_and_incomplete_schema_lengths() {
     let (diags, scope) = check_with_scope("df <- data.frame(c(a = 1, b = 2))\n");
     assert!(diags.is_empty(), "{diags:?}");
     let df = scope.get("df").unwrap();
-    assert_eq!(df.length, Length::Known(1));
+    assert_eq!(df.length(), Length::Known(1));
     assert!(
-        df.columns
+        df.columns()
             .as_ref()
             .is_none_or(|cols| cols.get("a").is_none()),
         "named atomic vector must not become columns a/b: {df:?}"
@@ -202,8 +202,8 @@ fn data_frame_named_atomic_and_incomplete_schema_lengths() {
          d2 <- as.data.frame(l)\n",
     );
     assert!(diags2.is_empty(), "{diags2:?}");
-    assert_ne!(scope2.get("d1").unwrap().length, Length::Known(1));
-    assert_ne!(scope2.get("d2").unwrap().length, Length::Known(1));
+    assert_ne!(scope2.get("d1").unwrap().length(), Length::Known(1));
+    assert_ne!(scope2.get("d2").unwrap().length(), Length::Known(1));
 }
 
 #[test]
@@ -338,7 +338,7 @@ fn data_frame_mangling_expansion_metadata_and_union_columns() {
          v6 <- d$X.sales\n",
     );
     assert!(diags.is_empty(), "{diags:?}");
-    let schema = scope.get("d").unwrap().columns.as_ref().unwrap();
+    let schema = scope.get("d").unwrap().columns().unwrap();
     assert_eq!(
         schema.names(),
         vec!["a.b.1", "if.", "X1a", "a.b.2", "a.b", "X.sales"]
@@ -371,7 +371,7 @@ fn data_frame_mangling_expansion_metadata_and_union_columns() {
     );
     assert!(diags_bt.is_empty(), "{diags_bt:?}");
     assert_eq!(
-        scope_bt.get("d").unwrap().columns.as_ref().unwrap().names(),
+        scope_bt.get("d").unwrap().columns().unwrap().names(),
         vec!["a b"]
     );
     assert_eq!(scope_bt.get("v").unwrap().mode, Mode::Integer);
@@ -410,11 +410,11 @@ fn data_frame_mangling_expansion_metadata_and_union_columns() {
          v2 <- d2$a.y\n",
     );
     assert!(diags_iris.is_empty(), "{diags_iris:?}");
-    assert_eq!(scope_iris.get("d").unwrap().length, Length::Known(5));
+    assert_eq!(scope_iris.get("d").unwrap().length(), Length::Known(5));
     let iris_cols: std::collections::BTreeSet<&str> = scope_iris
         .get("d")
         .unwrap()
-        .columns
+        .columns()
         .as_ref()
         .unwrap()
         .names()
@@ -456,7 +456,7 @@ fn data_frame_mangling_expansion_metadata_and_union_columns() {
     );
     assert!(diags_list_u.is_empty(), "{diags_list_u:?}");
     assert_eq!(scope_list_u.get("col").unwrap().mode, Mode::Union);
-    assert_eq!(scope_list_u.get("col").unwrap().length, Length::Known(3));
+    assert_eq!(scope_list_u.get("col").unwrap().length(), Length::Known(3));
 
     // Forwarded `...` can steal mangled names or supply `row.names = "x"`, so
     // `data.frame(..., ...)` drops column facts.
@@ -474,7 +474,7 @@ fn data_frame_mangling_expansion_metadata_and_union_columns() {
     let (diags_struct, scope_struct) =
         check_with_scope("s <- structure(1L, '\"class\"' = \"factor\")\n");
     assert!(diags_struct.is_empty(), "{diags_struct:?}");
-    assert!(scope_struct.get("s").unwrap().class.is_classless());
+    assert!(scope_struct.get("s").unwrap().class().is_classless());
 
     // Union-typed columns keep valid non-empty union members with coerced length.
     let (diags_union, scope_u_top) = check_with_scope(
@@ -487,11 +487,10 @@ fn data_frame_mangling_expansion_metadata_and_union_columns() {
     let col = scope_u_top.get("col").unwrap();
     assert_eq!(col.mode, Mode::Union);
     let members = col
-        .members
-        .as_ref()
+        .members()
         .expect("Mode::Union column must preserve non-empty members");
     assert_eq!(members.len(), 2);
-    assert!(members.iter().all(|m| m.length == Length::Known(3)));
+    assert!(members.iter().all(|m| m.length() == Length::Known(3)));
 
     // Escaped and raw-string `$` and argument tags match `[[` decoded names.
     let (diags_esc, scope_esc) = check_with_scope(
@@ -532,7 +531,7 @@ fn data_frame_and_decoded_tag_review_regressions() {
     );
     assert!(diags_recycle.is_empty(), "{diags_recycle:?}");
     assert_eq!(scope_recycle.get("col").unwrap().mode, Mode::Integer);
-    assert_eq!(scope_recycle.get("col").unwrap().length, Length::Known(2));
+    assert_eq!(scope_recycle.get("col").unwrap().length(), Length::Known(2));
 
     // 3. Scalar `row.names` removes the selected column (or falls back when
     // dynamic), while full-length `row.names` keeps all columns.
@@ -548,13 +547,13 @@ fn data_frame_and_decoded_tag_review_regressions() {
          v4 <- d4$id\n",
     );
     assert!(diags_rn.is_empty(), "{diags_rn:?}");
-    assert_eq!(scope_rn.get("d1").unwrap().length, Length::Known(1));
+    assert_eq!(scope_rn.get("d1").unwrap().length(), Length::Known(1));
     assert_eq!(scope_rn.get("v1").unwrap().mode, Mode::Integer);
-    assert_eq!(scope_rn.get("d2").unwrap().length, Length::Known(1));
+    assert_eq!(scope_rn.get("d2").unwrap().length(), Length::Known(1));
     assert_eq!(scope_rn.get("v2").unwrap().mode, Mode::Integer);
-    assert_eq!(scope_rn.get("d3").unwrap().length, Length::Known(2));
+    assert_eq!(scope_rn.get("d3").unwrap().length(), Length::Known(2));
     assert_eq!(scope_rn.get("v3").unwrap().mode, Mode::Character);
-    assert_eq!(scope_rn.get("d4").unwrap().length, Length::Unknown);
+    assert_eq!(scope_rn.get("d4").unwrap().length(), Length::Unknown);
     assert_eq!(scope_rn.get("v4").unwrap().mode, Mode::Opaque);
     let diags_rn_removed = check(
         "d <- data.frame(a = data.frame(id = c(\"r1\", \"r2\"), x = c(1L, 2L)), row.names = \"a.id\")\n\
@@ -590,9 +589,9 @@ fn data_frame_and_decoded_tag_review_regressions() {
          v2 <- d2$x\n",
     );
     assert!(diags_null.is_empty(), "{diags_null:?}");
-    assert_eq!(scope_null.get("d1").unwrap().length, Length::Known(1));
+    assert_eq!(scope_null.get("d1").unwrap().length(), Length::Known(1));
     assert_eq!(scope_null.get("v1").unwrap().mode, Mode::Integer);
-    assert_eq!(scope_null.get("d2").unwrap().length, Length::Unknown);
+    assert_eq!(scope_null.get("d2").unwrap().length(), Length::Unknown);
     assert_eq!(scope_null.get("v2").unwrap().mode, Mode::Opaque);
 
     // 6. Classed atomic list elements are treated conservatively on list expansion.
@@ -601,7 +600,7 @@ fn data_frame_and_decoded_tag_review_regressions() {
          v <- d$a.1\n",
     );
     assert!(diags_classed.is_empty(), "{diags_classed:?}");
-    assert!(scope_classed.get("d").unwrap().columns.is_none());
+    assert!(scope_classed.get("d").unwrap().columns().is_none());
     assert_eq!(scope_classed.get("v").unwrap().mode, Mode::Opaque);
 
     // 7. Decoded `Arg.name` is not double-stripped in NSE or `switch()`.

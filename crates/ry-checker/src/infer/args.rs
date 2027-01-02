@@ -5,8 +5,8 @@ use super::*;
 mod checks;
 mod reflection;
 
+pub(crate) use reflection::FormalReadTracker;
 use reflection::PinnedConstant;
-pub(crate) use reflection::index_formal_reads;
 pub(crate) use ry_core::args::{
     ArgumentMatch, decode_formal_name, match_argument_names, match_arguments, match_source_names,
 };
@@ -121,12 +121,11 @@ pub(crate) fn omits_forcing_default(
 }
 
 fn type_may_dispatch_or_null(ty: &RType) -> bool {
-    ty.class.has_known_class()
+    ty.class().has_known_class()
         || ty.mode == Mode::Null
         || (ty.mode == Mode::Union
             && ty
-                .members
-                .as_deref()
+                .members()
                 .is_some_and(|members| members.iter().any(type_may_dispatch_or_null)))
 }
 
@@ -189,17 +188,34 @@ pub(crate) fn data_mask_source_arg(sig: &FunctionSig, args: &[Arg]) -> Option<us
     bound_argument_index_matched(&sig.params, &bindings, source)
 }
 
+/// Whether the matched formal processes tidy-evaluation injection syntax,
+/// reusing a precomputed [`ArgumentMatch`] for the call site.
+#[inline]
+pub(crate) fn argument_supports_injection_matched(
+    sig: &FunctionSig,
+    bindings: &ArgumentMatch,
+    index: usize,
+) -> Option<InjectionMode> {
+    if sig.injection.is_empty() {
+        return None;
+    }
+    bindings.param_for_arg[index]
+        .or(bindings.dots)
+        .and_then(|formal| sig.params.get(formal))
+        .and_then(|param| sig.injection.get(&param.name).copied())
+}
+
 /// Whether the matched formal processes tidy-evaluation injection syntax.
 pub(crate) fn argument_supports_injection(
     sig: &FunctionSig,
     args: &[Arg],
     index: usize,
 ) -> Option<InjectionMode> {
+    if sig.injection.is_empty() {
+        return None;
+    }
     let bindings = match_params(&sig.params, args);
-    bindings.param_for_arg[index]
-        .or(bindings.dots)
-        .and_then(|formal| sig.params.get(formal))
-        .and_then(|param| sig.injection.get(&param.name).copied())
+    argument_supports_injection_matched(sig, &bindings, index)
 }
 
 impl Checker {

@@ -130,7 +130,7 @@ impl Project {
         self.refine_and_emit()
     }
 
-    fn pooled_known_vars(&self) -> HashSet<String> {
+    fn pooled_known_vars(&self) -> FxSet<String> {
         self.file_known_vars
             .values()
             .flat_map(|known_vars| known_vars.iter().cloned())

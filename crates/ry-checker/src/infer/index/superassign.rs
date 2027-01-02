@@ -9,9 +9,10 @@ use std::ops::ControlFlow;
 pub(crate) fn infer_literal_default(e: &Expr) -> RType {
     match e {
         Expr::Logical(_, _) => {
-            let mut result = RType::scalar(Mode::Logical);
-            result.value_facts.all_values_known = true;
-            result
+            RType::scalar(Mode::Logical).with_value_facts(ry_core::types::ValueFacts {
+                all_values_known: true,
+                ..ry_core::types::ValueFacts::default()
+            })
         }
         Expr::Integer(value, _) => RType::scalar(Mode::Integer)
             .with_value_facts(ry_core::types::ValueFacts::exact_number(*value as f64)),
@@ -21,8 +22,10 @@ pub(crate) fn infer_literal_default(e: &Expr) -> RType {
         Expr::Null(_) => RType::new(Mode::Null, Length::Zero),
         Expr::Na(t, _) => {
             let mut result = t.clone();
-            result.value_facts.prior_na = true;
-            result.value_facts.all_values_known = true;
+            result.update_value_facts(|f| {
+                f.prior_na = true;
+                f.all_values_known = true;
+            });
             result
         }
         // Anything more complex (call, ident, binop) needs a scope; defer
@@ -107,7 +110,8 @@ pub(crate) fn span_of(e: &Expr) -> Span {
 /// accidental NULL and stays actionable whatever it meets.
 pub(crate) fn known_null_arithmetic_operand(expr: &Expr, other: &RType, scope: &Scope) -> bool {
     if matches!(expr, Expr::Null(_)) {
-        return other.mode == Mode::Null || (other.mode.is_atomic() && other.class.is_classless());
+        return other.mode == Mode::Null
+            || (other.mode.is_atomic() && other.class().is_classless());
     }
     let Expr::Index {
         base, kind, args, ..
@@ -123,7 +127,7 @@ pub(crate) fn known_null_arithmetic_operand(expr: &Expr, other: &RType, scope: &
     };
     scope
         .get(name)
-        .and_then(|ty| ty.columns.as_ref())
+        .and_then(|ty| ty.columns())
         .is_some_and(|schema| {
             schema.locally_constructed
                 && schema.complete
@@ -135,7 +139,7 @@ pub(crate) fn known_null_arithmetic_operand(expr: &Expr, other: &RType, scope: &
 /// A literal `NULL` beside an operand not proven classless: an `Ops` method
 /// R finds at runtime may accept it, so a primitive miss proves nothing.
 pub(crate) fn dispatchable_null_operand(expr: &Expr, other: &RType) -> bool {
-    matches!(expr, Expr::Null(_)) && !other.class.is_classless()
+    matches!(expr, Expr::Null(_)) && !other.class().is_classless()
 }
 
 /// Functions whose arguments are bare symbols (NSE), not expressions.
@@ -276,7 +280,7 @@ pub(crate) struct SuperassignmentWrites {
     /// `state$key <<- v` and `class(x) <<- v` rebind or mutate the
     /// object bound at the root, whose declared members are then
     /// unprovable.
-    pub(crate) names: HashSet<String>,
+    pub(crate) names: FxSet<String>,
     /// A target whose rebound root cannot be named (`f()$a <<- v`), so
     /// no single binding summarizes the write.
     pub(crate) opaque: bool,
@@ -376,23 +380,23 @@ fn plain_superassignment_target(target: &Expr) -> bool {
 /// alive; the corner errs toward recording the write, which silences at
 /// most the one outer binding.
 #[derive(Debug, Default)]
-struct InterveningFormals {
+pub(crate) struct InterveningFormals {
     /// `frames[d]`: formals of the most recent function literal visited
     /// at walk depth `d`; that literal's body is the depth-`d + 1`
     /// subtree.
-    frames: Vec<HashSet<String>>,
+    frames: Vec<FxSet<String>>,
     /// Formals of the function whose body starts a
     /// [`superassignment_writes`] walk: its frame is the first one a
     /// depth-1 write searches before the scanned scope. The
     /// expression-position twin starts inside a `local({...})`-style
     /// block that binds nothing initially, so it keeps this empty.
-    root: HashSet<String>,
+    root: FxSet<String>,
 }
 
 impl InterveningFormals {
     /// Formals of the function whose body the statement walk starts
     /// from (its literal is outside the walked slice).
-    fn with_root(params: &[Param]) -> Self {
+    pub(crate) fn with_root(params: &[Param]) -> Self {
         InterveningFormals {
             frames: Vec::new(),
             root: params.iter().map(|p| p.name.clone()).collect(),
@@ -402,7 +406,7 @@ impl InterveningFormals {
     /// Record that the literal visited at `depth` binds `params`.
     fn enter(&mut self, depth: usize, params: &[Param]) {
         if self.frames.len() <= depth {
-            self.frames.resize(depth + 1, HashSet::new());
+            self.frames.resize_with(depth + 1, FxSet::default);
         }
         self.frames[depth] = params.iter().map(|p| p.name.clone()).collect();
     }
@@ -424,7 +428,7 @@ impl InterveningFormals {
     /// One pre-order visit. Function literals contribute their formals
     /// to the frame stack; a superassignment contributes its target
     /// unless an intervening frame intercepts the name.
-    fn visit(
+    pub(crate) fn visit(
         &mut self,
         node: AstNode<'_>,
         depth: usize,
@@ -513,7 +517,7 @@ pub(crate) fn superassignment_writes_in_expr(expr: &Expr) -> SuperassignmentWrit
 /// body's frame, so its direct writes do land there and are kept. A
 /// direct complex write (`a$b <<- v`) also skips the frame: R fetches its
 /// root from the enclosing frames, not the body's own `a`.
-pub(crate) fn nested_superassignment_writes(body: &[Stmt]) -> HashSet<String> {
+pub(crate) fn nested_superassignment_writes(body: &[Stmt]) -> FxSet<String> {
     let mut writes = SuperassignmentWrites::default();
     let mut formals = InterveningFormals::default();
     let _ = walk_stmts(

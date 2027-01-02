@@ -801,8 +801,7 @@ fn type_may_be_function(ty: &RType) -> bool {
     }
     ty.mode == Mode::Union
         && ty
-            .members
-            .as_deref()
+            .members()
             .is_some_and(|members| members.iter().any(type_may_be_function))
 }
 
@@ -900,7 +899,7 @@ impl<'a> BranchGuardView<'a> {
     pub(crate) fn is_length_bound_narrowing(&self, original: &RType) -> bool {
         self.narrowed
             && self.ty.is_some_and(|ty| {
-                let Length::AtLeast(min) = ty.length else {
+                let Length::AtLeast(min) = ty.length() else {
                     return false;
                 };
                 let mut refined = original.clone();

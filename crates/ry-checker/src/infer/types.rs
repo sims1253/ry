@@ -6,11 +6,11 @@ pub(crate) fn equality_list_leaf_type(value: &RType) -> Option<RType> {
     if !matches!(value.mode, Mode::List) {
         return None;
     }
-    let Some(schema) = value.columns.as_ref() else {
-        return Some(RType::new(Mode::Opaque, value.length));
+    let Some(schema) = value.columns() else {
+        return Some(RType::new(Mode::Opaque, value.length()));
     };
     if !schema.complete {
-        return Some(RType::new(Mode::Opaque, value.length));
+        return Some(RType::new(Mode::Opaque, value.length()));
     }
     let all_atomic = schema.columns.iter().all(|(_, leaf)| {
         matches!(
@@ -27,9 +27,9 @@ pub(crate) fn equality_list_leaf_type(value: &RType) -> Option<RType> {
     if !all_atomic {
         None
     } else if let Some(leaf) = schema.homogeneous_element_type() {
-        Some(RType::new(leaf.mode, value.length))
+        Some(RType::new(leaf.mode, value.length()))
     } else {
-        Some(RType::new(Mode::Opaque, value.length))
+        Some(RType::new(Mode::Opaque, value.length()))
     }
 }
 
@@ -72,7 +72,7 @@ fn numeric_family(mode: Mode) -> bool {
 pub(super) fn modes_of(ty: &RType) -> Vec<Mode> {
     match ty.mode {
         Mode::Union => ty
-            .members
+            .members()
             .as_ref()
             .map(|members| members.iter().flat_map(modes_of).collect())
             .unwrap_or_default(),
@@ -254,11 +254,10 @@ pub(crate) fn parse_class_literal(e: &Expr) -> ClassLiteral {
 /// keep exact mode checks because `rlang::check_string(factor("a"))` errors.
 fn has_factor_member(ty: &RType) -> bool {
     if ty.mode == Mode::Union {
-        ty.members
-            .as_deref()
+        ty.members()
             .is_some_and(|members| members.iter().any(has_factor_member))
     } else {
-        ty.mode == Mode::Integer && ty.class.contains("factor")
+        ty.mode == Mode::Integer && ty.class().contains("factor")
     }
 }
 
@@ -289,7 +288,7 @@ pub(crate) fn standalone_check_provably_rejects(actual: &RType, expected: &RType
     /// too. A member-less union degrades to the union itself.
     fn members(rtype: &RType) -> Vec<&RType> {
         if rtype.mode == Mode::Union {
-            match rtype.members.as_deref() {
+            match rtype.members().map(|v| v.as_ref()) {
                 Some(union_members) => union_members.iter().flat_map(|m| members(m)).collect(),
                 None => vec![rtype],
             }
@@ -305,37 +304,37 @@ pub(crate) fn standalone_check_provably_rejects(actual: &RType, expected: &RType
     }
 
     fn classes_overlap(actual: &RType, expected: &RType) -> bool {
-        if !expected.class.has_known_class() {
+        if !expected.class().has_known_class() {
             return true;
         }
-        if actual.class.is_unknown() {
+        if actual.class().is_unknown() {
             return true;
         }
-        if actual.class.is_classless() {
+        if actual.class().is_classless() {
             return false;
         }
-        let expected_names: Vec<&str> = expected.class.as_names().collect();
-        match expected.class.openness {
-            ry_core::types::ClassOpenness::Exact if !expected.class.guarded => {
-                actual.class.satisfies_exact(&expected_names) != Some(false)
+        let expected_names: Vec<&str> = expected.class().as_names().collect();
+        match expected.class().openness() {
+            ry_core::types::ClassOpenness::Exact if !expected.class().guarded() => {
+                actual.class().satisfies_exact(&expected_names) != Some(false)
             }
             ry_core::types::ClassOpenness::Prefix => {
-                actual.class.satisfies_prefix(&expected_names) != Some(false)
+                actual.class().satisfies_prefix(&expected_names) != Some(false)
             }
             ry_core::types::ClassOpenness::Contains => {
-                if actual.class.is_exact() {
+                if actual.class().is_exact() {
                     expected_names
                         .iter()
-                        .all(|name| actual.class.contains(name))
+                        .all(|name| actual.class().contains(name))
                 } else {
-                    actual.class.len > 0
+                    !actual.class().is_empty()
                 }
             }
             ry_core::types::ClassOpenness::Exact => {
                 expected_names
                     .iter()
-                    .any(|name| actual.class.contains(name))
-                    || (!actual.class.is_exact() && actual.class.len > 0)
+                    .any(|name| actual.class().contains(name))
+                    || (!actual.class().is_exact() && !actual.class().is_empty())
             }
         }
     }
@@ -345,7 +344,7 @@ pub(crate) fn standalone_check_provably_rejects(actual: &RType, expected: &RType
         else {
             return true;
         };
-        if actual.length.min_possible() == 0 {
+        if actual.length().min_possible() == 0 {
             return true;
         }
         actuals.iter().any(|v| allowed.contains(v))
@@ -356,7 +355,7 @@ pub(crate) fn standalone_check_provably_rejects(actual: &RType, expected: &RType
             || expected.mode.is_unknown_or_non_vector()
             || actual.mode == expected.mode;
         modes_overlap
-            && lengths_overlap(actual.length, expected.length)
+            && lengths_overlap(actual.length(), expected.length())
             && classes_overlap(actual, expected)
             && enum_values_overlap(actual, expected)
     }
@@ -413,8 +412,8 @@ pub(crate) fn longest_arg_length(arg_types: &[RType]) -> Length {
     let mut min_len: usize = 0;
     let mut exact = true;
     for t in arg_types {
-        min_len = min_len.max(t.length.min_possible());
-        exact &= t.length.exact().is_some();
+        min_len = min_len.max(t.length().min_possible());
+        exact &= t.length().exact().is_some();
     }
     if exact {
         crate::exact_length(min_len)
@@ -503,12 +502,14 @@ pub(crate) fn enum_argument_provably_invalid(
     }
     fn collect_actual_strings<'a>(ty: &'a RType, out: &mut Vec<&'a str>) -> bool {
         if ty.mode == Mode::Union {
-            let Some(members) = ty.members.as_deref() else {
+            let Some(members) = ty.members().map(|v| v.as_ref()) else {
                 return false;
             };
             return !members.is_empty() && members.iter().all(|m| collect_actual_strings(m, out));
         }
-        if ty.mode != Mode::Character || ty.class.has_known_class() || ty.length.min_possible() == 0
+        if ty.mode != Mode::Character
+            || ty.class().has_known_class()
+            || ty.length().min_possible() == 0
         {
             return false;
         }

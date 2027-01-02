@@ -26,7 +26,7 @@ use super::*;
 mod continuations;
 
 use continuations::stmt_list_span;
-pub(crate) use continuations::{assignment_root_name, index_statement_continuations, stmt_span};
+pub(crate) use continuations::{assignment_root_name, stmt_span};
 
 /// One armed guard awaiting its downstream demand. The first
 /// stub-declared parameter type inside `accept` that rejects one of
@@ -254,50 +254,25 @@ fn vacuous_accept_modes(recorded: Option<&RType>, covered: &[Mode]) -> Vec<Mode>
 }
 
 impl Checker {
-    /// Register every top-level single-formal function in the checked
-    /// file whose body is (or returns) the vacuous-all chain over that
-    /// formal. Runs once before the pass-3 walk, so a call before the
-    /// helper's definition still arms. The registry is file-local, so a
-    /// diagnostic never carries another file's byte span. The parse uses
-    /// an empty scope with the populated tables, so a top-level
-    /// `all <- function...` disqualifies the helper.
-    pub(crate) fn index_vacuous_helpers(&mut self, stmts: &[Stmt]) {
-        use ry_core::walk::{AstNode, Descend, Walk, walk_stmts};
-        use std::ops::ControlFlow;
-        // Enter `if`/`for`/`while` bodies but not expressions: a helper
-        // bound in a top-level branch registers, a nested closure does not.
-        let mut defs: Vec<(String, Vec<Param>, Vec<Stmt>)> = Vec::new();
-        let _ = walk_stmts(
-            stmts,
-            Walk {
-                control_tests: false,
-                ..Walk::ALL
-            },
-            |node: AstNode<'_>, _: usize| -> ControlFlow<(), Descend> {
-                let AstNode::Stmt(statement) = node else {
-                    return ControlFlow::Continue(Descend::Skip);
-                };
-                if let Stmt::Assign { target, value, .. } = statement
-                    && let (Some(name), Expr::Function { params, body, .. }) =
-                        (binding_name(target), value)
-                {
-                    defs.push((name.to_string(), params.clone(), body.clone()));
-                }
-                ControlFlow::Continue(match statement {
-                    Stmt::If { .. } | Stmt::For { .. } | Stmt::While { .. } => Descend::Into,
-                    _ => Descend::Skip,
-                })
-            },
-        );
+    /// Register every top-level single-formal function in `candidates` whose
+    /// body is (or returns) the vacuous-all chain over that formal. Fed by the
+    /// fused pass-3 AST walk with zero cloning of `params` or `body`.
+    pub(crate) fn index_vacuous_helper_candidates(
+        &mut self,
+        candidates: &[(&str, &[Param], &[Stmt])],
+    ) {
+        if candidates.is_empty() {
+            return;
+        }
         let empty = Scope::default();
-        for (name, params, body) in &defs {
-            let [param] = params.as_slice() else {
+        for &(name, params, body) in candidates {
+            let [param] = params else {
                 continue;
             };
             if param.name == "..." {
                 continue;
             }
-            let [statement] = body.as_slice() else {
+            let [statement] = body else {
                 continue;
             };
             // The body is the chain or returns it. The parser lowers a
@@ -336,7 +311,7 @@ impl Checker {
             }
             // Later definitions win, as in R.
             self.vacuous_helpers.insert(
-                name.clone(),
+                name.to_string(),
                 VacuousHelper {
                     all_span: site.all_span,
                     covered_modes: site.covered_modes.clone(),
@@ -481,7 +456,7 @@ impl Checker {
         let definite = !self.test_binding_is_open_world(site.var, scope)
             && ident_name(site.var)
                 .and_then(|name| scope.get(name))
-                .is_some_and(|ty| ty.length == Length::Zero);
+                .is_some_and(|ty| ty.length() == Length::Zero);
         self.arm_vacuous_guard_parsed(
             site.var,
             site.all_span,
@@ -509,7 +484,9 @@ impl Checker {
             return;
         };
         let definite = !self.test_binding_is_open_world(actual, scope)
-            && scope.get(name).is_some_and(|ty| ty.length == Length::Zero);
+            && scope
+                .get(name)
+                .is_some_and(|ty| ty.length() == Length::Zero);
         self.arm_vacuous_guard_parsed(
             actual,
             helper.all_span,

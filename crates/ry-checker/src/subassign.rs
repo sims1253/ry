@@ -49,13 +49,13 @@ pub(crate) enum NamePresence {
 /// schema prove absence; anything else may already hold the name.
 pub(crate) fn name_presence(base: &RType, name: &str) -> NamePresence {
     if base
-        .columns
+        .columns()
         .as_ref()
         .is_some_and(|schema| schema.get(name).is_some())
     {
         NamePresence::Present
-    } else if base.length.exact() == Some(0)
-        || base.columns.as_ref().is_some_and(|schema| schema.complete)
+    } else if base.length().exact() == Some(0)
+        || base.columns().is_some_and(|schema| schema.complete)
     {
         NamePresence::Absent
     } else {
@@ -68,7 +68,7 @@ pub(crate) fn name_presence(base: &RType, name: &str) -> NamePresence {
 pub(crate) fn may_delete_element(value: &RType) -> bool {
     matches!(value.mode, Mode::Null)
         || value.mode.is_unknown()
-        || value.members.as_ref().is_some_and(|members| {
+        || value.members().is_some_and(|members| {
             members
                 .iter()
                 .any(|member| member.mode.is_unknown() || matches!(member.mode, Mode::Null))
@@ -178,8 +178,8 @@ pub(crate) fn type_after_classless_subassignment(
     };
 
     let mut result = base.clone();
-    result.value_facts = ry_core::types::ValueFacts::default();
-    result.string_values = None;
+    result.set_value_facts(ry_core::types::ValueFacts::default());
+    result.set_string_values(None);
     result.mode = match kind {
         IndexKind::Dollar | IndexKind::Double
             if matches!(base.mode, Mode::Null) && definitely_null =>
@@ -204,13 +204,13 @@ pub(crate) fn type_after_classless_subassignment(
         IndexKind::Dollar => Mode::List,
         IndexKind::Slot => return RType::unknown(),
     };
-    let old = base.length;
+    let old = base.length();
     if result.mode == Mode::Null && definitely_null {
         // `NULL[...] <- NULL` keeps NULL regardless of the subscript.
-        result.length = Length::Zero;
+        result.set_length(Length::Zero);
         return result;
     }
-    result.length = match extent {
+    let new_length = match extent {
         Extent::Within => old,
         Extent::Unknown => Length::Unknown,
         Extent::MaybeNewName => Length::lower_bound(old.min_possible()),
@@ -244,6 +244,7 @@ pub(crate) fn type_after_classless_subassignment(
             None => Length::lower_bound(old.min_possible().saturating_add(1)),
         },
     };
+    result.set_length(new_length);
     match (kind, name, may_delete) {
         // Only `$<- NULL` removes a name. `x[["a"]] <- NULL` on an atomic
         // vector errors instead, so its maybe-NULL value is an ordinary
@@ -251,7 +252,7 @@ pub(crate) fn type_after_classless_subassignment(
         (IndexKind::Dollar, Some(name), true) => {
             // If the value may also be a replacement, the record may still
             // hold the name, so its schema is no longer complete.
-            if let Some(schema) = result.columns.as_ref() {
+            if let Some(schema) = result.columns() {
                 let mut schema = (**schema).clone();
                 schema.columns.retain(|(column, _)| column != &name);
                 if !matches!(value.mode, Mode::Null) {
@@ -275,7 +276,7 @@ pub(crate) fn type_after_classless_subassignment(
                 RType::unknown()
             };
             if !is_list_or_null && result.mode != base.mode {
-                if let Some(schema) = result.columns.as_ref() {
+                if let Some(schema) = result.columns() {
                     let mut schema = (**schema).clone();
                     for (_, column) in &mut schema.columns {
                         *column = element_type.clone();
@@ -284,7 +285,7 @@ pub(crate) fn type_after_classless_subassignment(
                 }
             }
             let mut updated = type_with_assigned_column(result, &name, element_type);
-            if may_delete && let Some(schema) = updated.columns.as_ref() {
+            if may_delete && let Some(schema) = updated.columns() {
                 let mut schema = (**schema).clone();
                 schema.complete = false;
                 updated = updated.with_columns(Arc::new(schema));
@@ -297,7 +298,7 @@ pub(crate) fn type_after_classless_subassignment(
         // rather than export them.
         (_, None, _) => {
             if result.mode != base.mode {
-                result.columns = None;
+                result.set_columns(None);
             }
             result
         }
@@ -321,8 +322,7 @@ fn position_extent(position: Option<i64>) -> Extent {
 
 pub(crate) fn type_with_assigned_column(mut base: RType, name: &str, value: RType) -> RType {
     let mut schema = base
-        .columns
-        .as_ref()
+        .columns()
         .map(|schema| (**schema).clone())
         .unwrap_or_default();
     if let Some((_, existing)) = schema.columns.iter_mut().find(|(col, _)| col == name) {

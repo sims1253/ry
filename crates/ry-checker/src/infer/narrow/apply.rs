@@ -32,14 +32,14 @@ pub(super) fn type_is_exactly_tested_family(existing: &RType, target: &RType) ->
     let tested = |mode: Mode| -> bool {
         match target.mode {
             Mode::Union => target
-                .members
+                .members()
                 .as_ref()
                 .is_some_and(|members| members.iter().any(|member| member.mode == mode)),
             _ => mode == target.mode,
         }
     };
     match existing.mode {
-        Mode::Union => existing.members.as_ref().is_some_and(|members| {
+        Mode::Union => existing.members().is_some_and(|members| {
             !members.is_empty() && members.iter().all(|member| tested(member.mode))
         }),
         mode => tested(mode),
@@ -142,7 +142,7 @@ pub(super) fn apply_single_narrowing_branch<'a>(
                     scope.insert_narrowed(var.clone(), RType::unknown());
                     return Some(var.as_str());
                 }
-                let class_narrowing = target.class.has_known_class();
+                let class_narrowing = target.class().has_known_class();
                 let incompatible_parameter_default =
                     scope.is_default_parameter(var) && !types_intersect(&existing, target);
                 let should_install = incompatible_parameter_default
@@ -161,7 +161,7 @@ pub(super) fn apply_single_narrowing_branch<'a>(
                             // and `x + 1` / `sqrt(x)` stay legal on NULL).
                             matches!(target.mode, Mode::Union | Mode::Null)
                                 || existing
-                                    .members
+                                    .members()
                                     .as_ref()
                                     .map(|ms| ms.iter().any(|m| m.mode == target.mode))
                                     .unwrap_or(false)
@@ -209,9 +209,11 @@ pub(super) fn apply_single_narrowing_branch<'a>(
             // unions keep any surviving member.
             if is_mode_predicate(target)
                 && let Some(existing) = scope.get(var)
-                && !existing.class.has_known_class()
-                && existing.members.as_ref().is_none_or(|members| {
-                    members.iter().all(|member| !member.class.has_known_class())
+                && !existing.class().has_known_class()
+                && existing.members().is_none_or(|members| {
+                    members
+                        .iter()
+                        .all(|member| !member.class().has_known_class())
                 })
                 && type_is_exactly_tested_family(existing, target)
             {
@@ -236,7 +238,7 @@ pub(super) fn apply_single_narrowing_branch<'a>(
                         None if existing.mode == Mode::Null => RType::unknown(),
                         None => existing,
                     };
-                    scalar.length = Length::One;
+                    scalar.set_length(Length::One);
                     scope.insert_narrowed(var.clone(), scalar);
                     return Some(var.as_str());
                 }
@@ -298,7 +300,7 @@ pub(crate) fn is_mode_predicate(target: &RType) -> bool {
             | Mode::List
             | Mode::Function
             | Mode::Union
-    ) && !target.class.has_known_class()
+    ) && !target.class().has_known_class()
 }
 
 /// A passing mode guard on a binding ry typed with no member of the tested
@@ -325,14 +327,14 @@ pub(super) fn disjoint_mode_guard(
 /// keeps `is.numeric()` TRUE for an integer or double. Whether every value
 /// of `existing` carries one of these classes.
 pub(super) fn never_numeric(existing: &RType) -> bool {
-    let rejected = |cv: &ClassVector| {
+    let rejected = |cv: ry_core::types::ClassRef<'_>| {
         ["Date", "POSIXt", "difftime", "factor"]
             .iter()
             .any(|class| cv.contains(class))
     };
-    rejected(&existing.class)
-        || existing.members.as_ref().is_some_and(|members| {
-            !members.is_empty() && members.iter().all(|member| rejected(&member.class))
+    rejected(existing.class())
+        || existing.members().is_some_and(|members| {
+            !members.is_empty() && members.iter().all(|member| rejected(member.class()))
         })
 }
 
@@ -344,19 +346,14 @@ pub(super) fn proven_class_guard(
     existing: &RType,
     target: &RType,
 ) -> bool {
-    target.class.has_known_class()
-        && existing.class.has_known_class()
-        && !existing.class.guarded
-        && (existing.class.len as usize) < existing.class.names.len()
+    target.class().has_known_class()
+        && existing.class().has_known_class()
+        && !existing.class().guarded()
+        && (existing.class().len() as usize) < ClassVector::CAPACITY
         && !scope.is_default_parameter(var)
-        && target
-            .class
-            .names
-            .iter()
-            .take(target.class.len as usize)
-            .all(|class| {
-                class
-                    .as_deref()
-                    .is_some_and(|class| existing.class.contains(class))
-            })
+        && target.class().names_slice().iter().all(|class| {
+            class
+                .as_deref()
+                .is_some_and(|class| existing.class().contains(class))
+        })
 }

@@ -142,11 +142,8 @@ impl Checker {
             && !matches!(args[ptype_index].value, Expr::Null(_))
         {
             let ptype = &resolution.arg_types[ptype_index];
-            if !ptype.mode.is_unknown() || ptype.class.has_known_class() {
-                target = guard_target(RType {
-                    length: Length::Unknown,
-                    ..ptype.clone()
-                });
+            if !ptype.mode.is_unknown() || ptype.class().has_known_class() {
+                target = guard_target(ptype.clone().with_length(Length::Unknown));
             }
         }
         // `checkmate::assert_choice(x, choices = ...)`: closed string enum.
@@ -177,7 +174,7 @@ impl Checker {
         let vctrs_size_is_length = !is_vctrs
             || vctrs_size_equals_r_length(&target)
             || (target.mode.is_unknown()
-                && !target.class.has_known_class()
+                && !target.class().has_known_class()
                 && vctrs_size_equals_r_length(actual));
         let mut explicit_size: Option<Length> = None;
         if let Some(length_param) = assertion.length_param.as_deref()
@@ -192,24 +189,21 @@ impl Checker {
                 k => Length::Known(k),
             };
             explicit_size = Some(len);
-            if target.mode.is_unknown() && !target.class.has_known_class() {
-                target = RType {
-                    length: len,
-                    ..actual.clone()
-                };
+            if target.mode.is_unknown() && !target.class().has_known_class() {
+                target = actual.clone().with_length(len);
             } else {
-                target.length = len;
+                target.set_length(len);
             }
         } else if matches!(
             assertion.provenance.kind,
             AssertionProvenanceKind::CheckmateAssert
-        ) && target.length == Length::Unknown
+        ) && target.length() == Length::Unknown
             && let Some(min_index) =
                 bound_argument_index_matched(&assertion_signature.params, &bindings, "min.len")
             && let Some(n) = literal_nonneg_len(&args[min_index].value)
             && n >= 1
         {
-            target.length = Length::lower_bound(n);
+            target.set_length(Length::lower_bound(n));
         }
         // Non-literal opt-ins are conservatively treated like TRUE.
         let mut allows_null = false;
@@ -259,14 +253,14 @@ impl Checker {
         let actual_may_be_all_missing_atomic = matches!(
             actual.mode,
             Mode::Logical | Mode::Integer | Mode::Double | Mode::Complex | Mode::Character
-        ) && !(actual.value_facts.all_values_known
-            && !actual.value_facts.prior_na
-            && actual.value_facts.new_na == ry_core::types::NewNaProvenance::None);
+        ) && !(actual.value_facts().all_values_known
+            && !actual.value_facts().prior_na
+            && actual.value_facts().new_na == ry_core::types::NewNaProvenance::None);
         let actual_may_be_scalar_na = actual_may_be_all_missing_atomic
-            && !lengths_provably_disjoint(actual.length, Length::One);
+            && !lengths_provably_disjoint(actual.length(), Length::One);
         let has_constraint = !target.mode.is_unknown()
-            || target.class.has_known_class()
-            || target.length != Length::Unknown;
+            || target.class().has_known_class()
+            || target.length() != Length::Unknown;
         let returns_null = is_standalone
             || (is_vctrs && lookup_name == "vec_check_size")
             || matches!(
@@ -285,7 +279,7 @@ impl Checker {
         let mut narrowed_target = false;
         if has_constraint {
             let size_disjoint = explicit_size.is_some_and(|expected_len| {
-                !allows_null && lengths_provably_disjoint(actual.length, expected_len)
+                !allows_null && lengths_provably_disjoint(actual.length(), expected_len)
             });
             let skip_reject_for_missing = (checkmate_allows_untyped_missing
                 && actual_may_be_all_missing_atomic)
@@ -428,8 +422,8 @@ fn assertion_is_provenanced(signature: &FunctionSig, assertion: &AssertionSpec) 
 }
 
 fn vctrs_size_equals_r_length(ty: &RType) -> bool {
-    !ty.class.is_unknown()
-        && !ty.class.has_known_class()
+    !ty.class().is_unknown()
+        && !ty.class().has_known_class()
         && (ty.mode.is_atomic() || ty.mode == Mode::List)
 }
 

@@ -95,39 +95,6 @@ impl Checker {
     }
 }
 
-/// Cache this during collection, including project refinement without source.
-/// Raw escaped names need a binding decoder before they can prove base lookup.
-pub(crate) fn has_escaped_names(stmts: &[Stmt]) -> bool {
-    has_escaped_names_matching(stmts, escaped_name_may_mask_operator)
-}
-
-pub(crate) fn has_escaped_slot_names(stmts: &[Stmt]) -> bool {
-    has_escaped_names_matching(stmts, escaped_name_may_mask_slot)
-}
-
-fn has_escaped_names_matching(stmts: &[Stmt], may_mask: fn(&str) -> bool) -> bool {
-    use ry_core::walk::{AstNode, Descend, Walk, walk_stmts};
-    use std::ops::ControlFlow;
-    walk_stmts(stmts, Walk::ALL, |node, _| {
-        let escaped = match node {
-            AstNode::Expr(Expr::Ident { name, .. }) | AstNode::Stmt(Stmt::For { name, .. }) => {
-                may_mask(name)
-            }
-            AstNode::Expr(Expr::Function { params, .. })
-            | AstNode::Stmt(Stmt::FunctionDef { params, .. }) => {
-                params.iter().any(|param| may_mask(&param.name))
-            }
-            _ => false,
-        };
-        if escaped {
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(Descend::Into)
-        }
-    })
-    .is_break()
-}
-
 /// Escapes cannot erase a literal prefix. If no modeled operator starts with
 /// that prefix, the name cannot replace one, regardless of how escapes decode.
 /// Empty/compatible prefixes stay unknown; this is deliberately not a decoder.

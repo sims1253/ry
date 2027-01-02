@@ -821,21 +821,22 @@ fn load_source_file(
 struct SavedFileState {
     discarding: bool,
     path: String,
+    path_arc: Arc<str>,
     native_path: Option<PathBuf>,
     source: String,
     assignment_types: Option<HashMap<Span, RType>>,
     use_capture: Option<crate::use_facts::UseCapture>,
     reference_capture: Option<Box<crate::reference_facts::ReferenceCapture>>,
-    leading_dot_chains: HashMap<Span, bool>,
+    leading_dot_chains: crate::FxMap<Span, bool>,
     vacuous_guards: Vec<crate::infer::vacuous::VacuousGuard>,
     vacuous_helpers: crate::FxMap<String, crate::infer::vacuous::VacuousHelper>,
     vacuous_map_results: crate::FxMap<String, crate::infer::vacuous::VacuousMapProvenance>,
-    stmt_continuations: HashMap<Span, Span>,
+    stmt_continuations: crate::FxMap<Span, Span>,
     formal_shadows: Vec<(String, Span)>,
     formal_reads: crate::FxMap<Span, crate::FxSet<String>>,
     dynamic_closure_literals: crate::infer::dynamic_closure::DynamicClosures,
     network_guarded_spans: Vec<Span>,
-    network_wrapper_cache: HashMap<Span, bool>,
+    network_wrapper_cache: crate::FxMap<Span, bool>,
     assertion_probe_spans: Vec<(Span, crate::ProbeKind)>,
     guarded_null_names: Vec<String>,
     tail_unseen_exit_nulls: Vec<String>,
@@ -844,32 +845,504 @@ struct SavedFileState {
 
 impl Checker {
     pub(crate) fn rebuild_file_indexes(&mut self, stmts: &[Stmt]) {
+        self.rebuild_file_indexes_fused(stmts, false, false);
+    }
+
+    /// Single fused AST pass for Pass-3 setup: populates statement
+    /// continuations, formal shadows, formal reads, vacuous-all helpers,
+    /// dynamic-closure placeholders, network guard spans, and (optionally)
+    /// in-file package attachments and dead top-level function signature spans.
+    pub(crate) fn rebuild_file_indexes_fused(
+        &mut self,
+        stmts: &[Stmt],
+        collect_attachments: bool,
+        collect_dead_fn_sigs: bool,
+    ) {
         self.vacuous_guards.clear();
         self.vacuous_helpers.clear();
         self.vacuous_map_results.clear();
         self.stmt_continuations.clear();
+        if stmts.len() > 1 {
+            self.stmt_continuations.reserve(stmts.len() - 1);
+        }
         self.formal_shadows.clear();
         self.formal_reads.clear();
         self.assertion_probe_spans.clear();
-        crate::infer::vacuous::index_statement_continuations(
-            stmts,
-            &mut self.stmt_continuations,
-            &mut self.formal_shadows,
-        );
-        crate::infer::index_formal_reads(stmts, &mut self.formal_reads);
-        self.index_vacuous_helpers(stmts);
         self.dynamic_closure_literals = Default::default();
-        crate::infer::dynamic_closure::index_dynamic_closure_literals(
-            stmts,
-            &mut self.dynamic_closure_literals,
-        );
         self.network_guarded_spans.clear();
         self.network_wrapper_cache.clear();
-        crate::infer::network::index_guarded_spans(
-            stmts,
-            &self.stmt_continuations,
-            &mut self.network_guarded_spans,
-        );
+
+        let track_dead_fn_sigs = collect_dead_fn_sigs
+            && stmts.iter().any(|stmt| {
+                matches!(
+                    stmt,
+                    Stmt::Assign {
+                        target: Expr::Ident { .. },
+                        value: Expr::Function { .. },
+                        ..
+                    }
+                )
+            });
+
+        #[derive(Clone, Copy)]
+        struct Ctx {
+            fn_depth: usize,
+            index_continuations: bool,
+            in_top_stmt_chain: bool,
+            in_default: bool,
+            in_dollar_arg: bool,
+        }
+
+        struct Walker<'a, 'c> {
+            user_stubs: &'c std::collections::BTreeMap<String, ry_typeshed::Typeshed>,
+            collect_attachments: bool,
+            track_dead_fn_sigs: bool,
+            every_attachments: Vec<String>,
+            eager_attachments: Vec<String>,
+            stmt_continuations: &'c mut crate::FxMap<Span, Span>,
+            formal_shadows: &'c mut Vec<(String, Span)>,
+            formal_reads: &'c mut crate::FxMap<Span, crate::FxSet<String>>,
+            read_tracker: crate::infer::FormalReadTracker,
+            vacuous_candidates: Vec<(&'a str, &'a [ry_core::ast::Param], &'a [Stmt])>,
+            has_closure_replacement: bool,
+            guard_collector: crate::infer::network::GuardIndexCollector<'a>,
+            referenced: crate::FxSet<&'a str>,
+        }
+
+        impl<'a> Walker<'a, '_> {
+            fn record_referenced(&mut self, name: &'a str) {
+                self.referenced.insert(name);
+                let sem = semantic_argument_name(name);
+                self.referenced.insert(sem);
+                self.referenced
+                    .insert(crate::semantic_lists::bare_name(sem));
+            }
+
+            fn index_formals(&mut self, params: &'a [ry_core::ast::Param], span: Span) {
+                for param in params {
+                    if param.name != "..." {
+                        self.formal_shadows.push((param.name.clone(), span));
+                    }
+                }
+            }
+
+            fn walk_stmts(&mut self, stmts: &'a [Stmt], ctx: Ctx, depth: usize) {
+                if ctx.index_continuations && stmts.len() > 1 {
+                    let last = crate::infer::vacuous::stmt_span(stmts.last().unwrap());
+                    for index in 0..stmts.len() - 1 {
+                        let start = crate::infer::vacuous::stmt_span(&stmts[index + 1]);
+                        self.stmt_continuations.insert(
+                            crate::infer::vacuous::stmt_span(&stmts[index]),
+                            Span {
+                                start: start.start,
+                                end: last.end,
+                                line: start.line,
+                                col: start.col,
+                            },
+                        );
+                    }
+                }
+                for stmt in stmts {
+                    self.walk_stmt(stmt, ctx, depth);
+                }
+            }
+
+            fn walk_stmt(&mut self, stmt: &'a Stmt, ctx: Ctx, depth: usize) {
+                ry_core::stack::grow_depth(depth, || self.walk_stmt_inner(stmt, ctx, depth + 1));
+            }
+
+            fn walk_stmt_inner(&mut self, stmt: &'a Stmt, ctx: Ctx, depth: usize) {
+                match stmt {
+                    Stmt::Assign {
+                        target,
+                        value,
+                        span,
+                    } => {
+                        if !ctx.in_default {
+                            if ctx.fn_depth == 0 {
+                                self.guard_collector.note_top_level_assign(target, *span);
+                            }
+                            if !self.has_closure_replacement
+                                && crate::infer::dynamic_closure::is_closure_replacement_target(
+                                    target,
+                                )
+                            {
+                                self.has_closure_replacement = true;
+                            }
+                            if ctx.in_top_stmt_chain
+                                && let (Some(name), Expr::Function { params, body, .. }) =
+                                    (binding_name(target), value)
+                                && params.len() == 1
+                                && params[0].name != "..."
+                                && body.len() == 1
+                            {
+                                self.vacuous_candidates.push((name, params, body));
+                            }
+                        }
+                        let target_ctx = Ctx {
+                            index_continuations: false,
+                            in_top_stmt_chain: false,
+                            ..ctx
+                        };
+                        let plain_ident_target = matches!(target, Expr::Ident { .. });
+                        self.walk_assign_target(target, target_ctx, plain_ident_target, depth);
+                        self.walk_expr(
+                            value,
+                            Ctx {
+                                in_top_stmt_chain: false,
+                                ..ctx
+                            },
+                            depth,
+                        );
+                    }
+                    Stmt::Expr(expression) => {
+                        self.walk_expr(
+                            expression,
+                            Ctx {
+                                in_top_stmt_chain: false,
+                                ..ctx
+                            },
+                            depth,
+                        );
+                    }
+                    Stmt::If {
+                        cond,
+                        then,
+                        else_,
+                        span,
+                    } => {
+                        if !ctx.in_default {
+                            self.guard_collector
+                                .note_if_stmt(cond, then, else_.as_deref(), *span);
+                        }
+                        self.walk_expr(
+                            cond,
+                            Ctx {
+                                index_continuations: false,
+                                in_top_stmt_chain: false,
+                                ..ctx
+                            },
+                            depth,
+                        );
+                        self.walk_stmts(then, ctx, depth);
+                        if let Some(else_) = else_ {
+                            self.walk_stmts(else_, ctx, depth);
+                        }
+                    }
+                    Stmt::For {
+                        name,
+                        iter,
+                        body,
+                        span,
+                        ..
+                    } => {
+                        self.walk_expr(
+                            iter,
+                            Ctx {
+                                index_continuations: false,
+                                in_top_stmt_chain: false,
+                                ..ctx
+                            },
+                            depth,
+                        );
+                        let pushed = self.read_tracker.enter_for_body(name, *span);
+                        self.walk_stmts(body, ctx, depth);
+                        if pushed {
+                            self.read_tracker.exit_for_body();
+                        }
+                    }
+                    Stmt::While { cond, body, .. } => {
+                        self.walk_expr(
+                            cond,
+                            Ctx {
+                                index_continuations: false,
+                                in_top_stmt_chain: false,
+                                ..ctx
+                            },
+                            depth,
+                        );
+                        self.walk_stmts(body, ctx, depth);
+                    }
+                    Stmt::FunctionDef { params, body, span } => {
+                        self.walk_function(params, body, *span, ctx, depth);
+                    }
+                    Stmt::Return { value, .. } => {
+                        if let Some(value) = value {
+                            self.walk_expr(
+                                value,
+                                Ctx {
+                                    index_continuations: false,
+                                    in_top_stmt_chain: false,
+                                    ..ctx
+                                },
+                                depth,
+                            );
+                        }
+                    }
+                }
+            }
+
+            fn walk_function(
+                &mut self,
+                params: &'a [ry_core::ast::Param],
+                body: &'a [Stmt],
+                span: Span,
+                ctx: Ctx,
+                depth: usize,
+            ) {
+                if ctx.index_continuations {
+                    self.index_formals(params, span);
+                }
+                if !ctx.in_default {
+                    self.guard_collector.note_function(params, body, span);
+                }
+                self.read_tracker.enter_function(params, span);
+                let default_ctx = Ctx {
+                    fn_depth: ctx.fn_depth + 1,
+                    index_continuations: false,
+                    in_top_stmt_chain: false,
+                    in_default: true,
+                    in_dollar_arg: false,
+                };
+                for param in params {
+                    if let Some(default) = &param.default {
+                        self.walk_expr(default, default_ctx, depth);
+                    }
+                }
+                self.walk_stmts(
+                    body,
+                    Ctx {
+                        fn_depth: ctx.fn_depth + 1,
+                        in_top_stmt_chain: false,
+                        ..ctx
+                    },
+                    depth,
+                );
+                self.read_tracker.exit_function(self.formal_reads);
+            }
+
+            fn walk_assign_target(
+                &mut self,
+                target: &'a Expr,
+                ctx: Ctx,
+                skip_dead_fn_ident: bool,
+                depth: usize,
+            ) {
+                match target {
+                    Expr::Ident { name, .. } => {
+                        // A plain identifier assignment target is a write, not a
+                        // formal read; `dead_fn_sig` skips plain `Stmt::Assign`
+                        // identifier targets too.
+                        if self.track_dead_fn_sigs && !ctx.in_dollar_arg && !skip_dead_fn_ident {
+                            self.record_referenced(name);
+                        }
+                    }
+                    Expr::Index {
+                        base, kind, args, ..
+                    } => {
+                        self.walk_assign_target(base, ctx, false, depth);
+                        let is_dollar = matches!(
+                            kind,
+                            ry_core::ast::IndexKind::Dollar | ry_core::ast::IndexKind::Slot
+                        );
+                        let arg_ctx = Ctx {
+                            in_dollar_arg: ctx.in_dollar_arg || is_dollar,
+                            ..ctx
+                        };
+                        for arg in args {
+                            self.walk_expr(&arg.value, arg_ctx, depth);
+                        }
+                    }
+                    other => self.walk_expr(other, ctx, depth),
+                }
+            }
+
+            fn walk_expr(&mut self, expr: &'a Expr, ctx: Ctx, depth: usize) {
+                match expr {
+                    Expr::Logical(_, _)
+                    | Expr::Integer(_, _)
+                    | Expr::Double(_, _)
+                    | Expr::String(_, _)
+                    | Expr::Null(_)
+                    | Expr::Na(_, _)
+                    | Expr::Unknown(_)
+                    | Expr::Missing(_) => {}
+                    Expr::Ident { name, .. } => {
+                        if !ctx.in_dollar_arg {
+                            if self.track_dead_fn_sigs {
+                                self.record_referenced(name);
+                            }
+                            self.read_tracker.note_ident(name);
+                        }
+                    }
+                    _ => ry_core::stack::grow_depth(depth, || {
+                        self.walk_expr_inner(expr, ctx, depth + 1);
+                    }),
+                }
+            }
+
+            fn walk_expr_inner(&mut self, expr: &'a Expr, ctx: Ctx, depth: usize) {
+                match expr {
+                    Expr::Call { func, args, .. } => {
+                        if self.collect_attachments
+                            && !ctx.in_default
+                            && let Some(call_name) = binding_name(func)
+                            && let Some(parsed) =
+                                ry_workspace::parse_attach_call(call_name, args, |_| true)
+                        {
+                            for (package, _) in parsed.attached_entries(self.user_stubs) {
+                                if !self.every_attachments.iter().any(|seen| seen == package) {
+                                    self.every_attachments.push(package.to_owned());
+                                }
+                                if ctx.fn_depth == 0
+                                    && !self.eager_attachments.iter().any(|seen| seen == package)
+                                {
+                                    self.eager_attachments.push(package.to_owned());
+                                }
+                            }
+                        }
+                        if !ctx.in_dollar_arg {
+                            if self.track_dead_fn_sigs
+                                && let Expr::String(name, _) = func.as_ref()
+                            {
+                                self.record_referenced(name);
+                            }
+                            self.read_tracker.note_call(func, args);
+                        }
+                        self.walk_expr(func, ctx, depth);
+                        for arg in args {
+                            self.walk_expr(&arg.value, ctx, depth);
+                        }
+                    }
+                    Expr::BinOp { op, lhs, rhs, span } => {
+                        if !ctx.in_default {
+                            match op {
+                                ry_core::ast::BinOpKind::Assign
+                                | ry_core::ast::BinOpKind::SuperAssign
+                                    if ctx.fn_depth == 0 =>
+                                {
+                                    self.guard_collector.note_top_level_assign(lhs, *span);
+                                }
+                                ry_core::ast::BinOpKind::AndAnd | ry_core::ast::BinOpKind::OrOr => {
+                                    self.guard_collector.note_short_circuit(*op, lhs, rhs);
+                                }
+                                _ => {}
+                            }
+                        }
+                        self.walk_expr(lhs, ctx, depth);
+                        self.walk_expr(rhs, ctx, depth);
+                    }
+                    Expr::UnaryOp { expr, .. } => self.walk_expr(expr, ctx, depth),
+                    Expr::Index {
+                        base, kind, args, ..
+                    } => {
+                        self.walk_expr(base, ctx, depth);
+                        let is_dollar = matches!(
+                            kind,
+                            ry_core::ast::IndexKind::Dollar | ry_core::ast::IndexKind::Slot
+                        );
+                        let arg_ctx = Ctx {
+                            in_dollar_arg: ctx.in_dollar_arg || is_dollar,
+                            ..ctx
+                        };
+                        for arg in args {
+                            self.walk_expr(&arg.value, arg_ctx, depth);
+                        }
+                    }
+                    Expr::Function {
+                        params, body, span, ..
+                    } => {
+                        self.walk_function(params, body, *span, ctx, depth);
+                    }
+                    Expr::Block { body, .. } => {
+                        self.walk_stmts(body, ctx, depth);
+                    }
+                    Expr::If {
+                        cond, then, else_, ..
+                    } => {
+                        if !ctx.in_default {
+                            self.guard_collector
+                                .note_if_expr(cond, then, else_.as_deref());
+                        }
+                        self.walk_expr(cond, ctx, depth);
+                        self.walk_expr(then, ctx, depth);
+                        if let Some(else_) = else_ {
+                            self.walk_expr(else_, ctx, depth);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut walker = Walker {
+            user_stubs: &self.user_stubs,
+            collect_attachments,
+            track_dead_fn_sigs,
+            every_attachments: Vec::new(),
+            eager_attachments: Vec::new(),
+            stmt_continuations: &mut self.stmt_continuations,
+            formal_shadows: &mut self.formal_shadows,
+            formal_reads: &mut self.formal_reads,
+            read_tracker: crate::infer::FormalReadTracker::default(),
+            vacuous_candidates: Vec::new(),
+            has_closure_replacement: false,
+            guard_collector: crate::infer::network::GuardIndexCollector::default(),
+            referenced: crate::FxSet::default(),
+        };
+        ry_core::stack::grow(|| {
+            walker.walk_stmts(
+                stmts,
+                Ctx {
+                    fn_depth: 0,
+                    index_continuations: true,
+                    in_top_stmt_chain: true,
+                    in_default: false,
+                    in_dollar_arg: false,
+                },
+                1,
+            );
+        });
+
+        let Walker {
+            every_attachments,
+            eager_attachments,
+            vacuous_candidates,
+            has_closure_replacement,
+            guard_collector,
+            referenced,
+            ..
+        } = walker;
+
+        if collect_attachments {
+            self.apply_raw_attachments(stmts, every_attachments, eager_attachments);
+        }
+        if track_dead_fn_sigs {
+            for stmt in stmts {
+                if let Stmt::Assign {
+                    target: Expr::Ident { name, .. },
+                    value: Expr::Function { span, .. },
+                    ..
+                } = stmt
+                {
+                    let sem = semantic_argument_name(name);
+                    if !referenced.contains(name.as_str())
+                        && !referenced.contains(sem)
+                        && self.fn_table.functions.binds(sem)
+                    {
+                        self.dead_fn_sig_spans.insert(*span);
+                    }
+                }
+            }
+        }
+        self.index_vacuous_helper_candidates(&vacuous_candidates);
+        if has_closure_replacement {
+            crate::infer::dynamic_closure::index_dynamic_closure_literals(
+                stmts,
+                &mut self.dynamic_closure_literals,
+            );
+        }
+        guard_collector.finish(&self.stmt_continuations, &mut self.network_guarded_spans);
     }
     /// Whether `function` is the unique live definition bound to `name` at
     /// this execution point in script-entrypoint mode (grounded in
@@ -905,7 +1378,7 @@ impl Checker {
         self.diagnostics.clear();
         self.fn_table = Arc::new(FnTable::default());
         self.return_slots = Arc::new(ReturnSlots::default());
-        self.known_vars = Arc::new(std::collections::HashSet::new());
+        self.known_vars = Arc::new(crate::FxSet::default());
         self.clear_fn_table_caches();
         let (invalid_source, semantic_start, mut scope) = self.begin_file_emit(file, false);
         let entry_id = entry_identity(file);
@@ -1408,7 +1881,7 @@ impl Checker {
 
         let saved = self.save_file_state(true);
         self.symbol_record_sourced_file(&sourced);
-        self.path = sourced.path.clone();
+        self.set_path(&sourced.path);
         self.native_path.clone_from(&sourced.native_path);
         self.source.clone_from(&sourced.source);
         self.rebuild_file_indexes(&sourced.stmts);
@@ -1455,6 +1928,7 @@ impl Checker {
         let saved = SavedFileState {
             discarding: self.discarding,
             path: std::mem::take(&mut self.path),
+            path_arc: std::mem::replace(&mut self.path_arc, Arc::from("")),
             native_path: self.native_path.take(),
             source: std::mem::take(&mut self.source),
             assignment_types: self.assignment_types.take(),
@@ -1484,6 +1958,7 @@ impl Checker {
     fn restore_file_state(&mut self, saved: SavedFileState) {
         self.discarding = saved.discarding;
         self.path = saved.path;
+        self.path_arc = saved.path_arc;
         self.native_path = saved.native_path;
         self.source = saved.source;
         self.assignment_types = saved.assignment_types;

@@ -138,7 +138,7 @@ fn contains(expr: &Expr, found: impl Fn(AstNode<'_>) -> bool) -> bool {
 
 /// Whether `node` binds a name S4 registration reads by spelling. With
 /// `frame_local` false, only writes that may leave the current frame count.
-fn binds_s4_helper(node: AstNode<'_>, frame_local: bool) -> bool {
+pub(super) fn binds_s4_helper(node: AstNode<'_>, frame_local: bool) -> bool {
     let masks = |name: &str| {
         matches!(
             semantic_argument_name(name),

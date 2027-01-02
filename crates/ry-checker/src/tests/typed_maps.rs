@@ -251,7 +251,7 @@ fn conditional_maps_and_accumulations_do_not_claim_one_callback_shape() {
     let source = "x <- purrr::map_if(list(1, 2), c(FALSE, TRUE), function(x) 'text')\nx[[1]] + 1\ny <- purrr::accumulate(1:3, function(x, y) x + y)";
     let (diags, scope) = check_with_scope(source);
     assert!(diags.is_empty(), "{diags:?}");
-    assert_eq!(scope.get("y").unwrap().length, Length::Unknown);
+    assert_eq!(scope.get("y").unwrap().length(), Length::Unknown);
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn recursive_apply_matches_how_and_keeps_unlisted_shapes_unknown() {
         assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
         let result = scope.get("result").unwrap();
         assert_eq!(
-            (result.mode, result.length),
+            (result.mode, result.length()),
             (Mode::Opaque, Length::Unknown),
             "{source}: {result:?}"
         );
@@ -296,7 +296,7 @@ fn recursive_apply_literal_list_modes_preserve_top_level_length() {
         assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
         let result = scope.get("result").unwrap();
         assert_eq!(
-            (result.mode, result.length),
+            (result.mode, result.length()),
             (Mode::List, Length::Known(2)),
             "{source}: {result:?}"
         );
@@ -310,8 +310,8 @@ fn recursive_apply_replace_preserves_outer_class_without_element_claims() {
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let result = scope.get("result").unwrap();
-    assert!(result.class.contains("widget"));
-    assert!(result.columns.is_none());
+    assert!(result.class().contains("widget"));
+    assert!(result.columns().is_none());
 }
 
 #[test]
@@ -532,8 +532,8 @@ fn purrr_pluck_callbacks_check_proven_paths_and_defaults() {
         "`$<-.drop` <- function(x, name, value) NULL\nl <- list(a = structure(list(b = TRUE), class = 'drop'))\nl$a$b <- TRUE\n",
     );
     let dropped_l = drop_scope.get("l").unwrap();
-    assert_eq!(dropped_l.length, Length::Unknown);
-    assert!(dropped_l.columns.is_none());
+    assert_eq!(dropped_l.length(), Length::Unknown);
+    assert!(dropped_l.columns().is_none());
     // Positive controls for forwarded dots (explicit non-empty input) and non-empty `rep`.
     for source in [
         "f <- function(...) purrr::map_lgl(1:3, ~ 'bad', ...)",

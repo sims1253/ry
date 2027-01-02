@@ -76,7 +76,8 @@ impl Checker {
         args: &[Arg],
         scope: &mut Scope,
     ) -> Option<RType> {
-        if scope.data_mask.is_some()
+        if !self.fn_table.functions.s4().has_generators()
+            || scope.data_mask.is_some()
             || original_name != semantic_name
             || original_name.contains("::")
         {
@@ -160,7 +161,7 @@ impl Checker {
         if self.discarding || scope.data_mask.is_some() || !self.s4_slots_allowed() {
             return None;
         }
-        let class = receiver.class.exact_s4_class()?;
+        let class = receiver.class().exact_s4_class()?;
         let slot = args.first().and_then(|argument| argument.name.as_deref())?;
         if slot.starts_with('.') || slot == "class" || slot.contains('\\') {
             return None;
@@ -209,7 +210,7 @@ impl Checker {
         if self.discarding || scope.data_mask.is_some() || !self.s4_slots_allowed() {
             return None;
         }
-        let class = receiver.class.as_names().next()?;
+        let class = receiver.class().as_names().next()?;
         let prop = args.first().and_then(|argument| argument.name.as_deref())?;
         if prop.starts_with('.') || prop == "class" || prop.contains('\\') {
             return None;
@@ -252,7 +253,7 @@ impl Checker {
             return None;
         };
         let object = semantic_argument_name(object);
-        let class = receiver.class.exact_s4_class()?;
+        let class = receiver.class().exact_s4_class()?;
         let slot = args.first().and_then(|argument| argument.name.as_deref())?;
         // `.Data` and other dot-names may be data parts, `@class` reads the
         // class, and an escape spells the slot differently from its name.

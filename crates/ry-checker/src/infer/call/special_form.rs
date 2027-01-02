@@ -514,7 +514,7 @@ impl Checker {
                         for name in assigned {
                             if exit_scope
                                 .get(name)
-                                .is_none_or(|binding| binding.value_facts.non_function)
+                                .is_none_or(|binding| binding.value_facts().non_function)
                             {
                                 exit_scope.insert(name.clone(), RType::unknown());
                             }
@@ -563,17 +563,15 @@ impl Checker {
                     .get(semantic_name)
                     .is_some_and(|pkg| pkg != "base"))
             && !(has_double_colon(semantic_name)
-                && self.literal_bindings_may_be_shadowed(
+                && self.literal_bindings_may_be_shadowed_unassigned(
                     ["::", "`::`", ":::", "`:::`"],
-                    &HashSet::new(),
                     scope,
                 ));
         if unmasked
             && let Some(parsed) = ry_workspace::parse_attach_call(semantic_name, args, |helper| {
                 if helper == "::" {
-                    !self.literal_bindings_may_be_shadowed(
+                    !self.literal_bindings_may_be_shadowed_unassigned(
                         ["::", "`::`", ":::", "`:::`"],
-                        &HashSet::new(),
                         scope,
                     )
                 } else {
@@ -832,9 +830,8 @@ impl Checker {
         };
         if bare != "assign"
             || (has_double_colon(semantic_name)
-                && self.literal_bindings_may_be_shadowed(
+                && self.literal_bindings_may_be_shadowed_unassigned(
                     ["::", "`::`", ":::", "`:::`"],
-                    &HashSet::new(),
                     scope,
                 ))
             || !self.resolves_to_base_lenient(base_query, scope)

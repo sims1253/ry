@@ -135,6 +135,24 @@ fn value_function_literals(value: &Expr) -> Vec<Span> {
     spans
 }
 
+pub(crate) fn is_closure_replacement_target(target: &Expr) -> bool {
+    let Expr::Call { func, args, .. } = target else {
+        return false;
+    };
+    let Some(accessor) = ident_name(func) else {
+        return false;
+    };
+    let Some(argument) = args.first() else {
+        return false;
+    };
+    argument.name.is_none()
+        && ident_name(&argument.value).is_some()
+        && matches!(
+            crate::semantic_lists::bare_name(accessor),
+            "formals" | "body" | "environment"
+        )
+}
+
 /// Whether `func` is a bare (possibly `pkg::`-qualified) `local` call
 /// head: `local({...})` evaluates its block in a fresh environment, so
 /// the enclosing scope's placeholder scan must not cross it.
@@ -234,7 +252,11 @@ fn scope_placeholder_spans(stmts: &[Stmt], out: &mut DynamicClosures) {
                         let literals = value_function_literals(value);
                         close_ended(&mut conditionals, *assign_span);
                         if !conditionals.is_empty() {
-                            values.entry(name.to_string()).or_default().extend(literals);
+                            if !literals.is_empty() {
+                                values.entry(name.to_string()).or_default().extend(literals);
+                            }
+                        } else if literals.is_empty() {
+                            values.remove(name);
                         } else {
                             values.insert(name.to_string(), literals);
                         }

@@ -253,6 +253,25 @@ pub(crate) fn collect_box_use_attached_names(
     }
 }
 
+/// Whether any argument of a `box::use(...)` call may bind `target_name`
+/// (by direct attachment, alias, wildcard `[...]`, or an unparseable/unknown
+/// selection).
+pub(crate) fn call_args_may_attach_name(args: &[Arg], target_name: &str) -> bool {
+    args.iter().any(|argument| {
+        let Some(import) = parse_import(argument) else {
+            return true;
+        };
+        import.wildcard
+            || import.selection_unknown
+            || import.object_name.as_deref() == Some(target_name)
+            || import.selection.as_ref().is_some_and(|selections| {
+                selections
+                    .iter()
+                    .any(|selection| selection.bound == target_name)
+            })
+    })
+}
+
 /// Whether any `box::use(...)` call in `stmts`'s own frame (not nested
 /// function bodies) may bind `target_name` (by direct attachment, alias,
 /// wildcard `[...]`, or an unparseable/unknown selection).
@@ -268,20 +287,7 @@ pub(crate) fn stmts_may_attach_name(stmts: &[Stmt], target_name: &str) -> bool {
         if ident_name(func) != Some("box::use") {
             return ControlFlow::Continue(Descend::Into);
         }
-        let attaches = args.iter().any(|argument| {
-            let Some(import) = parse_import(argument) else {
-                return true;
-            };
-            import.wildcard
-                || import.selection_unknown
-                || import.object_name.as_deref() == Some(target_name)
-                || import.selection.as_ref().is_some_and(|selections| {
-                    selections
-                        .iter()
-                        .any(|selection| selection.bound == target_name)
-                })
-        });
-        if attaches {
+        if call_args_may_attach_name(args, target_name) {
             ControlFlow::Break(())
         } else {
             ControlFlow::Continue(Descend::Into)
@@ -1171,7 +1177,7 @@ impl Checker {
                     // Infer the member itself for its RY118.
                     let member_type = self.infer(func, scope);
                     let fallback = member_type
-                        .fn_sig
+                        .fn_sig()
                         .map(|signature| (*signature.return_type).clone())
                         .unwrap_or_else(RType::unknown);
                     let callable = inventory

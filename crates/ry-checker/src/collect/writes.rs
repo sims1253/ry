@@ -52,7 +52,7 @@ impl WriteSet {
 }
 
 /// The R name a plain binding target writes; `None` when it is escaped.
-fn target_name(target: &Expr) -> Option<&str> {
+pub(super) fn target_name(target: &Expr) -> Option<&str> {
     match target {
         Expr::Ident { name, .. } => identifier_name(name),
         Expr::String(name, _) => Some(name),

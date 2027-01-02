@@ -418,7 +418,7 @@ impl Checker {
                 // future data mode does not silently count as callable.
                 let binding_may_be_function = scope
                     .get(semantic_name)
-                    .is_some_and(|ty| ty.fn_sig.is_some() || ty.mode.may_be_function());
+                    .is_some_and(|ty| ty.fn_sig().is_some() || ty.mode.may_be_function());
                 !has_double_colon(semantic_name)
                     && !scope.data_mask_unknown
                     && !scope.is_parameter(semantic_name)
@@ -454,9 +454,8 @@ impl Checker {
             return pkg == "base"
                 && !matches!(func, Expr::String(_, _))
                 && name == semantic_name
-                && !self.literal_bindings_may_be_shadowed(
+                && !self.literal_bindings_may_be_shadowed_unassigned(
                     ["::", "`::`", ":::", "`:::`"],
-                    &HashSet::new(),
                     scope,
                 );
         }
@@ -472,7 +471,7 @@ impl Checker {
                 .is_none_or(|imported| imported == "base")
             && !scope
                 .get(semantic_name)
-                .is_some_and(|ty| ty.fn_sig.is_some() || ty.mode.may_be_function())
+                .is_some_and(|ty| ty.fn_sig().is_some() || ty.mode.may_be_function())
     }
 
     /// Discard declaration-only exact identities after evaluating an
@@ -662,7 +661,7 @@ impl Checker {
                 ),
                 crate::resolve::SpecialCallProvenance::Proven
             );
-        if !head_masked {
+        if !self.discarding && !head_masked {
             self.check_comparison_inside_aggregate(&lookup_name, args, scope, span, base_aggregate);
             self.check_comparison_inside_math_fn(&lookup_name, args);
             self.check_testthat_self_comparison(
@@ -673,7 +672,9 @@ impl Checker {
                 args,
                 scope,
             );
-            self.check_dimensional_on_function(func, args, scope);
+            if crate::semantic_lists::is_dimensional_function(&lookup_name) {
+                self.check_dimensional_on_function(func, args, scope);
+            }
             self.check_diag_dimension(&name, func, &semantic_name, &lookup_name, args, scope);
             self.check_cli_template(&name, func, &semantic_name, &lookup_name, args, scope);
             self.check_nested_list_rep(&name, &lookup_name, args, scope);
@@ -717,7 +718,8 @@ impl Checker {
             }
         }
 
-        if matches!(lookup_name.as_str(), "sprintf" | "gettextf")
+        if !self.discarding
+            && matches!(lookup_name.as_str(), "sprintf" | "gettextf")
             && matches!(
                 self.special_call_provenance(
                     &name,
@@ -791,7 +793,8 @@ impl Checker {
             return t;
         }
 
-        if name == semantic_name
+        if self.fn_table.s7_operators.has_class_defs()
+            && name == semantic_name
             && !has_double_colon(&semantic_name)
             && scope.data_mask.is_none()
             && !scope.is_lexical_parameter(&lookup_name)
@@ -833,8 +836,16 @@ impl Checker {
         }
 
         // The argument-inference stage.
-        let mut call =
-            self.infer_argument_types(&name, func, &semantic_name, &lookup_name, args, scope, span);
+        let mut call = self.infer_argument_types(
+            &name,
+            func,
+            &semantic_name,
+            &lookup_name,
+            args,
+            scope,
+            span,
+            identical_proven,
+        );
 
         if identical_proven {
             self.check_identical_list_subset(args, &call.arg_types, &call.arg_base_list_origins);
@@ -903,7 +914,7 @@ impl Checker {
             if let Some(rt) = self.try_s3_dispatch(&lookup_name, &dispatch_args, span) {
                 return rt;
             }
-            if dispatch_args[0].class.is_unknown() {
+            if dispatch_args[0].class().is_unknown() {
                 self.note_opaque_call(span, OpacityReason::S3UnknownClass, &lookup_name);
             }
         }
@@ -939,11 +950,8 @@ impl Checker {
         // shadowed in scope, neither base constructors nor package stubs
         // describe the result (#924).
         if has_double_colon(&semantic_name)
-            && self.literal_bindings_may_be_shadowed(
-                ["::", "`::`", ":::", "`:::`"],
-                &HashSet::new(),
-                scope,
-            )
+            && self
+                .literal_bindings_may_be_shadowed_unassigned(["::", "`::`", ":::", "`:::`"], scope)
         {
             return RType::unknown();
         }
@@ -971,28 +979,30 @@ impl Checker {
         // while S3-generic constructors (`c`, `t`, `as.data.frame`) run after
         // user S3 dispatch so `t.foo` / `c.foo` / `as.data.frame.foo` win
         // over base's fast path (#924).
-        let instances: Vec<bool> = args
-            .iter()
-            .map(|argument| self.is_proven_new_call(&argument.value, scope))
-            .collect();
-        let s4_call = S4Call {
-            head: Callee::parse(&semantic_name),
-            own_package: self.package_facts.source_package.as_deref(),
-            args,
-            arg_types: &call.arg_types,
-            instances: &instances,
-            core_formals: self
-                .typeshed
-                .function(&lookup_name)
-                .map(|signature| signature.params.as_slice()),
-        };
-        match self.fn_table.functions.select_s4(s4_call) {
-            S4Selection::Method(method) => return self.read_return_slot(method.return_slot),
-            S4Selection::Uncertain => {
-                self.note_opaque_call(span, OpacityReason::S4Uncertain, &semantic_name);
-                return RType::unknown();
+        if self.fn_table.functions.s4().has_dispatch_candidates() {
+            let instances: Vec<bool> = args
+                .iter()
+                .map(|argument| self.is_proven_new_call(&argument.value, scope))
+                .collect();
+            let s4_call = S4Call {
+                head: Callee::parse(&semantic_name),
+                own_package: self.package_facts.source_package.as_deref(),
+                args,
+                arg_types: &call.arg_types,
+                instances: &instances,
+                core_formals: self
+                    .typeshed
+                    .function(&lookup_name)
+                    .map(|signature| signature.params.as_slice()),
+            };
+            match self.fn_table.functions.select_s4(s4_call) {
+                S4Selection::Method(method) => return self.read_return_slot(method.return_slot),
+                S4Selection::Uncertain => {
+                    self.note_opaque_call(span, OpacityReason::S4Uncertain, &semantic_name);
+                    return RType::unknown();
+                }
+                S4Selection::NoCandidate => {}
             }
-            S4Selection::NoCandidate => {}
         }
 
         let base_constructor_ok = call.head.user_function().is_none()
@@ -1021,8 +1031,8 @@ impl Checker {
                     })
                     .map(|method| self.s3_method(method.name, method.site));
                 if let Some(selected) = selected {
-                    self.record_s3_method(span, selected, &first.class);
-                } else if first.class.is_unknown() {
+                    self.record_s3_method(span, selected, first.class());
+                } else if first.class().is_unknown() {
                     // A registration for the generic answers before
                     // `try_s3_dispatch` could note the candidates.
                     let generics = crate::higher_order::s3_dispatch_generics(&lookup_name);
@@ -1054,7 +1064,7 @@ impl Checker {
             if call
                 .arg_types
                 .first()
-                .is_some_and(|argument| argument.class.is_unknown())
+                .is_some_and(|argument| argument.class().is_unknown())
             {
                 // No stub at all is a missing stub, not a dispatch failure.
                 if call.head.is_unresolved() {
@@ -1152,53 +1162,52 @@ impl Checker {
             && let Some(input) = call.arg_types.first()
         {
             use ry_core::types::NewNaProvenance;
-            let mut result = RType::new(Mode::Integer, input.length);
-            result.value_facts.prior_na = input.value_facts.prior_na;
-            result.value_facts.all_values_known = input.value_facts.all_values_known;
+            let input_facts = input.value_facts();
+            let mut result_facts = ry_core::types::ValueFacts {
+                prior_na: input_facts.prior_na,
+                all_values_known: input_facts.all_values_known,
+                ..ry_core::types::ValueFacts::default()
+            };
             let plain_numeric = matches!(input.mode, Mode::Double | Mode::Integer)
-                && !input.class.is_unknown()
-                && !input.class.has_known_class();
+                && !input.class().is_unknown()
+                && !input.class().has_known_class();
             let mut introduced_here = false;
-            result.value_facts.new_na =
-                match input.value_facts.numeric_bounds.filter(|_| plain_numeric) {
-                    Some((low, high)) => {
-                        let low = f64::from_bits(low);
-                        let high = f64::from_bits(high);
-                        if low <= -2_147_483_648.0 || high >= 2_147_483_648.0 {
-                            introduced_here = true;
-                            if (low >= 2_147_483_648.0 || high <= -2_147_483_648.0)
-                                && !input.value_facts.prior_na
-                            {
-                                NewNaProvenance::ProvenOnly
-                            } else {
-                                NewNaProvenance::ProvenContains
-                            }
+            result_facts.new_na = match input_facts.numeric_bounds.filter(|_| plain_numeric) {
+                Some((low, high)) => {
+                    let low = f64::from_bits(low);
+                    let high = f64::from_bits(high);
+                    if low <= -2_147_483_648.0 || high >= 2_147_483_648.0 {
+                        introduced_here = true;
+                        if (low >= 2_147_483_648.0 || high <= -2_147_483_648.0)
+                            && !input_facts.prior_na
+                        {
+                            NewNaProvenance::ProvenOnly
                         } else {
-                            result.value_facts.numeric_bounds =
-                                Some((low.trunc().to_bits(), high.trunc().to_bits()));
-                            input.value_facts.new_na
+                            NewNaProvenance::ProvenContains
                         }
+                    } else {
+                        result_facts.numeric_bounds =
+                            Some((low.trunc().to_bits(), high.trunc().to_bits()));
+                        input_facts.new_na
                     }
-                    None if matches!(
-                        input.value_facts.new_na,
-                        NewNaProvenance::ProvenContains | NewNaProvenance::ProvenOnly
-                    ) =>
-                    {
-                        input.value_facts.new_na
-                    }
-                    None if plain_numeric && input.value_facts.all_values_known => {
-                        NewNaProvenance::None
-                    }
-                    None if plain_numeric && input.mode == Mode::Integer => {
-                        input.value_facts.new_na
-                    }
-                    None if input.mode == Mode::Null
-                        || matches!(input.length, Length::Zero | Length::Known(0)) =>
-                    {
-                        NewNaProvenance::None
-                    }
-                    None => NewNaProvenance::Possible,
-                };
+                }
+                None if matches!(
+                    input_facts.new_na,
+                    NewNaProvenance::ProvenContains | NewNaProvenance::ProvenOnly
+                ) =>
+                {
+                    input_facts.new_na
+                }
+                None if plain_numeric && input_facts.all_values_known => NewNaProvenance::None,
+                None if plain_numeric && input.mode == Mode::Integer => input_facts.new_na,
+                None if input.mode == Mode::Null
+                    || matches!(input.length(), Length::Zero | Length::Known(0)) =>
+                {
+                    NewNaProvenance::None
+                }
+                None => NewNaProvenance::Possible,
+            };
+            let result = RType::new(Mode::Integer, input.length()).with_value_facts(result_facts);
             if introduced_here {
                 match &mut self.held_cast {
                     Some(held) if held.span == span => held.warned = true,
@@ -1218,13 +1227,13 @@ impl Checker {
             // a plain list's exact element schema is no longer current.
             if matches!(sig.return_, ReturnSpec::Slot(ReturnSlot::Arg0))
                 && result.mode == Mode::List
-                && !result.class.contains("data.frame")
+                && !result.class().contains("data.frame")
                 && !matches!(
                     lookup_name.as_str(),
                     "identity" | "invisible" | "force" | "return" | "na.pass"
                 )
             {
-                result.columns = None;
+                result.set_columns(None);
             }
             if self.capturing_uses() {
                 self.record_call_origin(span, crate::use_facts::TypeOrigin::Stub);
@@ -1337,6 +1346,7 @@ impl Checker {
         args: &[Arg],
         scope: &mut Scope,
         call_span: Span,
+        collect_base_list_origins: bool,
     ) -> CallResolution {
         let head = self.resolve_call_head(
             name,
@@ -1383,15 +1393,32 @@ impl Checker {
             match_arguments(&names, args)
         });
         let unforced_args = &head.unforced_args;
-        // One match for the resolved signature; the loop below used to redo it
-        // for every argument.
+        // One match for the resolved signature, and only when the signature
+        // actually declares per-argument eval modes or tidy-injection modes.
         let declared_binding = resolved_sig
-            .as_ref()
+            .filter(|signature| !signature.eval.is_empty() || !signature.injection.is_empty())
             .map(|signature| (signature, match_params(&signature.params, args)));
         let mut arg_types: Vec<RType> = Vec::with_capacity(args.len());
-        let mut arg_origins: Vec<Option<crate::value_origin::ValueOrigin>> =
-            Vec::with_capacity(args.len());
-        let mut arg_base_list_origins: Vec<bool> = Vec::with_capacity(args.len());
+        // Lazily allocated only if any argument actually carries a proven
+        // `ValueOrigin`; consumers use `.get(i)` so an empty `Vec` means all `None`.
+        let mut arg_origins: Vec<Option<crate::value_origin::ValueOrigin>> = Vec::new();
+        let mut arg_base_list_origins: Vec<bool> = if collect_base_list_origins {
+            Vec::with_capacity(args.len())
+        } else {
+            Vec::new()
+        };
+        let push_origin =
+            |origins: &mut Vec<Option<crate::value_origin::ValueOrigin>>,
+             index: usize,
+             origin: Option<crate::value_origin::ValueOrigin>| {
+                if let Some(origin) = origin {
+                    if origins.is_empty() {
+                        origins.reserve(args.len());
+                    }
+                    origins.resize(index, None);
+                    origins.push(Some(origin));
+                }
+            };
         for (index, a) in args.iter().enumerate() {
             let declared_mode = declared_binding
                 .as_ref()
@@ -1407,11 +1434,12 @@ impl Checker {
             } else {
                 self.value_origin_for_expr(&a.value, scope)
             };
-            let base_list_origin = matches!(
-                &a.value,
-                Expr::Index { base, .. }
-                    if matches!(base.as_ref(), Expr::Ident { name, .. } if scope.has_list_origin(name))
-            );
+            let base_list_origin = collect_base_list_origins
+                && matches!(
+                    &a.value,
+                    Expr::Index { base, .. }
+                        if matches!(base.as_ref(), Expr::Ident { name, .. } if scope.has_list_origin(name))
+                );
             let user_dispatch = head.inherited_s3_metadata
                 || user_function.is_some()
                 || supplied_data_mask_source
@@ -1426,9 +1454,11 @@ impl Checker {
                 .as_ref()
                 .and_then(|matches| matches.param_for_arg[index].or(matches.dots))
                 .and_then(|parameter| user_function?.params.get(parameter));
-            let injection = resolved_sig
+            let injection = declared_binding
                 .as_ref()
-                .and_then(|sig| argument_supports_injection(sig, args, index))
+                .and_then(|(sig, bindings)| {
+                    argument_supports_injection_matched(sig, bindings, index)
+                })
                 .max(user_param.and_then(|parameter| parameter.injection))
                 // An unresolved callable may capture its arguments. Absence of
                 // metadata cannot prove that repeated negation is evaluated.
@@ -1449,8 +1479,9 @@ impl Checker {
                 // declared-contract checks.
                 let mut unevaluated = scope.independent_execution_scope();
                 arg_types.push(self.infer_discarding(&a.value, &mut unevaluated));
-                arg_origins.push(None);
-                arg_base_list_origins.push(false);
+                if collect_base_list_origins {
+                    arg_base_list_origins.push(false);
+                }
                 continue;
             }
             if let Some(parameter) = user_param
@@ -1465,8 +1496,9 @@ impl Checker {
                     self.infer_user_param_arg(parameter, forced, &a.value, scope)
             {
                 arg_types.push(captured);
-                arg_origins.push(None);
-                arg_base_list_origins.push(false);
+                if collect_base_list_origins {
+                    arg_base_list_origins.push(false);
+                }
                 continue;
             }
             if let Some((_, data, _)) = supplied_data_mask_source
@@ -1474,8 +1506,10 @@ impl Checker {
                 .filter(|(source_index, _, _)| *source_index == index)
             {
                 arg_types.push(data.clone());
-                arg_origins.push(arg_origin);
-                arg_base_list_origins.push(base_list_origin);
+                push_origin(&mut arg_origins, index, arg_origin);
+                if collect_base_list_origins {
+                    arg_base_list_origins.push(base_list_origin);
+                }
                 continue;
             }
             // An unnamed `!!!expr` argument is rlang's list-splicing idiom
@@ -1551,8 +1585,12 @@ impl Checker {
                 self.infer_with_injection(value, scope, injection)
             };
             arg_types.push(if spliced { RType::unknown() } else { inferred });
-            arg_origins.push(if spliced { None } else { arg_origin });
-            arg_base_list_origins.push(if spliced { false } else { base_list_origin });
+            if !spliced {
+                push_origin(&mut arg_origins, index, arg_origin);
+            }
+            if collect_base_list_origins {
+                arg_base_list_origins.push(if spliced { false } else { base_list_origin });
+            }
         }
         CallResolution {
             arg_types,
@@ -1574,6 +1612,18 @@ impl Checker {
         args: &[Arg],
         scope: &mut Scope,
     ) {
+        let needs_shadow_check = match resolution.head.signature() {
+            None => true,
+            Some(sig) => {
+                sig.scope_effect.is_some()
+                    || sig.conditional_scope_effect.is_some()
+                    || sig.assertion.is_some()
+                    || resolution.head.stub_package().is_some()
+            }
+        };
+        if !needs_shadow_check {
+            return;
+        }
         resolution.locally_shadows_stub = !has_double_colon(name)
             && scope.get(name).is_some()
             && scope.function_alias(name).is_none();
@@ -1591,13 +1641,7 @@ impl Checker {
     /// generic's: a `<generic>.<class>` binding in scope that is not the
     /// table's definition may be the selected method.
     fn caller_method_may_shadow(&self, generic: &str, receiver: &RType, scope: &Scope) -> bool {
-        let classes = receiver
-            .class
-            .names
-            .iter()
-            .take(receiver.class.len as usize)
-            .flatten();
-        for class in classes.map(|class| &**class).chain(["default"]) {
+        for class in receiver.class().as_names().chain(["default"]) {
             let method = format!("{generic}.{class}");
             if scope.get(&method).is_some() {
                 return !self
@@ -1641,7 +1685,7 @@ impl Checker {
         }
         let t = head.lexical_binding.as_ref()?;
         if matches!(t.mode, Mode::Function) {
-            if let Some(sig) = &t.fn_sig {
+            if let Some(sig) = &t.fn_sig() {
                 return Some((*sig.return_type).clone());
             }
             // Bound function value without an inferred signature:
@@ -1662,7 +1706,7 @@ impl Checker {
         // frame-reflective call may rebind it out of flow, so any of those
         // keeps it silent too.
         if t.mode.is_unknown()
-            && t.value_facts.non_function
+            && t.value_facts().non_function
             && matches!(head.function_evidence, CallHeadFunctionEvidence::Diagnose)
             && !self.may_rebind_out_of_flow(name)
         {
@@ -1714,7 +1758,7 @@ impl Checker {
         arg_types: &[RType],
         arg_origins: &[Option<crate::value_origin::ValueOrigin>],
     ) -> Option<RType> {
-        let members = ty.members.as_ref()?;
+        let members = ty.members()?;
         if ty.mode != Mode::Union || !members.iter().any(|member| member.mode == Mode::Function) {
             return None;
         }
@@ -1724,7 +1768,7 @@ impl Checker {
 
         let signatures: Vec<_> = members
             .iter()
-            .filter_map(|member| member.fn_sig.as_ref())
+            .filter_map(|member| member.fn_sig())
             .collect();
         // Only emit RY092 when every union member has a known signature (an
         // untyped member may accept any argument) and all arguments are plain
@@ -1766,8 +1810,7 @@ impl Checker {
 
         let returns = members.iter().map(|member| {
             member
-                .fn_sig
-                .as_ref()
+                .fn_sig()
                 .map(|signature| (*signature.return_type).clone())
                 .unwrap_or_else(RType::unknown)
         });

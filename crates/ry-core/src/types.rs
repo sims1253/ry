@@ -57,86 +57,178 @@ pub struct FunctionSignature {
     pub return_type: Box<RType>,
 }
 
-/// A fully-described R type at the granularity v1 cares about. Includes
-/// an optional S3 class vector and an optional record schema (data
-/// frame columns, named list shape); arithmetic / comparison strip the
-/// class and schema (matching R), and control-flow `join` keeps both
-/// only when both sides agree.
-///
-/// `RType` is `Clone` (not `Copy`): the `columns` and `fn_sig` fields
-/// hold `Arc`-shared heap data, and the `class` names are `Arc<str>`.
-/// Cloning bumps refcounts and is cheap.
-///
-/// Equality treats union members as a set: `join` keeps members in the
-/// order the branches were seen, for messages, but `a.join(b)` must equal
-/// `b.join(a)` so the fixpoint loop converges on the same type either way.
-#[derive(Debug, Clone, Eq)]
-pub struct RType {
-    pub mode: Mode,
-    pub length: Length,
-    pub class: ClassVector,
-    /// Optional record schema for data frames and named lists. Shared
-    /// via `Arc` so cloning an `RType` is cheap. `None` means "we don't
-    /// know the shape" (the conservative default for values whose
-    /// construction we can't see).
-    pub columns: Option<Arc<ColumnSchema>>,
-    /// Optional inferred signature for `Mode::Function` values. Carries
-    /// the joined return type (and any positional param types we could
-    /// infer) for closures returned from function factories like
-    /// `make_counter <- function() { function() { 1L } }`.
-    ///
-    /// `None` for opaque functions (built-ins without a typeshed entry,
-    /// user functions whose body we couldn't walk, or closures deeper
-    /// than the 3-level nesting cap).
-    ///
-    /// For non-`Function` modes this is always `None`; arithmetic and
-    /// comparison ops clear it (you cannot meaningfully add two
-    /// closures).
-    pub fn_sig: Option<Arc<FunctionSignature>>,
-    /// Members of a union type (`mode == Mode::Union`). `None` for all
-    /// non-union types. Members retain their class, columns, and function
-    /// signature; the union can also carry its own metadata. Built by `join`
-    /// when two incompatible branches merge (e.g. `if (p) 1L else "a"`),
-    /// capped at `MAX_UNION_MEMBERS` (beyond the cap, join collapses to
-    /// `RType::unknown()`).
-    pub members: Option<Arc<[RType]>>,
-    /// Bounded value evidence for numeric coercion. It is deliberately not
-    /// rendered as a type: losing this evidence must never invent a warning.
-    /// Equality includes these facts so fixpoint refinement reaches callers.
-    pub value_facts: ValueFacts,
-    /// Closed sorted deduplicated set of possible string literal values for a
-    /// `Mode::Character` value (e.g. `"left"`, or `enum["left", "right"]`, #818).
-    /// Capped at [`MAX_STRING_VALUES`]; `None` means unconstrained character data.
-    pub string_values: Option<Arc<[Arc<str>]>>,
+/// Rare / heap-backed payload of an [`RType`]. Plain atomic types, numeric
+/// literals, `c(1, 2)` numeric vectors, `NULL`, `NA`, and `unknown` keep
+/// `extra: None` so they fit in 32 bytes inline with zero heap allocations
+/// and zero `Arc` refcount operations on clone or drop.
+#[derive(Debug, Clone, Eq, Default)]
+struct RTypeExtra {
+    class_data: Option<Arc<class::ClassData>>,
+    columns: Option<Arc<ColumnSchema>>,
+    fn_sig: Option<Arc<FunctionSignature>>,
+    members: Option<Arc<[RType]>>,
+    string_values: Option<Arc<[Arc<str>]>>,
+    /// Only populated when `length_tag` is `LEN_KNOWN_LARGE` or `LEN_AT_LEAST_LARGE`.
+    large_length: usize,
 }
 
-impl PartialEq for RType {
+impl RTypeExtra {
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.class_data.is_none()
+            && self.columns.is_none()
+            && self.fn_sig.is_none()
+            && self.members.is_none()
+            && self.string_values.is_none()
+            && self.large_length == 0
+    }
+}
+
+impl PartialEq for RTypeExtra {
     fn eq(&self, other: &Self) -> bool {
-        // Destructure so a new field cannot be left out of equality.
-        let RType {
-            mode,
-            length,
-            class,
-            columns,
-            fn_sig,
-            members,
-            value_facts,
-            string_values,
-        } = self;
-        *mode == other.mode
-            && *length == other.length
-            && *class == other.class
-            && *columns == other.columns
-            && *fn_sig == other.fn_sig
-            && *value_facts == other.value_facts
-            && *string_values == other.string_values
-            && match (members, &other.members) {
+        self.large_length == other.large_length
+            && opt_arc_eq(&self.class_data, &other.class_data)
+            && opt_arc_eq(&self.columns, &other.columns)
+            && opt_arc_eq(&self.fn_sig, &other.fn_sig)
+            && self.string_values == other.string_values
+            && match (&self.members, &other.members) {
                 (Some(left), Some(right)) => {
                     Arc::ptr_eq(left, right) || pair_members_by(left, right, RType::eq).is_some()
                 }
                 (None, None) => true,
                 _ => false,
             }
+    }
+}
+
+#[inline]
+fn opt_arc_eq<T: PartialEq>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(l), Some(r)) => Arc::ptr_eq(l, r) || l == r,
+        _ => false,
+    }
+}
+
+const LEN_ZERO: u8 = 0;
+const LEN_ONE: u8 = 1;
+const LEN_KNOWN: u8 = 2;
+const LEN_UNKNOWN: u8 = 3;
+const LEN_NONEMPTY: u8 = 4;
+const LEN_AT_LEAST: u8 = 5;
+const LEN_KNOWN_LARGE: u8 = 6;
+const LEN_AT_LEAST_LARGE: u8 = 7;
+
+const FACTS_HAS_BOUNDS: u8 = 0x01;
+const FACTS_ALL_KNOWN: u8 = 0x02;
+const FACTS_PRIOR_NA: u8 = 0x04;
+const FACTS_NEW_NA_SHIFT: u8 = 3;
+const FACTS_NEW_NA_MASK: u8 = 0x18;
+const FACTS_NON_FUNCTION: u8 = 0x20;
+
+#[inline]
+const fn pack_facts_flags(facts: ValueFacts) -> u8 {
+    let new_na = match facts.new_na {
+        NewNaProvenance::None => 0,
+        NewNaProvenance::Possible => 1,
+        NewNaProvenance::ProvenContains => 2,
+        NewNaProvenance::ProvenOnly => 3,
+    };
+    (if facts.numeric_bounds.is_some() {
+        FACTS_HAS_BOUNDS
+    } else {
+        0
+    }) | (if facts.all_values_known {
+        FACTS_ALL_KNOWN
+    } else {
+        0
+    }) | (if facts.prior_na { FACTS_PRIOR_NA } else { 0 })
+        | (new_na << FACTS_NEW_NA_SHIFT)
+        | (if facts.non_function {
+            FACTS_NON_FUNCTION
+        } else {
+            0
+        })
+}
+
+#[inline]
+const fn unpack_facts(flags: u8, numeric_bounds: (u64, u64)) -> ValueFacts {
+    let new_na = match (flags & FACTS_NEW_NA_MASK) >> FACTS_NEW_NA_SHIFT {
+        1 => NewNaProvenance::Possible,
+        2 => NewNaProvenance::ProvenContains,
+        3 => NewNaProvenance::ProvenOnly,
+        _ => NewNaProvenance::None,
+    };
+    ValueFacts {
+        numeric_bounds: if (flags & FACTS_HAS_BOUNDS) != 0 {
+            Some(numeric_bounds)
+        } else {
+            None
+        },
+        all_values_known: (flags & FACTS_ALL_KNOWN) != 0,
+        prior_na: (flags & FACTS_PRIOR_NA) != 0,
+        new_na,
+        non_function: (flags & FACTS_NON_FUNCTION) != 0,
+    }
+}
+
+/// A fully-described R type at the granularity v1 cares about. Includes
+/// an optional S3 class vector and an optional record schema (data
+/// frame columns, named list shape); arithmetic / comparison strip the
+/// class and schema (matching R), and control-flow `join` keeps both
+/// only when both sides agree.
+///
+/// `RType` is 32 bytes inline (`Clone`, not `Copy`): plain types, numeric
+/// literals, `c(...)` numeric vectors, and `unknown` hold `extra: None`
+/// and perform zero heap allocations and zero atomic refcount ops on clone
+/// or drop.
+///
+/// Equality treats union members as a set: `join` keeps members in the
+/// order the branches were seen, for messages, but `a.join(b)` must equal
+/// `b.join(a)` so the fixpoint loop converges on the same type either way.
+#[derive(Clone, Eq)]
+pub struct RType {
+    pub mode: Mode,
+    length_tag: u8,
+    class_flags: u8,
+    facts_flags: u8,
+    length_val: u32,
+    numeric_bounds: (u64, u64),
+    extra: Option<Arc<RTypeExtra>>,
+}
+
+impl fmt::Debug for RType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RType")
+            .field("mode", &self.mode)
+            .field("length", &self.length())
+            .field("class", &self.class())
+            .field("columns", &self.columns())
+            .field("fn_sig", &self.fn_sig())
+            .field("members", &self.members())
+            .field("value_facts", &self.value_facts())
+            .field("string_values", &self.string_values())
+            .finish()
+    }
+}
+
+impl PartialEq for RType {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        if self.mode != other.mode
+            || self.length_tag != other.length_tag
+            || self.length_val != other.length_val
+            || !class::flags_eq(self.class_flags, other.class_flags)
+            || self.facts_flags != other.facts_flags
+            || self.numeric_bounds != other.numeric_bounds
+        {
+            return false;
+        }
+        match (&self.extra, &other.extra) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+            _ => false,
+        }
     }
 }
 
@@ -195,12 +287,352 @@ fn join_string_values(
 }
 
 impl RType {
+    #[inline]
+    fn extra_mut(&mut self) -> &mut RTypeExtra {
+        Arc::make_mut(
+            self.extra
+                .get_or_insert_with(|| Arc::new(RTypeExtra::default())),
+        )
+    }
+
+    #[inline]
+    fn prune_extra(&mut self) {
+        if self.extra.as_ref().is_some_and(|e| e.is_empty()) {
+            self.extra = None;
+        }
+    }
+
+    /// Length of the value.
+    #[inline]
+    pub fn length(&self) -> Length {
+        match self.length_tag {
+            LEN_ZERO => Length::Zero,
+            LEN_ONE => Length::One,
+            LEN_KNOWN => Length::Known(self.length_val as usize),
+            LEN_UNKNOWN => Length::Unknown,
+            LEN_NONEMPTY => Length::Nonempty,
+            LEN_AT_LEAST => Length::AtLeast(self.length_val as usize),
+            LEN_KNOWN_LARGE => Length::Known(self.extra.as_ref().map_or(0, |e| e.large_length)),
+            LEN_AT_LEAST_LARGE => {
+                Length::AtLeast(self.extra.as_ref().map_or(0, |e| e.large_length))
+            }
+            _ => Length::Unknown,
+        }
+    }
+
+    /// Replace this type's length in place.
+    #[inline]
+    pub fn set_length(&mut self, length: Length) {
+        let was_large = matches!(self.length_tag, LEN_KNOWN_LARGE | LEN_AT_LEAST_LARGE);
+        match length {
+            Length::Zero => {
+                self.length_tag = LEN_ZERO;
+                self.length_val = 0;
+            }
+            Length::One => {
+                self.length_tag = LEN_ONE;
+                self.length_val = 0;
+            }
+            Length::Known(n) => {
+                if let Ok(small) = u32::try_from(n) {
+                    self.length_tag = LEN_KNOWN;
+                    self.length_val = small;
+                } else {
+                    self.length_tag = LEN_KNOWN_LARGE;
+                    self.length_val = 0;
+                    self.extra_mut().large_length = n;
+                    return;
+                }
+            }
+            Length::Unknown => {
+                self.length_tag = LEN_UNKNOWN;
+                self.length_val = 0;
+            }
+            Length::Nonempty => {
+                self.length_tag = LEN_NONEMPTY;
+                self.length_val = 0;
+            }
+            Length::AtLeast(n) => {
+                if let Ok(small) = u32::try_from(n) {
+                    self.length_tag = LEN_AT_LEAST;
+                    self.length_val = small;
+                } else {
+                    self.length_tag = LEN_AT_LEAST_LARGE;
+                    self.length_val = 0;
+                    self.extra_mut().large_length = n;
+                    return;
+                }
+            }
+        }
+        if was_large && let Some(extra) = self.extra.as_mut() {
+            Arc::make_mut(extra).large_length = 0;
+            self.prune_extra();
+        }
+    }
+
+    /// Return a copy of `self` with its length replaced.
+    #[inline]
+    pub fn with_length(mut self, length: Length) -> Self {
+        self.set_length(length);
+        self
+    }
+
+    /// Borrowed view of the S3 class vector.
+    #[inline]
+    pub fn class(&self) -> ClassRef<'_> {
+        ClassRef {
+            flags: self.class_flags,
+            data: self.extra.as_ref().and_then(|e| e.class_data.as_ref()),
+        }
+    }
+
+    /// Owned copy of the S3 class vector (O(1) `Arc` clone when classed,
+    /// zero-cost when classless or unknown).
+    #[inline]
+    pub fn class_owned(&self) -> ClassVector {
+        self.class().to_owned()
+    }
+
+    /// Replace the S3 class vector in place.
+    #[inline]
+    pub fn set_class(&mut self, class: ClassVector) {
+        self.class_flags = class.flags;
+        match class.data {
+            Some(data) => {
+                self.extra_mut().class_data = Some(data);
+            }
+            None => {
+                if self.extra.as_ref().is_some_and(|e| e.class_data.is_some()) {
+                    Arc::make_mut(self.extra.as_mut().unwrap()).class_data = None;
+                    self.prune_extra();
+                }
+            }
+        }
+    }
+
+    /// Return a copy of `self` with the S3 class vector replaced.
+    #[inline]
+    pub fn with_class(mut self, class: ClassVector) -> Self {
+        self.set_class(class);
+        self
+    }
+
+    #[inline]
+    pub fn set_class_storage_proxy(&mut self, value: bool) {
+        self.class_flags = class::flags_set_storage_proxy(self.class_flags, value);
+    }
+
+    #[inline]
+    pub fn set_class_guarded(&mut self, value: bool) {
+        self.class_flags = class::flags_set_guarded(self.class_flags, value);
+    }
+
+    #[inline]
+    pub fn clear_s4_instance(&mut self) {
+        if self
+            .extra
+            .as_ref()
+            .and_then(|e| e.class_data.as_ref())
+            .is_some_and(|d| d.s4_instance.is_some())
+        {
+            let extra = Arc::make_mut(self.extra.as_mut().unwrap());
+            if let Some(data) = extra.class_data.as_mut() {
+                Arc::make_mut(data).s4_instance = None;
+                if class::flags_len(self.class_flags) == 0 {
+                    extra.class_data = None;
+                }
+            }
+            self.prune_extra();
+        }
+    }
+
+    /// Optional record schema for data frames and named lists.
+    #[inline]
+    pub fn columns(&self) -> Option<&Arc<ColumnSchema>> {
+        self.extra.as_ref().and_then(|e| e.columns.as_ref())
+    }
+
+    /// Replace the column schema in place.
+    #[inline]
+    pub fn set_columns(&mut self, schema: Option<Arc<ColumnSchema>>) {
+        match schema {
+            Some(schema) => {
+                self.extra_mut().columns = Some(schema);
+            }
+            None => {
+                if self.extra.as_ref().is_some_and(|e| e.columns.is_some()) {
+                    Arc::make_mut(self.extra.as_mut().unwrap()).columns = None;
+                    self.prune_extra();
+                }
+            }
+        }
+    }
+
+    /// Mutable access to the column schema if present (copy-on-write).
+    #[inline]
+    pub fn columns_mut(&mut self) -> Option<&mut ColumnSchema> {
+        if self.extra.as_ref().is_some_and(|e| e.columns.is_some()) {
+            let extra = Arc::make_mut(self.extra.as_mut().unwrap());
+            extra.columns.as_mut().map(Arc::make_mut)
+        } else {
+            None
+        }
+    }
+
+    /// Return a copy of `self` with the column schema replaced.
+    #[inline]
+    pub fn with_columns(mut self, schema: Arc<ColumnSchema>) -> Self {
+        self.set_columns(Some(schema));
+        self
+    }
+
+    /// Optional inferred signature for `Mode::Function` values.
+    #[inline]
+    pub fn fn_sig(&self) -> Option<&Arc<FunctionSignature>> {
+        self.extra.as_ref().and_then(|e| e.fn_sig.as_ref())
+    }
+
+    /// Replace the function signature in place.
+    #[inline]
+    pub fn set_fn_sig(&mut self, sig: Option<Arc<FunctionSignature>>) {
+        match sig {
+            Some(sig) => {
+                self.extra_mut().fn_sig = Some(sig);
+            }
+            None => {
+                if self.extra.as_ref().is_some_and(|e| e.fn_sig.is_some()) {
+                    Arc::make_mut(self.extra.as_mut().unwrap()).fn_sig = None;
+                    self.prune_extra();
+                }
+            }
+        }
+    }
+
+    /// Return a copy of `self` with the function signature replaced.
+    /// Only meaningful when `mode` is `Mode::Function`; on other modes
+    /// the signature is silently dropped (arithmetic / comparison clear
+    /// it).
+    #[inline]
+    pub fn with_fn_sig(mut self, sig: Arc<FunctionSignature>) -> Self {
+        self.set_fn_sig(Some(sig));
+        self
+    }
+
+    /// Members of a union type (`mode == Mode::Union`). `None` for all
+    /// non-union types.
+    #[inline]
+    pub fn members(&self) -> Option<&Arc<[RType]>> {
+        self.extra.as_ref().and_then(|e| e.members.as_ref())
+    }
+
+    /// Replace the union member list in place.
+    #[inline]
+    pub fn set_members(&mut self, members: Option<Arc<[RType]>>) {
+        match members {
+            Some(members) => {
+                self.extra_mut().members = Some(members);
+            }
+            None => {
+                if self.extra.as_ref().is_some_and(|e| e.members.is_some()) {
+                    Arc::make_mut(self.extra.as_mut().unwrap()).members = None;
+                    self.prune_extra();
+                }
+            }
+        }
+    }
+
+    /// Bounded value evidence for numeric coercion.
+    #[inline]
+    pub fn value_facts(&self) -> ValueFacts {
+        unpack_facts(self.facts_flags, self.numeric_bounds)
+    }
+
+    /// Replace bounded value evidence in place.
+    #[inline]
+    pub fn set_value_facts(&mut self, facts: ValueFacts) {
+        self.facts_flags = pack_facts_flags(facts);
+        self.numeric_bounds = facts.numeric_bounds.unwrap_or((0, 0));
+    }
+
+    /// Mutate bounded value evidence in place.
+    #[inline]
+    pub fn update_value_facts(&mut self, update: impl FnOnce(&mut ValueFacts)) {
+        let mut facts = self.value_facts();
+        update(&mut facts);
+        self.set_value_facts(facts);
+    }
+
+    #[inline]
+    pub fn with_value_facts(mut self, facts: ValueFacts) -> Self {
+        self.set_value_facts(facts);
+        self
+    }
+
+    /// Fast predicate for `value_facts().non_function`.
+    #[inline]
+    pub fn is_non_function(&self) -> bool {
+        (self.facts_flags & FACTS_NON_FUNCTION) != 0
+    }
+
+    /// Closed set of possible string literal values, if known (#818).
+    #[inline]
+    pub fn string_values(&self) -> Option<&[Arc<str>]> {
+        self.extra.as_ref().and_then(|e| e.string_values.as_deref())
+    }
+
+    /// Owned `Arc` slice of closed string literal values, if known.
+    #[inline]
+    pub fn string_values_arc(&self) -> Option<&Arc<[Arc<str>]>> {
+        self.extra.as_ref().and_then(|e| e.string_values.as_ref())
+    }
+
+    /// Replace the closed string literal values in place.
+    #[inline]
+    pub fn set_string_values(&mut self, values: Option<Arc<[Arc<str>]>>) {
+        match values {
+            Some(values) => {
+                self.extra_mut().string_values = Some(values);
+            }
+            None => {
+                if self
+                    .extra
+                    .as_ref()
+                    .is_some_and(|e| e.string_values.is_some())
+                {
+                    Arc::make_mut(self.extra.as_mut().unwrap()).string_values = None;
+                    self.prune_extra();
+                }
+            }
+        }
+    }
+
     /// Compare type structure without allocating or comparing value evidence.
     fn same_shape(&self, other: &Self) -> bool {
-        if self.mode != other.mode || self.length != other.length || self.class != other.class {
+        if self.mode != other.mode
+            || self.length_tag != other.length_tag
+            || self.length_val != other.length_val
+            || !class::flags_eq(self.class_flags, other.class_flags)
+        {
             return false;
         }
-        let columns = match (&self.columns, &other.columns) {
+        let (left_extra, right_extra) = match (&self.extra, &other.extra) {
+            (None, None) => return true,
+            (Some(a), Some(b)) if Arc::ptr_eq(a, b) => return true,
+            (l, r) => (l.as_deref(), r.as_deref()),
+        };
+        if left_extra.map_or(0, |e| e.large_length) != right_extra.map_or(0, |e| e.large_length) {
+            return false;
+        }
+        if !opt_arc_eq(
+            &left_extra.and_then(|e| e.class_data.clone()),
+            &right_extra.and_then(|e| e.class_data.clone()),
+        ) {
+            return false;
+        }
+        let columns = match (
+            left_extra.and_then(|e| e.columns.as_ref()),
+            right_extra.and_then(|e| e.columns.as_ref()),
+        ) {
             (Some(left), Some(right)) => {
                 Arc::ptr_eq(left, right)
                     || (left.complete == right.complete
@@ -215,7 +647,13 @@ impl RType {
             (None, None) => true,
             _ => false,
         };
-        let signature = match (&self.fn_sig, &other.fn_sig) {
+        if !columns {
+            return false;
+        }
+        let signature = match (
+            left_extra.and_then(|e| e.fn_sig.as_ref()),
+            right_extra.and_then(|e| e.fn_sig.as_ref()),
+        ) {
             (Some(left), Some(right)) => {
                 Arc::ptr_eq(left, right)
                     || (left.params.len() == right.params.len()
@@ -229,34 +667,37 @@ impl RType {
             (None, None) => true,
             _ => false,
         };
-        let members = match (&self.members, &other.members) {
+        if !signature {
+            return false;
+        }
+        match (
+            left_extra.and_then(|e| e.members.as_ref()),
+            right_extra.and_then(|e| e.members.as_ref()),
+        ) {
             (Some(left), Some(right)) => {
                 Arc::ptr_eq(left, right) || pair_members(left, right).is_some()
             }
             (None, None) => true,
             _ => false,
-        };
-        columns && signature && members
+        }
     }
 
     fn merge_same_shape(mut self, other: &Self) -> Self {
         if &self == other {
             return self;
         }
-        self.value_facts = self.value_facts.join(other.value_facts);
-        self.string_values = join_string_values(
-            self.string_values.as_deref(),
-            other.string_values.as_deref(),
-        );
-        if let (Some(left), Some(right)) = (&self.columns, &other.columns) {
-            let mut schema = (**left).clone();
+        self.set_value_facts(self.value_facts().join(other.value_facts()));
+        let merged_strings = join_string_values(self.string_values(), other.string_values());
+        self.set_string_values(merged_strings);
+        if let (Some(left), Some(right)) = (self.columns().cloned(), other.columns()) {
+            let mut schema = (*left).clone();
             for ((_, ty), (_, other_ty)) in schema.columns.iter_mut().zip(&right.columns) {
                 *ty = ty.clone().merge_same_shape(other_ty);
             }
-            self.columns = Some(Arc::new(schema));
+            self.set_columns(Some(Arc::new(schema)));
         }
-        if let (Some(left), Some(right)) = (&self.fn_sig, &other.fn_sig) {
-            let mut signature = (**left).clone();
+        if let (Some(left), Some(right)) = (self.fn_sig().cloned(), other.fn_sig()) {
+            let mut signature = (*left).clone();
             for (ty, other_ty) in signature.params.iter_mut().zip(&right.params) {
                 *ty = ty.clone().merge_same_shape(other_ty);
             }
@@ -266,66 +707,70 @@ impl RType {
                     .clone()
                     .merge_same_shape(&right.return_type),
             );
-            self.fn_sig = Some(Arc::new(signature));
+            self.set_fn_sig(Some(Arc::new(signature)));
         }
-        if let (Some(left), Some(right)) = (&self.members, &other.members)
-            && let Some(pairs) = pair_members(left, right)
+        if let (Some(left), Some(right)) = (self.members().cloned(), other.members())
+            && let Some(pairs) = pair_members(&left, right)
         {
-            self.members = Some(Arc::from(
+            let merged: Arc<[RType]> = Arc::from(
                 left.iter()
                     .zip(pairs)
                     .map(|(a, b)| a.clone().merge_same_shape(&right[b]))
                     .collect::<Vec<_>>(),
-            ));
+            );
+            self.extra_mut().members = Some(merged);
         }
-        self
-    }
-
-    pub fn with_value_facts(mut self, facts: ValueFacts) -> Self {
-        self.value_facts = facts;
         self
     }
 
     /// The opaque "unknown" type: opaque mode, unknown length, no class
     /// or schema. Used whenever inference gives up.
-    ///
-    /// This is a function (not a `const`) because `RType`'s `Arc` fields
-    /// cannot be constructed in a const context.
-    pub fn unknown() -> RType {
+    #[inline]
+    pub const fn unknown() -> RType {
         RType {
             mode: Mode::Opaque,
-            length: Length::Unknown,
-            class: ClassVector::unknown(),
-            columns: None,
-            fn_sig: None,
-            members: None,
-            value_facts: ValueFacts::default(),
-            string_values: None,
+            length_tag: LEN_UNKNOWN,
+            class_flags: class::UNKNOWN_CLASS_FLAGS,
+            facts_flags: 0,
+            length_val: 0,
+            numeric_bounds: (0, 0),
+            extra: None,
         }
     }
 
+    #[inline]
     pub fn new(mode: Mode, length: Length) -> Self {
-        RType {
+        let mut ty = RType {
             mode,
-            length,
-            class: ClassVector::empty(),
-            columns: None,
-            fn_sig: None,
-            members: None,
-            value_facts: ValueFacts::default(),
-            string_values: None,
-        }
+            length_tag: LEN_UNKNOWN,
+            class_flags: class::EMPTY_CLASS_FLAGS,
+            facts_flags: 0,
+            length_val: 0,
+            numeric_bounds: (0, 0),
+            extra: None,
+        };
+        ty.set_length(length);
+        ty
     }
 
     /// A scalar literal of the given mode.
-    pub fn scalar(mode: Mode) -> Self {
-        Self::new(mode, Length::One)
+    #[inline]
+    pub const fn scalar(mode: Mode) -> Self {
+        RType {
+            mode,
+            length_tag: LEN_ONE,
+            class_flags: class::EMPTY_CLASS_FLAGS,
+            facts_flags: 0,
+            length_val: 0,
+            numeric_bounds: (0, 0),
+            extra: None,
+        }
     }
 
     /// Attach a singleton closed string-literal value to a character type (#818).
     pub fn with_string_literal(mut self, value: &str) -> Self {
         if self.mode == Mode::Character {
-            self.string_values = Some(Arc::from([Arc::from(value)]));
+            self.set_string_values(Some(Arc::from([Arc::from(value)])));
         }
         self
     }
@@ -343,39 +788,11 @@ impl RType {
                 values.into_iter().map(|s| Arc::from(s.as_ref())).collect();
             set.sort();
             set.dedup();
-            self.string_values =
-                (!set.is_empty() && set.len() <= MAX_STRING_VALUES).then(|| Arc::from(set));
+            self.set_string_values(
+                (!set.is_empty() && set.len() <= MAX_STRING_VALUES).then(|| Arc::from(set)),
+            );
         }
         self
-    }
-
-    /// Closed set of possible string literal values, if known (#818).
-    pub fn string_values(&self) -> Option<&[Arc<str>]> {
-        self.string_values.as_deref()
-    }
-
-    /// Return a copy of `self` with the S3 class vector replaced.
-    pub fn with_class(self, class: ClassVector) -> Self {
-        RType { class, ..self }
-    }
-
-    /// Return a copy of `self` with the column schema replaced.
-    pub fn with_columns(self, schema: Arc<ColumnSchema>) -> Self {
-        RType {
-            columns: Some(schema),
-            ..self
-        }
-    }
-
-    /// Return a copy of `self` with the function signature replaced.
-    /// Only meaningful when `mode` is `Mode::Function`; on other modes
-    /// the signature is silently dropped (arithmetic / comparison clear
-    /// it).
-    pub fn with_fn_sig(self, sig: Arc<FunctionSignature>) -> Self {
-        RType {
-            fn_sig: Some(sig),
-            ..self
-        }
     }
 
     /// Checked constructor for a `Mode::Union` type. All union construction
@@ -414,19 +831,12 @@ impl RType {
         // they prove different ones, else Unknown.
         let length = members
             .iter()
-            .map(|m| m.length)
+            .map(RType::length)
             .reduce(|a, b| a.join(b))
             .unwrap_or(Length::Unknown);
-        RType {
-            mode: Mode::Union,
-            length,
-            class: ClassVector::empty(),
-            columns: None,
-            fn_sig: None,
-            members: Some(members),
-            value_facts: ValueFacts::default(),
-            string_values: None,
-        }
+        let mut out = RType::new(Mode::Union, length);
+        out.extra_mut().members = Some(members);
+        out
     }
 
     /// Primitive arithmetic after method dispatch. Division and powers promote
@@ -453,17 +863,19 @@ impl RType {
         if self.mode == Mode::Environment
             || rhs.mode == Mode::Environment
             || ((self.mode == Mode::Language || rhs.mode == Mode::Language)
-                && !(self.class.is_classless() && rhs.class.is_classless()))
+                && !(self.class().is_classless() && rhs.class().is_classless()))
         {
             return Some(RType::unknown());
         }
         let mut mode = self.mode.arith_result(rhs.mode)?;
+        let self_len = self.length();
+        let rhs_len = rhs.length();
         // R returns a zero-length vector when one operand is NULL (e.g.
         // `NULL + 1` -> `numeric(0)`); model the length as Zero in that
         // case, overriding the normal recycling rule.
         let length = match (self.mode, rhs.mode) {
             (Mode::Null, _) | (_, Mode::Null) => Length::Zero,
-            _ => self.length.binary(rhs.length),
+            _ => self_len.binary(rhs_len),
         };
         if matches!(op, BinOpKind::Div | BinOpKind::Pow) && mode == Mode::Integer {
             mode = Mode::Double;
@@ -478,7 +890,7 @@ impl RType {
                     Length::One | Length::Known(1..) | Length::Nonempty | Length::AtLeast(_)
                 )
             };
-            if nonempty(self.length) && nonempty(rhs.length) {
+            if nonempty(self_len) && nonempty(rhs_len) {
                 return None;
             }
             // Empty complex arithmetic succeeds before R checks the operator.
@@ -490,25 +902,18 @@ impl RType {
         // cannot see, and an unknown class may be either. Only two classless
         // operands prove the result classless; the checker applies the
         // primitive retention rule once it has ruled out dispatch.
-        let class = if self.class.is_classless() && rhs.class.is_classless() {
-            if self.class.storage_proxy || rhs.class.storage_proxy {
-                ClassVector::storage_proxy()
+        let class_flags = if self.class().is_classless() && rhs.class().is_classless() {
+            if self.class().is_storage_proxy() || rhs.class().is_storage_proxy() {
+                class::STORAGE_PROXY_CLASS_FLAGS
             } else {
-                ClassVector::empty()
+                class::EMPTY_CLASS_FLAGS
             }
         } else {
-            ClassVector::unknown()
+            class::UNKNOWN_CLASS_FLAGS
         };
-        Some(RType {
-            mode,
-            length,
-            class,
-            columns: None,
-            fn_sig: None,
-            value_facts: ValueFacts::default(),
-            members: None,
-            string_values: None,
-        })
+        let mut out = RType::new(mode, length);
+        out.class_flags = class_flags;
+        Some(out)
     }
 
     /// Comparison operators return plain logical values (no class, no
@@ -519,17 +924,8 @@ impl RType {
 
     fn compare_atomic(self, rhs: RType) -> Option<RType> {
         let mode = self.mode.compare_result(rhs.mode)?;
-        let length = self.length.binary(rhs.length);
-        Some(RType {
-            mode,
-            length,
-            class: ClassVector::empty(),
-            columns: None,
-            fn_sig: None,
-            members: None,
-            value_facts: ValueFacts::default(),
-            string_values: None,
-        })
+        let length = self.length().binary(rhs.length());
+        Some(RType::new(mode, length))
     }
 
     /// Join (least upper bound) of two types, used when control flow
@@ -554,23 +950,19 @@ impl RType {
             // unknown mode (issue #838). Weaker lengths (`Nonempty`)
             // stay unknown, as before, so ordinary opaque joins keep
             // their type; only the bounds RY001/RY002 read are kept.
-            let length = self.length.join(other.length);
-            let non_function = self.value_facts.non_function && other.value_facts.non_function;
-            return RType {
-                length: if length.proven_above_one() {
-                    length
-                } else {
-                    Length::Unknown
-                },
-                value_facts: ValueFacts {
-                    non_function,
-                    ..ValueFacts::default()
-                },
-                ..RType::unknown()
-            };
+            let length = self.length().join(other.length());
+            let non_function = self.is_non_function() && other.is_non_function();
+            let mut out = RType::unknown();
+            if length.proven_above_one() {
+                out.set_length(length);
+            }
+            if non_function {
+                out.facts_flags = FACTS_NON_FUNCTION;
+            }
+            return out;
         }
         // Equality ignores the export-only proxy marker; keep it from either side.
-        let proxy = self.class.storage_proxy || other.class.storage_proxy;
+        let proxy = self.class().is_storage_proxy() || other.class().is_storage_proxy();
         let mut joined = if self == other {
             self
         } else if self.same_shape(&other) {
@@ -578,7 +970,9 @@ impl RType {
         } else {
             return union_of(self, other);
         };
-        joined.class.storage_proxy |= proxy;
+        if proxy {
+            joined.set_class_storage_proxy(true);
+        }
         joined
     }
 
@@ -614,7 +1008,7 @@ impl RType {
                 // type is the common column type; heterogeneous or
                 // schema-less lists degrade to unknown. Atomic vectors
                 // keep the length-1 same-mode behavior below.
-                match self.columns.as_ref() {
+                match self.columns() {
                     Some(schema) => schema
                         .homogeneous_element_type()
                         .unwrap_or_else(RType::unknown),
@@ -622,11 +1016,13 @@ impl RType {
                 }
             }
             // A class on the union itself applies to every member.
-            _ if self.class.contains("factor") => RType::scalar(Mode::Character),
-            _ if (!self.class.known || self.class.guarded) && self.may_be_factor_storage() => {
+            _ if self.class().contains("factor") => RType::scalar(Mode::Character),
+            _ if (!self.class().known() || self.class().guarded())
+                && self.may_be_factor_storage() =>
+            {
                 RType::unknown()
             }
-            Mode::Union => match self.members.as_ref() {
+            Mode::Union => match self.members() {
                 Some(ms) => ms
                     .iter()
                     .filter(|m| m.mode != Mode::Null)
@@ -636,22 +1032,23 @@ impl RType {
                 None => RType::unknown(),
             },
             _ => {
-                let mut element = RType::new(self.mode, Length::One)
-                    .with_value_facts(self.value_facts.for_subset());
+                let facts = self.value_facts();
+                let mut elem_facts = facts.for_subset();
+                let len = self.length();
                 // The only element of a fully known scalar, including `NA`, or
                 // any element of a fully known NA-free logical vector.
-                if (matches!(self.length, Length::One | Length::Known(1))
+                if (matches!(len, Length::One | Length::Known(1))
                     || (self.mode == Mode::Logical
-                        && !self.value_facts.prior_na
-                        && self.value_facts.new_na == NewNaProvenance::None))
-                    && self.value_facts.all_values_known
+                        && !facts.prior_na
+                        && facts.new_na == NewNaProvenance::None))
+                    && facts.all_values_known
                 {
-                    if matches!(self.length, Length::One | Length::Known(1)) {
-                        element.value_facts.numeric_bounds = self.value_facts.numeric_bounds;
+                    if matches!(len, Length::One | Length::Known(1)) {
+                        elem_facts.numeric_bounds = facts.numeric_bounds;
                     }
-                    element.value_facts.all_values_known = true;
+                    elem_facts.all_values_known = true;
                 }
-                element
+                RType::scalar(self.mode).with_value_facts(elem_facts)
             }
         }
     }
@@ -662,45 +1059,15 @@ impl RType {
         match self.mode {
             Mode::Integer | Mode::Double => true,
             Mode::Union => self
-                .members
-                .as_ref()
+                .members()
                 .is_none_or(|members| members.iter().any(RType::may_be_factor_storage)),
             _ => false,
         }
     }
 
     /// Result of the primitive `:` operator `self:other` (`from:to`),
-    /// following base R's `do_colon`/`seq_colon`:
-    ///
-    /// - Two factor endpoints build their interaction (`f1:f2` is a
-    ///   factor). `:` is not S3 generic, so this is the only class-driven
-    ///   result. Any other pair of endpoints is read through `asReal` on
-    ///   the first element (a factor alone contributes its integer codes,
-    ///   and classes such as `Date` are dropped), so the result is a plain
-    ///   integer or double vector -- or an error (`NA`, length-0 and
-    ///   non-coercible endpoints).
-    /// - The result is integer exactly when `from` is integer-valued and
-    ///   the last element `from +/- (n - 1)` fits in int; otherwise it is
-    ///   double (`1.5:3`, `1:3e9`). The mode therefore depends on
-    ///   endpoint *values*, not only their storage modes.
-    /// - A successful result always has length >= 1 (`1:0` is `c(1, 0)`).
-    ///
-    /// `non_factor_endpoint` is the caller's proof that at least one
-    /// endpoint cannot be a factor (a literal, as in `1:n`). Without it,
-    /// `a:b` may be a factor interaction and stays opaque: inferred class
-    /// vectors are not proof, since several routes (`c()` of a factor,
-    /// `attr<-`) yield a factor whose inferred class is plain. An
-    /// integer-versus-double split the operands cannot settle becomes an
-    /// `integer | double` union, which still lets arithmetic with
-    /// character fail in every member.
+    /// following base R's `do_colon`/`seq_colon`.
     pub fn seq(self, other: RType, non_factor_endpoint: bool) -> RType {
-        // Endpoints R rejects outright (`1:NULL`, `1:list()`,
-        // `1:as.raw(1)`, `1:function() 1`, `1:new.env()`, `1:quote(a)`):
-        // no result type is worth propagating into code that never runs. A
-        // character endpoint works only when its text parses as a finite
-        // number (`"1":"3"`); `1:"a"` errors at the `:`, so a numeric result
-        // would move that error onto later uses of the value. Character and
-        // maybe-character endpoints therefore stay unknown, as before #648.
         let rejected = |t: &RType| {
             matches!(
                 t.mode,
@@ -712,8 +1079,7 @@ impl RType {
                     | Mode::Environment
                     | Mode::Language
             ) || (t.mode == Mode::Union
-                && t.members
-                    .as_ref()
+                && t.members()
                     .is_some_and(|ms| ms.iter().any(|m| m.mode == Mode::Character)))
         };
         if rejected(&self) || rejected(&other) {
@@ -724,11 +1090,6 @@ impl RType {
         }
         let integer = RType::new(Mode::Integer, Length::Nonempty);
         let double = RType::new(Mode::Double, Length::Nonempty);
-        // `seq_colon` uses int storage only for an integer-valued `from`
-        // whose last element `r = from +/- (n - 1)` satisfies
-        // `INT_MIN < r <= INT_MAX`. Integer and logical storage (including a
-        // lone factor's codes) are integer-valued and in range; NA
-        // endpoints error before a result exists.
         const INT_MAX: f64 = i32::MAX as f64;
         let int_storage = |t: &RType| matches!(t.mode, Mode::Integer | Mode::Logical);
         let from_integer_valued = int_storage(&self)
@@ -738,10 +1099,6 @@ impl RType {
         let from_never_integer = self
             .exact_scalar_number()
             .is_some_and(|v| v.fract() != 0.0 || !(-INT_MAX - 1.0..=INT_MAX).contains(&v));
-        // The last element lies between `from` and `to`, except that
-        // `seq_colon` adds FLT_EPSILON before truncating the count; one
-        // unit of headroom keeps a fractional `to` like `2147483646.9999999`
-        // from stepping past INT_MAX.
         let to_in_range = int_storage(&other)
             || other
                 .exact_scalar_number()
@@ -758,13 +1115,14 @@ impl RType {
     /// The single numeric value of a fully observed scalar (a literal or a
     /// value whose exact number was tracked), if any.
     fn exact_scalar_number(&self) -> Option<f64> {
+        let facts = self.value_facts();
         if !matches!(self.mode, Mode::Integer | Mode::Double | Mode::Logical)
-            || !matches!(self.length, Length::One | Length::Known(1))
-            || !self.value_facts.all_values_known
+            || !matches!(self.length(), Length::One | Length::Known(1))
+            || !facts.all_values_known
         {
             return None;
         }
-        match self.value_facts.numeric_bounds {
+        match facts.numeric_bounds {
             Some((low, high)) if low == high => Some(f64::from_bits(low)),
             _ => None,
         }
@@ -779,9 +1137,9 @@ fn push_union_member(members: &mut Vec<RType>, member: RType) {
     match members.iter_mut().find(|m| m.same_shape(&member)) {
         Some(existing) => {
             // Equality ignores the export-only proxy marker; keep it.
-            let proxy = existing.class.storage_proxy || member.class.storage_proxy;
+            let proxy = existing.class().is_storage_proxy() || member.class().is_storage_proxy();
             *existing = existing.clone().merge_same_shape(&member);
-            existing.class.storage_proxy = proxy;
+            existing.set_class_storage_proxy(proxy);
         }
         None => members.push(member),
     }
@@ -813,7 +1171,7 @@ fn union_of(a: RType, b: RType) -> RType {
     let push_dedup = push_union_member;
     match a.mode {
         Mode::Union => {
-            if let Some(ms) = &a.members {
+            if let Some(ms) = a.members() {
                 for m in ms.iter() {
                     push_dedup(&mut members, m.clone());
                 }
@@ -823,7 +1181,7 @@ fn union_of(a: RType, b: RType) -> RType {
     }
     match b.mode {
         Mode::Union => {
-            if let Some(ms) = &b.members {
+            if let Some(ms) = b.members() {
                 for m in ms.iter() {
                     push_dedup(&mut members, m.clone());
                 }
@@ -848,11 +1206,15 @@ fn distribute<F>(lhs: RType, rhs: RType, mut op: F) -> Option<RType>
 where
     F: FnMut(RType, RType) -> Option<RType>,
 {
-    let lhs_members: Vec<RType> = match &lhs.members {
+    // Fast path: neither operand is a union (99%+ of calls) — zero Vec allocs!
+    if lhs.mode != Mode::Union && rhs.mode != Mode::Union {
+        return op(lhs, rhs);
+    }
+    let lhs_members: Vec<RType> = match lhs.members() {
         Some(ms) if lhs.mode == Mode::Union => ms.iter().cloned().collect(),
         _ => vec![lhs],
     };
-    let rhs_members: Vec<RType> = match &rhs.members {
+    let rhs_members: Vec<RType> = match rhs.members() {
         Some(ms) if rhs.mode == Mode::Union => ms.iter().cloned().collect(),
         _ => vec![rhs],
     };
@@ -879,7 +1241,7 @@ impl fmt::Display for RType {
             // that all construction goes through `RType::union`, but
             // render it as `opaque` rather than the misleading `union[]`
             // (defense in depth).
-            return match self.members.as_ref() {
+            return match self.members() {
                 Some(ms) => {
                     f.write_str("union[")?;
                     let mut first = true;
@@ -896,7 +1258,7 @@ impl fmt::Display for RType {
                 None => write!(f, "opaque"),
             };
         }
-        let core = write!(f, "{}<len={}>", self.mode, self.length);
+        let core = write!(f, "{}<len={}>", self.mode, self.length());
         self.fmt_class(f, core)
     }
 }
@@ -907,29 +1269,24 @@ impl RType {
     /// land after the mode/length.
     fn fmt_class(&self, f: &mut fmt::Formatter<'_>, core: fmt::Result) -> fmt::Result {
         core?;
-        if self.class.has_known_class() {
+        let class = self.class();
+        if class.has_known_class() {
             let mut first = true;
             f.write_str(":")?;
-            for n in self
-                .class
-                .names
-                .iter()
-                .take(self.class.len as usize)
-                .flatten()
-            {
+            for n in class.as_names() {
                 if !first {
                     f.write_str(",")?;
                 }
                 f.write_str(n)?;
                 first = false;
             }
-        } else if self.class.is_unknown() {
+        } else if class.is_unknown() {
             f.write_str(":?")?;
         }
         // Column schema annotation. Abbreviated to the first 3 columns
         // plus `...` when the schema has more entries, to keep the
         // display readable for wide data frames.
-        if let Some(schema) = &self.columns {
+        if let Some(schema) = self.columns() {
             f.write_str("{")?;
             let cols = &schema.columns;
             let limit = 3;
@@ -947,7 +1304,7 @@ impl RType {
         // Function signature annotation for closures whose return type
         // we could infer. Shown as `-> <return_type>` so it visually
         // resembles R's own `function() {}` shape.
-        if let Some(sig) = &self.fn_sig {
+        if let Some(sig) = self.fn_sig() {
             write!(f, " -> {}", sig.return_type)?;
         }
         Ok(())

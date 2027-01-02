@@ -49,7 +49,7 @@ impl Checker {
             }
 
             let ty = &arg_types[i];
-            if ty.mode.is_atomic() && ty.class.is_classless() {
+            if ty.mode.is_atomic() && ty.class().is_classless() {
                 plain_atomic_count += 1;
             } else {
                 all_plain_atomic = false;
@@ -64,11 +64,11 @@ impl Checker {
             // pass through `as.data.frame()`, which may expand to zero or
             // multiple prefixed columns rather than a single column named `tag`.
             if ty.mode == Mode::List {
-                let is_plain_list = ty.class.is_classless();
+                let is_plain_list = ty.class().is_classless();
                 let expandable_class =
-                    is_plain_list || ty.class == ClassVector::single("data.frame");
+                    is_plain_list || ty.class() == ClassVector::single("data.frame");
                 if expandable_class
-                    && let Some(schema) = &ty.columns
+                    && let Some(schema) = &ty.columns()
                     && schema.complete
                     && !schema
                         .columns
@@ -267,9 +267,9 @@ fn classify_row_names_selection(
     if ty.mode == Mode::Null || common_len == Length::One {
         return RowNamesSelection::None;
     }
-    let length_not_one = matches!(ty.length, Length::Zero)
-        || matches!(ty.length, Length::Known(n) if n != 1)
-        || matches!(ty.length, Length::AtLeast(n) if n >= 2);
+    let length_not_one = matches!(ty.length(), Length::Zero)
+        || matches!(ty.length(), Length::Known(n) if n != 1)
+        || matches!(ty.length(), Length::AtLeast(n) if n >= 2);
     if length_not_one {
         return RowNamesSelection::None;
     }
@@ -297,18 +297,18 @@ fn classify_row_names_selection(
 }
 
 pub(super) fn is_single_column_list_element(ty: &RType) -> bool {
-    if ty.mode.is_atomic() && ty.class.is_classless() {
+    if ty.mode.is_atomic() && ty.class().is_classless() {
         return true;
     }
     ty.mode == Mode::Union
-        && ty.members.as_ref().is_some_and(|members| {
+        && ty.members().is_some_and(|members| {
             !members.is_empty() && members.iter().all(is_single_column_list_element)
         })
 }
 
 fn union_may_expand_in_data_frame(ty: &RType) -> bool {
     ty.mode == Mode::Union
-        && ty.members.as_ref().is_some_and(|members| {
+        && ty.members().is_some_and(|members| {
             members.iter().any(|m| {
                 matches!(m.mode, Mode::List | Mode::Null) || union_may_expand_in_data_frame(m)
             })
@@ -317,7 +317,7 @@ fn union_may_expand_in_data_frame(ty: &RType) -> bool {
 
 fn coerce_data_frame_column(ty: &RType, common_len: Length) -> RType {
     if ty.mode == Mode::Union {
-        let Some(members) = &ty.members else {
+        let Some(members) = &ty.members() else {
             return RType::new(Mode::Opaque, common_len);
         };
         let coerced: Vec<RType> = members
@@ -329,19 +329,11 @@ fn coerce_data_frame_column(ty: &RType, common_len: Length) -> RType {
         }
         return RType::union(Arc::from(coerced));
     }
-    RType {
-        mode: ty.mode,
-        length: common_len,
-        class: ty.class.clone(),
-        // Nested column schemas on a data-frame column would
-        // mean nested data frames; v1 keeps those opaque.
-        columns: None,
-        // fn_sig is meaningless on a data-frame column.
-        fn_sig: None,
-        members: None,
-        value_facts: ty.value_facts,
-        string_values: ty.string_values.clone(),
-    }
+    let mut out = RType::new(ty.mode, common_len)
+        .with_class(ty.class_owned())
+        .with_value_facts(ty.value_facts());
+    out.set_string_values(ty.string_values_arc().cloned());
+    out
 }
 
 pub(super) fn mangle_schema_names(

@@ -46,10 +46,10 @@ impl Checker {
     ) -> Vec<(Span, String)> {
         // A names schema on an atomic vector (`c(a = 1)`) does not
         // change subsetting semantics, so columns do not disqualify.
-        let plain_atomic = receiver.class.is_classless() && receiver.mode.is_atomic();
+        let plain_atomic = receiver.class().is_classless() && receiver.mode.is_atomic();
         let receiver_ok = match kind {
             IndexKind::Single => {
-                (plain_atomic || (receiver.class.is_classless() && receiver.mode == Mode::List))
+                (plain_atomic || (receiver.class().is_classless() && receiver.mode == Mode::List))
                     && !super::ops_chooser::operator_rebound(self, "[", scope)
                     && !super::ops_chooser::operator_rebound(self, "[<-", scope)
             }
@@ -291,16 +291,16 @@ impl Checker {
                     return None;
                 }
                 let ty = scope.get(name)?;
-                if !matches!(ty.length, Length::One | Length::Known(1))
+                if !matches!(ty.length(), Length::One | Length::Known(1))
                     || !matches!(ty.mode, Mode::Integer | Mode::Double)
-                    || !ty.class.is_classless()
-                    || !ty.value_facts.all_values_known
-                    || ty.value_facts.prior_na
-                    || ty.value_facts.new_na != ry_core::types::NewNaProvenance::None
+                    || !ty.class().is_classless()
+                    || !ty.value_facts().all_values_known
+                    || ty.value_facts().prior_na
+                    || ty.value_facts().new_na != ry_core::types::NewNaProvenance::None
                 {
                     return None;
                 }
-                let (low, high) = ty.value_facts.numeric_bounds?;
+                let (low, high) = ty.value_facts().numeric_bounds?;
                 (low == high)
                     .then(|| whole_in_int_range(f64::from_bits(low)))
                     .flatten()

@@ -196,7 +196,7 @@ impl Checker {
         collect_condition_assignment_names(cond, &mut assigned);
         if !assigned.contains(name)
             && self.scalar_assertion_subject_stable_on_force(scope)
-            && !self.literal_bindings_may_be_shadowed(["(", "`(`"], &HashSet::new(), scope)
+            && !self.literal_bindings_may_be_shadowed_unassigned(["(", "`(`"], scope)
         {
             scope.mark_scalar_asserted(name);
         }
@@ -299,7 +299,7 @@ impl Checker {
         // Parentheses are calls in R. A local `(` can return TRUE without
         // evaluating the enclosed guard, whether this fact is consumed by
         // stopifnot or by a branch's ScalarThen narrowing.
-        if self.literal_bindings_may_be_shadowed(["(", "`(`"], &HashSet::new(), scope) {
+        if self.literal_bindings_may_be_shadowed_unassigned(["(", "`(`"], scope) {
             return None;
         }
         match expr {
@@ -440,7 +440,10 @@ impl Checker {
         scope: &Scope,
         project_defines_method: impl FnOnce() -> bool,
     ) -> bool {
-        match scope.get(name).map(|ty| (ty.class.known, ty.class.len)) {
+        match scope
+            .get(name)
+            .map(|ty| (ty.class().known(), ty.class().len()))
+        {
             Some((true, n)) if n > 0 => false,
             Some((true, 0)) if !scope.is_default_parameter(name) => true,
             _ => !project_defines_method(),
@@ -479,7 +482,7 @@ impl Checker {
         }
         match scope
             .get(parameter)
-            .map(|ty| (ty.class.known, ty.class.len))
+            .map(|ty| (ty.class().known(), ty.class().len()))
         {
             // A nameable class: refuse outright. An attached package may
             // hold a `length.<class>` method, so the equality is not

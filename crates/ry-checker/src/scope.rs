@@ -251,7 +251,7 @@ pub struct Scope {
     /// Proven value/schema origin locations for diagnostic `related` notes (#581).
     /// Cleared on reassignment, invalidation, and fresh execution frames;
     /// preserved on narrowing and kept across branch merges only when equal.
-    pub(crate) value_origins: PersistentMap<String, crate::value_origin::ValueOrigin>,
+    pub(crate) value_origins: FxMap<String, crate::value_origin::ValueOrigin>,
     /// Bare-identifier function aliases, keyed by the local binding name.
     /// The value is the ultimate semantic callee name used by call inference.
     pub function_aliases: FxMap<String, String>,
@@ -336,30 +336,58 @@ impl Scope {
     /// Start a function, deferred expression, or speculative walk without
     /// inheriting transfers from the caller's active loop.
     pub(crate) fn independent_execution_scope(&self) -> Self {
-        let mut scope = self.clone();
-        scope.loop_frame = None;
+        // Construct field-by-field so the seven cleared tables (notably
+        // `value_origins`, `known_strings`, `condition_aliases`) are never
+        // cloned only to be cleared immediately.
+        let mut uncertainty = self.uncertainty;
         // Code here may run after the caller's binding changes, so it gets
         // no scalar facts; it may prove its own.
-        scope.uncertainty.dynamic_bindings = false;
-        scope.uncertainty.unseen_rebinds = true;
-        scope.scalar_asserted_bindings.clear();
-        // A closure may run after the namespace loads, so a failed-load
-        // branch fact from the defining frame proves nothing inside it.
-        scope.failed_namespaces.clear();
-        scope.branch_only_base_shadow.clear();
-        scope.loop_vector_bindings.clear();
-        scope.known_strings.clear();
-        scope.condition_aliases.clear();
-        scope.value_origins.clear();
-        scope.unreachable = false;
-        // The new frame's code is never the syntactic operand of the
-        // caller's in-flight `[` argument, so data.table select forms
-        // (issue #367) do not apply inside it — neither for function
-        // bodies nor for deferred bodies reached through the foreach or
-        // dplyr-mask walks.
-        scope.select_subscript = None;
-        scope.unseen_callee_argument = false;
-        scope
+        uncertainty.dynamic_bindings = false;
+        uncertainty.unseen_rebinds = true;
+        Self {
+            outward_functions: self.outward_functions.clone(),
+            uncertainty,
+            journal: scope_journal::Journal::default(),
+            loop_frame: None,
+            plain_ops_vectors: self.plain_ops_vectors.clone(),
+            known_strings: FxMap::default(),
+            condition_aliases: FxMap::default(),
+            literal_functions: self.literal_functions.clone(),
+            reference_provenance: self.reference_provenance.clone(),
+            bindings: self.bindings.clone(),
+            narrowed_bindings: self.narrowed_bindings.clone(),
+            parameter_bindings: self.parameter_bindings.clone(),
+            scalar_asserted_bindings: FxSet::default(),
+            loop_vector_bindings: FxSet::default(),
+            list_origin_bindings: self.list_origin_bindings.clone(),
+            default_parameter_bindings: self.default_parameter_bindings.clone(),
+            binding_origins: self.binding_origins.clone(),
+            value_origins: FxMap::default(),
+            function_aliases: self.function_aliases.clone(),
+            box_objects: self.box_objects.clone(),
+            lexical_functions: self.lexical_functions.clone(),
+            lexical_definitions: self.lexical_definitions.clone(),
+            quoted_lexical_keys: self.quoted_lexical_keys,
+            possible_block_writes: self.possible_block_writes.clone(),
+            // A closure may run after the namespace loads, so a failed-load
+            // branch fact from the defining frame proves nothing inside it.
+            failed_namespaces: FxSet::default(),
+            data_mask_unknown: self.data_mask_unknown,
+            data_mask: self.data_mask.clone(),
+            tidy_injection: self.tidy_injection,
+            // The new frame's code is never the syntactic operand of the
+            // caller's in-flight `[` argument, so data.table select forms
+            // (issue #367) do not apply inside it — neither for function
+            // bodies nor for deferred bodies reached through the foreach or
+            // dplyr-mask walks.
+            select_subscript: None,
+            unseen_callee_argument: false,
+            search_path_unknown: self.search_path_unknown,
+            partial_stub_open: self.partial_stub_open,
+            unreachable: false,
+            branch_only_base_shadow: FxSet::default(),
+            numbered_dots: self.numbered_dots.clone(),
+        }
     }
 
     /// Enter a fresh execution frame while retaining outward call-head evidence.
@@ -561,6 +589,13 @@ impl Scope {
     }
 
     pub(crate) fn invalidate_ops_environment(&mut self) {
+        if self.uncertainty.ops_environment
+            && self.known_strings.is_empty()
+            && self.literal_functions.is_empty()
+            && self.plain_ops_vectors.is_empty()
+        {
+            return;
+        }
         self.clear_known_strings();
         self.clear_ops_facts();
         self.uncertainty.ops_environment = true;
@@ -612,7 +647,9 @@ impl Scope {
         if !self.lexical_functions.is_empty() {
             self.lexical_functions.remove(&name);
         }
-        self.lexical_definitions.remove(&name);
+        if !self.lexical_definitions.is_empty() {
+            self.lexical_definitions.remove(&name);
+        }
         if !self.list_origin_bindings.is_empty() {
             self.list_origin_bindings.remove(&name);
         }
@@ -637,13 +674,15 @@ impl Scope {
         if !self.narrowed_bindings.is_empty() {
             self.narrowed_bindings.remove(&name);
         }
-        let decoded = ry_core::parser::decode_r_quoted_name(&name);
-        if decoded
-            .as_deref()
-            .unwrap_or_else(|| semantic_argument_name(&name))
-            == "..."
-        {
-            self.numbered_dots = None;
+        if self.numbered_dots.is_some() {
+            let decoded = ry_core::parser::decode_r_quoted_name(&name);
+            if decoded
+                .as_deref()
+                .unwrap_or_else(|| semantic_argument_name(&name))
+                == "..."
+            {
+                self.numbered_dots = None;
+            }
         }
         self.bindings.insert(name, t);
     }
@@ -653,7 +692,7 @@ impl Scope {
         // clear function aliases and lexical-function markers, then mark narrowed.
         let name = name.into();
         let excludes_unclassed_vector =
-            t.class.has_known_class() || matches!(t.length, Length::Zero | Length::One);
+            t.class().has_known_class() || matches!(t.length(), Length::Zero | Length::One);
         if !self.uncertainty.escaped_slot_names {
             self.uncertainty.escaped_slot_names =
                 infer::custom_operator::escaped_name_may_mask_slot(&name);
@@ -760,6 +799,10 @@ impl Scope {
         origin: crate::value_origin::ValueOrigin,
     ) {
         let name = name.into();
+        if self.journal.depth == 0 {
+            self.value_origins.insert(name, origin);
+            return;
+        }
         if self.value_origins.get(&name) == Some(&origin) {
             return;
         }
@@ -942,7 +985,7 @@ impl Scope {
             && self.get(name).is_some_and(|binding| {
                 binding.mode == Mode::Function
                     || binding.mode.is_unknown()
-                    || binding.members.as_ref().is_some_and(|members| {
+                    || binding.members().is_some_and(|members| {
                         members.iter().any(|member| member.mode == Mode::Function)
                     })
             })
@@ -1020,15 +1063,28 @@ pub struct ScopeRecord {
     pub scope: Scope,
 }
 
+/// Whether `name` begins with a byte outside ordinary R identifier characters
+/// (`[A-Za-z0-9._]`). Every quoted binding (`` `x` ``, `'x'`, `"x"`) and every
+/// punctuation operator (`<-`, `=`, `(`, `{`, `::`, `+`, `-`, etc.) satisfies
+/// this check, while ordinary bindings and internal mangled names (`f$g`,
+/// `__s4__...`) do not.
+#[inline]
+pub(crate) fn starts_with_non_ident_byte(name: &str) -> bool {
+    name.as_bytes()
+        .first()
+        .is_some_and(|&b| !(b.is_ascii_alphanumeric() || b == b'.' || b == b'_'))
+}
+
 /// A scope's bindings. The map is persistent, and the number of escaped
-/// (`\`) and quoted (`` ` ``, `'`, `"`) names is kept up to date, so the
-/// escaped- and alternate-spelling guards need not scan or format names on
-/// each lookup (issue #697).
+/// (`\`), quoted (`` ` ``, `'`, `"`), and non-identifier-start names is kept
+/// up to date, so the escaped-, alternate-spelling, and operator-rebind guards
+/// need not scan or hash names on each lookup (issue #697).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Bindings {
     map: PersistentMap<String, RType>,
     escaped_names: usize,
     quoted_names: usize,
+    non_ident_start_names: usize,
 }
 
 impl std::ops::Deref for Bindings {
@@ -1043,6 +1099,7 @@ impl Bindings {
     pub fn insert(&mut self, name: String, ty: RType) -> Option<RType> {
         let escaped = name.contains('\\');
         let quoted = infer::is_quoted_name(&name);
+        let non_ident_start = starts_with_non_ident_byte(&name);
         let previous = self.map.insert(name, ty);
         if previous.is_none() {
             if escaped {
@@ -1050,6 +1107,9 @@ impl Bindings {
             }
             if quoted {
                 self.quoted_names += 1;
+            }
+            if non_ident_start {
+                self.non_ident_start_names += 1;
             }
         }
         previous
@@ -1064,6 +1124,9 @@ impl Bindings {
             if infer::is_quoted_name(name) {
                 self.quoted_names -= 1;
             }
+            if starts_with_non_ident_byte(name) {
+                self.non_ident_start_names -= 1;
+            }
         }
         previous
     }
@@ -1072,6 +1135,7 @@ impl Bindings {
         self.map.clear();
         self.escaped_names = 0;
         self.quoted_names = 0;
+        self.non_ident_start_names = 0;
     }
 
     pub fn get_mut(&mut self, name: &str) -> Option<&mut RType> {
@@ -1090,6 +1154,11 @@ impl Bindings {
     #[inline]
     pub(crate) fn has_quoted_names(&self) -> bool {
         self.quoted_names > 0
+    }
+
+    #[inline]
+    pub(crate) fn has_non_ident_start_names(&self) -> bool {
+        self.non_ident_start_names > 0
     }
 }
 

@@ -126,7 +126,7 @@ impl BindingState {
             (self.binding_origin != crate::use_facts::TypeOrigin::Inferred)
                 .then_some(self.binding_origin),
         );
-        put_persistent(&mut scope.value_origins, name.clone(), self.value_origin);
+        put(&mut scope.value_origins, name.clone(), self.value_origin);
         marker(&mut scope.lexical_functions, &name, self.lexical);
         if (self.lexical || self.lexical_definition.is_some()) && infer::is_quoted_name(&name) {
             scope.quoted_lexical_keys = true;
@@ -180,7 +180,7 @@ impl AssignmentUndo {
         if let Some(origin) = self.binding_origin {
             scope.binding_origins.insert(name.clone(), origin);
         }
-        put_persistent(&mut scope.value_origins, name.clone(), self.value_origin);
+        put(&mut scope.value_origins, name.clone(), self.value_origin);
         debug_assert!(!scope.function_aliases.contains_key(&name));
         if let Some(alias) = self.alias {
             scope.function_aliases.insert(name.clone(), alias);
@@ -261,7 +261,7 @@ pub(crate) struct Mark {
 }
 
 pub(crate) type BranchChanges =
-    hashbrown::HashMap<String, BindingState, std::collections::hash_map::RandomState>;
+    hashbrown::HashMap<String, BindingState, std::hash::BuildHasherDefault<FxHasher>>;
 
 pub(crate) struct BranchDelta {
     pub changed: BranchChanges,
@@ -675,7 +675,7 @@ impl Scope {
                     put_persistent(&mut self.lexical_definitions, name, previous);
                 }
                 Undo::ValueOrigin(name, previous) => {
-                    put_persistent(&mut self.value_origins, name, previous);
+                    put(&mut self.value_origins, name, previous);
                 }
                 Undo::Alias(name, previous) => {
                     put(&mut self.function_aliases, name, previous);

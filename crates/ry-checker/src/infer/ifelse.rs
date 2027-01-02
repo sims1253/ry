@@ -151,10 +151,9 @@ impl Checker {
             }
             // Nothing is overwritten at all: the result IS the (logical)
             // test vector.
-            return Some(RType {
-                mode: Mode::Logical,
-                ..result
-            });
+            let mut result = result;
+            result.mode = Mode::Logical;
+            return Some(result);
         }
         // A maybe-empty test yields the branch join when nonempty and a
         // logical vector when empty — but only when the emptiness is
@@ -165,13 +164,13 @@ impl Checker {
         // them to logical poisons downstream comparisons (testthat
         // `R/parallel-taskq.R:194`).
         if is_atomic_branch_mode(result.mode)
-            && (!matches!(test_ty.length, Length::Zero)
+            && (!matches!(test_ty.length(), Length::Zero)
                 || self.test_binding_is_open_world(test_expr, scope))
         {
             if self.capturing_uses() {
                 self.record_call_origin(span, crate::use_facts::TypeOrigin::Mixed);
             }
-            let collapsed = RType::new(Mode::Logical, result.length);
+            let collapsed = RType::new(Mode::Logical, result.length());
             return Some(RType::union(std::sync::Arc::from([collapsed, result])));
         }
         if self.capturing_uses() {
@@ -229,7 +228,7 @@ impl Checker {
     /// to scalar defaults (a scalar default does not prove a scalar
     /// input). Locals keep their pinned lengths.
     pub(crate) fn test_may_be_empty(&self, expr: &Expr, ty: &RType, scope: &Scope) -> bool {
-        ty.length.may_be_empty() || self.test_binding_is_open_world(expr, scope)
+        ty.length().may_be_empty() || self.test_binding_is_open_world(expr, scope)
     }
 
     /// Whether `expr` names a binding whose pinned type must not serve as
@@ -455,14 +454,14 @@ mod tests {
     fn empty_test_infers_a_definite_logical_result() {
         let ty = binding("a <- ifelse(logical(0), NA_character_, 'a')\n", "a");
         assert_eq!(ty.mode, Mode::Logical);
-        assert_eq!(ty.length, Length::Zero);
+        assert_eq!(ty.length(), Length::Zero);
     }
 
     #[test]
     fn na_test_infers_a_definite_logical_result() {
         let ty = binding("b <- ifelse(NA, 'a', 'b')\n", "b");
         assert_eq!(ty.mode, Mode::Logical);
-        assert_eq!(ty.length, Length::One);
+        assert_eq!(ty.length(), Length::One);
     }
 
     #[test]
@@ -475,7 +474,7 @@ mod tests {
             "a",
         );
         assert_eq!(ty.mode, Mode::Union);
-        let members = ty.members.expect("union carries members");
+        let members = ty.members().expect("union carries members");
         assert_eq!(members.len(), 2);
         assert!(members.iter().any(|m| m.mode == Mode::Logical));
         assert!(members.iter().any(|m| m.mode == Mode::Character));
@@ -485,6 +484,6 @@ mod tests {
     fn provably_nonempty_test_keeps_the_branch_join() {
         let ty = binding("v <- c(-1, 0, 1)\na <- ifelse(v > 0, 'pos', 'neg')\n", "a");
         assert_eq!(ty.mode, Mode::Character);
-        assert_eq!(ty.length, Length::Known(3));
+        assert_eq!(ty.length(), Length::Known(3));
     }
 }

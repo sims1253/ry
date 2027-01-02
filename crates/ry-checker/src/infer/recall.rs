@@ -637,7 +637,9 @@ impl Checker {
                     || scope.default_parameter_bindings.contains(name))
                     && !scope.narrowed_bindings.contains(name);
                 !open_world_parameter
-                    && scope.get(name).is_some_and(|ty| ty.class.has_known_class())
+                    && scope
+                        .get(name)
+                        .is_some_and(|ty| ty.class().has_known_class())
             }
             Expr::Call { func, args, .. } => {
                 // Mirror `infer_call`'s name plumbing so the constructor
@@ -725,7 +727,7 @@ impl Checker {
                     || scope.narrowed_bindings.contains(name))
                     && scope
                         .get(name)
-                        .is_some_and(|ty| ty.class.known && ty.class.len == 0)
+                        .is_some_and(|ty| ty.class().known() && ty.class().is_empty())
             }
             Expr::Logical(..)
             | Expr::Integer(..)
@@ -768,7 +770,7 @@ impl Checker {
             return None;
         }
         let bound = scope.get(name)?;
-        if !matches!(bound.length, Length::One) {
+        if !matches!(bound.length(), Length::One) {
             return None;
         }
         if !matches!(
@@ -777,7 +779,7 @@ impl Checker {
         ) {
             return None;
         }
-        if !bound.class.known || bound.class.len != 0 {
+        if !bound.class().known() || !bound.class().is_empty() {
             return None;
         }
         Some(format!("`{name}` is a length-1 {}", bound.mode))

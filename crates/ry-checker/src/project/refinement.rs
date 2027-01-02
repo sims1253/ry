@@ -47,7 +47,12 @@ impl Project {
                             imported_from: self
                                 .imported_from
                                 .get(path)
-                                .cloned()
+                                .map(|imports| {
+                                    imports
+                                        .iter()
+                                        .map(|(k, v)| (k.clone(), v.clone()))
+                                        .collect()
+                                })
                                 .unwrap_or_default(),
                         },
                     )

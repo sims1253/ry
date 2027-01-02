@@ -56,7 +56,7 @@ impl Checker {
             return unknown(scope);
         }
         // Parentheses are normalized out of the AST, but R can rebind `(`.
-        if self.literal_bindings_may_be_shadowed(["(", "`(`"], &HashSet::new(), scope) {
+        if self.literal_bindings_may_be_shadowed_unassigned(["(", "`(`"], scope) {
             return unknown(scope);
         }
         let literal_selector = matches!(
@@ -113,7 +113,7 @@ impl Checker {
                     Expr::Double(value, _) => *value,
                     _ => return dynamic(self, scope),
                 };
-                if self.literal_bindings_may_be_shadowed(["-", "`-`"], &HashSet::new(), scope) {
+                if self.literal_bindings_may_be_shadowed_unassigned(["-", "`-`"], scope) {
                     return unknown(scope);
                 }
                 switch_numeric_index(-value, alternatives.len())
@@ -174,11 +174,7 @@ impl Checker {
             "base::list" | "base:::list" => true,
             "list" => {
                 self.resolves_to_base(name, scope)
-                    && !self.literal_bindings_may_be_shadowed(
-                        ["list", "`list`"],
-                        &HashSet::new(),
-                        scope,
-                    )
+                    && !self.literal_bindings_may_be_shadowed_unassigned(["list", "`list`"], scope)
             }
             _ => false,
         }

@@ -676,7 +676,7 @@ pub(super) fn type_carries_null(ty: &RType) -> bool {
     match ty.mode {
         Mode::Null => true,
         Mode::Union => ty
-            .members
+            .members()
             .as_ref()
             .is_some_and(|members| members.iter().any(|member| member.mode == Mode::Null)),
         _ => false,

@@ -829,143 +829,169 @@ fn arm_diverges(stmts: &[Stmt], bare_stop_is_base: bool) -> bool {
     })
 }
 
-/// Index the ranges an opt-in condition guards: the taken arm of an
-/// `if` whose outcome proves the probe held, the right operand of a
-/// short-circuited `&&`/`||`, and the continuation after a diverging
-/// `if (!probe) return()` guard. Polarity matters: the arm that runs
-/// when the probe failed is exactly the unguarded one.
-pub(crate) fn index_guarded_spans(
-    stmts: &[Stmt],
-    continuations: &std::collections::HashMap<Span, Span>,
-    guarded: &mut Vec<Span>,
-) {
-    // Where a bare head is not base's: a file-level binding shadows
-    // it everywhere (load hooks run after the file's top level), and
-    // a function that binds the name — as a formal or by assignment
-    // in its own frame — shadows it within its span. Applies to the
-    // diverging `stop` and to the opt-in probes alike: a locally
-    // defined `interactive()` is not an opt-in check.
-    let shadowed_heads = crate::semantic_lists::GUARD_SHADOWED_HEADS;
-    let binds = |names: &std::collections::HashSet<String>, wanted: &str| {
-        names
-            .iter()
-            .any(|name| semantic_argument_name(name) == wanted)
-    };
-    // File-level shadowing respects source order for top-level code:
-    // a binding masks only probes at or after its assignment, plus
-    // probes inside any function body (which may run after the whole
-    // top level). Assignments are collected outside function bodies.
-    let mut file_assign_spans: Vec<(Span, &'static str)> = Vec::new();
-    let no_fn_bodies = Walk {
-        fn_bodies: false,
-        ..Walk::ALL
-    };
-    let _: ControlFlow<()> = walk_stmts(stmts, no_fn_bodies, |node, _| {
-        let (target, span) = match node {
-            AstNode::Stmt(Stmt::Assign { target, span, .. }) => (target, span),
-            AstNode::Expr(Expr::BinOp {
-                op: BinOpKind::Assign | BinOpKind::SuperAssign,
-                lhs,
-                span,
-                ..
-            }) => (lhs.as_ref(), span),
-            _ => return ControlFlow::Continue(Descend::Into),
-        };
+enum GuardCandidate<'a> {
+    IfStmt {
+        cond: &'a Expr,
+        then: &'a [Stmt],
+        else_: Option<&'a [Stmt]>,
+        span: Span,
+    },
+    IfExpr {
+        cond: &'a Expr,
+        then: &'a Expr,
+        else_: Option<&'a Expr>,
+    },
+    AndAnd {
+        lhs: &'a Expr,
+        rhs: &'a Expr,
+    },
+    OrOr {
+        lhs: &'a Expr,
+        rhs: &'a Expr,
+    },
+}
+
+/// Single-pass collector for [`index_guarded_spans`] facts, fed by the fused
+/// pass-3 AST walk so files without guards pay zero extra traversals.
+#[derive(Default)]
+pub(crate) struct GuardIndexCollector<'a> {
+    file_assign_spans: Vec<(Span, &'static str)>,
+    fn_nodes: Vec<(&'a [Param], &'a [Stmt], Span)>,
+    candidates: Vec<GuardCandidate<'a>>,
+}
+
+impl<'a> GuardIndexCollector<'a> {
+    #[inline]
+    pub(crate) fn note_top_level_assign(&mut self, target: &Expr, span: Span) {
         if let Expr::Ident { name, .. } = target {
             let bound = semantic_argument_name(name);
-            if let Some(wanted) = shadowed_heads.iter().copied().find(|w| *w == bound) {
-                file_assign_spans.push((*span, wanted));
-            }
-        }
-        ControlFlow::Continue(Descend::Into)
-    });
-    let mut shadow_spans: Vec<(Span, &'static str)> = Vec::new();
-    let mut fn_spans: Vec<Span> = Vec::new();
-    let _: ControlFlow<()> = walk_stmts(stmts, Walk::ALL, |node, _| {
-        let (params, body, span) = match node {
-            AstNode::Stmt(Stmt::FunctionDef { params, body, span }) => (params, body, span),
-            AstNode::Expr(Expr::Function { params, body, span }) => (params, body, span),
-            _ => return ControlFlow::Continue(Descend::Into),
-        };
-        fn_spans.push(*span);
-        let body_assigned = assigned_names_in_body(body);
-        for wanted in shadowed_heads.iter().copied() {
-            if params
+            if let Some(wanted) = crate::semantic_lists::GUARD_SHADOWED_HEADS
                 .iter()
-                .any(|param| semantic_argument_name(&param.name) == wanted)
-                || binds(&body_assigned, wanted)
+                .copied()
+                .find(|w| *w == bound)
             {
-                shadow_spans.push((*span, wanted));
+                self.file_assign_spans.push((span, wanted));
             }
         }
-        ControlFlow::Continue(Descend::Into)
-    });
-    let masked = |wanted: &str, span: Span| {
-        let in_fn = fn_spans
-            .iter()
-            .any(|f| span.start >= f.start && span.end <= f.end);
-        file_assign_spans
-            .iter()
-            .any(|(assign, name)| *name == wanted && (in_fn || span.start >= assign.start))
-            || shadow_spans.iter().any(|(shadow, name)| {
-                *name == wanted && span.start >= shadow.start && span.end <= shadow.end
-            })
-    };
-    let bare_stop_is_base = |span: Span| !masked("stop", span);
-    let _: ControlFlow<()> = walk_stmts(stmts, Walk::ALL, |node, _| {
-        match node {
-            AstNode::Stmt(Stmt::If {
-                cond,
-                then,
-                else_,
-                span,
-            }) => {
-                if condition_implies_guard(cond, true, &masked) {
-                    guarded.extend(then.iter().map(vacuous::stmt_span));
-                }
-                if condition_implies_guard(cond, false, &masked) {
-                    if let Some(else_stmts) = else_ {
-                        guarded.extend(else_stmts.iter().map(vacuous::stmt_span));
-                    }
-                    // `if (!probe) return()` guards whatever follows it
-                    // in the same statement list.
-                    if arm_diverges(then, bare_stop_is_base(*span))
-                        && let Some(continuation) = continuations.get(span)
-                    {
-                        guarded.push(*continuation);
-                    }
-                }
-            }
-            AstNode::Expr(Expr::If {
-                cond, then, else_, ..
-            }) => {
-                if condition_implies_guard(cond, true, &masked) {
-                    guarded.push(span_of(then));
-                }
-                if condition_implies_guard(cond, false, &masked)
-                    && let Some(else_expr) = else_
-                {
-                    guarded.push(span_of(else_expr));
-                }
-            }
-            AstNode::Expr(Expr::BinOp {
-                op: BinOpKind::AndAnd,
-                lhs,
-                rhs,
-                ..
-            }) if condition_implies_guard(lhs, true, &masked) => {
-                guarded.push(span_of(rhs));
-            }
-            AstNode::Expr(Expr::BinOp {
-                op: BinOpKind::OrOr,
-                lhs,
-                rhs,
-                ..
-            }) if condition_implies_guard(lhs, false, &masked) => {
-                guarded.push(span_of(rhs));
-            }
+    }
+
+    #[inline]
+    pub(crate) fn note_function(&mut self, params: &'a [Param], body: &'a [Stmt], span: Span) {
+        self.fn_nodes.push((params, body, span));
+    }
+
+    #[inline]
+    pub(crate) fn note_if_stmt(
+        &mut self,
+        cond: &'a Expr,
+        then: &'a [Stmt],
+        else_: Option<&'a [Stmt]>,
+        span: Span,
+    ) {
+        self.candidates.push(GuardCandidate::IfStmt {
+            cond,
+            then,
+            else_,
+            span,
+        });
+    }
+
+    #[inline]
+    pub(crate) fn note_if_expr(&mut self, cond: &'a Expr, then: &'a Expr, else_: Option<&'a Expr>) {
+        self.candidates
+            .push(GuardCandidate::IfExpr { cond, then, else_ });
+    }
+
+    #[inline]
+    pub(crate) fn note_short_circuit(&mut self, op: BinOpKind, lhs: &'a Expr, rhs: &'a Expr) {
+        match op {
+            BinOpKind::AndAnd => self.candidates.push(GuardCandidate::AndAnd { lhs, rhs }),
+            BinOpKind::OrOr => self.candidates.push(GuardCandidate::OrOr { lhs, rhs }),
             _ => {}
         }
-        ControlFlow::Continue(Descend::Into)
-    });
+    }
+
+    pub(crate) fn finish(self, continuations: &FxMap<Span, Span>, guarded: &mut Vec<Span>) {
+        if self.candidates.is_empty() {
+            return;
+        }
+        let shadowed_heads = crate::semantic_lists::GUARD_SHADOWED_HEADS;
+        let binds = |names: &std::collections::HashSet<String>, wanted: &str| {
+            names
+                .iter()
+                .any(|name| semantic_argument_name(name) == wanted)
+        };
+        let mut shadow_spans: Vec<(Span, &'static str)> = Vec::new();
+        let mut fn_spans: Vec<Span> = Vec::with_capacity(self.fn_nodes.len());
+        for (params, body, span) in self.fn_nodes {
+            fn_spans.push(span);
+            let body_assigned = assigned_names_in_body(body);
+            for wanted in shadowed_heads.iter().copied() {
+                if params
+                    .iter()
+                    .any(|param| semantic_argument_name(&param.name) == wanted)
+                    || binds(&body_assigned, wanted)
+                {
+                    shadow_spans.push((span, wanted));
+                }
+            }
+        }
+        let file_assign_spans = &self.file_assign_spans;
+        let masked = |wanted: &str, span: Span| {
+            let in_fn = fn_spans
+                .iter()
+                .any(|f| span.start >= f.start && span.end <= f.end);
+            file_assign_spans
+                .iter()
+                .any(|(assign, name)| *name == wanted && (in_fn || span.start >= assign.start))
+                || shadow_spans.iter().any(|(shadow, name)| {
+                    *name == wanted && span.start >= shadow.start && span.end <= shadow.end
+                })
+        };
+        let bare_stop_is_base = |span: Span| !masked("stop", span);
+        for candidate in self.candidates {
+            match candidate {
+                GuardCandidate::IfStmt {
+                    cond,
+                    then,
+                    else_,
+                    span,
+                } => {
+                    if condition_implies_guard(cond, true, &masked) {
+                        guarded.extend(then.iter().map(vacuous::stmt_span));
+                    }
+                    if condition_implies_guard(cond, false, &masked) {
+                        if let Some(else_stmts) = else_ {
+                            guarded.extend(else_stmts.iter().map(vacuous::stmt_span));
+                        }
+                        if arm_diverges(then, bare_stop_is_base(span))
+                            && let Some(continuation) = continuations.get(&span)
+                        {
+                            guarded.push(*continuation);
+                        }
+                    }
+                }
+                GuardCandidate::IfExpr { cond, then, else_ } => {
+                    if condition_implies_guard(cond, true, &masked) {
+                        guarded.push(span_of(then));
+                    }
+                    if condition_implies_guard(cond, false, &masked)
+                        && let Some(else_expr) = else_
+                    {
+                        guarded.push(span_of(else_expr));
+                    }
+                }
+                GuardCandidate::AndAnd { lhs, rhs } => {
+                    if condition_implies_guard(lhs, true, &masked) {
+                        guarded.push(span_of(rhs));
+                    }
+                }
+                GuardCandidate::OrOr { lhs, rhs } => {
+                    if condition_implies_guard(lhs, false, &masked) {
+                        guarded.push(span_of(rhs));
+                    }
+                }
+            }
+        }
+    }
 }

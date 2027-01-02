@@ -567,8 +567,8 @@ impl Checker {
         let parameter = &function.params[formal].name;
         let use_ = match (demand, arithmetic) {
             (Demand::ArithmeticOperand, Some(op))
-                if !actual.class.is_unknown()
-                    && !actual.class.has_known_class()
+                if !actual.class().is_unknown()
+                    && !actual.class().has_known_class()
                     && matches!(actual.mode, Mode::Character | Mode::List | Mode::Function) =>
             {
                 format!("an operand of `{}`", op_symbol(op))

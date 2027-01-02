@@ -482,21 +482,6 @@ impl ClassVector {
         }
     }
 
-    /// Append a class name if capacity (< 4) permits.
-    pub fn push_name(&mut self, name: &str) -> bool {
-        let idx = usize::from(self.len());
-        if idx >= Self::CAPACITY {
-            return false;
-        }
-        let data = Arc::make_mut(
-            self.data
-                .get_or_insert_with(|| Arc::new(ClassData::default())),
-        );
-        data.names[idx] = Some(Arc::from(name));
-        self.flags = (self.flags & !LEN_MASK) | ((idx as u8 + 1) & LEN_MASK);
-        true
-    }
-
     /// A value with no class attribute set. The class is *known* to be
     /// empty (e.g. a plain atomic literal); callers may rely on this to
     /// suppress RY050 since there's nothing to dispatch on.

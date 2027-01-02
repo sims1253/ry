@@ -9,7 +9,6 @@ mod schema;
 #[path = "src/codec.rs"]
 mod codec;
 
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -82,7 +81,7 @@ impl StringPoolBuilder {
     /// strings encode as 1-byte varints.
     fn finish(self) -> (HashMap<String, u32>, String, Vec<u8>) {
         let mut entries: Vec<(String, usize)> = self.counts.into_iter().collect();
-        entries.sort_by(|(a, ca), (b, cb)| Reverse(*cb).cmp(&Reverse(*ca)).then_with(|| a.cmp(b)));
+        entries.sort_by(|(a, ca), (b, cb)| cb.cmp(ca).then_with(|| a.cmp(b)));
         let mut ids = HashMap::with_capacity(entries.len());
         let mut pool = String::new();
         let mut offsets = Vec::with_capacity((entries.len() + 1) * 4);

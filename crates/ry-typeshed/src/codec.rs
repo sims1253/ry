@@ -133,14 +133,6 @@ impl<F: FnMut(&str) -> u32> Encoder<'_, F> {
         }
     }
 
-    fn write_opt_bool(&mut self, v: Option<bool>) {
-        self.write_u8(match v {
-            None => 0,
-            Some(false) => 1,
-            Some(true) => 2,
-        });
-    }
-
     pub(crate) fn encode_rtype(&mut self, rt: &JsonRType) {
         let mut flags = match rt.na {
             None => 0u8,

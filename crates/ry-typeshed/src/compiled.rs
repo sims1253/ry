@@ -347,9 +347,17 @@ pub(crate) fn package_has_function(package: &str, name: &str) -> bool {
 
 #[inline]
 pub(crate) fn package_function(package: &str, name: &str) -> Option<&'static FunctionSig> {
+    package_function_with_name(package, name).map(|(sig, _)| sig)
+}
+
+#[inline]
+pub(crate) fn package_function_with_name(
+    package: &str,
+    name: &str,
+) -> Option<(&'static FunctionSig, &'static str)> {
     let spec = find_package_spec(package)?;
     let idx = binary_search_pair_index(FN_INDEX, spec.fn_range, name)?;
-    Some(spec.get_or_decode_fn(idx))
+    Some((spec.get_or_decode_fn(idx), spec.name))
 }
 
 #[inline]

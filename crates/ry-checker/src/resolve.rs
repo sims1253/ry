@@ -583,12 +583,9 @@ impl Checker {
                 )
             })
         } else {
-            let sig = ry_typeshed::embedded_package_function(package, member)?;
-            let pkg_name = ry_typeshed::known_packages()
-                .find(|&known| known == package)
-                .map(std::borrow::Cow::Borrowed)
-                .unwrap_or_else(|| std::borrow::Cow::Owned(package.to_owned()));
-            Some((StubSig::Static(sig), pkg_name))
+            let (sig, pkg_name) =
+                ry_typeshed::embedded_package_function_with_name(package, member)?;
+            Some((StubSig::Static(sig), std::borrow::Cow::Borrowed(pkg_name)))
         }
     }
 

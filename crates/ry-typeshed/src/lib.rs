@@ -179,6 +179,15 @@ pub fn embedded_package_function(package: &str, name: &str) -> Option<&'static F
     compiled::package_function(package, name)
 }
 
+/// Like [`embedded_package_function`], also returning the static package name.
+#[inline]
+pub fn embedded_package_function_with_name(
+    package: &str,
+    name: &str,
+) -> Option<(&'static FunctionSig, &'static str)> {
+    compiled::package_function_with_name(package, name)
+}
+
 /// Look up a single [`FunctionSig`] from either `"base"` or an embedded
 /// non-base package on demand.
 #[inline]

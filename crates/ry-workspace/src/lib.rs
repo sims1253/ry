@@ -723,6 +723,22 @@ pub fn resolve_workspace_context_hermetic(
 struct LibraryScope {
     roots: Vec<LibraryRoot>,
     preferred_version: Option<String>,
+    index: std::cell::OnceCell<LibraryIndex>,
+}
+
+impl LibraryScope {
+    fn new(roots: Vec<LibraryRoot>, preferred_version: Option<String>) -> Self {
+        Self {
+            roots,
+            preferred_version,
+            index: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn index(&self) -> &LibraryIndex {
+        self.index
+            .get_or_init(|| LibraryIndex::build(&self.roots, self.preferred_version.as_deref()))
+    }
 }
 
 fn resolve_workspace_context_with_libraries(
@@ -1006,7 +1022,8 @@ fn resolve_workspace_context_with_libraries(
                     // supply arbitrary exports. This is intentionally a
                     // file-local open search path, never a project-wide
                     // promotion.
-                    if ry_typeshed::package_stub(user_stubs, package).is_none() {
+                    if !user_stubs.contains_key(package) && !ry_typeshed::is_known_package(package)
+                    {
                         file_bindings.insert(SERIALIZED_BINDINGS_UNENUMERABLE.to_string());
                     }
                 }
@@ -1084,10 +1101,7 @@ fn resolve_workspace_context_with_libraries(
                     dedup_library_roots(&mut roots);
                     let preferred_version = current_r_minor_version(&roots);
                     let id = library_scopes.len();
-                    library_scopes.push(LibraryScope {
-                        roots,
-                        preferred_version,
-                    });
+                    library_scopes.push(LibraryScope::new(roots, preferred_version));
                     library_scope_ids.insert(key, id);
                     id
                 };
@@ -1118,10 +1132,10 @@ fn resolve_workspace_context_with_libraries(
                         .and_then(|imports| imports.get(package))
                 })
                 .flatten();
-            let is_included = |name: &String| {
-                let by_attach = attach_selection.is_some_and(|sel| sel.may_attach(name.as_str()));
+            let is_included = |name: &str| {
+                let by_attach = attach_selection.is_some_and(|sel| sel.may_attach(name));
                 let by_ns = in_namespace_only
-                    && ns_excluded.is_none_or(|excluded| !excluded.contains(name.as_str()));
+                    && ns_excluded.is_none_or(|excluded| !excluded.contains(name));
                 by_attach || by_ns
             };
             let closed_include_only = !in_namespace_only
@@ -1136,11 +1150,7 @@ fn resolve_workspace_context_with_libraries(
                     .entry((scope_id, package.clone()))
                     .or_insert_with(|| {
                         let scope = &library_scopes[scope_id];
-                        installed_package_info(
-                            package,
-                            &scope.roots,
-                            scope.preferred_version.as_deref(),
-                        )
+                        installed_package_info_from_index(package, scope.index())
                     }),
                 None => &empty_export_entry,
             };
@@ -1154,20 +1164,25 @@ fn resolve_workspace_context_with_libraries(
                     .entry(package.clone())
                     .or_insert_with(|| info.clone());
             }
-            file_bindings.extend(exports.iter().filter(|name| is_included(name)).cloned());
-            if let Some(typeshed) = ry_typeshed::package_stub(user_stubs, package) {
+            file_bindings.extend(
+                exports
+                    .iter()
+                    .filter(|name| is_included(name.as_str()))
+                    .cloned(),
+            );
+            if let Some(typeshed) = user_stubs.get(package) {
                 file_bindings.extend(
                     typeshed
                         .functions
                         .keys()
-                        .filter(|name| is_included(name))
+                        .filter(|name| is_included(name.as_str()))
                         .cloned(),
                 );
                 file_bindings.extend(
                     typeshed
                         .datasets
                         .keys()
-                        .filter(|name| is_included(name))
+                        .filter(|name| is_included(name.as_str()))
                         .cloned(),
                 );
                 file_bindings.extend(
@@ -1175,7 +1190,7 @@ fn resolve_workspace_context_with_libraries(
                         .globals
                         .ambient_functions
                         .iter()
-                        .filter(|name| is_included(name))
+                        .filter(|name| is_included(name.as_str()))
                         .cloned(),
                 );
                 // A partial stub does not claim a closed export list. When
@@ -1186,6 +1201,14 @@ fn resolve_workspace_context_with_libraries(
                 // A closed `include.only` attachment cannot introduce any export
                 // outside its listed names, so it never opens the search path.
                 if typeshed.partial && exports.is_empty() && !closed_include_only {
+                    file_bindings.insert(PARTIAL_STUB_BINDINGS_OPEN.to_string());
+                }
+            } else if let Some(names) = ry_typeshed::embedded_package_binding_names(package) {
+                file_bindings.extend(names.filter(|&name| is_included(name)).map(str::to_owned));
+                if ry_typeshed::package_is_partial(user_stubs, package)
+                    && exports.is_empty()
+                    && !closed_include_only
+                {
                     file_bindings.insert(PARTIAL_STUB_BINDINGS_OPEN.to_string());
                 }
             }
@@ -1237,9 +1260,10 @@ fn resolve_workspace_context_with_libraries(
     } else {
         let mut drift = BTreeMap::new();
         for scope in &library_scopes {
-            for (package, info) in
-                stub_drift(&scope.roots, scope.preferred_version.as_deref(), user_stubs)
-            {
+            if scope.roots.is_empty() {
+                continue;
+            }
+            for (package, info) in stub_drift_from_index(scope.index(), user_stubs) {
                 if info.degrades(config.typeshed_drift) {
                     drift.entry(package).or_insert(info);
                 }
@@ -1844,12 +1868,10 @@ fn loaded_serialized_bindings(
                 };
                 let signature = if let Some((package, function)) = name.rsplit_once("::") {
                     let package = package.trim_end_matches(':');
-                    ry_typeshed::package_stub(user_stubs, package)
-                        .and_then(|typeshed| typeshed.functions.get(function))
+                    ry_typeshed::package_function(user_stubs, package, function)
                 } else {
                     attached_packages.iter().find_map(|package| {
-                        ry_typeshed::package_stub(user_stubs, package)
-                            .and_then(|typeshed| typeshed.functions.get(name))
+                        ry_typeshed::package_function(user_stubs, package, name)
                             .filter(|signature| signature.source_relative_path_arg.is_some())
                     })
                 }?;
@@ -2132,6 +2154,15 @@ fn user_home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+fn is_valid_package_name(package: &str) -> bool {
+    !package.is_empty()
+        && package != "."
+        && package != ".."
+        && !package
+            .chars()
+            .any(|c| matches!(c, '/' | '\\') || c == std::path::MAIN_SEPARATOR)
+}
+
 fn find_package_namespace(
     root: &Path,
     package: &str,
@@ -2139,13 +2170,7 @@ fn find_package_namespace(
     preferred_version: Option<&str>,
     strict_version: bool,
 ) -> Option<PathBuf> {
-    if package.is_empty()
-        || package == "."
-        || package == ".."
-        || package
-            .chars()
-            .any(|c| matches!(c, '/' | '\\') || c == std::path::MAIN_SEPARATOR)
-    {
+    if !is_valid_package_name(package) {
         return None;
     }
     let direct = root.join(package).join("NAMESPACE");
@@ -2236,20 +2261,197 @@ fn description_field<'a>(description: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-fn installed_package_info(
+/// Candidate `NAMESPACE` locations for one package name in exact
+/// [`find_package_namespace`] precedence order.
+enum PackageCandidates {
+    /// Already verified `.../pkg/NAMESPACE` file path.
+    Verified(PathBuf),
+    /// Candidate `.../pkg` directory whose `NAMESPACE` file has not been
+    /// stat'd yet; checked lazily on lookup so uninstalled/unqueried packages
+    /// cost zero stat syscalls.
+    Unverified(PathBuf),
+    /// Precedence-ordered candidates (`(path, verified)`), never retaining
+    /// entries after the first verified match.
+    Multiple(Vec<(PathBuf, bool)>),
+}
+
+impl PackageCandidates {
+    fn push(&mut self, path: PathBuf, verified: bool) {
+        match self {
+            Self::Verified(_) => {}
+            Self::Unverified(first) => {
+                let first = std::mem::take(first);
+                *self = Self::Multiple(vec![(first, false), (path, verified)]);
+            }
+            Self::Multiple(list) => {
+                if list.last().is_some_and(|&(_, v)| v) {
+                    return;
+                }
+                list.push((path, verified));
+            }
+        }
+    }
+
+    fn resolve(&self) -> Option<PathBuf> {
+        match self {
+            Self::Verified(ns) => Some(ns.clone()),
+            Self::Unverified(dir) => {
+                let ns = dir.join("NAMESPACE");
+                ns.is_file().then_some(ns)
+            }
+            Self::Multiple(list) => {
+                for (path, verified) in list {
+                    if *verified {
+                        return Some(path.clone());
+                    }
+                    let ns = path.join("NAMESPACE");
+                    if ns.is_file() {
+                        return Some(ns);
+                    }
+                }
+                None
+            }
+        }
+    }
+}
+
+/// Per-scope index of installed R packages built by scanning each
+/// [`LibraryRoot`] directory tree once in exact [`find_package_namespace`]
+/// precedence order (root order, direct children before deeper subdirs,
+/// preferred R minor version first, then reverse lexicographical directory
+/// order, honoring `strict_version`).
+struct LibraryIndex {
+    packages: HashMap<String, PackageCandidates>,
+}
+
+impl LibraryIndex {
+    fn build(roots: &[LibraryRoot], preferred_version: Option<&str>) -> Self {
+        let mut packages = HashMap::new();
+        for root in roots {
+            Self::index_dir(
+                &root.path,
+                root.max_depth,
+                preferred_version,
+                root.strict_version,
+                &mut packages,
+            );
+        }
+        Self { packages }
+    }
+
+    fn record(
+        packages: &mut HashMap<String, PackageCandidates>,
+        name: String,
+        path: PathBuf,
+        verified: bool,
+    ) {
+        match packages.entry(name) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(if verified {
+                    PackageCandidates::Verified(path)
+                } else {
+                    PackageCandidates::Unverified(path)
+                });
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                slot.get_mut().push(path, verified);
+            }
+        }
+    }
+
+    fn index_dir(
+        dir: &Path,
+        depth: usize,
+        preferred_version: Option<&str>,
+        strict_version: bool,
+        packages: &mut HashMap<String, PackageCandidates>,
+    ) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        if depth == 0 {
+            for entry in entries.flatten() {
+                let is_dir = match entry.file_type() {
+                    Ok(ft) if ft.is_dir() => true,
+                    Ok(ft) if ft.is_symlink() => entry.path().is_dir(),
+                    Ok(_) => false,
+                    Err(_) => entry.path().is_dir(),
+                };
+                if !is_dir {
+                    continue;
+                }
+                let Ok(name) = entry.file_name().into_string() else {
+                    continue;
+                };
+                Self::record(packages, name, entry.path(), false);
+            }
+            return;
+        }
+
+        let mut subdirs: Vec<(PathBuf, String)> = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_dir = match entry.file_type() {
+                Ok(ft) if ft.is_dir() => true,
+                Ok(ft) if ft.is_symlink() => path.is_dir(),
+                Ok(_) => false,
+                Err(_) => path.is_dir(),
+            };
+            if !is_dir {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // Direct `<dir>/<pkg>/NAMESPACE` matches take precedence over
+            // deeper subdirectories regardless of `strict_version`, mirroring
+            // `find_package_namespace`. Installed package directories never
+            // serve as nested R library roots, so avoid recursing into them.
+            let ns = path.join("NAMESPACE");
+            if ns.is_file() {
+                Self::record(packages, name, ns, true);
+                continue;
+            }
+            if strict_version
+                && let Some(active) = preferred_version
+                && looks_like_r_version_dir(&name)
+                && !directory_matches_r_version(&name, active)
+            {
+                continue;
+            }
+            subdirs.push((path, name));
+        }
+        subdirs.sort_by(|(_, a_name), (_, b_name)| {
+            let a_preferred = preferred_version
+                .is_some_and(|version| directory_matches_r_version(a_name, version));
+            let b_preferred = preferred_version
+                .is_some_and(|version| directory_matches_r_version(b_name, version));
+            b_preferred
+                .cmp(&a_preferred)
+                .then_with(|| b_name.cmp(a_name))
+        });
+        for (path, _) in subdirs {
+            Self::index_dir(
+                &path,
+                depth - 1,
+                preferred_version,
+                strict_version,
+                packages,
+            );
+        }
+    }
+
+    fn find_package_namespace(&self, package: &str) -> Option<PathBuf> {
+        if !is_valid_package_name(package) {
+            return None;
+        }
+        self.packages.get(package)?.resolve()
+    }
+}
+
+fn installed_package_info_from_index(
     package: &str,
-    roots: &[LibraryRoot],
-    preferred_version: Option<&str>,
+    index: &LibraryIndex,
 ) -> (HashSet<String>, Option<ResolvedPackage>) {
-    let Some(namespace) = roots.iter().find_map(|root| {
-        find_package_namespace(
-            &root.path,
-            package,
-            root.max_depth,
-            preferred_version,
-            root.strict_version,
-        )
-    }) else {
+    let Some(namespace) = index.find_package_namespace(package) else {
         return (HashSet::new(), None);
     };
     let exports = read_namespace(&namespace, &MetadataOverlays::new()).exports;
@@ -2265,20 +2467,26 @@ fn installed_package_info(
     (exports, resolved)
 }
 
-/// Every embedded stub package installed in `roots` at a release whose
+#[cfg(test)]
+fn installed_package_info(
+    package: &str,
+    roots: &[LibraryRoot],
+    preferred_version: Option<&str>,
+) -> (HashSet<String>, Option<ResolvedPackage>) {
+    let index = LibraryIndex::build(roots, preferred_version);
+    installed_package_info_from_index(package, &index)
+}
+
+/// Every embedded stub package installed in `index` at a release whose
 /// major or minor version differs from the audited one, keyed by package.
 /// A package with a user stub, one installed with `Priority: base` (it
 /// moves with R itself), or one whose installed or audited version cannot
 /// be read is never listed.
-fn stub_drift(
-    roots: &[LibraryRoot],
-    preferred_version: Option<&str>,
+fn stub_drift_from_index(
+    index: &LibraryIndex,
     user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
 ) -> BTreeMap<String, StubDrift> {
     let mut drift = BTreeMap::new();
-    if roots.is_empty() {
-        return drift;
-    }
     for package in ry_typeshed::known_packages() {
         if user_stubs.contains_key(package) {
             continue;
@@ -2286,17 +2494,8 @@ fn stub_drift(
         let Some(audited) = ry_typeshed::audited_version(package) else {
             continue;
         };
-        let Some(package_dir) = roots
-            .iter()
-            .find_map(|root| {
-                find_package_namespace(
-                    &root.path,
-                    package,
-                    root.max_depth,
-                    preferred_version,
-                    root.strict_version,
-                )
-            })
+        let Some(package_dir) = index
+            .find_package_namespace(package)
             .and_then(|namespace| namespace.parent().map(Path::to_path_buf))
         else {
             continue;
@@ -2331,6 +2530,18 @@ fn stub_drift(
     drift
 }
 
+fn stub_drift(
+    roots: &[LibraryRoot],
+    preferred_version: Option<&str>,
+    user_stubs: &BTreeMap<String, ry_typeshed::Typeshed>,
+) -> BTreeMap<String, StubDrift> {
+    if roots.is_empty() {
+        return BTreeMap::new();
+    }
+    let index = LibraryIndex::build(roots, preferred_version);
+    stub_drift_from_index(&index, user_stubs)
+}
+
 /// [`stub_drift`] over the R libraries visible from `paths`, for
 /// `ry explain typeshed`: every drift, whatever the threshold.
 pub fn stub_drift_for_paths(
@@ -2355,14 +2566,16 @@ pub fn resolve_environment(all_paths: &[PathBuf], packages: &[String]) -> Resolv
         .filter(|root| root.path.is_dir())
         .map(|root| root.path.clone())
         .collect();
+    let index =
+        (!packages.is_empty()).then(|| LibraryIndex::build(&roots, preferred_version.as_deref()));
     let mut resolved = Vec::new();
     let mut seen = BTreeSet::new();
     for package in packages {
         if !seen.insert(package.clone()) {
             continue;
         }
-        if let (_, Some(info)) =
-            installed_package_info(package, &roots, preferred_version.as_deref())
+        if let Some(index) = &index
+            && let (_, Some(info)) = installed_package_info_from_index(package, index)
         {
             resolved.push(info);
         }
@@ -3234,6 +3447,78 @@ mod stub_drift_tests {
         assert!(!minor.degrades(Major) && minor.degrades(Minor) && !minor.degrades(Off));
         // No library roots (hermetic runs): nothing is probed.
         assert!(stub_drift(&[], None, &BTreeMap::new()).is_empty());
+    }
+
+    #[test]
+    fn library_index_matches_find_package_namespace_precedence() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exact_root = tmp.path().join("exact");
+        let nested_root = tmp.path().join("nested");
+        let strict_root = tmp.path().join("strict");
+
+        // Empty decoy directory (no NAMESPACE) in an earlier root must fall
+        // through to the real package in a later root.
+        std::fs::create_dir_all(exact_root.join("shadowed")).unwrap();
+        install(
+            &exact_root,
+            "direct_win",
+            "Package: direct_win\nVersion: 1.0\n",
+        );
+
+        // Nested root has both a direct package and versioned subdirs.
+        install(
+            &nested_root,
+            "direct_win",
+            "Package: direct_win\nVersion: 2.0\n",
+        );
+        let nested_44 = nested_root.join("R-4.4/x86_64");
+        let nested_45 = nested_root.join("R-4.5/x86_64");
+        install(&nested_44, "shadowed", "Package: shadowed\nVersion: 1.0\n");
+        install(&nested_44, "ver_pkg", "Package: ver_pkg\nVersion: 4.4.0\n");
+        install(&nested_45, "ver_pkg", "Package: ver_pkg\nVersion: 4.5.0\n");
+
+        // Strict root skips non-matching R version dirs when preferred_version is set.
+        let strict_44 = strict_root.join("arch/4.4");
+        let strict_45 = strict_root.join("arch/4.5");
+        install(&strict_44, "only44", "Package: only44\nVersion: 1.0\n");
+        install(&strict_45, "only45", "Package: only45\nVersion: 1.0\n");
+
+        let roots = vec![
+            LibraryRoot::exact(&exact_root),
+            LibraryRoot::nested(&nested_root, 3),
+            LibraryRoot::version_scoped(&strict_root, 2),
+        ];
+
+        for preferred in [None, Some("4.4"), Some("4.5"), Some("4.6")] {
+            let index = LibraryIndex::build(&roots, preferred);
+            for pkg in [
+                "direct_win",
+                "shadowed",
+                "ver_pkg",
+                "only44",
+                "only45",
+                "missing",
+                "",
+                ".",
+                "..",
+                "a/b",
+            ] {
+                let expected = roots.iter().find_map(|root| {
+                    find_package_namespace(
+                        &root.path,
+                        pkg,
+                        root.max_depth,
+                        preferred,
+                        root.strict_version,
+                    )
+                });
+                assert_eq!(
+                    index.find_package_namespace(pkg),
+                    expected,
+                    "mismatch for pkg={pkg:?} preferred={preferred:?}"
+                );
+            }
+        }
     }
 }
 

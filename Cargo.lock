@@ -1737,7 +1737,6 @@ dependencies = [
 name = "ry-typeshed"
 version = "0.17.0"
 dependencies = [
- "flate2",
  "serde",
  "serde_json",
  "tempfile",

@@ -123,10 +123,7 @@ impl Checker {
                 // Only an actual package contract can describe another
                 // callable with this spelling; avoid the shared standard
                 // package database lending it a base signature.
-                return if self
-                    .package_typeshed(prefix.trim_end_matches(':'))
-                    .is_some_and(|typeshed| typeshed.functions.contains_key(lookup_name))
-                {
+                return if self.package_has_function(prefix.trim_end_matches(':'), lookup_name) {
                     SpecialCallProvenance::Ordinary
                 } else {
                     SpecialCallProvenance::Unknown
@@ -148,10 +145,7 @@ impl Checker {
             if let Some(imported) = self.imported_from.get(semantic_name)
                 && imported != package
             {
-                return if self
-                    .package_typeshed(imported)
-                    .is_some_and(|typeshed| typeshed.functions.contains_key(semantic_name))
-                {
+                return if self.package_has_function(imported, semantic_name) {
                     SpecialCallProvenance::Ordinary
                 } else {
                     SpecialCallProvenance::Unknown
@@ -316,29 +310,32 @@ impl Checker {
             && self.package_facts.namespace_imports.is_some()
     }
 
-    /// Package-specific stub when it may supply `package::member` / `package:::member`.
-    /// A custom `base` override carries the shared seven-package database, so it
-    /// must pass the same per-package ownership check as `self.typeshed` (#1066).
-    pub(crate) fn package_typeshed_owns_qualified(
+    /// Whether a package-specific stub may supply `package::member` /
+    /// `package:::member`. A custom `base` override carries the shared
+    /// seven-package database, so it must pass the same per-package ownership
+    /// check as `self.typeshed` (#1066).
+    #[inline]
+    pub(crate) fn package_owns_qualified(
         &self,
         package: &str,
         member: &str,
         op: QualifierOp,
-    ) -> Option<&Typeshed> {
-        self.package_typeshed(package).filter(|typeshed| {
-            if package != "base" {
-                return true;
-            }
-            let flags = typeshed.standard_symbol_flags(member);
-            let owned = match op {
-                QualifierOp::DoubleColon => flags.has_export(package),
-                QualifierOp::TripleColon => flags.has_namespace_member(package),
-            };
-            owned
-                || (typeshed.standard_packages.is_empty()
-                    && flags.export_owner().is_none()
-                    && !flags.is_any_namespace_member())
-        })
+    ) -> bool {
+        if package != "base" {
+            return true;
+        }
+        let Some(typeshed) = self.user_stubs.get("base") else {
+            return false;
+        };
+        let flags = typeshed.standard_symbol_flags(member);
+        let owned = match op {
+            QualifierOp::DoubleColon => flags.has_export(package),
+            QualifierOp::TripleColon => flags.has_namespace_member(package),
+        };
+        owned
+            || (typeshed.standard_packages.is_empty()
+                && flags.export_owner().is_none()
+                && !flags.is_any_namespace_member())
     }
 
     /// Whether the shared base database resolves `package::member` or
@@ -573,7 +570,7 @@ impl Checker {
     /// when served from an embedded stub, falling back to `Owned` only for
     /// user-override stubs.
     #[inline]
-    fn package_sig_fast(
+    pub(crate) fn package_sig_fast(
         &self,
         package: &str,
         member: &str,
@@ -586,11 +583,9 @@ impl Checker {
                 )
             })
         } else {
-            let static_pkg = ry_typeshed::load_package(package)?;
-            let sig = static_pkg.functions.get(member)?;
-            let pkg_name = static_pkg
-                .package
-                .as_deref()
+            let sig = ry_typeshed::embedded_package_function(package, member)?;
+            let pkg_name = ry_typeshed::known_packages()
+                .find(|&known| known == package)
                 .map(std::borrow::Cow::Borrowed)
                 .unwrap_or_else(|| std::borrow::Cow::Owned(package.to_owned()));
             Some((StubSig::Static(sig), pkg_name))
@@ -598,35 +593,45 @@ impl Checker {
     }
 
     /// Borrow a signature from `self.typeshed` without cloning, distinguishing
-    /// process-cached `'static` embedded base signatures from custom user-stub
+    /// compile-time `'static` embedded base signatures from custom user-stub
     /// references so callers clone custom signatures at most once when a base
     /// rung wins.
     #[inline]
     fn base_sig_ref(&self, member: &str) -> Option<BaseSigRef<'_>> {
-        if self.typeshed_is_embedded_base() {
-            ry_typeshed::load_base_cached()
-                .ok()
-                .and_then(|base| base.functions.get(member))
-                .map(BaseSigRef::Static)
-        } else {
-            self.typeshed
-                .functions
-                .get(member)
-                .map(BaseSigRef::Borrowed)
+        match self.typeshed.custom_ref() {
+            None => ry_typeshed::embedded_base_function(member).map(BaseSigRef::Static),
+            Some(base) => base.functions.get(member).map(BaseSigRef::Borrowed),
         }
     }
 
     #[inline]
-    fn package_typeshed_for_rung(
+    fn package_function_for_rung(
         &self,
         pkg: &str,
         member: &str,
         op: Option<QualifierOp>,
-    ) -> Option<&Typeshed> {
-        match op {
-            Some(op) => self.package_typeshed_owns_qualified(pkg, member, op),
-            None => self.package_typeshed(pkg),
+    ) -> Option<&FunctionSig> {
+        if let Some(op) = op
+            && !self.package_owns_qualified(pkg, member, op)
+        {
+            return None;
         }
+        self.package_function(pkg, member)
+    }
+
+    #[inline]
+    fn package_dataset_for_rung(
+        &self,
+        pkg: &str,
+        member: &str,
+        op: Option<QualifierOp>,
+    ) -> Option<&JsonRType> {
+        if let Some(op) = op
+            && !self.package_owns_qualified(pkg, member, op)
+        {
+            return None;
+        }
+        self.package_dataset(pkg, member)
     }
 
     /// Walk R's exact stub provenance order once without allocating an
@@ -714,36 +719,37 @@ impl Checker {
         None
     }
 
-    /// Attached packages and the base database in R's search-path order for
-    /// ordinary lookup (`bare_loaded`).
-    fn open_stubs<'s, 'n>(
+    /// Signatures for `name` across attached packages and the base database in
+    /// R's search-path order for ordinary lookup (`bare_loaded`).
+    fn open_stub_sigs<'s, 'n>(
         &'s self,
         name: &'n str,
-    ) -> impl Iterator<Item = &'s Typeshed> + use<'s, 'n> {
+    ) -> impl Iterator<Item = &'s FunctionSig> + use<'s, 'n> {
         let lookup = StubLookup::Ordinary;
         let search = self.search_path_slice(lookup);
         let masks_base = move |package: &&str| self.package_masks_base(package, name, lookup);
         let fallback_rung =
             move |package: &&str| self.package_in_fallback_rung(package, name, lookup);
-        let stub = |package: &'s str| self.package_typeshed(package);
+        let pkg_sig = move |package: &'s str| self.package_function(package, name);
         let flags = self.typeshed.standard_symbol_flags(name);
         let placement = self.base_visibility_from_flags(name, flags, lookup);
         let base_in_r_search_path = placement.in_r_search_path;
         let base_at_baseenv = placement.visible && !base_in_r_search_path;
+        let base_sig = self.typeshed.function(name);
         search
             .iter()
             .map(String::as_str)
             .filter(masks_base)
-            .filter_map(stub)
-            .chain(base_at_baseenv.then_some(self.typeshed.as_ref()))
+            .filter_map(pkg_sig)
+            .chain(base_at_baseenv.then_some(base_sig).flatten())
             .chain(
                 search
                     .iter()
                     .map(String::as_str)
                     .filter(fallback_rung)
-                    .filter_map(stub),
+                    .filter_map(pkg_sig),
             )
-            .chain(base_in_r_search_path.then_some(self.typeshed.as_ref()))
+            .chain(base_in_r_search_path.then_some(base_sig).flatten())
     }
 
     /// Whether the file's namespace `import(package, except = ...)` statically
@@ -825,8 +831,10 @@ impl Checker {
                 if !self.package_may_have_schema_semantics(pkg) {
                     return None;
                 }
-                if let Some(op) = op {
-                    self.package_typeshed_owns_qualified(pkg, member, op)?;
+                if let Some(op) = op
+                    && !self.package_owns_qualified(pkg, member, op)
+                {
+                    return None;
                 }
                 let (sig, _) = self.package_sig_fast(pkg, member)?;
                 sig.has_schema_semantics()
@@ -857,10 +865,7 @@ impl Checker {
         }
         // Each package appears once on the search path, so one declaration
         // cannot count twice.
-        let mut predicates = self
-            .open_stubs(name)
-            .filter_map(|typeshed| typeshed.functions.get(name))
-            .filter(is_predicate);
+        let mut predicates = self.open_stub_sigs(name).filter(is_predicate);
         let first = predicates.next()?;
         predicates.next().is_none().then(|| first.clone())
     }
@@ -883,11 +888,10 @@ impl Checker {
                 if !self.package_may_have_datasets(pkg) {
                     return None;
                 }
-                self.package_typeshed_for_rung(pkg, member, op)
-                    .and_then(|typeshed| typeshed.datasets.get(member))
+                self.package_dataset_for_rung(pkg, member, op)
                     .map(json_rtype_to_rtype)
             },
-            |member| self.typeshed.datasets.get(member),
+            |member| self.typeshed.dataset(member),
             json_rtype_to_rtype,
         )
         .map(|(ty, _)| ty)
@@ -905,11 +909,8 @@ impl Checker {
             name,
             StubLookup::Ordinary,
             true,
-            |pkg, member, op| {
-                self.package_typeshed_for_rung(pkg, member, op)
-                    .and_then(|typeshed| typeshed.functions.get(member))
-            },
-            |member| self.typeshed.functions.get(member),
+            |pkg, member, op| self.package_function_for_rung(pkg, member, op),
+            |member| self.typeshed.function(member),
             |sig| sig,
         )
         .map(|(sig, _)| sig)
@@ -918,7 +919,7 @@ impl Checker {
     /// Zero-clone owned/static signature lookup returning both the resolved
     /// [`StubSig`] and the owning package name (`None` for the shared base
     /// database). Skips `standard_symbol_flags` completely when `member` is
-    /// absent from `self.typeshed.functions`.
+    /// absent from `self.typeshed`.
     pub(crate) fn resolve_typeshed_sig_fast(
         &self,
         name: &str,
@@ -928,8 +929,10 @@ impl Checker {
             StubLookup::Ordinary,
             true,
             |pkg, member, op| {
-                if let Some(op) = op {
-                    self.package_typeshed_owns_qualified(pkg, member, op)?;
+                if let Some(op) = op
+                    && !self.package_owns_qualified(pkg, member, op)
+                {
+                    return None;
                 }
                 let (sig, owner) = self.package_sig_fast(pkg, member)?;
                 Some((sig, Some(owner)))
@@ -950,11 +953,8 @@ impl Checker {
             name,
             StubLookup::Ordinary,
             true,
-            |pkg, member, op| {
-                self.package_typeshed_for_rung(pkg, member, op)
-                    .and_then(|typeshed| typeshed.functions.get(member))
-            },
-            |member| self.typeshed.functions.get(member),
+            |pkg, member, op| self.package_function_for_rung(pkg, member, op),
+            |member| self.typeshed.function(member),
             |sig| sig,
         )
         .map(|(sig, pkg)| (sig, pkg.map(RungPkg::into_str)))
@@ -1109,10 +1109,10 @@ impl Checker {
         // database mapping. Its full spelling still reaches the open rungs,
         // where base defines `::` and `:::`.
         split_qualified_op(name).is_some_and(|(package, member, op)| {
-            self.package_typeshed_owns_qualified(package, member, op)
-                .is_some_and(|typeshed| typeshed.functions.contains_key(member))
+            (self.package_owns_qualified(package, member, op)
+                && self.package_has_function(package, member))
                 || (self.base_database_owns_qualified(package, member, op)
-                    && (self.typeshed.functions.contains_key(member)
+                    && (self.typeshed.has_function(member)
                         || self.typeshed.has_ambient_function(member)))
         }) || (self.typeshed.has_ambient_function(name)
             && self.base_database_symbol_visible_bare(name, StubLookup::Ordinary))
@@ -1121,7 +1121,7 @@ impl Checker {
             // namespace.
             || self.external_bindings.contains(name)
             || self.is_selectively_attached_binding(name)
-            || (self.typeshed.functions.contains_key(name)
+            || (self.typeshed.has_function(name)
                 && self.base_database_symbol_visible_bare(name, StubLookup::Ordinary))
             || self.open_search_path_has_function(name)
     }
@@ -1134,9 +1134,7 @@ impl Checker {
             if (masks
                 || (!self.excluded_namespace_import(pkg, name)
                     && self.package_may_attach_name(pkg, name, StubLookup::Ordinary)))
-                && self
-                    .package_typeshed(pkg)
-                    .is_some_and(|typeshed| typeshed.functions.contains_key(name))
+                && self.package_has_function(pkg, name)
             {
                 return true;
             }
@@ -1526,7 +1524,7 @@ impl Checker {
         };
         let table = &self.fn_table;
         let key = (path.to_string(), span.start, span.end);
-        split_s3_method_name(name, &self.typeshed.globals).is_some()
+        self.typeshed.split_s3_method_name(name).is_some()
             || semantic_lists::OPERATORS
                 .iter()
                 .chain(&["!", "&", "|", "%*%", "[", "[[", "$", "[<-", "[[<-", "$<-"])

@@ -522,10 +522,7 @@ impl Checker {
                         // models below. An opaque custom stub still wins over
                         // later classes, but its result is unknown.
                         let modeled_base = !ry_typeshed::has_user_stub(&self.user_stubs, "base")
-                            && self
-                                .typeshed
-                                .s3_methods
-                                .contains_key(&(generic.to_owned(), class.to_string()));
+                            && self.typeshed.has_s3_method(generic, class);
                         return if modeled_base {
                             None
                         } else {

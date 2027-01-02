@@ -983,8 +983,7 @@ impl Checker {
             instances: &instances,
             core_formals: self
                 .typeshed
-                .functions
-                .get(&lookup_name)
+                .function(&lookup_name)
                 .map(|signature| signature.params.as_slice()),
         };
         match self.fn_table.functions.select_s4(s4_call) {

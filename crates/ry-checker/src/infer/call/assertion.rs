@@ -54,9 +54,8 @@ impl Checker {
         let assertion_signature = resolved_stub.or_else(|| {
             (!has_double_colon(name)
                 && (!locally_shadows_stub || resolution.head.user_function().is_some()))
-            .then(|| self.package_typeshed("rlang"))
+            .then(|| self.package_function("rlang", lookup_name))
             .flatten()
-            .and_then(|typeshed| typeshed.functions.get(lookup_name))
         })?;
         let synthetic_spec: Option<AssertionSpec> = if assertion_signature.assertion.is_some() {
             None

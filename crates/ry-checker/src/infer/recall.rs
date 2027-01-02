@@ -706,7 +706,7 @@ impl Checker {
     fn scalar_call_is_classless(&self, callee: &str, args: &[Arg], scope: &Scope) -> bool {
         let bare = crate::semantic_lists::bare_name(callee);
         let may_dispatch = bare == "length"
-            || crate::higher_order::is_dispatch_capable_generic(&self.typeshed.globals, bare);
+            || crate::higher_order::is_dispatch_capable_generic(&self.typeshed, bare);
         !may_dispatch
             || args
                 .iter()

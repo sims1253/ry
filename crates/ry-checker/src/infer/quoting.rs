@@ -384,12 +384,11 @@ fn qualified_signature<'a>(
     let package = package.trim_end_matches(':');
     // Bare names may be masked. Do not borrow base metadata for another
     // namespace merely because it shares the base database.
-    let typeshed = if package == "base" {
-        &checker.typeshed
+    if package == "base" {
+        checker.typeshed.function(function)
     } else {
-        checker.package_typeshed(package)?
-    };
-    typeshed.functions.get(function)
+        checker.package_function(package, function)
+    }
 }
 
 pub(crate) fn forced_argument<'a>(

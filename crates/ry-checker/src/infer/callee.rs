@@ -481,12 +481,7 @@ impl Checker {
         }
         self.bare_loaded.iter().any(|pkg| {
             self.package_may_attach_name(pkg, symbol, crate::resolve::StubLookup::Ordinary)
-                && match self.package_typeshed(pkg) {
-                    Some(stub) if !stub.partial => {
-                        stub.functions.contains_key(symbol) || stub.datasets.contains_key(symbol)
-                    }
-                    _ => true,
-                }
+                && self.package_may_mask_symbol(pkg, symbol)
         })
     }
 

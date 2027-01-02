@@ -874,9 +874,9 @@ fn fn_diverges_cache_invalidates_after_script_entrypoint_rebind() {
 fn typeshed_is_embedded_base_reflects_arc_make_mut() {
     let mut checker = Checker::new("base_mut.R");
     assert!(checker.typeshed_is_embedded_base());
-    let _ = Arc::make_mut(&mut checker.typeshed);
+    let _ = checker.typeshed.make_mut();
     assert!(
         !checker.typeshed_is_embedded_base(),
-        "mutating checker.typeshed via Arc::make_mut must immediately disable static embedded base borrows"
+        "mutating checker.typeshed must immediately disable static embedded base borrows"
     );
 }

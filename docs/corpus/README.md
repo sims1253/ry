@@ -19,11 +19,6 @@ batch, such as `manual-audit` or `P2`.
 The `0.7.1` in the tidyverse ledger's filename is historical. The `ry` column
 gives the version that produced its diagnostics.
 
-## Instruction counts
-
-The [instruction baseline](instructions-baseline.json) records the fixed performance
-sample. See the [measurement guide](instructions.md) for local runs and CI deltas.
-
 ## Readable message ledger
 
 [`posit-messages-0.9.json`](posit-messages-0.9.json) records the message and
@@ -114,27 +109,3 @@ different commits never overwrite another corpus's baseline.
 
 The package cache skips a fetch when the pinned commit is already present,
 but still forces checkout of that pin and removes untracked files.
-
-## Timing outliers
-
-Every run also times each `ry check` call. It records wall time, CPU time
-(user + system), and peak RSS per package and suite, plus that run's
-identity reports, in `ecosystem/.cache/timings/<corpus>/` (or `--timings
-DIR`). Timing stays out of the committed reports, so it cannot make `--check`
-nondeterministic, and the artifact is written before the gates run. To compare
-two ry revisions, run the same manifest once per binary and diff the
-artifacts:
-
-```sh
-RY_BINARY=/path/to/old/ry ecosystem/run.sh --check --timings /tmp/base
-RY_BINARY=/path/to/new/ry ecosystem/run.sh --check --timings /tmp/head
-python3 ecosystem/timing.py compare /tmp/base /tmp/head --top 10
-```
-
-An older binary fails `--check` on ledger drift. That is expected, and
-its timing artifact is still written. The comparison lists the largest relative
-slowdowns and speedups (by CPU time of the package-root check, skipping
-packages under `--min-seconds` in both runs) and the packages whose diagnostic
-set changed most. It exits 0 whatever it finds, and 2 on an incomplete or
-malformed artifact. Each side is one unpinned run, so rerun an
-outlier before treating it as a regression.

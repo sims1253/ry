@@ -1,3 +1,0 @@
-R/accessors-day.r:98:7 RY001
-R/guess.r:265:64 RY109
-R/parse.r:975:32 RY109

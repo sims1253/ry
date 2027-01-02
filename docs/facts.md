@@ -277,9 +277,6 @@ runtime read. Check the status of each record. A concrete scope-exit type
 cannot fill a gap in reference evidence, and a resolved reference alone does
 not establish that a rename or other edit is safe.
 
-See the [fixed coverage panel](corpus/reference-prefixes.md) for measured
-changes and unchanged real-source cases.
-
 ### Blocker provenance
 
 `blocker` explains a refusal; it never supplies a definition, type, or runtime

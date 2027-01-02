@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Integration test: the ecosystem drift detector must catch a corrupted
-# snapshot in the committed .txt report variant.
+# snapshot in the committed .root.txt report variant.
 #
-# Only .txt files are committed and tracked; .full.txt variants are
+# Only .root.txt files are committed and tracked; .full.txt variants are
 # gitignored and generated at runtime. This test corrupts the committed
-# .txt report and asserts --check exits non-zero.
+# .root.txt report and asserts --check exits non-zero.
 #
 # Requires: a built release binary, Rscript + jsonlite (same deps as run.sh).
 set -euo pipefail
@@ -22,7 +22,7 @@ run_sh="$root/ecosystem/run.sh"
 # first --check; current logic ignores it, so --check must still exit 0,
 # while a drift-check change that starts comparing .full.txt fails here on
 # any machine instead of surfacing only as a CI failure.
-sentinel="$reports_dir/glue.full.txt"
+sentinel="$reports_dir/glue.root.full.txt"
 printf 'POISONED_FULL_TXT_BASELINE\n' > "$sentinel"
 trap 'rm -f "$sentinel"' EXIT
 trap 'rm -f "$sentinel"; exit 130' INT TERM
@@ -35,9 +35,9 @@ trap - EXIT INT TERM
 
 fail=0
 
-# Only test the .txt variant — .full.txt files are gitignored and never
+# Only test the .root.txt variant — .full.txt files are gitignored and never
 # committed, so there is no committed baseline to drift against.
-variant="glue.txt"
+variant="glue.root.txt"
 path="$reports_dir/$variant"
 if [[ ! -f "$path" ]]; then
     echo "FAIL: expected report variant $variant does not exist"

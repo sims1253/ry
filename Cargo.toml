@@ -67,14 +67,24 @@ stacker = "0.1"
 # 0.3.0 includes cycle-safe deduplication and parser resource limits.
 rds2rust = "0.3.0"
 bzip2 = "0.6"
-flate2 = "1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 liblzma = { version = "0.4.8", default-features = false, features = ["static"] }
+
+# Line tables preserve file:line backtraces while cutting debuginfo size and
+# link time in local dev builds.
+[profile.dev]
+debug = "line-tables-only"
 
 # Optimize dependencies, not workspace crates, in dev builds. Tests spend
 # most of their time in tree-sitter and other dependencies, so this halves
 # `cargo test` while keeping debugging and incremental rebuilds unchanged.
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
+
+[profile.test]
+opt-level = 2
+debug = "line-tables-only"
 
 [profile.release]
 strip = "symbols"

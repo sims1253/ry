@@ -462,7 +462,7 @@ fn comment_span(comment: &ry_core::ast::Comment, src: &str, line_starts: &[usize
 
 /// Invalid native directives are reported at their comments. RY112 is
 /// emitted by the checker so CLI and LSP receive the same source finding.
-pub fn invalid_suppression_diagnostics(
+pub(crate) fn invalid_suppression_diagnostics(
     comments: &[ry_core::ast::Comment],
     src: &str,
     path: &str,
@@ -511,7 +511,7 @@ pub fn has_file_suppression_from_comments(comments: &[ry_core::ast::Comment]) ->
 
 /// Whether one of the per-line [`Suppression`] directives covers `diag`.
 /// Directive audit codes are always exempt.
-pub fn is_suppressed(diag: &Diagnostic, suppressions: &[Suppression]) -> bool {
+pub(crate) fn is_suppressed(diag: &Diagnostic, suppressions: &[Suppression]) -> bool {
     suppressions
         .iter()
         .any(|s| s.line == diag.span.line && s.suppresses(diag.code))

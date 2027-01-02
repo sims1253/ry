@@ -123,15 +123,31 @@ pub(crate) fn uri_to_path(uri: &Uri) -> String {
         .unwrap_or_else(|| uri.as_str().to_string())
 }
 
-/// Remove dot segments (`config/../config` becomes `config`) without
-/// touching the filesystem, as client event URIs do. Config anchors and
-/// watched config paths must match those clean absolute paths.
+/// Remove dot segments (`config/../config` becomes `config`) and Windows
+/// verbatim prefixes (`\\?\C:\...`, `\\?\UNC\...`) without touching the
+/// filesystem, matching the clean paths client event URIs report.
 pub(crate) fn normalize_path(path: &Path) -> PathBuf {
-    url::Url::from_file_path(path)
-        .ok()
-        .and_then(|uri| url::Url::parse(uri.as_str()).ok())
-        .and_then(|uri| uri.to_file_path().ok())
-        .unwrap_or_else(|| path.to_path_buf())
+    // Strip the verbatim prefix first: on Windows `Path::components` treats `.`
+    // and `..` inside `\\?\` paths as ordinary components, so normalizing before
+    // stripping would leave dot segments behind.
+    let plain = strip_windows_verbatim_prefix(path);
+    ry_core::normalize_lexical_path(&plain)
+}
+
+fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    const VERBATIM_UNC: &[u8] = br"\\?\unc\";
+    let Some(raw) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    if raw.len() >= VERBATIM_UNC.len()
+        && raw.as_bytes()[..VERBATIM_UNC.len()].eq_ignore_ascii_case(VERBATIM_UNC)
+    {
+        return PathBuf::from(format!(r"\\{}", &raw[VERBATIM_UNC.len()..]));
+    }
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    path.to_path_buf()
 }
 
 #[cfg(test)]
@@ -173,5 +189,27 @@ mod tests {
             Path::new("/cfg/ry.toml")
         };
         assert_eq!(normalize_path(raw), expected);
+    }
+
+    #[test]
+    fn strips_windows_verbatim_prefixes_case_insensitively() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\C:\work\base.json")),
+            Path::new(r"C:\work\base.json")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\server\share\base.json")),
+            Path::new(r"\\server\share\base.json")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\Unc\server\share\base.json")),
+            Path::new(r"\\server\share\base.json")
+        );
+        if cfg!(windows) {
+            assert_eq!(
+                normalize_path(Path::new(r"\\?\C:\cfg\..\cfg\ry.toml")),
+                Path::new(r"C:\cfg\ry.toml")
+            );
+        }
     }
 }

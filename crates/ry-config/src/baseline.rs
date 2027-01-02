@@ -1,11 +1,43 @@
 //! Baseline and severity-filter helpers shared between the CLI and the
 //! LSP server.
 
-use miette::{IntoDiagnostic, Result};
 use ry_core::BaselineDiagnostic;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, thiserror::Error)]
+pub enum BaselineError {
+    #[error("could not read baseline {}: {source}", path.display())]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("could not parse baseline {}: {source}", path.display())]
+    Parse {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error(
+        "unsupported baseline version {version} in {}; expected 1",
+        path.display()
+    )]
+    UnsupportedVersion { path: PathBuf, version: u32 },
+    #[error("could not serialize baseline {}: {source}", path.display())]
+    Serialize {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("could not write baseline {}: {source}", path.display())]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Baseline {
@@ -21,17 +53,21 @@ pub struct BaselineEntry {
     pub count: usize,
 }
 
-pub fn load_baseline(path: &Path) -> Result<Baseline> {
-    let contents = std::fs::read_to_string(path)
-        .map_err(|error| miette::miette!("could not read baseline {}: {error}", path.display()))?;
-    let baseline: Baseline = serde_json::from_str(&contents)
-        .map_err(|error| miette::miette!("could not parse baseline {}: {error}", path.display()))?;
+pub fn load_baseline(path: &Path) -> Result<Baseline, BaselineError> {
+    let contents = std::fs::read_to_string(path).map_err(|source| BaselineError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let baseline: Baseline =
+        serde_json::from_str(&contents).map_err(|source| BaselineError::Parse {
+            path: path.to_path_buf(),
+            source,
+        })?;
     if baseline.version != 1 {
-        return Err(miette::miette!(
-            "unsupported baseline version {} in {}; expected 1",
-            baseline.version,
-            path.display()
-        ));
+        return Err(BaselineError::UnsupportedVersion {
+            path: path.to_path_buf(),
+            version: baseline.version,
+        });
     }
     Ok(baseline)
 }
@@ -50,7 +86,7 @@ pub fn write_baseline_file<D: BaselineDiagnostic>(
     path: &Path,
     diagnostics: &[D],
     repo_root: Option<&Path>,
-) -> Result<()> {
+) -> Result<(), BaselineError> {
     let mut counts = std::collections::BTreeMap::new();
     for diagnostic in diagnostics {
         *counts
@@ -74,9 +110,15 @@ pub fn write_baseline_file<D: BaselineDiagnostic>(
         version: 1,
         entries,
     };
-    let contents = serde_json::to_string_pretty(&baseline).into_diagnostic()?;
-    std::fs::write(path, format!("{contents}\n"))
-        .map_err(|error| miette::miette!("could not write baseline {}: {error}", path.display()))
+    let contents =
+        serde_json::to_string_pretty(&baseline).map_err(|source| BaselineError::Serialize {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    std::fs::write(path, format!("{contents}\n")).map_err(|source| BaselineError::Write {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 pub fn subtract_baseline<D: BaselineDiagnostic>(

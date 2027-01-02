@@ -14,10 +14,6 @@ expression: rows
       line: 9
       message: "variable `undefined_thing` is not bound in this scope"
       severity: warning
-- case: formals replacement binds the names a placeholder closure reads
-  diagnostics: []
-- case: body replacement makes a placeholder closure opaque
-  diagnostics: []
 - case: formals replacement does not silence a same-named closure elsewhere
   diagnostics:
     - code: RY010
@@ -36,16 +32,12 @@ expression: rows
       line: 58
       message: "variable `undefined_name` is not bound in this scope"
       severity: warning
-- case: body replacement drops nested closure findings
-  diagnostics: []
 - case: formals replacement keeps a typed map error in the body
   diagnostics:
     - code: RY080
       line: 78
       message: "`map_dbl` requires a scalar `double` callback result, but the callback returns `character<len=1>`; R rejects this result"
       severity: error
-- case: body replacement drops a typed map error in the body
-  diagnostics: []
 - case: a rebind after formals replacement is a fresh closure
   diagnostics:
     - code: RY010
@@ -70,20 +62,6 @@ expression: rows
       line: 120
       message: "variable `undefined_name` is not bound in this scope"
       severity: warning
-- case: formals replacement inside local applies to the local closure
-  diagnostics: []
-- case: body replacement wins when formals replacement comes first
-  diagnostics: []
-- case: body replacement wins when formals replacement comes after
-  diagnostics: []
-- case: valid utf8 source has no encoding error
-  diagnostics: []
-- case: a byte order mark inside a string is an ordinary character
-  diagnostics: []
-- case: a byte order mark inside a comment is an ordinary character
-  diagnostics: []
-- case: an empty source is clean
-  diagnostics: []
 - case: a comparison directly inside length is flagged
   diagnostics:
     - code: RY093
@@ -222,10 +200,6 @@ expression: rows
       line: 200
       message: "`all()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always FALSE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `all(x > 1)`"
       severity: warning
-- case: comparisons that keep the any or all value are allowed
-  diagnostics: []
-- case: element level comparisons inside any and all are allowed
-  diagnostics: []
 - case: a local any is not assumed to return one logical
   diagnostics:
     - code: RY002
@@ -286,8 +260,6 @@ expression: rows
       line: 244
       message: "comparison is inside `length()`; compare `length(x)` instead"
       severity: warning
-- case: negation before a comparison negates the comparison
-  diagnostics: []
 - case: hasArg needs a formal of the enclosing function unless it has dots
   diagnostics:
     - code: RY096
@@ -312,38 +284,24 @@ expression: rows
       line: 268
       message: "variable `value` is not bound in this scope"
       severity: warning
-- case: "`$` on a local list partially matches a unique prefix"
-  diagnostics: []
 - case: "`$` with an ambiguous prefix is NULL"
   diagnostics:
     - code: RY040
       line: 284
       message: "arithmetic with `NULL` produces `numeric(0)`; the operand is known to be NULL"
       severity: error
-- case: "environment replacement hides the defining frame's NULL placeholder"
-  diagnostics: []
-- case: environment replacement reaches literals picked by an if value
-  diagnostics: []
 - case: without environment replacement the NULL placeholder is what R calls
   diagnostics:
     - code: RY070
       line: 317
       message: "could not find function `mkTheta` (bound here as `NULL`)"
       severity: error
-- case: environment replacement reaches literals bound in if and else branches
-  diagnostics: []
 - case: environment replacement after a rebind leaves the earlier closure checked
   diagnostics:
     - code: RY070
       line: 335
       message: "could not find function `mkTheta` (bound here as `NULL`)"
       severity: error
-- case: an assignment in a subscript of an opaque receiver binds in the frame
-  diagnostics: []
-- case: an assignment in a two-subscript index binds in the frame
-  diagnostics: []
-- case: an assignment in a matrix subscript binds at top level
-  diagnostics: []
 - case: a proven data.table keeps a subscript assignment in its own frame
   diagnostics:
     - code: RY010
@@ -362,8 +320,6 @@ expression: rows
       line: 382
       message: "cannot apply arithmetic op to `character` and `double`"
       severity: error
-- case: an assignment inside an if body of a subscript block binds in the frame
-  diagnostics: []
 - case: "`$` prefix on a tibble column subset is an undefined column"
   diagnostics:
     - code: RY060
@@ -384,12 +340,6 @@ expression: rows
       line: 406
       message: "$ operator is invalid for atomic vectors of mode `integer`"
       severity: error
-- case: "`$` prefix on a base data frame column subset partially matches"
-  diagnostics: []
-- case: "a project stopifnot is an ordinary call and narrows nothing (#933)"
-  diagnostics: []
-- case: "a project assert_that is an ordinary call and narrows nothing (#933)"
-  diagnostics: []
 - case: "a base stopifnot still narrows its subject (#933)"
   diagnostics:
     - code: RY040
@@ -402,10 +352,6 @@ expression: rows
       line: 431
       message: "variable `zz` is not bound in this scope"
       severity: warning
-- case: "comparison lints skip a project length or sqrt (#933)"
-  diagnostics: []
-- case: "a formal named nchar is not base nchar (#933)"
-  diagnostics: []
 - case: "comparison lints still fire on base length and sqrt (#933)"
   diagnostics:
     - code: RY093
@@ -416,18 +362,12 @@ expression: rows
       line: 445
       message: comparison directly inside a numeric math function is usually a parenthesization mistake; compare the math result instead
       severity: warning
-- case: "a stopifnot rebound to another function narrows nothing (#933)"
-  diagnostics: []
 - case: "an alias of base stopifnot still narrows (#933)"
   diagnostics:
     - code: RY040
       line: 455
       message: "cannot apply arithmetic op to `character` and `double`"
       severity: error
-- case: "a project identical is not base identical (#933)"
-  diagnostics: []
-- case: "a project with does not evaluate its expression in the data (#933)"
-  diagnostics: []
 - case: "a project library is an ordinary call (#933)"
   diagnostics:
     - code: RY040
@@ -452,12 +392,6 @@ expression: rows
       line: 484
       message: "cannot apply arithmetic op to `character` and `double`"
       severity: error
-- case: "a project mutate wrapper does not read the data's column types (#933)"
-  diagnostics: []
-- case: "a wrapper's unknown mask hides an enclosing mask's columns (#933)"
-  diagnostics: []
-- case: "data of unknown shape hides an enclosing mask's columns (#933)"
-  diagnostics: []
 - case: "a known inner column still overrides the enclosing mask (#933)"
   diagnostics:
     - code: RY040
@@ -476,32 +410,12 @@ expression: rows
       line: 517
       message: "cannot apply arithmetic op to `character` and `double`"
       severity: error
-- case: "a project assert_character_scalar narrows nothing (#933)"
-  diagnostics: []
-- case: "a backquoted head over a plain local binding is masked (#933)"
-  diagnostics: []
 - case: "calling a local bound to an arithmetic result (#972)"
   diagnostics:
     - code: RY070
       line: 531
       message: "could not find function `v` (bound here to an arithmetic result)"
       severity: error
-- case: "an arithmetic local does not hide a function of the same name (#972)"
-  diagnostics: []
-- case: "a local that may hold a function after a branch stays silent (#972)"
-  diagnostics: []
-- case: "a project Ops method may make arithmetic return a closure (#972)"
-  diagnostics: []
-- case: "a project S4 Arith method may make arithmetic return a closure (#972)"
-  diagnostics: []
-- case: "an arithmetic local leaves an enclosing closure of that name callable (#972)"
-  diagnostics: []
-- case: "an is.function guard keeps an arithmetic local's call silent (#972)"
-  diagnostics: []
-- case: "an arithmetic local does not let builtin stopifnot narrow (#972)"
-  diagnostics: []
-- case: "an indexed replacement may turn an arithmetic local into a closure (#972)"
-  diagnostics: []
 - case: "a class replacement leaves an arithmetic local non-callable (#972)"
   diagnostics:
     - code: RY070
@@ -514,19 +428,3 @@ expression: rows
       line: 586
       message: "could not find function `v` (bound here to an arithmetic result)"
       severity: error
-- case: "a forced default may rebind an arithmetic local (#972)"
-  diagnostics: []
-- case: "a frame-reflective call may rebind an arithmetic local (#972)"
-  diagnostics: []
-- case: "an R6 method's forced default or reflective call may rebind an arithmetic local (#972)"
-  diagnostics: []
-- case: "a dynamically registered S3 method may make arithmetic return a closure (#972)"
-  diagnostics: []
-- case: "a top-level installer may rebind an arithmetic global (#972)"
-  diagnostics: []
-- case: "an on.exit call sees a later rebinding of an arithmetic local (#972)"
-  diagnostics: []
-- case: "a local helper may rebind an arithmetic local in its caller's frame (#972)"
-  diagnostics: []
-- case: "a rebound arithmetic operator may return a closure (#972)"
-  diagnostics: []

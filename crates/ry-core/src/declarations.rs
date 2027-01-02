@@ -3,9 +3,34 @@
 //! This is deliberately separate from `RType`: an inferred value is evidence
 //! about one program point, while a declaration is an author's constraint.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use crate::Span;
+
+/// Format `value` as an RFC 8259 JSON string literal, matching
+/// `serde_json::to_string(&str)` byte-for-byte without pulling `serde_json`
+/// into `ry-core`.
+fn json_quote(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
 
 const MAX_DECLARATION_BYTES: usize = 4096;
 const MAX_DECLARATION_DEPTH: usize = 16;
@@ -183,10 +208,7 @@ impl TypeExpr {
                         "class name must be nonempty and at most 256 bytes".into(),
                     ));
                 }
-                format!(
-                    "class[{}]",
-                    serde_json::to_string(name).expect("string serializes")
-                )
+                format!("class[{}]", json_quote(name))
             }
             Self::ClassPrefix(names) => {
                 if names.is_empty() || names.len() > MAX_CLASS_PREFIX_LEN {
@@ -201,7 +223,7 @@ impl TypeExpr {
                             "class name must be nonempty and at most 256 bytes".into(),
                         ));
                     }
-                    rendered.push(serde_json::to_string(name).expect("string serializes"));
+                    rendered.push(json_quote(name));
                 }
                 format!("class_prefix[{}]", rendered.join(", "))
             }
@@ -211,10 +233,7 @@ impl TypeExpr {
                         "class name must be nonempty and at most 256 bytes".into(),
                     ));
                 }
-                format!(
-                    "class_contains[{}]",
-                    serde_json::to_string(name).expect("string serializes")
-                )
+                format!("class_contains[{}]", json_quote(name))
             }
             Self::Enum(values) => {
                 let mut rendered = Vec::with_capacity(values.len());
@@ -224,7 +243,7 @@ impl TypeExpr {
                             "enum value must be at most 256 bytes".into(),
                         ));
                     }
-                    rendered.push(serde_json::to_string(value).expect("string serializes"));
+                    rendered.push(json_quote(value));
                 }
                 format!("enum[{}]", rendered.join(", "))
             }
@@ -331,7 +350,7 @@ impl DeclaredSignature {
             text.push('/');
             text.push_str(parameter.evaluation.name());
             text.push(' ');
-            text.push_str(&serde_json::to_string(&parameter.name).expect("string serializes"));
+            text.push_str(&json_quote(&parameter.name));
             text.push_str(": ");
             text.push_str(&match &parameter.constraint {
                 Some(constraint) => constraint.canonical()?,
@@ -808,5 +827,19 @@ mod tests {
         let too_many_enums =
             TypeExpr::Enum((0..=MAX_ENUM_VALUES).map(|i| format!("v{i}")).collect());
         assert!(is_resource_limit(too_many_enums.canonical()));
+    }
+
+    #[test]
+    fn json_quote_matches_rfc8259_escaping() {
+        assert_eq!(json_quote(""), "\"\"");
+        assert_eq!(json_quote("plain/text"), "\"plain/text\"");
+        assert_eq!(json_quote("a\"b\\c"), r#""a\"b\\c""#);
+        assert_eq!(json_quote("\x08\x0c\n\r\t"), r#""\b\f\n\r\t""#);
+        assert_eq!(
+            json_quote("\x00\x01\x07\x0b\x0e\x1b\x1f"),
+            r#""\u0000\u0001\u0007\u000b\u000e\u001b\u001f""#
+        );
+        // DEL (0x7f) and non-ASCII UTF-8 pass through verbatim, matching serde_json.
+        assert_eq!(json_quote("\x7f café 日本語 😀"), "\"\x7f café 日本語 😀\"");
     }
 }

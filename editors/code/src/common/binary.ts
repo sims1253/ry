@@ -12,8 +12,9 @@
  * and `importStrategy`.
  */
 
+import { execFile } from "child_process";
 import * as path from "path";
-import { runBinary } from "./process";
+import { promisify } from "util";
 import * as fs from "fs";
 import { BUNDLED_RY_EXECUTABLE, RY_BINARY_NAME } from "./constants";
 import {
@@ -23,6 +24,8 @@ import {
   versionToString,
 } from "./version";
 import { ISettings } from "./settings";
+
+const execFileAsync = promisify(execFile);
 
 export interface ResolvedBinary {
   path: string;
@@ -103,11 +106,11 @@ export async function getRyVersion(
   binaryPath: string,
 ): Promise<VersionInfo | undefined> {
   try {
-    const { stdout } = await runBinary(binaryPath, [
-      "version",
-      "--output-format",
-      "json",
-    ]);
+    const { stdout } = await execFileAsync(
+      binaryPath,
+      ["version", "--output-format", "json"],
+      { encoding: "utf-8", timeout: 5000 },
+    );
     const { version } = JSON.parse(stdout);
     return typeof version === "string" ? versionFromString(version) : undefined;
   } catch {

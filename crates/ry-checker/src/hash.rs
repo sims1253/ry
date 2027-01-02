@@ -14,17 +14,17 @@ use super::*;
 /// Lookup results are identical to any other hasher, and diagnostics
 /// are order-sorted before printing, so observable behavior is
 /// unchanged.
-pub use ry_typeshed::FxHasher;
+pub(crate) use ry_typeshed::FxHasher;
 
 /// Map/set aliases with [`FxHasher`]; see the hasher's doc comment for
 /// why the checker uses them for identifier-keyed collections.
-pub type FxMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<FxHasher>>;
+pub(crate) type FxMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<FxHasher>>;
 
-pub type FxSet<K> = HashSet<K, std::hash::BuildHasherDefault<FxHasher>>;
+pub(crate) type FxSet<K> = HashSet<K, std::hash::BuildHasherDefault<FxHasher>>;
 
 /// A persistent [`FxMap`]: `clone` is O(1) and shares structure, so entering
 /// a child frame does not copy every enclosing binding (issue #697).
-pub type PersistentMap<K, V> = imbl::GenericHashMap<
+pub(crate) type PersistentMap<K, V> = imbl::GenericHashMap<
     K,
     V,
     std::hash::BuildHasherDefault<FxHasher>,

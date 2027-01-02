@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ry_config::{Baseline, CliOverrides, Config, ConfigError, Excludes};
+use ry_config::{Baseline, BaselineError, CliOverrides, Config, ConfigError, Excludes};
 
 /// Package stubs from the configured typeshed directories, by package name.
 pub type UserStubs = BTreeMap<String, ry_typeshed::Typeshed>;
@@ -55,7 +55,7 @@ pub enum SessionProblem {
     /// were kept.
     StubsRetained,
     Baseline {
-        error: miette::Report,
+        error: BaselineError,
         /// The baseline came from [`SessionSpec::overrides`].
         explicit: bool,
     },

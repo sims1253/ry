@@ -72,13 +72,3 @@ expression: rows
       line: 38
       message: "`if` condition is always `NA`; R errors on an `NA` condition"
       severity: warning
-- case: an is.na guard is the idiom and stays silent
-  diagnostics: []
-- case: isTRUE absorbs a possible NA and stays silent
-  diagnostics: []
-- case: "a binding to NA is not proof, because replacement can repair it"
-  diagnostics: []
-- case: NaN compared as a string is not an NA proof
-  diagnostics: []
-- case: any with na.rm removes the NA instead of propagating it
-  diagnostics: []

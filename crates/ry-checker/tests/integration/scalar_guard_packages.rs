@@ -5,7 +5,7 @@
 //! was dead code in package mode and 46 corpus guards warned. These
 //! fixtures pin the four resolution toggles from the issue plus the
 //! dispatch and reassignment refusals recorded in docs/scalar-guards.md.
-mod common;
+use crate::common;
 
 const GUARD_SOURCE: &str = r#"
 probe <- function(x) length(x) == 1L && x == ""

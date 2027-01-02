@@ -1,10 +1,13 @@
 //! Session plumbing and the CLI/LSP comparison helpers the LSP integration
-//! tests share. `server_replay.rs` includes this module too.
+//! tests share.
 
 use ry_testkit::LspSession;
-use ry_testkit::{ObservedPosition, PositionEncoding, normalize_path, normalize_position};
+pub use ry_testkit::{
+    Published, published_from_cli_value, published_from_lsp, published_from_lsp_diagnostics,
+    ry_binary,
+};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
@@ -205,109 +208,10 @@ pub fn sync_barrier(session: &mut ClientSession, uri: &str) {
 // CLI/LSP comparison
 // ──────────────────────────────────────────────────────────────────────────
 
-/// A diagnostic normalized to file-relative coordinates so CLI and LSP
-/// output can be compared item by item.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Published {
-    pub path: String,
-    pub code: String,
-    pub severity: String,
-    pub message: String,
-    pub line: u32,
-    pub byte_column: u32,
-}
-
-/// The workspace root (this crate's parent's parent), where `target/`
-/// and the cargo invocations live.
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap()
-}
-
-/// Build the production `ry` binary once per test process and return the
-/// path Cargo reports for it.
-///
-/// The path comes from Cargo's JSON artifact messages rather than a
-/// hardcoded `target/debug/ry`, so it stays correct when artifacts land
-/// elsewhere: a custom `CARGO_TARGET_DIR` (relative or absolute), a
-/// `[build] target-dir` in a Cargo config, or a platform executable
-/// suffix (`ry.exe` on Windows).
-pub fn ry_binary() -> PathBuf {
-    static BINARY: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    BINARY
-        .get_or_init(|| {
-            let output = Command::new(env!("CARGO"))
-                .current_dir(workspace_root())
-                .args(["build", "--quiet", "-p", "ry-cli", "--message-format=json"])
-                .output()
-                .expect("build the production ry binary for the protocol gate");
-            assert!(
-                output.status.success(),
-                "building the production ry binary failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            ry_executable_from_cargo_json(&output.stdout)
-                .expect("cargo must report the ry binary artifact")
-        })
-        .clone()
-}
-
-/// Extract the `ry` executable's path from `cargo build
-/// --message-format=json` stdout. Dependency artifacts report a null
-/// `executable` and are skipped. A relative path is anchored at the
-/// workspace root, where the build ran, not at the test's working
-/// directory.
-fn ry_executable_from_cargo_json(stdout: &[u8]) -> Option<PathBuf> {
-    let stdout = std::str::from_utf8(stdout).ok()?;
-    let artifact = stdout
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find(|msg| {
-            msg["reason"] == "compiler-artifact"
-                && msg["target"]["name"] == "ry"
-                && msg["target"]["kind"][0] == "bin"
-                && msg["executable"].is_string()
-        })?;
-    let path = PathBuf::from(artifact["executable"].as_str()?);
-    Some(if path.is_absolute() {
-        path
-    } else {
-        workspace_root().join(path)
-    })
-}
-
 /// Percent-encoded `file://` URI for `path` (the testkit encoder, which
 /// the server itself accepts).
 pub fn file_uri(path: &Path) -> String {
     ry_testkit::file_uri(path).unwrap()
-}
-
-/// Convert one `ry check --output-format json` entry into a `Published`
-/// with byte columns, relative to `root`.
-pub fn published_from_cli_value(value: &Value, root: &Path) -> Published {
-    let path = value["path"].as_str().unwrap();
-    let relative = normalize_path(Path::new(path), root);
-    let relative = relative.trim_prefix("./").to_string();
-    // Lossy, because a finding can sit in a file that is not UTF-8.
-    let source = std::fs::read(root.join(&relative))
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        .unwrap_or_default();
-    let scalar = ObservedPosition {
-        line: value["line"].as_u64().unwrap() as u32 - 1,
-        character: value["column"].as_u64().unwrap() as u32 - 1,
-        encoding: PositionEncoding::UnicodeScalar,
-    };
-    let position = normalize_position(&source, &scalar).unwrap();
-    Published {
-        path: relative,
-        code: value["code"].as_str().unwrap_or("").to_string(),
-        severity: value["severity"].as_str().unwrap_or("").to_string(),
-        message: value["message"].as_str().unwrap_or("").to_string(),
-        line: position.line,
-        byte_column: position.character,
-    }
 }
 
 /// Run `ry check --output-format json <extra> <target>` in `root` and return
@@ -338,58 +242,4 @@ pub fn cli_diagnostics(
         .collect();
     diagnostics.sort();
     diagnostics
-}
-
-/// Normalize an LSP `diagnostics` array for `relative`/`source` into sorted
-/// `Published` entries so comparison is order-independent.
-pub fn published_from_lsp_diagnostics(
-    diagnostics: &[Value],
-    relative: &str,
-    source: &str,
-) -> Vec<Published> {
-    let mut diags: Vec<_> = diagnostics
-        .iter()
-        .map(|value| {
-            let start = &value["range"]["start"];
-            let position = normalize_position(
-                source,
-                &ObservedPosition {
-                    line: start["line"].as_u64().unwrap_or(0) as u32,
-                    character: start["character"].as_u64().unwrap_or(0) as u32,
-                    encoding: PositionEncoding::Utf16,
-                },
-            )
-            .expect("diagnostic start position must normalize");
-            Published {
-                path: relative.to_string(),
-                code: value["code"].as_str().unwrap_or("").to_string(),
-                severity: match value["severity"].as_u64() {
-                    Some(1) => "error",
-                    Some(2) => "warning",
-                    Some(3) => "info",
-                    Some(4) => "hint",
-                    _ => "unknown",
-                }
-                .to_string(),
-                message: value["message"].as_str().unwrap_or("").to_string(),
-                line: position.line,
-                byte_column: position.character,
-            }
-        })
-        .collect();
-    diags.sort();
-    diags
-}
-
-/// Normalize an LSP `publishDiagnostics` message into sorted `Published`
-/// entries so comparison is order-independent.
-pub fn published_from_lsp(message: &Value, path: &Path, root: &Path) -> Vec<Published> {
-    let relative = normalize_path(path, root);
-    let source = std::fs::read_to_string(path).unwrap_or_default();
-    let diagnostics = message
-        .pointer("/params/diagnostics")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-    published_from_lsp_diagnostics(diagnostics, &relative, &source)
 }

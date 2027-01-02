@@ -1,4 +1,3 @@
-import { errorMessage } from "./errors";
 import * as vscode from "vscode";
 import { type OutputChannel } from "vscode";
 import { type LanguageClientOptions, State } from "vscode-languageclient";
@@ -106,11 +105,14 @@ export async function startServer(
     try {
       await newLSClient.dispose();
     } catch (cleanupError) {
-      logger.error(`Server cleanup failed: ${errorMessage(cleanupError)}`);
+      const cleanupMessage =
+        cleanupError instanceof Error
+          ? cleanupError.message
+          : String(cleanupError);
+      logger.error(`Server cleanup failed: ${cleanupMessage}`);
     }
-    throw new Error(
-      `Server failed to start at ${binaryPath}: ${errorMessage(error)}`,
-    );
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Server failed to start at ${binaryPath}: ${message}`);
   }
   return newLSClient;
 }

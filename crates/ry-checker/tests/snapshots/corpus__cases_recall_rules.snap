@@ -44,28 +44,12 @@ expression: rows
       line: 37
       message: "`<-` inside `list()` assigns `nm` and leaves the element unnamed; write `nm = ...` to name it"
       severity: warning
-- case: "RY102: lone right assignment in list() is silent"
-  diagnostics: []
-- case: "RY102: lone left assignment in list() is silent"
-  diagnostics: []
 - case: "RY102: assign-and-append inside c() is silent"
   diagnostics:
     - code: RY010
       line: 53
       message: "variable `out` is not bound in this scope"
       severity: warning
-- case: "RY102: correct element naming is silent"
-  diagnostics: []
-- case: "RY102: equality test argument is silent"
-  diagnostics: []
-- case: "RY102: assignment inside local() is silent"
-  diagnostics: []
-- case: "RY102: assignment argument to a user function is silent"
-  diagnostics: []
-- case: "RY102: super assignment inside list() is silent"
-  diagnostics: []
-- case: "RY102: replacement assignment inside list() is silent"
-  diagnostics: []
 - case: "RY103: class() equality in an if condition"
   diagnostics:
     - code: RY103
@@ -96,16 +80,6 @@ expression: rows
       line: 106
       message: "`class()` returns a character vector, so this comparison is not length-1 for a multi-class object and the enclosing condition errors; use `!inherits(x, \"tbl\")`"
       severity: warning
-- case: "RY103: inherits() is silent"
-  diagnostics: []
-- case: "RY103: class(x)[1] comparison is silent"
-  diagnostics: []
-- case: "RY103: vectorised class() comparison outside a condition is silent"
-  diagnostics: []
-- case: "RY103: class() comparison inside any() is silent"
-  diagnostics: []
-- case: "RY103: class() comparison under elementwise & is silent"
-  diagnostics: []
 - case: "RY105: length of a scalar reduction compared with zero"
   diagnostics:
     - code: RY105
@@ -118,60 +92,24 @@ expression: rows
       line: 141
       message: "`n` is a length-1 integer, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
-- case: "RY105: classed scalar local is silent"
-  diagnostics: []
-- case: "RY105: reduction of a classed local is silent"
-  diagnostics: []
-- case: "RY105: reduction of an inline classed value is silent"
-  diagnostics: []
-- case: "RY105: reduction of a parameter with a scalar default is silent"
-  diagnostics: []
-- case: "RY105: reduction of a masked operator result is silent"
-  diagnostics: []
-- case: "RY105: scalar with a computed class is silent"
-  diagnostics: []
-- case: "RY105: masked length() is silent"
-  diagnostics: []
-- case: "RY105: length of a plain vector parameter is silent"
-  diagnostics: []
 - case: "RY105: classless scalar local compared with zero"
   diagnostics:
     - code: RY105
       line: 197
       message: "`x` is a length-1 integer, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
-- case: "RY105: parameter with a scalar default is silent"
-  diagnostics: []
-- case: "RY105: non-literal bound is silent"
-  diagnostics: []
-- case: "RY105: file.path() with a vector argument is silent"
-  diagnostics: []
-- case: "RY105: file.path() with an empty argument is silent"
-  diagnostics: []
 - case: "RY105: file.path() of scalar literals through a binding"
   diagnostics:
     - code: RY105
       line: 227
       message: "`p` is a length-1 character, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
-- case: "RY105: seq_len() of a runtime row count is silent"
-  diagnostics: []
-- case: "RY105: seq_len() of a parameter is silent"
-  diagnostics: []
-- case: "RY105: seq_len() of a literal count is silent"
-  diagnostics: []
 - case: "RY105: subset of an empty atomic vector has length one"
   diagnostics:
     - code: RY105
       line: 253
       message: "`first` is a length-1 character, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
-- case: "RY105: subset of an empty list is silent"
-  diagnostics: []
-- case: "RY105: subset of a list parameter default is silent"
-  diagnostics: []
-- case: "RY105: length equal to one is silent"
-  diagnostics: []
 - case: "RY105: length greater than a negative bound"
   diagnostics:
     - code: RY105
@@ -214,26 +152,12 @@ expression: rows
       line: 305
       message: "`sum()` always returns a single value, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
-- case: "RY105: positive bound is silent"
-  diagnostics: []
-- case: "RY105: equality with one is silent"
-  diagnostics: []
-- case: "RY105: plus-spelled positive bound is silent"
-  diagnostics: []
 - case: "RY105: plus-spelled zero bound"
   diagnostics:
     - code: RY105
       line: 322
       message: "`sum()` always returns a single value, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
-- case: "RY105: which.max() is silent"
-  diagnostics: []
-- case: "RY105: which.min() is silent"
-  diagnostics: []
-- case: "RY105: locally redefined sum() is silent"
-  diagnostics: []
-- case: "RY105: locally redefined any() is silent"
-  diagnostics: []
 - case: "RY107: any() equal to zero negates the result"
   diagnostics:
     - code: RY107
@@ -336,20 +260,6 @@ expression: rows
       line: 414
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always TRUE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `any(x > -0.5)`"
       severity: warning
-- case: "RY107: classed local argument is silent"
-  diagnostics: []
-- case: "RY107: Summary group method makes the comparison meaningful"
-  diagnostics: []
-- case: "RY107: inline classed argument is silent"
-  diagnostics: []
-- case: "RY107: factor argument is silent"
-  diagnostics: []
-- case: "RY107: S4 object argument is silent"
-  diagnostics: []
-- case: "RY107: argument with a class() replacement is silent"
-  diagnostics: []
-- case: "RY107: parameter proven classed by inherits() is silent"
-  diagnostics: []
 - case: "RY107: literal vector argument"
   diagnostics:
     - code: RY107
@@ -374,42 +284,12 @@ expression: rows
       line: 468
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is TRUE exactly when the call is FALSE (`NA` when it is `NA`); the comparison was probably meant for the elements: `any(x == 0)`"
       severity: warning
-- case: "RY107: negated power bound is silent"
-  diagnostics: []
-- case: "RY107: subtraction bound is silent"
-  diagnostics: []
 - case: "RY107: plus-spelled literal bound"
   diagnostics:
     - code: RY107
       line: 483
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is always FALSE when the base result is not `NA` (an `NA` result compares as `NA`); the comparison was probably meant for the elements: `any(x > 2)`"
       severity: warning
-- case: "RY107: plus over a parameter is silent"
-  diagnostics: []
-- case: "RY107: any() equal to one is silent"
-  diagnostics: []
-- case: "RY107: any() not equal to zero is silent"
-  diagnostics: []
-- case: "RY107: any() greater than zero is silent"
-  diagnostics: []
-- case: "RY107: all() at least one is silent"
-  diagnostics: []
-- case: "RY107: diffobj negated all() equal to one is silent"
-  diagnostics: []
-- case: "RY107: comparison inside any() is silent"
-  diagnostics: []
-- case: "RY107: comparison inside all() is silent"
-  diagnostics: []
-- case: "RY107: any() with na.rm is silent"
-  diagnostics: []
-- case: "RY107: comparison with a parameter is silent"
-  diagnostics: []
-- case: "RY107: comparison with a call is silent"
-  diagnostics: []
-- case: "RY107: comparison with a logical literal is silent"
-  diagnostics: []
-- case: "RY107: comparison of any() with all() is silent"
-  diagnostics: []
 - case: "RY107: locally redefined any() is silent"
   diagnostics:
     - code: RY002
@@ -422,8 +302,6 @@ expression: rows
       line: 551
       message: "`any()` returns a length-1 logical unless an `any`/`all` or `Summary`-group method dispatches, so this comparison is TRUE exactly when the call is FALSE (`NA` when it is `NA`); the comparison was probably meant for the elements: `any(v == 0)`"
       severity: warning
-- case: "RY107: foreign-qualified any() is silent"
-  diagnostics: []
 - case: "RY107: comparison inside length() is left to RY093"
   diagnostics:
     - code: RY093
@@ -450,12 +328,6 @@ expression: rows
       line: 567
       message: "`any()` always returns a single value, so `length(...)` is 1 here and this length guard is always TRUE"
       severity: warning
-- case: negation before >= is not diagnosed
-  diagnostics: []
-- case: negation before == is not diagnosed
-  diagnostics: []
-- case: negation before a comparison of a call is not diagnosed
-  diagnostics: []
 - case: "RY127: nested list(rep()) appended to a flat list through a $ receiver"
   diagnostics:
     - code: RY127
@@ -468,46 +340,18 @@ expression: rows
       line: 593
       message: "`list(rep(...))` inside `append()` contributes one element holding the whole repeated vector, not one flat element per repetition; write `rep(list(...), n)` for flat elements"
       severity: warning
-- case: "RY127: the flat rep(list()) form is silent"
-  diagnostics: []
-- case: "RY127: standalone list(rep()) outside c()/append() is silent"
-  diagnostics: []
-- case: "RY127: a count proven to be 1 is silent"
-  diagnostics: []
-- case: "RY127: a repeated list value is silent"
-  diagnostics: []
-- case: "RY127: an unknown repeated value is silent"
-  diagnostics: []
-- case: "RY127: a masked rep() is silent"
-  diagnostics: []
-- case: "RY127: recursive c() is silent"
-  diagnostics: []
-- case: "RY127: heterogeneous sibling elements are silent"
-  diagnostics: []
-- case: "RY127: a classed $ receiver is silent"
-  diagnostics: []
 - case: "RY127: a plain rep() sibling still proves flat elements"
   diagnostics:
     - code: RY127
       line: 644
       message: "`list(rep(...))` inside `c()` contributes one element holding the whole repeated vector, not one flat element per repetition; write `rep(list(...), n)` for flat elements"
       severity: warning
-- case: "RY127: a classed first sibling may dispatch c() and is silent"
-  diagnostics: []
-- case: "RY127: an unproven sibling rep count establishes nothing"
-  diagnostics: []
 - case: "RY127: sibling length.out overrides a zero times"
   diagnostics:
     - code: RY127
       line: 658
       message: "`list(rep(...))` inside `c()` contributes one element holding the whole repeated vector, not one flat element per repetition; write `rep(list(...), n)` for flat elements"
       severity: warning
-- case: "RY127: sibling length.out zero contributes nothing"
-  diagnostics: []
-- case: "RY127: unproven sibling length.out establishes nothing"
-  diagnostics: []
-- case: "RY127: a named \"[[02]]\" key does not shadow positional [[2]]"
-  diagnostics: []
 - case: "RY127: positional [[2]] past a named \"[[02]]\" key still proves"
   diagnostics:
     - code: RY127
@@ -520,8 +364,6 @@ expression: rows
       line: 681
       message: "`list(rep(...))` inside `c()` contributes one element holding the whole repeated vector, not one flat element per repetition; write `rep(list(...), n)` for flat elements"
       severity: warning
-- case: "RY127: mixed named/unnamed schema keys are not positions"
-  diagnostics: []
 - case: "RY127: the unnamed tail of a mixed list peeks by position"
   diagnostics:
     - code: RY127
@@ -540,8 +382,6 @@ expression: rows
       line: 699
       message: "`nrow` is proven negative, so `diag()` errors with \"invalid 'nrow' value (< 0)\" before any matrix is built"
       severity: error
-- case: "RY128: entries mode and vector diagonals stay silent"
-  diagnostics: []
 - case: "RY002: a length lower bound from joined branches reaches the condition"
   diagnostics:
     - code: RY002
@@ -560,5 +400,3 @@ expression: rows
       line: 719
       message: "`switch` EXPR is `opaque<len=2+>:?`, which is not a length-1 vector; R errors with \"EXPR must be a length 1 vector\""
       severity: warning
-- case: "RY001: weaker or rebound length guards stay silent"
-  diagnostics: []

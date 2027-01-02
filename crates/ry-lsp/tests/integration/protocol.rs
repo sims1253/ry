@@ -1,6 +1,6 @@
 //! The editor publishes what `ry check` reports for the same file.
 
-use ry_testkit::{FixtureProject, JsonRpcProcess};
+use ry_testkit::{FixtureProject, LspSession};
 use serde_json::{Value, json};
 use std::process::Command;
 
@@ -292,11 +292,11 @@ fn cross_mode_subprocess_framing_survives_multi_round_exchange() {
     let fixture = FixtureProject::from_fixture("shared").unwrap();
     let mut command = Command::new(ry_binary());
     command.arg("server").current_dir(fixture.root());
-    let mut client = JsonRpcProcess::spawn(&mut command).unwrap();
+    let mut session = LspSession::spawn_process(&mut command).unwrap();
     let root_uri = file_uri(fixture.root());
 
     // Round 1: initialize request → response.
-    let init_id = client
+    let init_result = session
         .request(
             "initialize",
             json!({
@@ -310,37 +310,17 @@ fn cross_mode_subprocess_framing_survives_multi_round_exchange() {
             }),
         )
         .unwrap();
-    let init_response = client
-        .receive_until(|m| m.get("id") == Some(&json!(init_id)), 8)
-        .unwrap();
-    assert_eq!(
-        init_response.pointer("/result/serverInfo/name"),
-        Some(&json!("ry")),
-    );
+    assert_eq!(init_result.pointer("/serverInfo/name"), Some(&json!("ry")));
 
     // Round 2: initialized notification (no response expected), then
     // didOpen → publishDiagnostics notification.
-    client.notify("initialized", json!({})).unwrap();
+    session.notify("initialized", json!({})).unwrap();
     let path = fixture.path("R/diagnostic.R");
     let uri = file_uri(&path);
     let text = std::fs::read_to_string(&path).unwrap();
-    client
-        .notify(
-            "textDocument/didOpen",
-            json!({"textDocument": {
-                "uri": uri, "languageId": "r", "version": 1, "text": text
-            }}),
-        )
-        .unwrap();
-    let publish = client
-        .receive_until(
-            |m| {
-                m.get("method") == Some(&json!("textDocument/publishDiagnostics"))
-                    && m.pointer("/params/uri") == Some(&json!(uri))
-            },
-            64,
-        )
-        .unwrap();
+    let mark = session.publication_mark();
+    session.open(&uri, 1, &text).unwrap();
+    let publish = session.published_diagnostics_after(&uri, mark).unwrap();
     // The diagnostics array must be present and well-formed (framing
     // correctness implies the full array survived intact).
     assert!(
@@ -349,13 +329,11 @@ fn cross_mode_subprocess_framing_survives_multi_round_exchange() {
     );
 
     // Round 3: shutdown request → response, then exit notification.
-    let shutdown_id = client.request_without_params("shutdown").unwrap();
-    let shutdown_response = client
-        .receive_until(|m| m.get("id") == Some(&json!(shutdown_id)), 8)
-        .unwrap();
-    assert_eq!(shutdown_response["result"], Value::Null);
-    client.notify("exit", Value::Null).unwrap();
-    let status = client
+    let shutdown_id = session.start_request_without_params("shutdown").unwrap();
+    let shutdown_result = session.response("shutdown", shutdown_id).unwrap();
+    assert_eq!(shutdown_result, Value::Null);
+    session.notify("exit", Value::Null).unwrap();
+    let status = session
         .wait_for_exit(std::time::Duration::from_secs(5))
         .unwrap();
     assert!(status.success(), "server exited with {status}");

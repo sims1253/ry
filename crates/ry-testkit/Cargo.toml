@@ -9,6 +9,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+ry-core = { path = "../ry-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

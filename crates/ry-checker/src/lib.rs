@@ -64,17 +64,18 @@ mod value_origin;
 pub use declaration_check::append_diagnostics as append_declaration_diagnostics;
 pub use declaration_check::{DeclarationFinding, DeclarationFindingKind};
 pub(crate) use fn_table::*;
-pub use hash::*;
+pub(crate) use hash::*;
 pub use project::Project;
 pub use scope::*;
 use subassign::*;
 // Re-export the diagnostic data types and suppression helpers at the
 // crate root for back-compat (callers and tests reference
 // `ry_checker::{Severity, Diagnostic, ...}` directly).
+pub(crate) use diagnostics::is_suppressed;
 pub use diagnostics::{
     Confidence, Diagnostic, MAX_RELATED, Related, Severity, SeverityFilter, Suppression,
     SuppressionKind, SuppressionOrigin, apply_filter_to_diagnostics,
-    filter_suppressed_with_comments, has_file_suppression_from_comments, is_suppressed,
+    filter_suppressed_with_comments, has_file_suppression_from_comments,
     parse_suppressions_from_comments,
 };
 pub use fixes::{Applicability, Edit, Fix};
@@ -85,7 +86,7 @@ pub use post_process::PostProcess;
 
 /// Build a [`SeverityFilter`] from the `error`, `warn`, and `ignore`
 /// rule lists in a config.
-pub fn build_filter(error: &[String], warn: &[String], ignore: &[String]) -> SeverityFilter {
+fn build_filter(error: &[String], warn: &[String], ignore: &[String]) -> SeverityFilter {
     let mut f = SeverityFilter::default();
     for e in error {
         f.add_error(e);
@@ -559,7 +560,7 @@ pub struct Checker {
     journal_branches: bool,
     pub(crate) loop_frames: Vec<infer::loops::LoopExitFrame>,
     typeshed: BaseTypeshed,
-    user_stubs: Arc<BTreeMap<String, Typeshed>>,
+    pub(crate) user_stubs: Arc<BTreeMap<String, Typeshed>>,
     user_stubs_have_network_call: bool,
     user_stubs_have_format_template: bool,
     box_modules: Arc<box_imports::BoxModules>,
@@ -2012,14 +2013,6 @@ impl Checker {
 
     pub(crate) fn package_is_known(&self, package: &str) -> bool {
         ry_typeshed::has_user_stub(&self.user_stubs, package) || is_known_package(package)
-    }
-
-    pub(crate) fn package_is_partial(&self, package: &str) -> bool {
-        ry_typeshed::package_is_partial(&self.user_stubs, package)
-    }
-
-    pub(crate) fn package_has_complete_exports(&self, package: &str) -> bool {
-        ry_typeshed::package_has_complete_exports(&self.user_stubs, package)
     }
 
     /// All package names with typeshed signatures, in a fixed order: the

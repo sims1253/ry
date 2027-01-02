@@ -23,7 +23,7 @@ enum HeaderError {
 
 /// Report extensions. Like knitr, matching ignores ASCII case, so
 /// `report.RMD` and `report.Qmd` are reports too.
-pub const REPORT_EXTENSIONS: &[&str] = &["rmd", "qmd"];
+pub(crate) const REPORT_EXTENSIONS: &[&str] = &["rmd", "qmd"];
 
 pub fn is_report_path(path: &Path) -> bool {
     path.extension()

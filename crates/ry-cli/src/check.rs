@@ -135,7 +135,7 @@ pub(crate) fn run_check(
             SessionProblem::StubsRetained => {}
             SessionProblem::Baseline { error, explicit } => {
                 if explicit {
-                    return Err(error);
+                    return Err(miette::miette!("{error}"));
                 }
                 crate::eprintln_safe!("ry: warning: {error}");
             }
@@ -317,7 +317,8 @@ pub(crate) fn run_check(
     // parse errors do, even when every discovered file checks clean.
     result.discovery_errors = scan.read_errors.len();
     if let Some(path) = write_baseline.as_deref() {
-        config::write_baseline_file(path, &result.diagnostics, state.config_root())?;
+        config::write_baseline_file(path, &result.diagnostics, state.config_root())
+            .map_err(|error| miette::miette!("{error}"))?;
         // The run's own baseline write is not an edit to react to.
         if watch {
             let identity = |p: &Path| config::canonical_path(p).unwrap_or_else(|_| p.to_path_buf());
@@ -655,17 +656,7 @@ fn absolutize(path: &Path) -> PathBuf {
     let joined = std::env::current_dir()
         .unwrap_or_else(|_| PathBuf::from("."))
         .join(path);
-    let mut normalized = PathBuf::new();
-    for component in joined.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            _ => normalized.push(component.as_os_str()),
-        }
-    }
-    normalized
+    ry_core::normalize_lexical_path(&joined)
 }
 
 /// DESCRIPTION and NAMESPACE paths that affect how the roots and the

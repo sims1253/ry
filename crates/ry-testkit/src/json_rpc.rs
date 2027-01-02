@@ -1,165 +1,8 @@
 use serde_json::{Value, json};
 use std::io::{self, BufRead, BufReader, Write};
-use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
-
-/// A framed JSON-RPC client owning a real stdio server process.
-pub struct JsonRpcProcess {
-    child: Child,
-    client: JsonRpcClient,
-}
-
-impl JsonRpcProcess {
-    pub fn spawn(command: &mut Command) -> io::Result<Self> {
-        let child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()?;
-        Self::from_child(child)
-    }
-
-    /// Attach to a spawned child whose stdin and stdout were piped.
-    fn from_child(mut child: Child) -> io::Result<Self> {
-        let Some(writer) = child.stdin.take() else {
-            kill_and_wait(&mut child);
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "server child stdin is not piped",
-            ));
-        };
-        let Some(stdout) = child.stdout.take() else {
-            kill_and_wait(&mut child);
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "server child stdout is not piped",
-            ));
-        };
-        Ok(Self {
-            child,
-            client: JsonRpcClient::new(stdout, writer),
-        })
-    }
-
-    pub fn request(&mut self, method: &str, params: Value) -> io::Result<u64> {
-        self.client.request(method, params)
-    }
-
-    /// Send a request with no `params` member, as `shutdown` requires.
-    pub fn request_without_params(&mut self, method: &str) -> io::Result<u64> {
-        self.client.request_without_params(method)
-    }
-
-    pub fn notify(&mut self, method: &str, params: Value) -> io::Result<()> {
-        self.client.notify(method, params)
-    }
-
-    pub fn send(&mut self, message: &Value) -> io::Result<()> {
-        self.client.send(message)
-    }
-
-    fn receive(&mut self) -> io::Result<Value> {
-        self.client.receive()
-    }
-
-    /// Wait for the server process to exit on its own, with stdin still open.
-    pub fn wait_for_exit(&mut self, timeout: Duration) -> io::Result<ExitStatus> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            if let Some(status) = self.child.try_wait()? {
-                return Ok(status);
-            }
-            if Instant::now() > deadline {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "server did not exit",
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    pub fn receive_until(
-        &mut self,
-        mut predicate: impl FnMut(&Value) -> bool,
-        message_limit: usize,
-    ) -> io::Result<Value> {
-        for _ in 0..message_limit {
-            let message = self.receive()?;
-            if predicate(&message) {
-                return Ok(message);
-            }
-        }
-        Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("no matching JSON-RPC message in {message_limit} messages"),
-        ))
-    }
-}
-
-impl JsonRpcProcess {
-    /// Drive a whole server session: initialize at `root`, open `uri` with
-    /// `text`, take its first publication, then require a clean shutdown and
-    /// process exit. Returns the published diagnostics.
-    pub fn open_and_publish(
-        &mut self,
-        root: &Path,
-        uri: &str,
-        text: &str,
-    ) -> io::Result<Vec<Value>> {
-        let root_uri = crate::file_uri(root)?;
-        let id = self.request(
-            "initialize",
-            json!({
-                "processId": null,
-                "rootUri": root_uri,
-                "capabilities": {},
-                "workspaceFolders": [{"uri": root_uri, "name": "fixture"}]
-            }),
-        )?;
-        self.receive_until(|message| message.get("id") == Some(&json!(id)), 32)?;
-        self.notify("initialized", json!({}))?;
-        self.notify(
-            "textDocument/didOpen",
-            json!({"textDocument": {"uri": uri, "languageId": "r", "version": 1, "text": text}}),
-        )?;
-        let publication = self.receive_until(
-            |message| {
-                message.get("method") == Some(&json!("textDocument/publishDiagnostics"))
-                    && message.pointer("/params/uri") == Some(&json!(uri))
-            },
-            64,
-        )?;
-        let id = self.request_without_params("shutdown")?;
-        let response = self.receive_until(|message| message.get("id") == Some(&json!(id)), 64)?;
-        if let Some(error) = response.get("error") {
-            return Err(io::Error::other(format!("shutdown failed: {error}")));
-        }
-        self.send(&json!({"jsonrpc": "2.0", "method": "exit"}))?;
-        let status = self.wait_for_exit(Duration::from_secs(5))?;
-        if !status.success() {
-            return Err(io::Error::other(format!("server exited with {status}")));
-        }
-        Ok(publication["params"]["diagnostics"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default())
-    }
-}
-
-impl Drop for JsonRpcProcess {
-    fn drop(&mut self) {
-        kill_and_wait(&mut self.child);
-    }
-}
-
-fn kill_and_wait(child: &mut Child) {
-    let _ = child.kill();
-    let _ = child.wait();
-}
 
 /// A framed JSON-RPC client over arbitrary byte streams, used with
 /// `ry_lsp::spawn_with` and in-process pipes or a child's stdio. A reader
@@ -234,6 +77,7 @@ impl JsonRpcClient {
     }
 
     /// The next message, waiting as long as it takes.
+    #[cfg(test)]
     fn receive(&mut self) -> io::Result<Value> {
         self.incoming
             .recv()
@@ -338,50 +182,7 @@ fn checked_length(content_length: Option<usize>) -> io::Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn from_child_reaps_child_when_stdin_is_missing() {
-        let child = Command::new("sh")
-            .args(["-c", "sleep 30"])
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let pid = child.id();
-
-        let error = match JsonRpcProcess::from_child(child) {
-            Ok(_) => panic!("child without piped stdin was accepted"),
-            Err(error) => error,
-        };
-
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-        assert!(
-            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
-            "invalid child {pid} was not reaped"
-        );
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn from_child_reaps_child_when_stdout_is_missing() {
-        let child = Command::new("sh")
-            .args(["-c", "sleep 30"])
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let pid = child.id();
-
-        let error = match JsonRpcProcess::from_child(child) {
-            Ok(_) => panic!("child without piped stdout was accepted"),
-            Err(error) => error,
-        };
-
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-        assert!(
-            !std::path::Path::new(&format!("/proc/{pid}")).exists(),
-            "invalid child {pid} was not reaped"
-        );
-    }
+    use std::time::Duration;
 
     #[test]
     fn blocking_decoder_accepts_additional_headers() {

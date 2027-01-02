@@ -191,11 +191,14 @@ fn corpus_check_each_fixture() {
 /// Reviewable message gate for every checker fixture. This deliberately
 /// stores normalized fields rather than a digest or the ignored ecosystem
 /// `.full.txt` reports, so wording drift appears as a normal snapshot diff.
+/// Fixtures with no diagnostics are omitted here because
+/// `corpus_check_each_fixture` already asserts `Expectation::None` cases are
+/// empty.
 #[test]
 fn checker_fixture_diagnostics_are_readable_snapshots() {
     let snapshots = load_fixtures()
         .into_iter()
-        .map(|fixture| {
+        .filter_map(|fixture| {
             let diagnostics = run_diagnostics(&fixture.name, &fixture.src)
                 .into_iter()
                 .map(|diagnostic| {
@@ -212,35 +215,11 @@ fn checker_fixture_diagnostics_are_readable_snapshots() {
                     })
                 })
                 .collect::<Vec<_>>();
-            serde_json::json!({"fixture": fixture.name, "diagnostics": diagnostics})
+            (!diagnostics.is_empty())
+                .then(|| serde_json::json!({"fixture": fixture.name, "diagnostics": diagnostics}))
         })
         .collect::<Vec<_>>();
     insta::assert_yaml_snapshot!("checker_fixture_diagnostics", snapshots);
-}
-
-/// List every fixture and what it emits. Run with
-/// `cargo test corpus_summary -- --ignored --nocapture`.
-#[test]
-#[ignore = "report"]
-fn corpus_summary() {
-    let fixtures = load_fixtures();
-    println!("{:<32} {:<10} codes", "fixture", "result");
-    println!("{}", "-".repeat(70));
-    for fx in &fixtures {
-        let got = run_diagnostics(&fx.name, &fx.src);
-        let codes: Vec<&str> = got.iter().map(|d| d.code).collect();
-        let expected_str = match &fx.expected {
-            Expectation::None => "(none)".to_string(),
-            Expectation::ParseError => "(parse-error)".to_string(),
-            Expectation::Codes(c) => c.join(","),
-        };
-        let result = if codes.is_empty() {
-            "(none)".to_string()
-        } else {
-            codes.join(",")
-        };
-        println!("{:<32} {:<10} {}", fx.name, expected_str, result);
-    }
 }
 
 /// One `## case:` block of a `testdata/cases/<topic>.R` file.
@@ -325,18 +304,20 @@ fn case_files_match_their_expectations() {
                     case.name, case.expected
                 ));
             }
-            let diagnostics = diagnostics
-                .iter()
-                .map(|d| {
-                    serde_json::json!({
-                        "code": d.code,
-                        "severity": d.severity.as_str(),
-                        "line": case.first_line + d.span.line,
-                        "message": d.message,
+            if !diagnostics.is_empty() {
+                let diagnostics = diagnostics
+                    .iter()
+                    .map(|d| {
+                        serde_json::json!({
+                            "code": d.code,
+                            "severity": d.severity.as_str(),
+                            "line": case.first_line + d.span.line,
+                            "message": d.message,
+                        })
                     })
-                })
-                .collect::<Vec<_>>();
-            rows.push(serde_json::json!({"case": case.name, "diagnostics": diagnostics}));
+                    .collect::<Vec<_>>();
+                rows.push(serde_json::json!({"case": case.name, "diagnostics": diagnostics}));
+            }
         }
         snapshots.push((file.trim_end_matches(".R").to_string(), rows));
     }

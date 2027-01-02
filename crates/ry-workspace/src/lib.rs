@@ -129,7 +129,7 @@ fn script_project_start_dir(path: &Path) -> Option<&Path> {
 /// (`.uvr/library` beside `uvr.toml`/`uvr.lock`, `rv/library` beside
 /// `rproject.toml`/`rv.lock`, or `renv/library`). Bare filenames normalize
 /// their empty `parent()` to `.` so `analysis.R` and `./analysis.R` agree.
-pub fn enclosing_script_project_root(path: &Path) -> Option<PathBuf> {
+pub(crate) fn enclosing_script_project_root(path: &Path) -> Option<PathBuf> {
     script_project_start_dir(path)?
         .ancestors()
         .find(|ancestor| has_project_library_dir(ancestor))

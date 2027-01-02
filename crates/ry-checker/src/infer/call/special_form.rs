@@ -1020,9 +1020,12 @@ impl Checker {
                     // export outside its listed names, even for a partial or
                     // unstubbed package.
                     if selection.is_closed_include_only().is_none() {
-                        if self.package_is_partial(&package) {
+                        if ry_typeshed::package_is_partial(&self.user_stubs, &package) {
                             scope.mark_partial_stub_open();
-                        } else if !self.package_has_complete_exports(&package) {
+                        } else if !ry_typeshed::package_has_complete_exports(
+                            &self.user_stubs,
+                            &package,
+                        ) {
                             scope.mark_search_path_unknown();
                         }
                     }

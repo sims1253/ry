@@ -129,11 +129,10 @@ use ry_core::ast::*;
 use ry_core::types::{ClassVector, ColumnSchema, FunctionSignature, Length, Mode, RType};
 use ry_typeshed::{
     AssertionProvenanceKind, AssertionSpec, AtomicMode, CallbackArg, ConditionalScopeEffect,
-    DefaultCurrentScope, EvalMode, FunctionSig, Globals, HigherOrderResultKind, HigherOrderSpec,
+    DefaultCurrentScope, EvalMode, FunctionSig, HigherOrderResultKind, HigherOrderSpec,
     InjectionMode, JsonLength, JsonMode, JsonRType, ParamSpec, ReturnLengthSpec, ReturnModeSpec,
     ReturnSlot, ReturnSpec, SchemaEffect, ScopeEffect, Typeshed, is_known_package, known_packages,
-    load_base_arc, package_has_injects, package_has_s3_methods, package_has_schema_semantics,
-    package_stub,
+    package_has_injects, package_has_s3_methods, package_has_schema_semantics, package_stub,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -187,41 +186,205 @@ fn non_divisible_recycling(lhs: Length, rhs: Length) -> Option<(usize, usize)> {
     }
 }
 
-/// Returns `Some((generic, class))` if `name` matches the S3 method
-/// naming convention `<generic>.<class>` and `<generic>` is in the
-/// curated stub-data or group-member generic tables. Longest match wins
-/// (handles rare multi-segment cases).
-fn split_s3_method_name(name: &str, globals: &Globals) -> Option<(String, String)> {
-    if globals
-        .s3_split_denylist
-        .iter()
-        .any(|denied| denied == name)
-    {
-        return None;
+/// Base typeshed database handle for [`Checker`]: `None` queries the
+/// compile-time-compiled embedded base tables directly with zero startup
+/// materialization, while `Some(arc)` serves a custom/degraded/mutated base
+/// [`Typeshed`].
+#[derive(Clone, Default)]
+pub(crate) struct BaseTypeshed(Option<Arc<Typeshed>>);
+
+impl BaseTypeshed {
+    #[inline]
+    pub(crate) fn embedded() -> Self {
+        Self(None)
     }
-    let mut best: Option<(String, String)> = None;
-    for generic in globals
-        .s3_generics
-        .iter()
-        .map(String::as_str)
-        .chain(semantic_lists::S3_MATH_GENERICS.iter().copied())
-        .chain(semantic_lists::S3_SUMMARY_GENERICS.iter().copied())
-    {
-        if let Some(class) = name
-            .strip_prefix(generic)
-            .and_then(|rest| rest.strip_prefix('.'))
-        {
-            if class.is_empty() {
-                continue;
-            }
-            // Prefer the longest matching prefix (more specific).
-            let is_better = best.as_ref().is_none_or(|(g, _)| g.len() < generic.len());
-            if is_better {
-                best = Some((generic.to_string(), class.to_string()));
-            }
+
+    #[inline]
+    pub(crate) fn custom(typeshed: Arc<Typeshed>) -> Self {
+        Self(Some(typeshed))
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn is_embedded(&self) -> bool {
+        self.0.is_none()
+    }
+
+    #[inline]
+    pub(crate) fn custom_ref(&self) -> Option<&Typeshed> {
+        self.0.as_deref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn make_mut(&mut self) -> &mut Typeshed {
+        let arc = self
+            .0
+            .get_or_insert_with(|| Arc::new(ry_typeshed::load_base().expect("typeshed must load")));
+        Arc::make_mut(arc)
+    }
+
+    #[inline]
+    pub(crate) fn standard_symbol_flags(&self, name: &str) -> ry_typeshed::StandardSymbolFlags {
+        match &self.0 {
+            None => ry_typeshed::embedded_base_standard_symbol_flags(name),
+            Some(t) => t.standard_symbol_flags(name),
         }
     }
-    best
+
+    #[inline]
+    pub(crate) fn standard_package_has_export(&self, package: &str, symbol: &str) -> bool {
+        match &self.0 {
+            None => ry_typeshed::embedded_base_standard_package_has_export(package, symbol),
+            Some(t) => t.standard_package_has_export(package, symbol),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn standard_package_has_namespace_member(
+        &self,
+        package: &str,
+        symbol: &str,
+    ) -> bool {
+        match &self.0 {
+            None => {
+                ry_typeshed::embedded_base_standard_package_has_namespace_member(package, symbol)
+            }
+            Some(t) => t.standard_package_has_namespace_member(package, symbol),
+        }
+    }
+
+    pub(crate) fn standard_package_exports(&self, package: &str) -> Vec<&str> {
+        match &self.0 {
+            None => ry_typeshed::embedded_base_standard_package_exports(package),
+            Some(t) => t.standard_package_exports(package),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn has_ambient(&self, name: &str) -> bool {
+        match &self.0 {
+            None => ry_typeshed::embedded_base_has_ambient(name),
+            Some(t) => t.has_ambient(name),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn has_ambient_function(&self, name: &str) -> bool {
+        match &self.0 {
+            None => ry_typeshed::embedded_base_has_ambient_function(name),
+            Some(t) => t.has_ambient_function(name),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn has_s3_generic(&self, name: &str) -> bool {
+        match &self.0 {
+            None => ry_typeshed::embedded_base_has_s3_generic(name),
+            Some(t) => t.has_s3_generic(name),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn has_s3_split_denylist(&self, name: &str) -> bool {
+        match &self.0 {
+            None => ry_typeshed::embedded_base_has_s3_split_denylist(name),
+            Some(t) => t.globals.s3_split_denylist.iter().any(|d| d == name),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn has_schema_semantics_fn(&self, name: &str) -> bool {
+        match &self.0 {
+            None => ry_typeshed::embedded_base_has_schema_semantics_fn(name),
+            Some(t) => t.has_schema_semantics_fn(name),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn has_function(&self, name: &str) -> bool {
+        match &self.0 {
+            None => ry_typeshed::embedded_base_has_function(name),
+            Some(t) => t.functions.contains_key(name),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn function(&self, name: &str) -> Option<&FunctionSig> {
+        match &self.0 {
+            None => ry_typeshed::embedded_base_function(name),
+            Some(t) => t.functions.get(name),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn dataset(&self, name: &str) -> Option<&JsonRType> {
+        match &self.0 {
+            None => ry_typeshed::embedded_base_dataset(name),
+            Some(t) => t.datasets.get(name),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn has_s3_method(&self, generic: &str, class: &str) -> bool {
+        match &self.0 {
+            None => ry_typeshed::embedded_base_has_s3_method(generic, class),
+            Some(t) => t
+                .s3_methods
+                .contains_key(&(generic.to_owned(), class.to_owned())),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn s3_method(&self, generic: &str, class: &str) -> Option<crate::resolve::StubSig> {
+        match &self.0 {
+            None => ry_typeshed::embedded_base_s3_method(generic, class)
+                .map(crate::resolve::StubSig::Static),
+            Some(t) => t
+                .s3_methods
+                .get(&(generic.to_owned(), class.to_owned()))
+                .map(|sig| crate::resolve::StubSig::Owned(Box::new(sig.clone()))),
+        }
+    }
+
+    /// Returns `Some((generic, class))` if `name` matches the S3 method
+    /// naming convention `<generic>.<class>` and `<generic>` is in the
+    /// curated stub-data or group-member generic tables. Longest match wins
+    /// (handles rare multi-segment cases).
+    pub(crate) fn split_s3_method_name(&self, name: &str) -> Option<(String, String)> {
+        if self.has_s3_split_denylist(name) {
+            return None;
+        }
+        let mut best: Option<(String, String)> = None;
+        let mut consider = |generic: &str| {
+            if let Some(class) = name
+                .strip_prefix(generic)
+                .and_then(|rest| rest.strip_prefix('.'))
+                && !class.is_empty()
+                && best.as_ref().is_none_or(|(g, _)| g.len() < generic.len())
+            {
+                best = Some((generic.to_string(), class.to_string()));
+            }
+        };
+        match &self.0 {
+            None => {
+                for &generic in ry_typeshed::embedded_base_s3_generics() {
+                    consider(generic);
+                }
+            }
+            Some(t) => {
+                for generic in &t.globals.s3_generics {
+                    consider(generic.as_str());
+                }
+            }
+        }
+        for &generic in semantic_lists::S3_MATH_GENERICS
+            .iter()
+            .chain(semantic_lists::S3_SUMMARY_GENERICS.iter())
+        {
+            consider(generic);
+        }
+        best
+    }
 }
 
 /// Return the dispatch name of a generic whose last statement is
@@ -395,7 +558,7 @@ pub struct Checker {
     #[cfg(test)]
     journal_branches: bool,
     pub(crate) loop_frames: Vec<infer::loops::LoopExitFrame>,
-    typeshed: Arc<Typeshed>,
+    typeshed: BaseTypeshed,
     user_stubs: Arc<BTreeMap<String, Typeshed>>,
     user_stubs_have_network_call: bool,
     user_stubs_have_format_template: bool,
@@ -896,7 +1059,7 @@ impl Checker {
         return_slots: Arc<ReturnSlots>,
     ) -> Self {
         Self {
-            typeshed: embedded_base(),
+            typeshed: BaseTypeshed::embedded(),
             user_stubs: Arc::new(BTreeMap::new()),
             user_stubs_have_network_call: false,
             user_stubs_have_format_template: false,
@@ -1233,11 +1396,12 @@ impl Checker {
         self.fn_diverges_cache.borrow_mut().clear();
     }
 
-    /// Whether `self.typeshed` still aliases the immutable process-cached
-    /// embedded base database (enabling zero-clone `'static` `StubSig` borrows).
+    /// Whether `self.typeshed` still uses the compile-time embedded base
+    /// database (enabling zero-clone `'static` `StubSig` borrows).
+    #[cfg(test)]
     #[inline]
     pub(crate) fn typeshed_is_embedded_base(&self) -> bool {
-        ry_typeshed::is_embedded_base_arc(&self.typeshed)
+        self.typeshed.is_embedded()
     }
 
     // Pass 3: emit diagnostics for this file using the refined tables.
@@ -1751,7 +1915,8 @@ impl Checker {
             .get("base")
             .cloned()
             .map(Arc::new)
-            .unwrap_or_else(embedded_base);
+            .map(BaseTypeshed::custom)
+            .unwrap_or_else(BaseTypeshed::embedded);
         self.user_stubs_have_network_call = stubs
             .values()
             .any(|stub| stub.functions.values().any(|sig| sig.network_call));
@@ -1771,6 +1936,56 @@ impl Checker {
 
     pub(crate) fn package_typeshed(&self, package: &str) -> Option<&Typeshed> {
         package_stub(&self.user_stubs, package)
+    }
+
+    /// Fast per-function lookup for `package` (user override or embedded
+    /// on-demand decode) without materializing embedded package stubs.
+    #[inline]
+    pub(crate) fn package_function(&self, package: &str, name: &str) -> Option<&FunctionSig> {
+        ry_typeshed::package_function(&self.user_stubs, package, name)
+    }
+
+    /// Fast function-existence check for `package` without decoding embedded
+    /// signatures.
+    #[inline]
+    pub(crate) fn package_has_function(&self, package: &str, name: &str) -> bool {
+        match self.user_stubs.get(package) {
+            Some(stub) => stub.functions.contains_key(name),
+            None => ry_typeshed::embedded_package_has_function(package, name),
+        }
+    }
+
+    /// Fast dataset lookup for `package` without materializing embedded
+    /// package stubs.
+    #[inline]
+    pub(crate) fn package_dataset(&self, package: &str, name: &str) -> Option<&JsonRType> {
+        match self.user_stubs.get(package) {
+            Some(stub) => stub.datasets.get(name),
+            None => ry_typeshed::embedded_package_dataset(package, name),
+        }
+    }
+
+    /// Whether `package` may mask `symbol` on the search path: returns `true`
+    /// for unknown or partial packages, and checks function/dataset presence
+    /// without materializing embedded stubs for complete packages.
+    #[inline]
+    pub(crate) fn package_may_mask_symbol(&self, package: &str, symbol: &str) -> bool {
+        match self.user_stubs.get(package) {
+            Some(stub) if !stub.partial => {
+                stub.functions.contains_key(symbol) || stub.datasets.contains_key(symbol)
+            }
+            Some(_) => true,
+            None => {
+                if !is_known_package(package)
+                    || ry_typeshed::package_is_partial(&self.user_stubs, package)
+                {
+                    true
+                } else {
+                    ry_typeshed::embedded_package_has_function(package, symbol)
+                        || ry_typeshed::embedded_package_has_dataset(package, symbol)
+                }
+            }
+        }
     }
 
     /// Conservative gate for cross-package injection scans (see
@@ -1877,10 +2092,6 @@ impl Checker {
     pub fn set_load_bindings(&mut self, bindings: HashMap<usize, HashSet<String>>) {
         self.load_bindings = bindings;
     }
-}
-
-fn embedded_base() -> Arc<Typeshed> {
-    load_base_arc().expect("typeshed must load")
 }
 
 /// Span covering the entire file, used as the top-level scope record's

@@ -10,14 +10,11 @@
 //! project keeps only the findings the audited stubs also produce, so drift
 //! can only make ry check less.
 
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use crate::Typeshed;
-
-/// The audited releases, `upstream-versions.json` of the vendored snapshot.
-const UPSTREAM_VERSIONS: &str = include_str!("../upstream-versions.json");
+pub use crate::schema::DegradedMark;
 
 /// How far two releases are apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -39,15 +36,9 @@ impl DriftLevel {
 
 /// The release the embedded stub for `package` was audited against.
 /// `None` for a package without one, or one the snapshot does not list.
+#[inline]
 pub fn audited_version(package: &str) -> Option<&'static str> {
-    static VERSIONS: OnceLock<BTreeMap<String, String>> = OnceLock::new();
-    VERSIONS
-        .get_or_init(|| {
-            serde_json::from_str(UPSTREAM_VERSIONS)
-                .unwrap_or_else(|error| panic!("embedded upstream-versions.json: {error}"))
-        })
-        .get(package)
-        .map(String::as_str)
+    crate::compiled::audited_version(package)
 }
 
 /// How far `installed` is from `audited`, or `None` when they share a
@@ -75,73 +66,6 @@ fn release(version: &str) -> Option<(u64, u64)> {
     };
     Some((number()?, number()?))
 }
-
-/// Which claims of a [`FunctionSig`](crate::FunctionSig) are degraded:
-/// return type claims, parameter type claims, or both.
-#[derive(Clone, Debug)]
-struct DegradedClaims {
-    return_type: bool,
-    params: bool,
-    used: Arc<AtomicBool>,
-}
-
-/// The degraded mark on a [`FunctionSig`](crate::FunctionSig): absent on
-/// an audited signature, and on a degraded one the degraded claim mask plus
-/// a flag shared by the whole degraded stub set, which every read of a
-/// degraded claim sets. Marks never take part in equality.
-#[derive(Clone, Debug, Default)]
-pub struct DegradedMark(Option<DegradedClaims>);
-
-impl DegradedMark {
-    fn all(used: &Arc<AtomicBool>) -> Self {
-        Self(Some(DegradedClaims {
-            return_type: true,
-            params: true,
-            used: Arc::clone(used),
-        }))
-    }
-
-    fn claims(return_type: bool, params: bool, used: &Arc<AtomicBool>) -> Self {
-        if !return_type && !params {
-            return Self(None);
-        }
-        Self(Some(DegradedClaims {
-            return_type,
-            params,
-            used: Arc::clone(used),
-        }))
-    }
-
-    pub(crate) fn consult_return(&self) -> bool {
-        self.0.as_ref().is_some_and(|claims| {
-            if claims.return_type {
-                claims.used.store(true, Ordering::Relaxed);
-                true
-            } else {
-                false
-            }
-        })
-    }
-
-    pub(crate) fn consult_params(&self) -> bool {
-        self.0.as_ref().is_some_and(|claims| {
-            if claims.params {
-                claims.used.store(true, Ordering::Relaxed);
-                true
-            } else {
-                false
-            }
-        })
-    }
-}
-
-impl PartialEq for DegradedMark {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for DegradedMark {}
 
 impl Typeshed {
     /// This stub with every function and S3 method signature marked
@@ -223,6 +147,8 @@ impl Typeshed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn every_vendored_stub_has_an_audited_version() {

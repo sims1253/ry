@@ -626,28 +626,17 @@ pub(crate) fn captured_arguments(
             .values()
             .any(|mode| *mode == EvalMode::CapturesPromise)
     };
-    let load_embedded = |package: &str| {
-        if package == "base" {
-            ry_typeshed::load_base_cached().ok()
-        } else {
-            ry_typeshed::load_package(package)
-        }
-    };
     let mut signatures = Vec::new();
     if let Some((package, bare)) = crate::semantic_lists::rsplit_double_colon(name) {
         let package = package.trim_end_matches(':');
-        let typeshed = if let Some(user_stub) = stubs.get(package) {
-            Some(user_stub)
+        let sig = if let Some(user_stub) = stubs.get(package) {
+            user_stub.functions.get(bare)
         } else if ry_typeshed::embedded_captures_promise_packages_for(bare).contains(&package) {
-            load_embedded(package)
+            ry_typeshed::embedded_function(package, bare)
         } else {
             None
         };
-        signatures.extend(
-            typeshed
-                .and_then(|db| db.functions.get(bare))
-                .filter(captures),
-        );
+        signatures.extend(sig.filter(captures));
     } else if stubs.is_empty() {
         let packages = ry_typeshed::embedded_captures_promise_packages_for(name);
         if packages.is_empty() {
@@ -655,7 +644,7 @@ pub(crate) fn captured_arguments(
         }
         let mut captured = vec![false; args.len()];
         for &package in packages {
-            if let Some(signature) = load_embedded(package).and_then(|db| db.functions.get(name)) {
+            if let Some(signature) = ry_typeshed::embedded_function(package, name) {
                 capture_signature_arguments(signature, args, &mut captured);
             }
         }
@@ -665,7 +654,7 @@ pub(crate) fn captured_arguments(
             if stubs.contains_key(package) {
                 continue;
             }
-            if let Some(signature) = load_embedded(package).and_then(|db| db.functions.get(name)) {
+            if let Some(signature) = ry_typeshed::embedded_function(package, name) {
                 signatures.push(signature);
             }
         }

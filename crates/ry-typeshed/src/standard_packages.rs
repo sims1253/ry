@@ -105,6 +105,15 @@ impl StandardSymbolFlags {
         internals: 0,
     };
 
+    #[inline]
+    pub(crate) const fn from_raw(exports: u8, lazydata: u8, internals: u8) -> Self {
+        Self {
+            exports,
+            lazydata,
+            internals,
+        }
+    }
+
     /// Whether `base` exports (or exposes as lazydata) this symbol.
     #[inline]
     pub const fn is_base_export(self) -> bool {
@@ -161,12 +170,7 @@ pub(crate) fn builtin_inventory(package: &str) -> Option<&'static PackageNamespa
 }
 
 pub(crate) fn builtin_symbol_flags(symbol: &str) -> StandardSymbolFlags {
-    match load_base_cached() {
-        // The emptiness check stops recursion through `standard_symbol_flags`
-        // if the embedded stub ever ships without inventories.
-        Ok(base) if !base.standard_packages.is_empty() => base.standard_symbol_flags(symbol),
-        _ => StandardSymbolFlags::EMPTY,
-    }
+    crate::compiled::base_standard_symbol_flags(symbol)
 }
 
 pub(crate) fn symbol_flags_from_map(

@@ -475,11 +475,10 @@ impl Checker {
             Expr::Function { .. } => Some("a function literal".to_string()),
             Expr::Ident { name, .. } => {
                 if let Some((pkg, member, op)) = crate::resolve::split_qualified_op(name) {
-                    let known = self
-                        .package_typeshed_owns_qualified(pkg, member, op)
-                        .is_some_and(|t| t.functions.contains_key(member))
+                    let known = (self.package_owns_qualified(pkg, member, op)
+                        && self.package_has_function(pkg, member))
                         || (self.base_database_owns_qualified(pkg, member, op)
-                            && self.typeshed.functions.contains_key(member));
+                            && self.typeshed.has_function(member));
                     return known.then(|| format!("the function `{name}`"));
                 }
                 if let Some(ty) = scope.get(name) {
@@ -501,7 +500,7 @@ impl Checker {
                 }
                 let base_visible = self
                     .base_database_symbol_visible_bare(name, crate::resolve::StubLookup::Ordinary);
-                let known = (base_visible && self.typeshed.functions.contains_key(name))
+                let known = (base_visible && self.typeshed.has_function(name))
                     || self.fn_table.functions.binds(name)
                     || self.bare_loaded_defines_function(name)
                     || (base_visible && self.typeshed.has_ambient_function(name));
@@ -516,9 +515,7 @@ impl Checker {
             !self.excluded_namespace_import(pkg, name)
                 && self.package_may_attach_name(pkg, name, crate::resolve::StubLookup::Ordinary)
                 && self.package_is_known(pkg)
-                && self
-                    .package_typeshed(pkg)
-                    .is_some_and(|t| t.functions.contains_key(name))
+                && self.package_has_function(pkg, name)
         })
     }
 

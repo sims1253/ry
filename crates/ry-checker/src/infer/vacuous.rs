@@ -697,7 +697,7 @@ impl Checker {
             }
             // A generic demand may dispatch a classed or NULL value to a
             // method that accepts it.
-            if generic_argument_may_dispatch(&self.typeshed.globals, demand_name, &guard.recorded) {
+            if generic_argument_may_dispatch(&self.typeshed, demand_name, &guard.recorded) {
                 continue;
             }
             if let Some(mode) = guard

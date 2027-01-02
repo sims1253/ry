@@ -629,14 +629,15 @@ pub fn attaching<'a>(
     package: &'a str,
     user_stubs: &'a BTreeMap<String, Typeshed>,
 ) -> impl Iterator<Item = &'a str> {
-    let attaches = if user_stubs.contains_key(package) || ry_typeshed::package_has_attaches(package)
-    {
-        ry_typeshed::package_stub(user_stubs, package)
-            .map_or(&[][..], |stub| stub.attaches.as_slice())
-    } else {
+    let user_attaches = user_stubs.get(package).map(|stub| stub.attaches.as_slice());
+    let embedded_attaches = if user_attaches.is_some() {
         &[][..]
+    } else {
+        ry_typeshed::embedded_package_attaches(package)
     };
-    std::iter::once(package).chain(attaches.iter().map(String::as_str))
+    std::iter::once(package)
+        .chain(user_attaches.unwrap_or(&[]).iter().map(String::as_str))
+        .chain(embedded_attaches.iter().copied())
 }
 
 /// `packages` together with everything they attach (see [`attaching`]).
@@ -817,19 +818,18 @@ impl<'a> AttachCall<'a> {
             return Vec::new();
         };
         let mut entries = vec![(pkg, self.selection.clone())];
-        let attaches = ry_typeshed::package_stub(user_stubs, pkg)
-            .map_or(&[][..], |stub| stub.attaches.as_slice());
-        match self.attach_required {
-            TriBool::True => {
-                for dep in attaches {
-                    entries.push((dep.as_str(), AttachmentSelection::All));
-                }
-            }
+        let mut push_dep = |dep: &'b str| match self.attach_required {
+            TriBool::True => entries.push((dep, AttachmentSelection::All)),
             TriBool::False => {}
-            TriBool::Unknown => {
-                for dep in attaches {
-                    entries.push((dep.as_str(), AttachmentSelection::Dynamic));
-                }
+            TriBool::Unknown => entries.push((dep, AttachmentSelection::Dynamic)),
+        };
+        if let Some(stub) = user_stubs.get(pkg) {
+            for dep in &stub.attaches {
+                push_dep(dep.as_str());
+            }
+        } else {
+            for &dep in ry_typeshed::embedded_package_attaches(pkg) {
+                push_dep(dep);
             }
         }
         entries

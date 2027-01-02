@@ -387,7 +387,7 @@ impl Checker {
         }
         let core_generic = match (
             self.resolve_typeshed_sig_ref(callee),
-            self.typeshed.functions.get(generic),
+            self.typeshed.function(generic),
         ) {
             (Some(selected), Some(core)) => std::ptr::eq(selected, core),
             _ => false,
@@ -403,8 +403,7 @@ impl Checker {
         }
         let formal = self
             .typeshed
-            .functions
-            .get(generic)
+            .function(generic)
             .and_then(|signature| signature.params.first())
             .map(|formal| formal.name.as_str());
         args.iter()

@@ -4,637 +4,30 @@
 //! like "arg0" (type mirrors the first positional argument) or "unknown".
 //! The checker resolves these slots when applying a signature.
 
-use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer, StrDeserializer};
-use serde::de::{MapAccess, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt;
-use std::io::Read as _;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use thiserror::Error;
 
+mod codec;
+mod compiled;
+mod drift;
+mod schema;
 mod standard_packages;
+
+pub use drift::{DegradedMark, DriftLevel, audited_version, drift_level};
+pub use schema::*;
 pub use standard_packages::{FxHasher, STANDARD_PACKAGES, StandardSymbolFlags};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EvalMode {
-    Normal,
-    QuotedSymbol,
-    QuotedExpression,
-    CapturesPromise,
-    DataMask,
-    TidySelect,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SchemaEffect {
-    Preserve,
-    AddNamedArgs,
-    GroupBy,
-    Transmute,
-    Rename,
-    Relocate,
-    Select,
-    Aggregate,
-    ExpressionValue,
-    Join,
-    Pivot,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScopeEffect {
-    UnknownBindings,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct PredicateSpec {
-    pub subject_param: String,
-    pub target: JsonRType,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AssertionProvenanceKind {
-    StandaloneTypesCheck,
-    CheckmateAssert,
-    VctrsAssert,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProvenanceTier {
-    /// Hand-written claim with no automated R audit (implicit default).
-    #[default]
-    Authored,
-    /// Names and formals audited against an installed R package; type claims
-    /// remain hand-authored.
-    FormalsAudited,
-    /// Claim verified against a pinned R-executed example in r-typeshed.
-    Audited,
-}
-
-impl ProvenanceTier {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Authored => "authored",
-            Self::FormalsAudited => "formals-audited",
-            Self::Audited => "audited",
-        }
-    }
-}
-
-/// Claim-specific provenance tiers on one stub entry (#994).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ClaimProvenance {
-    /// How this entry's return type claim was established.
-    #[serde(rename = "return", default, skip_serializing_if = "Option::is_none")]
-    pub return_type: Option<ProvenanceTier>,
-    /// How this entry's parameter type claims were established.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub params: Option<ProvenanceTier>,
-}
-
-/// Optional provenance metadata on a [`FunctionSig`]: either a single tier
-/// covering every claim (`"audited"`) or claim-specific tiers
-/// (`{"return": "audited", "params": "authored"}`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(untagged)]
-pub enum FunctionProvenance {
-    Tier(ProvenanceTier),
-    Claims(ClaimProvenance),
-}
-
-impl<'de> Deserialize<'de> for FunctionProvenance {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct FunctionProvenanceVisitor;
-
-        impl<'de> Visitor<'de> for FunctionProvenanceVisitor {
-            type Value = FunctionProvenance;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a provenance tier string or claim provenance object")
-            }
-
-            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
-            where
-                E: serde::de::Error,
-            {
-                ProvenanceTier::deserialize(StrDeserializer::new(value))
-                    .map(FunctionProvenance::Tier)
-            }
-
-            fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
-            where
-                A: MapAccess<'de>,
-            {
-                ClaimProvenance::deserialize(MapAccessDeserializer::new(map))
-                    .map(FunctionProvenance::Claims)
-            }
-        }
-
-        deserializer.deserialize_any(FunctionProvenanceVisitor)
-    }
-}
-
-/// Per-tier entry counts for one stub (#994), reported by `ry explain typeshed`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ProvenanceCounts {
-    pub audited: usize,
-    pub formals_audited: usize,
-    pub authored: usize,
-}
-
-impl ProvenanceCounts {
-    pub fn record(&mut self, tier: ProvenanceTier) {
-        match tier {
-            ProvenanceTier::Audited => self.audited += 1,
-            ProvenanceTier::FormalsAudited => self.formals_audited += 1,
-            ProvenanceTier::Authored => self.authored += 1,
-        }
-    }
-
-    pub fn below(&self, min_tier: ProvenanceTier) -> usize {
-        match min_tier {
-            ProvenanceTier::Authored => 0,
-            ProvenanceTier::FormalsAudited => self.authored,
-            ProvenanceTier::Audited => self.authored + self.formals_audited,
-        }
-    }
-}
-
-/// Return- and parameter-claim provenance counts for one stub (#994).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ProvenanceSummary {
-    pub return_claims: ProvenanceCounts,
-    pub param_claims: ProvenanceCounts,
-    /// Whether every entry in the stub has identical return and parameter
-    /// provenance tiers (so matching return/param counts refer to the exact
-    /// same entry set).
-    pub all_entries_uniform: bool,
-}
-
-impl Default for ProvenanceSummary {
-    fn default() -> Self {
-        Self {
-            return_claims: ProvenanceCounts::default(),
-            param_claims: ProvenanceCounts::default(),
-            all_entries_uniform: true,
-        }
-    }
-}
-
-impl ProvenanceSummary {
-    pub(crate) fn record_entry(
-        &mut self,
-        return_tier: ProvenanceTier,
-        params_tier: ProvenanceTier,
-    ) {
-        self.return_claims.record(return_tier);
-        self.param_claims.record(params_tier);
-        if return_tier != params_tier {
-            self.all_entries_uniform = false;
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct AssertionProvenance {
-    pub kind: AssertionProvenanceKind,
-    #[serde(default)]
-    pub fingerprint_params: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct AssertionSpec {
-    pub subject_param: String,
-    pub target: JsonRType,
-    #[serde(default)]
-    pub allow_null_param: Option<String>,
-    #[serde(default)]
-    pub allow_na_param: Option<String>,
-    /// Parameter that switches an assertion from throwing to collecting
-    /// failures (e.g., checkmate's `add = AssertCollection`). When supplied
-    /// and not literal `NULL`, the call may return without proving `target`.
-    #[serde(default)]
-    pub collect_param: Option<String>,
-    /// Parameter constraining length/size (`len` in checkmate, `size` in vctrs).
-    #[serde(default)]
-    pub length_param: Option<String>,
-    /// Parameter allowing missing elements (`any.missing` / `all.missing`).
-    #[serde(default)]
-    pub allow_missing_param: Option<String>,
-    /// Prototype parameter supplying the expected type (`ptype` in `vctrs::vec_assert`).
-    #[serde(default)]
-    pub ptype_param: Option<String>,
-    /// Choices parameter supplying allowed string values (`choices` in `checkmate::assert_choice`).
-    #[serde(default)]
-    pub choices_param: Option<String>,
-    pub provenance: AssertionProvenance,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ConditionalScopeEffect {
-    pub effect: ScopeEffect,
-    pub current_scope_when: CurrentScopeWhen,
-    pub default_current_scope: DefaultCurrentScope,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct CurrentScopeWhen {
-    pub param: String,
-    pub equals: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DefaultCurrentScope {
-    TopLevel,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ReturnLengthSpec {
-    /// A vector size supplied as a numeric value, rather than a vector length.
-    ParamValue {
-        param: String,
-        default_length: usize,
-    },
-    /// An exact zero fact only: all nonzero outcomes remain unknown.
-    ZeroIfAnyParamZero {
-        params: Vec<String>,
-    },
-    /// Zero only when every listed argument is empty; otherwise unknown.
-    ZeroIfAllParamsZero {
-        params: Vec<String>,
-    },
-    /// Empty exactly when the argument is empty (`unique`).
-    SameEmptiness {
-        param: String,
-    },
-    RecycledValues(Box<RecycledValuesLengthSpec>),
-}
-
-/// Result-mode rule keyed on argument facts, extending the
-/// `return_length` `param_value` precedent to the mode dimension.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ReturnModeSpec {
-    /// The function seeds its result from `test`'s storage and only
-    /// overwrites selected positions (`base::ifelse`): the result mode is
-    /// `logical` whenever `test` may be empty (nothing is overwritten) or
-    /// is all-`NA` (no position is overwritten), and otherwise the mode
-    /// join of `values`.
-    TestTemplate { test: String, values: Vec<String> },
-    /// The result mode follows the data arguments' mode (`sum`, `abs`,
-    /// `max`): the data join on R's coercion ladder, and `modes` maps the
-    /// joined mode to the result mode (or a set of possible modes, as
-    /// `sum()` on integer data can overflow to double). A joined mode
-    /// missing from `modes` leaves the result unknown (R errors or the
-    /// mode depends on values). `empty` replaces an `integer` result when
-    /// the data may supply no element, as `max(integer(0))` is double.
-    /// `drop_controls` names optional control arguments (such as `na.rm`
-    /// or `finite`) that are never data and, when not literal `FALSE`, may
-    /// drop every element.
-    InputMode {
-        params: Vec<String>,
-        modes: std::collections::BTreeMap<AtomicMode, InputModeOutcome>,
-        #[serde(default)]
-        empty: Option<AtomicMode>,
-        #[serde(default)]
-        drop_controls: Vec<String>,
-    },
-}
-
-/// Target storage mode(s) for one joined input mode in
-/// [`ReturnModeSpec::InputMode`]: either a single mode (`"integer"`) or a
-/// non-empty set of possible modes (`["integer", "double"]`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(untagged)]
-pub enum InputModeOutcome {
-    Single(AtomicMode),
-    Multiple(Vec<AtomicMode>),
-}
-
-impl<'de> Deserialize<'de> for InputModeOutcome {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct InputModeOutcomeVisitor;
-
-        impl<'de> Visitor<'de> for InputModeOutcomeVisitor {
-            type Value = InputModeOutcome;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("an atomic mode string or array of atomic mode strings")
-            }
-
-            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
-            where
-                E: serde::de::Error,
-            {
-                AtomicMode::deserialize(StrDeserializer::new(value)).map(InputModeOutcome::Single)
-            }
-
-            fn visit_seq<A>(self, seq: A) -> Result<Self::Value, A::Error>
-            where
-                A: SeqAccess<'de>,
-            {
-                Vec::<AtomicMode>::deserialize(SeqAccessDeserializer::new(seq))
-                    .map(InputModeOutcome::Multiple)
-            }
-        }
-
-        // Dispatch by JSON shape rather than `#[serde(untagged)]` so an
-        // invalid atomic mode name surfaces `unknown variant` instead of an
-        // opaque untagged-enum error.
-        deserializer.deserialize_any(InputModeOutcomeVisitor)
-    }
-}
-
-impl InputModeOutcome {
-    pub fn modes(&self) -> &[AtomicMode] {
-        match self {
-            Self::Single(mode) => std::slice::from_ref(mode),
-            Self::Multiple(modes) => modes,
-        }
-    }
-}
-
-/// An atomic vector mode, declared in the order of R's coercion ladder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AtomicMode {
-    Logical,
-    Integer,
-    Double,
-    Complex,
-    Character,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecycledValuesLengthSpec {
-    pub value_params: Vec<String>,
-    #[serde(default)]
-    pub control_params: Vec<String>,
-    #[serde(default)]
-    pub all_values_zero: Option<String>,
-    #[serde(default)]
-    pub any_value_zero: Option<String>,
-    #[serde(default)]
-    pub collapse: Option<CollapseLengthControl>,
-    #[serde(default)]
-    pub recycle0: Option<RecycleZeroLengthControl>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct CollapseLengthControl {
-    pub param: String,
-    pub when: String,
-    pub length: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecycleZeroLengthControl {
-    pub param: String,
-    pub when: String,
-    pub any_value_zero: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CallbackArg {
-    ElementOfArg0,
-    ElementsOfArg0,
-    ElementOfArg1,
-    Unknown,
-    AccumulatorAndElement,
-    ElementsAfterCallback,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HigherOrderResultKind {
-    ListOfCallbackReturn,
-    VectorOf,
-    SameAsArg0,
-    CallbackReturn,
-    FirstArg,
-    Simplify,
-    FunValueTemplate,
-    CallbackIdentity,
-}
-
-/// Checker interpretation of the free-form `mode` strings in an R type.
-///
-/// The JSON representation stays a string for compatibility, but both the
-/// validator and checker convert it through this enum so their vocabularies
-/// cannot drift apart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JsonMode {
-    Arg0,
-    Arg2,
-    Character,
-    Complex,
-    Double,
-    Function,
-    Integer,
-    List,
-    Logical,
-    Null,
-    Opaque,
-    Raw,
-    Union,
-    YesOrNo,
-}
-
-impl JsonMode {
-    pub fn parse(value: &str) -> Option<Self> {
-        Some(match value {
-            "arg0" => Self::Arg0,
-            "arg2" => Self::Arg2,
-            "character" => Self::Character,
-            "complex" => Self::Complex,
-            "double" => Self::Double,
-            "function" => Self::Function,
-            "integer" => Self::Integer,
-            "list" => Self::List,
-            "logical" => Self::Logical,
-            "null" => Self::Null,
-            "opaque" => Self::Opaque,
-            "raw" => Self::Raw,
-            "union" => Self::Union,
-            "yes_or_no" => Self::YesOrNo,
-            _ => return None,
-        })
-    }
-
-    pub fn is_higher_order_result(self) -> bool {
-        matches!(
-            self,
-            Self::Logical | Self::Integer | Self::Double | Self::Character | Self::Opaque
-        )
-    }
-}
-
-/// Checker interpretation of the free-form `length` strings in an R type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JsonLength {
-    Known(usize),
-    Arg0,
-    Arg1,
-    Arg2,
-    LongestArg,
-    /// Longest of the arguments' lengths, except that any zero-length
-    /// argument yields a zero-length result (`file.path`, which returns a
-    /// path for every element only when every argument has positive
-    /// length, unlike `paste`).
-    LongestArgOrZero,
-    NArgs,
-    Test,
-    Unknown,
-}
-
-impl JsonLength {
-    pub fn parse(value: &str) -> Option<Self> {
-        Some(match value {
-            "arg0" => Self::Arg0,
-            "arg1" => Self::Arg1,
-            "arg2" => Self::Arg2,
-            "longest_arg" => Self::LongestArg,
-            "longest_arg_or_zero" => Self::LongestArgOrZero,
-            "n_args" => Self::NArgs,
-            "test" => Self::Test,
-            "unknown" => Self::Unknown,
-            value => {
-                if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-                    return None;
-                }
-                Self::Known(value.parse().ok()?)
-            }
-        })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct HigherOrderResult {
-    pub kind: HigherOrderResultKind,
-    #[serde(default)]
-    pub mode: Option<String>,
-    #[serde(default)]
-    pub length_arg: Option<usize>,
-    #[serde(default)]
-    pub source_arg: Option<usize>,
-    #[serde(default)]
-    pub template_position: Option<usize>,
-    #[serde(default)]
-    pub unknown_length: bool,
-    #[serde(default)]
-    pub include_callback_schema: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct HigherOrderSpec {
-    #[serde(default)]
-    pub callback_return_mode: Option<String>,
-    pub callback_param: String,
-    pub callback_position: usize,
-    pub callback_args: Vec<CallbackArg>,
-    pub result: HigherOrderResult,
-}
+use compiled::{
+    EMBEDDED_CAPTURES_PROMISE_FUNCTIONS, EMBEDDED_EVAL_FUNCTIONS, PACKAGE_SPECS,
+    PACKAGES_WITH_INJECTS, PACKAGES_WITH_S3_METHODS, StubFlags, StubSpec, find_package_spec,
+};
+use schema::RawFile;
 
 pub const SOURCE: &str = include_str!("../vendor/SOURCE");
-
-mod drift;
-pub use drift::{DegradedMark, DriftLevel, audited_version, drift_level};
-// Stubs stay uncompressed in vendor/ and inflate lazily at runtime.
-const BASE_JSON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/base.json.deflate"));
-
-/// One embedded non-base package: its name, its deflated vendored JSON,
-/// a process-wide parse cache for the parsed [`Typeshed`], and its
-/// build-time-computed conservative prefilter flags.
-///
-/// `OnceLock::new` is `const`, so the spec table below stays a plain
-/// const-initialized static while each package parses lazily on first
-/// request instead of all-at-once.
-struct PackageSpec {
-    name: &'static str,
-    blob: &'static [u8],
-    cache: OnceLock<Typeshed>,
-    flags: StubFlags,
-}
-
-/// Substring-level facts about a package's stub, computed at build time in
-/// `build.rs` so checker scans can skip packages whose JSON provably lacks
-/// the relevant fields without inflating or parsing them.
-#[derive(Clone, Copy)]
-struct StubFlags {
-    injects: bool,
-    s3_methods: bool,
-    partial: bool,
-    network_call: bool,
-    format_template: bool,
-    schema_semantics: bool,
-    attaches: bool,
-    datasets: bool,
-}
-
-impl PackageSpec {
-    const fn new(name: &'static str, blob: &'static [u8], flags: StubFlags) -> Self {
-        Self {
-            name,
-            blob,
-            cache: OnceLock::new(),
-            flags,
-        }
-    }
-
-    /// Parse this package on first use and cache it for the life of the
-    /// process. The embedded JSON always parses; a failure here is a
-    /// build-time data bug, not a runtime condition, so panicking during
-    /// first access is acceptable. Concurrent first callers block in
-    /// `get_or_init` until one parse wins and is shared by all.
-    fn load(&self) -> &Typeshed {
-        self.cache.get_or_init(|| {
-            let json = inflate_embedded(self.blob, self.name);
-            let mut stub = parse_typeshed(&json, Path::new(self.name))
-                .expect("embedded package typeshed must parse");
-            stub.freeze_immutable();
-            stub
-        })
-    }
-}
-
-// build.rs sorts the table by package name, which fixes signature resolution
-// order and enables binary search. Each cache has one static address.
-include!(concat!(env!("OUT_DIR"), "/packages.rs"));
-
-#[inline]
-fn find_package_spec(name: &str) -> Option<&'static PackageSpec> {
-    PACKAGE_SPECS
-        .binary_search_by_key(&name, |spec| spec.name)
-        .ok()
-        .map(|index| &PACKAGE_SPECS[index])
-}
 
 pub fn known_packages() -> impl Iterator<Item = &'static str> {
     PACKAGE_SPECS.iter().map(|spec| spec.name)
@@ -650,7 +43,7 @@ pub fn packages_with_s3_methods() -> &'static [&'static str] {
 
 /// Embedded non-base packages whose stub declares a non-empty `eval` map for
 /// `function`, in sorted package-name order. Computed at build time so S3
-/// generic metadata inheritance never inflates unrelated stubs.
+/// generic metadata inheritance never materializes unrelated stubs.
 #[inline]
 pub fn embedded_eval_packages_for(function: &str) -> &'static [&'static str] {
     EMBEDDED_EVAL_FUNCTIONS
@@ -661,14 +54,209 @@ pub fn embedded_eval_packages_for(function: &str) -> &'static [&'static str] {
 
 /// Embedded packages (including `"base"`) whose stub declares at least one
 /// `EvalMode::CapturesPromise` parameter for `function`, computed at build
-/// time so callers never inflate unrelated stubs just to check whether a bare
-/// call may capture promises.
+/// time so callers never materialize unrelated stubs just to check whether a
+/// bare call may capture promises.
 #[inline]
 pub fn embedded_captures_promise_packages_for(function: &str) -> &'static [&'static str] {
     EMBEDDED_CAPTURES_PROMISE_FUNCTIONS
         .binary_search_by_key(&function, |&(name, _)| name)
         .ok()
         .map_or(&[], |index| EMBEDDED_CAPTURES_PROMISE_FUNCTIONS[index].1)
+}
+
+// ---- Zero-parse compile-time embedded lookup API ----
+
+/// O(1) static FxHash lookup of [`StandardSymbolFlags`] for the embedded base
+/// database, with zero heap allocation and zero stub materialization.
+#[inline]
+pub fn embedded_base_standard_symbol_flags(symbol: &str) -> StandardSymbolFlags {
+    compiled::base_standard_symbol_flags(symbol)
+}
+
+/// Whether `package::symbol` is exported (or lazydata) by the standard
+/// package `package` in the embedded base database.
+#[inline]
+pub fn embedded_base_standard_package_has_export(package: &str, symbol: &str) -> bool {
+    compiled::base_standard_symbol_flags(symbol).has_export(package)
+}
+
+/// Whether `package:::symbol` exists inside the standard package `package`'s
+/// namespace in the embedded base database.
+#[inline]
+pub fn embedded_base_standard_package_has_namespace_member(package: &str, symbol: &str) -> bool {
+    compiled::base_standard_symbol_flags(symbol).has_namespace_member(package)
+}
+
+/// All exported and lazydata symbols belonging to standard package `package`
+/// in the embedded base database.
+pub fn embedded_base_standard_package_exports(package: &str) -> Vec<&'static str> {
+    compiled::base_standard_package_exports(package)
+}
+
+#[inline]
+pub fn embedded_base_has_ambient(name: &str) -> bool {
+    compiled::base_has_ambient(name)
+}
+
+#[inline]
+pub fn embedded_base_has_ambient_function(name: &str) -> bool {
+    compiled::base_has_ambient_function(name)
+}
+
+#[inline]
+pub fn embedded_base_has_s3_generic(name: &str) -> bool {
+    compiled::base_has_s3_generic(name)
+}
+
+#[inline]
+pub fn embedded_base_has_s3_split_denylist(name: &str) -> bool {
+    compiled::base_has_s3_split_denylist(name)
+}
+
+#[inline]
+pub fn embedded_base_s3_generics() -> &'static [&'static str] {
+    compiled::BASE_S3_GENERICS
+}
+
+#[inline]
+pub fn embedded_base_s3_split_denylist() -> &'static [&'static str] {
+    compiled::BASE_S3_SPLIT_DENYLIST
+}
+
+#[inline]
+pub fn embedded_base_has_schema_semantics_fn(name: &str) -> bool {
+    compiled::base_has_schema_semantics_fn(name)
+}
+
+#[inline]
+pub fn embedded_base_has_function(name: &str) -> bool {
+    compiled::base_has_function(name)
+}
+
+#[inline]
+pub fn embedded_base_has_dataset(name: &str) -> bool {
+    compiled::base_has_dataset(name)
+}
+
+/// Look up a single embedded base [`FunctionSig`] on demand without
+/// materializing the full base database. Decoded once per function and cached
+/// lock-free for the life of the process.
+#[inline]
+pub fn embedded_base_function(name: &str) -> Option<&'static FunctionSig> {
+    compiled::base_function(name)
+}
+
+/// Look up a single embedded base dataset [`JsonRType`] on demand without
+/// materializing the full base database.
+#[inline]
+pub fn embedded_base_dataset(name: &str) -> Option<&'static JsonRType> {
+    compiled::base_dataset(name)
+}
+
+#[inline]
+pub fn embedded_base_has_s3_method(generic: &str, class: &str) -> bool {
+    compiled::base_has_s3_method(generic, class)
+}
+
+/// Look up a single embedded base S3 method [`FunctionSig`] on demand without
+/// materializing the full base database.
+#[inline]
+pub fn embedded_base_s3_method(generic: &str, class: &str) -> Option<&'static FunctionSig> {
+    compiled::base_s3_method(generic, class)
+}
+
+/// Whether the embedded stub for non-base `package` declares a function named
+/// `name`, checked via binary search over static tables with zero decoding.
+#[inline]
+pub fn embedded_package_has_function(package: &str, name: &str) -> bool {
+    compiled::package_has_function(package, name)
+}
+
+/// Look up a single [`FunctionSig`] from an embedded non-base package on
+/// demand without materializing the rest of the package.
+#[inline]
+pub fn embedded_package_function(package: &str, name: &str) -> Option<&'static FunctionSig> {
+    compiled::package_function(package, name)
+}
+
+/// Like [`embedded_package_function`], also returning the static package name.
+#[inline]
+pub fn embedded_package_function_with_name(
+    package: &str,
+    name: &str,
+) -> Option<(&'static FunctionSig, &'static str)> {
+    compiled::package_function_with_name(package, name)
+}
+
+/// Look up a single [`FunctionSig`] from either `"base"` or an embedded
+/// non-base package on demand.
+#[inline]
+pub fn embedded_function(package: &str, name: &str) -> Option<&'static FunctionSig> {
+    if package == "base" {
+        compiled::base_function(name)
+    } else {
+        compiled::package_function(package, name)
+    }
+}
+
+/// Whether the embedded stub for non-base `package` declares a dataset named
+/// `name`, checked via binary search over static tables with zero decoding.
+#[inline]
+pub fn embedded_package_has_dataset(package: &str, name: &str) -> bool {
+    compiled::package_has_dataset(package, name)
+}
+
+/// Look up a single dataset [`JsonRType`] from an embedded non-base package on
+/// demand without materializing the rest of the package.
+#[inline]
+pub fn embedded_package_dataset(package: &str, name: &str) -> Option<&'static JsonRType> {
+    compiled::package_dataset(package, name)
+}
+
+/// Look up a single S3 method [`FunctionSig`] from an embedded non-base
+/// package on demand without materializing the rest of the package.
+#[inline]
+pub fn embedded_package_s3_method(
+    package: &str,
+    generic: &str,
+    class: &str,
+) -> Option<&'static FunctionSig> {
+    compiled::package_s3_method(package, generic, class)
+}
+
+/// All binding names (functions, datasets, ambient functions) exported by an
+/// embedded non-base package, yielded directly from the compile-time string
+/// pool with zero signature decoding.
+pub fn embedded_package_binding_names(package: &str) -> Option<impl Iterator<Item = &'static str>> {
+    compiled::package_binding_names(package)
+}
+
+/// Packages that attaching an embedded package also attaches (e.g.
+/// `tidyverse`), read directly from compile-time static metadata.
+#[inline]
+pub fn embedded_package_attaches(package: &str) -> &'static [&'static str] {
+    find_package_spec(package).map_or(&[], |spec| spec.attaches)
+}
+
+/// Version string of an embedded non-base package, read directly from
+/// compile-time static metadata.
+#[inline]
+pub fn embedded_package_version(package: &str) -> Option<&'static str> {
+    find_package_spec(package).map(|spec| spec.version)
+}
+
+/// Look up a function signature for `package` (user override or embedded
+/// on-demand decode) without materializing embedded package stubs.
+#[inline]
+pub fn package_function<'a>(
+    user_stubs: &'a BTreeMap<String, Typeshed>,
+    package: &str,
+    name: &str,
+) -> Option<&'a FunctionSig> {
+    match user_stubs.get(package) {
+        Some(stub) => stub.functions.get(name),
+        None => embedded_package_function(package, name),
+    }
 }
 
 #[derive(Debug, Error)]
@@ -698,379 +286,6 @@ pub enum TypeshedError {
     },
 }
 
-/// How a stub-declared S3 class vector constrains runtime `class(x)` (#818).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JsonClassOpenness {
-    Exact,
-    Prefix,
-    Contains,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct JsonRType {
-    pub mode: String,
-    pub length: String,
-    /// Whether the value can be `NA`. `None` (field absent) means the stub
-    /// does not declare it either way — which is not a non-NA guarantee.
-    /// `Some(false)` is the explicit "never NA" claim (e.g. `length`,
-    /// `nrow`); `Some(true)` marks NA-capable values (e.g. `Position`,
-    /// whose `nomatch` default is `NA_integer_`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub na: Option<bool>,
-    /// S3 class vector, e.g. `["data.frame"]` for `mtcars`. Default
-    /// empty for backward compatibility with existing JSON.
-    #[serde(default)]
-    pub class: Vec<String>,
-    /// Optional class-vector openness (`"exact"`, `"prefix"`, or `"contains"`, #818).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub class_openness: Option<JsonClassOpenness>,
-    /// Optional closed string-literal value set (`"enum": ["left", "right"]`, #818).
-    #[serde(default, rename = "enum", skip_serializing_if = "Vec::is_empty")]
-    pub enum_values: Vec<String>,
-    /// Named column schema for record-like values (data frames and
-    /// lists with a known shape). Empty for non-record values. The
-    /// checker reads this from the dataset entry directly; the
-    /// `Typeshed` struct itself does not need a parallel field.
-    #[serde(default)]
-    pub columns: std::collections::BTreeMap<String, JsonRType>,
-    /// Documentation metadata retained from the source corpus.
-    #[serde(default)]
-    pub note: Option<String>,
-    /// Concrete member modes when `mode` is `union`.
-    #[serde(default)]
-    pub members: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ParamSpec {
-    pub name: String,
-    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
-    pub type_: Option<JsonRType>,
-    #[serde(default)]
-    pub required: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default: Option<bool>,
-}
-
-impl<'de> Deserialize<'de> for ParamSpec {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct ObjectParamSpec {
-            name: String,
-            #[serde(rename = "type")]
-            type_: Option<JsonRType>,
-            #[serde(default)]
-            required: bool,
-            #[serde(default)]
-            default: Option<bool>,
-        }
-
-        struct ParamSpecVisitor;
-
-        impl<'de> Visitor<'de> for ParamSpecVisitor {
-            type Value = ParamSpec;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a parameter name string or parameter spec object")
-            }
-
-            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
-            where
-                E: serde::de::Error,
-            {
-                Ok(ParamSpec {
-                    name: value.to_owned(),
-                    type_: None,
-                    required: false,
-                    default: None,
-                })
-            }
-
-            fn visit_string<E>(self, value: String) -> Result<Self::Value, E>
-            where
-                E: serde::de::Error,
-            {
-                Ok(ParamSpec {
-                    name: value,
-                    type_: None,
-                    required: false,
-                    default: None,
-                })
-            }
-
-            fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
-            where
-                A: MapAccess<'de>,
-            {
-                let spec = ObjectParamSpec::deserialize(MapAccessDeserializer::new(map))?;
-                Ok(ParamSpec {
-                    name: spec.name,
-                    type_: spec.type_,
-                    required: spec.required,
-                    default: spec.default,
-                })
-            }
-        }
-
-        // `deny_unknown_fields` on `ObjectParamSpec` is load-bearing for stale
-        // metadata: the retired `demand_only` flag must fail with the unknown
-        // field name rather than collapsing into an anonymous untagged-enum
-        // error, while dispatching directly via `Visitor` avoids buffering into
-        // `serde_json::Value`.
-        deserializer.deserialize_any(ParamSpecVisitor)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub enum ReturnSlot {
-    #[serde(rename = "arg0")]
-    Arg0,
-    #[serde(rename = "concat_of_args")]
-    ConcatOfArgs,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(untagged)]
-pub enum ReturnSpec {
-    /// A validated return slot whose type depends on call arguments.
-    Slot(ReturnSlot),
-    /// A concrete type spec.
-    Concrete(JsonRType),
-}
-
-impl<'de> Deserialize<'de> for ReturnSpec {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct ReturnSpecVisitor;
-
-        impl<'de> Visitor<'de> for ReturnSpecVisitor {
-            type Value = ReturnSpec;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a return slot string or concrete type object")
-            }
-
-            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
-            where
-                E: serde::de::Error,
-            {
-                ReturnSlot::deserialize(StrDeserializer::new(value)).map(ReturnSpec::Slot)
-            }
-
-            fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
-            where
-                A: MapAccess<'de>,
-            {
-                JsonRType::deserialize(MapAccessDeserializer::new(map)).map(ReturnSpec::Concrete)
-            }
-        }
-
-        deserializer.deserialize_any(ReturnSpecVisitor)
-    }
-}
-
-/// Dynamic dots splice lists; quoting contexts also unquote expressions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum InjectionMode {
-    Splice,
-    Full,
-}
-
-/// A reviewed call shape that starts evaluating its sole supplied argument.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ForceSpec {
-    SoleArgument { param: String, allow_named: bool },
-}
-
-/// Minimal declarative format-template kind for `{expr}` interpolation
-/// checking (RY125, #1022). R-specific execution rules (control arguments,
-/// 2nd-arg positional behavior, and sequential `{...}` rebinding) stay in Rust.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FormatTemplateKind {
-    /// First positional string (or `c(...)` bullet vector) and non-control
-    /// named args are interpolated (`cli_abort`, `cli_warn`, `cli_alert`, ...).
-    CliMessage,
-    /// All positional string arguments are interpolated (`cli_text`).
-    CliVariadicText,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct FunctionSig {
-    pub params: Vec<ParamSpec>,
-    /// Serialized as `return`: the JSON field name is a Rust keyword.
-    #[serde(rename = "return")]
-    pub return_: ReturnSpec,
-    #[serde(default)]
-    pub aliases: Vec<String>,
-    #[serde(default)]
-    pub eval: std::collections::BTreeMap<String, EvalMode>,
-    #[serde(default)]
-    pub force: Option<ForceSpec>,
-    /// Formals whose expressions support tidy-evaluation injection.
-    #[serde(default)]
-    pub injection: std::collections::BTreeMap<String, InjectionMode>,
-    /// Whether calls to this function do not return to their caller.
-    #[serde(default)]
-    pub no_return: bool,
-    /// Whether calls to this function unconditionally perform a network
-    /// transfer (RY124, #1022). Connection constructors whose opening depends
-    /// on `open` argument matching (`url`, `socketConnection`, `curl`) stay
-    /// in Rust.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub network_call: bool,
-    /// Declarative format-template family for `{expr}` interpolation checks
-    /// (RY125, #1022).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub format_template: Option<FormatTemplateKind>,
-    /// Parameter supplying the data frame used by `data_mask` arguments.
-    /// Absent means the traditional first-argument data mask.
-    #[serde(default)]
-    pub data_mask_source: Option<String>,
-    #[serde(default)]
-    pub schema_effect: Option<SchemaEffect>,
-    #[serde(default)]
-    pub scope_effect: Option<ScopeEffect>,
-    #[serde(default)]
-    pub conditional_scope_effect: Option<ConditionalScopeEffect>,
-    #[serde(default)]
-    pub predicate: Option<PredicateSpec>,
-    #[serde(default)]
-    pub assertion: Option<AssertionSpec>,
-    #[serde(default)]
-    pub return_length: Option<ReturnLengthSpec>,
-    #[serde(default)]
-    pub return_mode: Option<ReturnModeSpec>,
-    #[serde(default)]
-    pub higher_order: Option<HigherOrderSpec>,
-    #[serde(default)]
-    pub injects: Vec<InjectSpec>,
-    /// Explicit formal-list completeness flag for RY090 checking (#1018).
-    /// When `Some(false)`, abbreviated formals stay quiet for RY090 even if a
-    /// parameter carries a declared type or default. When `None`, RY090 uses
-    /// the legacy completeness heuristic.
-    #[serde(default)]
-    pub complete_params: Option<bool>,
-    /// Zero-based literal argument used as a path relative to the current
-    /// source file. Consumers may fold the call only when that argument is a
-    /// string literal and the target exists.
-    #[serde(default)]
-    pub source_relative_path_arg: Option<usize>,
-    /// Optional provenance describing how this entry's type claims were
-    /// established (#994). Absent inherits the file-level provenance (or
-    /// `authored`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provenance: Option<FunctionProvenance>,
-    /// Set on the signatures of a stub degraded for version drift (#811) or
-    /// trust threshold (#994): the checker skips the marked claims while
-    /// modelling everything else about the call as before. Read through
-    /// [`FunctionSig::is_return_degraded`] or
-    /// [`FunctionSig::are_params_degraded`], which record the read.
-    #[serde(skip)]
-    pub degraded: DegradedMark,
-}
-
-impl FunctionSig {
-    /// Whether this signature participates in checker schema-verb resolution:
-    /// declares a `DataMask` or `TidySelect` argument evaluation mode, or a
-    /// `Join`/`Pivot` `schema_effect`.
-    #[inline]
-    pub fn has_schema_semantics(&self) -> bool {
-        self.eval
-            .values()
-            .any(|mode| matches!(mode, EvalMode::DataMask | EvalMode::TidySelect))
-            || matches!(
-                self.schema_effect,
-                Some(SchemaEffect::Join | SchemaEffect::Pivot)
-            )
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct InjectSpec {
-    pub into: Vec<String>,
-    #[serde(default)]
-    pub strings_from: Vec<String>,
-    #[serde(default)]
-    pub names: Vec<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Globals {
-    #[serde(default)]
-    pub ambient: Vec<String>,
-    #[serde(default)]
-    pub ambient_functions: Vec<String>,
-    #[serde(default)]
-    pub s3_generics: Vec<String>,
-    #[serde(default)]
-    pub s3_split_denylist: Vec<String>,
-}
-
-impl FunctionSig {
-    /// Effective provenance tier for this entry's return type claims.
-    pub fn return_provenance(&self, stub_default: ProvenanceTier) -> ProvenanceTier {
-        match &self.provenance {
-            Some(FunctionProvenance::Tier(tier)) => *tier,
-            Some(FunctionProvenance::Claims(claims)) => claims.return_type.unwrap_or(stub_default),
-            None => stub_default,
-        }
-    }
-
-    /// Effective provenance tier for this entry's parameter type claims.
-    pub fn params_provenance(&self, stub_default: ProvenanceTier) -> ProvenanceTier {
-        match &self.provenance {
-            Some(FunctionProvenance::Tier(tier)) => *tier,
-            Some(FunctionProvenance::Claims(claims)) => claims.params.unwrap_or(stub_default),
-            None => stub_default,
-        }
-    }
-
-    /// Whether this signature's return type claims are degraded (#811, #994).
-    pub fn is_return_degraded(&self) -> bool {
-        self.degraded.consult_return()
-    }
-
-    /// Whether this signature's parameter type claims are degraded (#811, #994).
-    pub fn are_params_degraded(&self) -> bool {
-        self.degraded.consult_params()
-    }
-
-    pub fn param_names(&self) -> impl Iterator<Item = &str> {
-        self.params.iter().map(|param| param.name.as_str())
-    }
-}
-
-/// Per-package namespace inventory for one of R's seven standard packages
-/// bundled inside `base.json` (#1066, coordinated with `r-typeshed#183`).
-///
-/// `::` resolves only `exports` and `lazydata`; `:::` resolves `exports` and
-/// `internals` (not `lazydata`, which in R lives in `.__NAMESPACE__.$lazydata`
-/// rather than `asNamespace(pkg)`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct PackageNamespaceInventory {
-    #[serde(default)]
-    pub exports: BTreeSet<String>,
-    #[serde(default)]
-    pub lazydata: BTreeSet<String>,
-    #[serde(default)]
-    pub internals: BTreeSet<String>,
-}
-
 /// Lazily initialized FxHash indexes over a frozen [`Typeshed`]'s
 /// `globals` lists (`ambient`, `ambient_functions`, `s3_generics`) and
 /// schema-effect function names.
@@ -1083,12 +298,16 @@ struct GlobalsIndex {
 }
 
 #[derive(Debug, Default)]
-struct TypeshedIndexCache {
+pub(crate) struct TypeshedIndexCache {
     /// Set only on process-cached embedded stubs behind `&'static` or shared
     /// static `Arc` handles that cannot be mutated. Clones reset this to
     /// `false` and clear cached indexes so callers can mutate public fields on
     /// owned or cloned `Typeshed` values without reading stale answers.
     frozen: bool,
+    /// Set only on the immutable process-cached embedded base stub so its
+    /// membership queries use the compile-time static FxHash table directly
+    /// without allocating runtime `GlobalsIndex` or `standard` maps.
+    is_embedded_base: bool,
     standard: OnceLock<Box<standard_packages::FxHashMap<String, StandardSymbolFlags>>>,
     globals: OnceLock<Box<GlobalsIndex>>,
 }
@@ -1158,8 +377,13 @@ pub struct Typeshed {
 }
 
 impl Typeshed {
-    fn freeze_immutable(&mut self) {
+    pub(crate) fn freeze_immutable(&mut self) {
         self.indexes.frozen = true;
+    }
+
+    fn freeze_embedded_base(&mut self) {
+        self.indexes.frozen = true;
+        self.indexes.is_embedded_base = true;
     }
 
     fn uses_builtin_standard_tables(&self) -> bool {
@@ -1197,6 +421,9 @@ impl Typeshed {
     /// stubs, falling back to a direct read on mutable/cloned instances.
     #[inline]
     pub fn has_ambient(&self, name: &str) -> bool {
+        if self.indexes.is_embedded_base {
+            return compiled::base_has_ambient(name);
+        }
         if self.globals.ambient.is_empty() {
             return false;
         }
@@ -1212,6 +439,9 @@ impl Typeshed {
     /// instances.
     #[inline]
     pub fn has_ambient_function(&self, name: &str) -> bool {
+        if self.indexes.is_embedded_base {
+            return compiled::base_has_ambient_function(name);
+        }
         if self.globals.ambient_functions.is_empty() {
             return false;
         }
@@ -1229,6 +459,9 @@ impl Typeshed {
     /// stubs, falling back to a direct read on mutable/cloned instances.
     #[inline]
     pub fn has_s3_generic(&self, name: &str) -> bool {
+        if self.indexes.is_embedded_base {
+            return compiled::base_has_s3_generic(name);
+        }
         if self.globals.s3_generics.is_empty() {
             return false;
         }
@@ -1244,6 +477,9 @@ impl Typeshed {
     /// back to a direct lookup on mutable/cloned instances.
     #[inline]
     pub fn has_schema_semantics_fn(&self, name: &str) -> bool {
+        if self.indexes.is_embedded_base {
+            return compiled::base_has_schema_semantics_fn(name);
+        }
         if self.indexes.frozen {
             self.globals_index().schema_semantics_fns.contains(name)
         } else {
@@ -1258,6 +494,9 @@ impl Typeshed {
     /// on mutable/cloned instances.
     #[inline]
     pub fn standard_symbol_flags(&self, symbol: &str) -> StandardSymbolFlags {
+        if self.indexes.is_embedded_base {
+            return compiled::base_standard_symbol_flags(symbol);
+        }
         if self.standard_packages.is_empty() {
             if self.uses_builtin_standard_tables() {
                 return standard_packages::builtin_symbol_flags(symbol);
@@ -1336,109 +575,8 @@ impl Typeshed {
     }
 }
 
-/// One `s3_methods` entry: the `(generic, class)` key that becomes the
-/// BTreeMap key, plus the shared signature shape.
-///
-/// `deny_unknown_fields` here is load-bearing. Under `flatten` serde
-/// ignores that attribute on the flattened struct, so only this one
-/// rejects an unknown field.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawS3Method {
-    generic: String,
-    class: String,
-    #[serde(flatten)]
-    signature: FunctionSig,
-}
-
-/// Inflate one build-time-deflated embedded stub (see `build.rs`).
-///
-/// The blobs are produced by this crate's own build script, so a
-/// decompression failure is a build bug rather than a runtime
-/// condition; panicking mirrors the existing contract that embedded
-/// stubs always parse.
-fn inflate_embedded(data: &[u8], name: &str) -> String {
-    let mut json = Vec::new();
-    flate2::read::DeflateDecoder::new(data)
-        .read_to_end(&mut json)
-        .unwrap_or_else(|error| panic!("embedded typeshed `{name}` must inflate: {error}"));
-    String::from_utf8(json)
-        .unwrap_or_else(|error| panic!("embedded typeshed `{name}` must be UTF-8: {error}"))
-}
-
 pub fn load_base() -> Result<Typeshed, TypeshedError> {
-    let json = inflate_embedded(BASE_JSON, "<embedded base>");
-    parse_typeshed(&json, Path::new("<embedded base>"))
-}
-
-/// Reject duplicate JSON keys before they can overwrite a signature.
-struct RawFunctions(BTreeMap<String, FunctionSig>);
-
-impl<'de> Deserialize<'de> for RawFunctions {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct RawFunctionsVisitor;
-
-        impl<'de> Visitor<'de> for RawFunctionsVisitor {
-            type Value = RawFunctions;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("an object mapping function names to signatures")
-            }
-
-            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-            where
-                A: MapAccess<'de>,
-            {
-                let mut entries = BTreeMap::new();
-                while let Some((name, signature)) = map.next_entry::<String, FunctionSig>()? {
-                    match entries.entry(name) {
-                        Entry::Vacant(slot) => {
-                            slot.insert(signature);
-                        }
-                        Entry::Occupied(slot) => {
-                            return Err(serde::de::Error::custom(format!(
-                                "duplicate function `{}`",
-                                slot.key()
-                            )));
-                        }
-                    }
-                }
-                Ok(RawFunctions(entries))
-            }
-        }
-
-        deserializer.deserialize_map(RawFunctionsVisitor)
-    }
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawFile {
-    #[serde(default)]
-    schema_version: Option<String>,
-    #[serde(default)]
-    package: Option<String>,
-    version: String,
-    #[serde(default)]
-    partial: bool,
-    #[serde(default)]
-    provenance: Option<ProvenanceTier>,
-    #[serde(default)]
-    exports_complete: bool,
-    functions: RawFunctions,
-    #[serde(default)]
-    globals: Globals,
-    #[serde(default)]
-    datasets: BTreeMap<String, JsonRType>,
-    #[serde(default)]
-    s3_methods: Vec<RawS3Method>,
-    #[serde(default)]
-    attaches: Vec<String>,
-    #[serde(default)]
-    standard_packages: BTreeMap<String, PackageNamespaceInventory>,
+    Ok(compiled::materialize_stub(&compiled::BASE_SPEC, true))
 }
 
 fn parse_typeshed(json: &str, path: &Path) -> Result<Typeshed, TypeshedError> {
@@ -1490,12 +628,9 @@ fn parse_typeshed(json: &str, path: &Path) -> Result<Typeshed, TypeshedError> {
 
 fn base_cache() -> &'static Arc<Typeshed> {
     static CACHE: OnceLock<Arc<Typeshed>> = OnceLock::new();
-    // The embedded JSON always parses. A failure is a build-time data bug,
-    // so panicking on first access is acceptable.
     CACHE.get_or_init(|| {
-        let mut base = load_base()
-            .unwrap_or_else(|error| panic!("embedded base typeshed must parse: {error}"));
-        base.freeze_immutable();
+        let mut base = compiled::materialize_stub(&compiled::BASE_SPEC, true);
+        base.freeze_embedded_base();
         Arc::new(base)
     })
 }
@@ -1538,9 +673,9 @@ pub fn is_embedded_base_arc(typeshed: &Arc<Typeshed>) -> bool {
 /// cheap.
 pub fn load_package(name: &str) -> Option<&'static Typeshed> {
     find_package_spec(name)
-        // The specs live in a `static`, so the parsed reference is
+        // The specs live in a `static`, so the materialized reference is
         // `'static` for the caller.
-        .map(PackageSpec::load)
+        .map(StubSpec::load)
 }
 
 /// The stub for `package`. A user stub replaces the embedded one wholesale.
@@ -1625,51 +760,37 @@ pub fn package_has_datasets(name: &str) -> bool {
 }
 
 /// Whether the embedded base database declares any `network_call` tag.
+#[inline]
 pub fn base_has_network_call() -> bool {
-    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *FLAG.get_or_init(|| {
-        load_base_cached()
-            .map(|base| base.functions.values().any(|sig| sig.network_call))
-            .unwrap_or(false)
-    })
+    compiled::BASE_HAS_NETWORK_CALL
 }
 
 /// Whether the embedded base database declares any `format_template` tag.
+#[inline]
 pub fn base_has_format_template() -> bool {
-    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *FLAG.get_or_init(|| {
-        load_base_cached()
-            .map(|base| {
-                base.functions
-                    .values()
-                    .any(|sig| sig.format_template.is_some())
-            })
-            .unwrap_or(false)
-    })
+    compiled::BASE_HAS_FORMAT_TEMPLATE
 }
 
 /// Whether `package`'s active stub (user override or embedded) is marked
-/// `partial: true`. Uses the prefilter flag to avoid parsing complete
-/// embedded stubs.
+/// `partial: true`.
+#[inline]
 pub fn package_is_partial(user_stubs: &BTreeMap<String, Typeshed>, package: &str) -> bool {
     match user_stubs.get(package) {
         Some(typeshed) => typeshed.partial,
-        None => embedded_stub_flags(package)
-            .is_some_and(|flags| flags.partial && load_package(package).is_some_and(|t| t.partial)),
+        None => find_package_spec(package).is_some_and(|spec| spec.partial),
     }
 }
 
 /// Whether `package` has a stub that claims a complete export inventory
 /// (i.e. a stub exists and is not marked `partial: true`).
+#[inline]
 pub fn package_has_complete_exports(
     user_stubs: &BTreeMap<String, Typeshed>,
     package: &str,
 ) -> bool {
     match user_stubs.get(package) {
         Some(typeshed) => !typeshed.partial,
-        None => embedded_stub_flags(package).is_some_and(|flags| {
-            !flags.partial || load_package(package).is_some_and(|t| !t.partial)
-        }),
+        None => find_package_spec(package).is_some_and(|spec| !spec.partial),
     }
 }
 
@@ -3921,7 +3042,7 @@ mod tests {
                 );
             }
             if stub.partial {
-                assert!(spec.flags.partial, "{}", spec.name);
+                assert!(spec.partial, "{}", spec.name);
             }
             if has_network_call {
                 assert!(package_has_network_call(spec.name), "{}", spec.name);
@@ -4049,5 +3170,168 @@ mod tests {
             .exports
             .insert("__ry_test_export_2__".into());
         assert!(cloned.standard_package_has_export("stats", "__ry_test_export_2__"));
+    }
+
+    #[test]
+    fn compiled_embedded_stubs_match_normative_json_parse_exactly() {
+        let vendor = Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor");
+        let paths = discover_stub_files(&vendor).expect("discover vendor stubs");
+        assert_eq!(paths.len(), PACKAGE_SPECS.len() + 1);
+        for path in paths {
+            let stem = path.file_stem().unwrap().to_str().unwrap();
+            let from_json = load_stub_file(&path).expect("parse vendor json");
+            let from_bin = if stem == "base" {
+                load_base().expect("load_base")
+            } else {
+                load_package(stem).expect("load_package").clone()
+            };
+            assert_eq!(from_bin.schema_version, from_json.schema_version, "{stem}");
+            assert_eq!(from_bin.package, from_json.package, "{stem}");
+            assert_eq!(from_bin.version, from_json.version, "{stem}");
+            assert_eq!(from_bin.partial, from_json.partial, "{stem}");
+            assert_eq!(from_bin.provenance, from_json.provenance, "{stem}");
+            assert_eq!(
+                from_bin.exports_complete, from_json.exports_complete,
+                "{stem}"
+            );
+            assert_eq!(from_bin.globals, from_json.globals, "{stem}");
+            assert_eq!(from_bin.attaches, from_json.attaches, "{stem}");
+            assert_eq!(
+                from_bin.standard_packages, from_json.standard_packages,
+                "{stem}"
+            );
+            assert_eq!(from_bin.functions, from_json.functions, "{stem}");
+            assert_eq!(from_bin.datasets, from_json.datasets, "{stem}");
+            assert_eq!(from_bin.s3_methods, from_json.s3_methods, "{stem}");
+
+            if stem == "base" {
+                assert_eq!(
+                    embedded_base_s3_generics(),
+                    from_json
+                        .globals
+                        .s3_generics
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                );
+                assert_eq!(
+                    embedded_base_s3_split_denylist(),
+                    from_json
+                        .globals
+                        .s3_split_denylist
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                );
+                for (name, sig) in &from_json.functions {
+                    assert!(embedded_base_has_function(name), "base fn {name}");
+                    assert_eq!(embedded_base_function(name), Some(sig), "base fn {name}");
+                    assert_eq!(
+                        embedded_base_has_schema_semantics_fn(name),
+                        sig.has_schema_semantics(),
+                        "base schema {name}"
+                    );
+                }
+                for (name, ds) in &from_json.datasets {
+                    assert!(embedded_base_has_dataset(name), "base ds {name}");
+                    assert_eq!(embedded_base_dataset(name), Some(ds), "base ds {name}");
+                }
+                for ((g, c), sig) in &from_json.s3_methods {
+                    assert!(embedded_base_has_s3_method(g, c), "base s3 {g}.{c}");
+                    assert_eq!(embedded_base_s3_method(g, c), Some(sig), "base s3 {g}.{c}");
+                }
+                for name in &from_json.globals.ambient {
+                    assert!(embedded_base_has_ambient(name));
+                }
+                for name in &from_json.globals.ambient_functions {
+                    assert!(embedded_base_has_ambient_function(name));
+                }
+                for name in &from_json.globals.s3_generics {
+                    assert!(embedded_base_has_s3_generic(name));
+                }
+                for name in &from_json.globals.s3_split_denylist {
+                    assert!(embedded_base_has_s3_split_denylist(name));
+                }
+                for (pkg, inv) in &from_json.standard_packages {
+                    for sym in &inv.exports {
+                        assert!(embedded_base_standard_package_has_export(pkg, sym));
+                        assert!(embedded_base_standard_package_has_namespace_member(
+                            pkg, sym
+                        ));
+                    }
+                    for sym in &inv.lazydata {
+                        assert!(embedded_base_standard_package_has_export(pkg, sym));
+                        assert!(!embedded_base_standard_package_has_namespace_member(
+                            pkg, sym
+                        ));
+                    }
+                    for sym in &inv.internals {
+                        assert!(!embedded_base_standard_package_has_export(pkg, sym));
+                        assert!(embedded_base_standard_package_has_namespace_member(
+                            pkg, sym
+                        ));
+                    }
+                    let expected_exports: Vec<&str> = inv
+                        .exports
+                        .iter()
+                        .chain(inv.lazydata.iter())
+                        .map(String::as_str)
+                        .collect();
+                    assert_eq!(
+                        embedded_base_standard_package_exports(pkg),
+                        expected_exports
+                    );
+                }
+                assert!(!embedded_base_has_function("__nonexistent_fn__"));
+                assert_eq!(embedded_base_function("__nonexistent_fn__"), None);
+                assert_eq!(embedded_base_dataset("__nonexistent_ds__"), None);
+                assert_eq!(embedded_base_s3_method("print", "__nonexistent__"), None);
+            } else {
+                assert_eq!(
+                    embedded_package_version(stem),
+                    Some(from_json.version.as_str())
+                );
+                assert_eq!(
+                    embedded_package_attaches(stem),
+                    from_json
+                        .attaches
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                );
+                for (name, sig) in &from_json.functions {
+                    assert!(embedded_package_has_function(stem, name), "{stem}::{name}");
+                    assert_eq!(
+                        embedded_package_function(stem, name),
+                        Some(sig),
+                        "{stem}::{name}"
+                    );
+                }
+                for (name, ds) in &from_json.datasets {
+                    assert_eq!(
+                        embedded_package_dataset(stem, name),
+                        Some(ds),
+                        "{stem}::{name}"
+                    );
+                }
+                for ((g, c), sig) in &from_json.s3_methods {
+                    assert_eq!(
+                        embedded_package_s3_method(stem, g, c),
+                        Some(sig),
+                        "{stem} s3 {g}.{c}"
+                    );
+                }
+                let expected_bindings: Vec<&str> = from_json
+                    .functions
+                    .keys()
+                    .chain(from_json.datasets.keys())
+                    .chain(from_json.globals.ambient_functions.iter())
+                    .map(String::as_str)
+                    .collect();
+                let actual_bindings: Vec<&str> =
+                    embedded_package_binding_names(stem).unwrap().collect();
+                assert_eq!(actual_bindings, expected_bindings, "{stem} bindings");
+            }
+        }
     }
 }

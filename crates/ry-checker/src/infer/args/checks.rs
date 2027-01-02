@@ -135,7 +135,7 @@ impl Checker {
             let Some(actual) = arg_types.get(argument_index) else {
                 continue;
             };
-            if generic_argument_may_dispatch(&self.typeshed.globals, function_name, actual) {
+            if generic_argument_may_dispatch(&self.typeshed, function_name, actual) {
                 continue;
             }
             if types_provably_incompatible(actual, &expected) {
@@ -817,9 +817,7 @@ impl Checker {
                     &arg_forces,
                 );
             }
-            if let Some(sig) = self
-                .package_typeshed(pkg)
-                .and_then(|stub| stub.functions.get(bare))
+            if let Some(sig) = self.package_function(pkg, bare)
                 && let Some(arg_expr) = sole_forced_stub_arg(sig, call_args)
             {
                 if expr_cannot_force(arg_expr, wanted) || !check_op_unmasked() {
@@ -940,12 +938,7 @@ impl Checker {
         search_path
             .bare_loaded
             .iter()
-            .any(|pkg| match self.package_typeshed(pkg) {
-                Some(stub) if !stub.partial => {
-                    stub.functions.contains_key(symbol) || stub.datasets.contains_key(symbol)
-                }
-                _ => true,
-            })
+            .any(|pkg| self.package_may_mask_symbol(pkg, symbol))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1276,11 +1269,11 @@ fn sole_forced_stub_arg<'a>(signature: &FunctionSig, args: &'a [Arg]) -> Option<
 /// builtin (`toupper`, `tolower`, `nchar`, `nzchar`, `class`, `names`, `dim`,
 /// `nrow`, `ncol`, `is.*`, `as.*`, `unlist`).
 fn sole_forced_base_arg<'a>(
-    typeshed: &ry_typeshed::Typeshed,
+    typeshed: &crate::BaseTypeshed,
     name: &str,
     args: &'a [Arg],
 ) -> Option<&'a Expr> {
-    if let Some(signature) = typeshed.functions.get(name)
+    if let Some(signature) = typeshed.function(name)
         && let Some(expr) = sole_forced_stub_arg(signature, args)
     {
         return Some(expr);

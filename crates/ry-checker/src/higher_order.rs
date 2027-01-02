@@ -1087,16 +1087,8 @@ impl Checker {
                 return Some(S3MethodSource::Registered);
             }
         }
-        if self.typeshed_is_embedded_base() {
-            if let Ok(base) = ry_typeshed::load_base_cached()
-                && let Some(sig) = base.s3_methods.get(&key)
-            {
-                return Some(S3MethodSource::Stub(crate::resolve::StubSig::Static(sig)));
-            }
-        } else if let Some(sig) = self.typeshed.s3_methods.get(&key) {
-            return Some(S3MethodSource::Stub(crate::resolve::StubSig::Owned(
-                Box::new(sig.clone()),
-            )));
+        if let Some(sig) = self.typeshed.s3_method(generic, class) {
+            return Some(S3MethodSource::Stub(sig));
         }
         let lookup_pkg = |pkg: &str| -> Option<S3MethodSource> {
             if let Some(user_stub) = self.user_stubs.get(pkg) {
@@ -1104,8 +1096,7 @@ impl Checker {
                     S3MethodSource::Stub(crate::resolve::StubSig::Owned(Box::new(sig.clone())))
                 })
             } else {
-                ry_typeshed::load_package(pkg)
-                    .and_then(|t| t.s3_methods.get(&key))
+                ry_typeshed::embedded_package_s3_method(pkg, generic, class)
                     .map(|sig| S3MethodSource::Stub(crate::resolve::StubSig::Static(sig)))
             }
         };
@@ -1258,13 +1249,10 @@ pub(crate) fn s3_group_generic(generic: &str) -> Option<&'static str> {
 /// once r-typeshed registers `mean` in `s3_generics` (issue #41), this
 /// fallback can be removed.
 pub(crate) fn is_dispatch_capable_generic(
-    globals: &ry_typeshed::Globals,
+    typeshed: &crate::BaseTypeshed,
     function_name: &str,
 ) -> bool {
-    globals
-        .s3_generics
-        .iter()
-        .any(|generic| generic == function_name)
+    typeshed.has_s3_generic(function_name)
         || s3_group_generic(function_name).is_some()
         || function_name == "mean"
 }

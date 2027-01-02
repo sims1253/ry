@@ -559,11 +559,17 @@ impl Checker {
 
     /// The package whose stub supplied `signature` for `name`.
     fn stub_package(&self, name: &str, signature: &ry_typeshed::FunctionSig) -> CalleeOrigin {
-        let supplies = |typeshed: &ry_typeshed::Typeshed| {
-            typeshed
-                .functions
-                .values()
-                .any(|candidate| std::ptr::eq(candidate, signature))
+        let bare = crate::semantic_lists::bare_name(name);
+        let supplies = |package: &str| -> bool {
+            if let Some(user_stub) = self.user_stubs.get(package) {
+                user_stub
+                    .functions
+                    .values()
+                    .any(|candidate| std::ptr::eq(candidate, signature))
+            } else {
+                ry_typeshed::embedded_package_function(package, bare)
+                    .is_some_and(|candidate| std::ptr::eq(candidate, signature))
+            }
         };
         let qualifier = split_qualified(name).map(|(package, _)| package);
         let imported = self.imported_from.get(name).map(String::as_str);
@@ -571,11 +577,13 @@ impl Checker {
             .into_iter()
             .chain(imported)
             .chain(self.search_path(&self.bare_loaded))
-            .find(|package| self.package_typeshed(package).is_some_and(supplies));
+            .find(|&package| supplies(package));
         if let Some(package) = package {
             let version = self
-                .package_typeshed(package)
+                .user_stubs
+                .get(package)
                 .map(|typeshed| typeshed.version.clone())
+                .or_else(|| ry_typeshed::embedded_package_version(package).map(str::to_owned))
                 .unwrap_or_default();
             return CalleeOrigin::Package {
                 package: Some(package.to_owned()),

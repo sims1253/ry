@@ -254,11 +254,11 @@ impl Checker {
             || !self.resolve_typeshed_sig_ref(name).is_some_and(|selected| {
                 let bare = crate::semantic_lists::bare_name(name);
                 self.typeshed
-                    .functions
-                    .get(bare)
+                    .function(bare)
                     .into_iter()
                     .chain(
-                        self.package_typeshed("base")
+                        self.user_stubs
+                            .get("base")
                             .and_then(|stub| stub.functions.get(bare)),
                     )
                     .any(|base| std::ptr::eq(selected, base))

@@ -1256,8 +1256,7 @@ impl Checker {
 
     pub(crate) fn source_formals(&self) -> Vec<&str> {
         self.typeshed
-            .functions
-            .get("source")
+            .function("source")
             .map(|sig| sig.params.iter().map(|p| p.name.as_str()).collect())
             .unwrap_or_default()
     }

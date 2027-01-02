@@ -783,7 +783,7 @@ impl Checker {
     ) -> bool {
         !(assigned.mode.is_unknown()
             || type_may_be_function(assigned)
-            || !self.typeshed.functions.contains_key(name)
+            || !self.typeshed.has_function(name)
             || scope.data_mask.is_some()
             || scope.data_mask_unknown
             || scope.unseen_callee_argument

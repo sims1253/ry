@@ -290,9 +290,12 @@ impl Checker {
             (Expr::Function { .. }, _) => value,
             (_, Expr::Function { .. })
                 if split_s3_operator_method_name(semantic_name).is_some()
-                    || split_s3_method_name(semantic_name, &self.typeshed.globals).is_some_and(
-                        |(generic, _)| crate::semantic_lists::is_group_generic(&generic),
-                    ) =>
+                    || self
+                        .typeshed
+                        .split_s3_method_name(semantic_name)
+                        .is_some_and(|(generic, _)| {
+                            crate::semantic_lists::is_group_generic(&generic)
+                        }) =>
             {
                 unwrapped_value
             }
@@ -310,7 +313,9 @@ impl Checker {
             // formal names (including `...` alone for Summary methods).
             // Other dotted names retain the first-parameter heuristic
             // so ordinary helpers are not misregistered as methods.
-            let looks_like_s3 = split_s3_method_name(semantic_name, &self.typeshed.globals)
+            let looks_like_s3 = self
+                .typeshed
+                .split_s3_method_name(semantic_name)
                 .or_else(|| {
                     split_s3_operator_method_name(semantic_name)
                         .map(|(generic, class)| (generic.to_string(), class))

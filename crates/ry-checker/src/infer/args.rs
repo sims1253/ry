@@ -133,11 +133,11 @@ fn type_may_dispatch_or_null(ty: &RType) -> bool {
 /// Whether RY092 should defer its argument mode check: a classed or NULL
 /// actual (including inside a union) may dispatch to a method that accepts it.
 pub(crate) fn generic_argument_may_dispatch(
-    globals: &ry_typeshed::Globals,
+    typeshed: &crate::BaseTypeshed,
     function_name: &str,
     actual: &RType,
 ) -> bool {
-    let generic = crate::higher_order::is_dispatch_capable_generic(globals, function_name);
+    let generic = crate::higher_order::is_dispatch_capable_generic(typeshed, function_name);
     generic && type_may_dispatch_or_null(actual)
 }
 

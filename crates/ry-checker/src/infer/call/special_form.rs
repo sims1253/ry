@@ -173,9 +173,7 @@ impl Checker {
             SpecialCallProvenance::Proven => {}
         }
         let formals: Vec<String> = self
-            .package_typeshed("testthat")?
-            .functions
-            .get(lookup_name)?
+            .package_function("testthat", lookup_name)?
             .param_names()
             .map(str::to_owned)
             .collect();
@@ -316,18 +314,8 @@ impl Checker {
                 if !self.package_may_inject(package) {
                     return None;
                 }
-                let sig = self
-                    .package_typeshed(package)
-                    .and_then(|typeshed| typeshed.functions.get(lookup_name))
-                    .filter(|signature| !signature.injects.is_empty())?;
-                Some(if self.user_stubs.contains_key(package) {
-                    crate::resolve::StubSig::Owned(Box::new(sig.clone()))
-                } else {
-                    let static_sig = ry_typeshed::load_package(package)
-                        .and_then(|t| t.functions.get(lookup_name))
-                        .expect("embedded package sig");
-                    crate::resolve::StubSig::Static(static_sig)
-                })
+                let (sig, _) = self.package_sig_fast(package, lookup_name)?;
+                (!sig.injects.is_empty()).then_some(sig)
             })
         })?;
         if signature.injects.is_empty() {
@@ -818,9 +806,7 @@ impl Checker {
         {
             return None;
         }
-        self.package_typeshed("data.table")?
-            .functions
-            .get(name)
+        self.package_function("data.table", name)
             .filter(|signature| {
                 signature
                     .eval

@@ -1275,7 +1275,7 @@ impl Checker {
                 // resolve through the call path.
                 let base_visible = self
                     .base_database_symbol_visible_bare(name, crate::resolve::StubLookup::Ordinary);
-                if base_visible && self.typeshed.functions.contains_key(name) {
+                if base_visible && self.typeshed.has_function(name) {
                     return if function_values_may_be_shadowed {
                         RType::unknown()
                     } else {
@@ -2034,10 +2034,8 @@ impl Checker {
             .iter()
             .chain(self.imported_from.values())
             .any(|package| {
-                self.package_typeshed(package).is_some_and(|typeshed| {
-                    typeshed.functions.contains_key("%<-%")
-                        || typeshed.functions.contains_key("%->%")
-                })
+                self.package_has_function(package, "%<-%")
+                    || self.package_has_function(package, "%->%")
             })
     }
 }

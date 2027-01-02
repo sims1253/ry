@@ -214,10 +214,7 @@ impl Checker {
             Arc::make_mut(&mut self.fn_table)
                 .functions
                 .seed_s4_parameters(|name| {
-                    typeshed
-                        .functions
-                        .get(name)
-                        .map(|sig| sig.params.as_slice())
+                    typeshed.function(name).map(|sig| sig.params.as_slice())
                 });
         }
         let prev_discarding = self.discarding;

@@ -3,7 +3,7 @@
 # string-headed calls with ordinary names, namespace-qualified calls,
 # calls headed by a parenthesized lambda, the named `_` placeholder
 # (R 4.2+), and extraction chains rooted at the `_` placeholder
-# (R 4.3+). Mirrors the rejected shapes in err_pipe_native_rhs.R; both
+# (R 4.3+). Mirrors the rejected shapes in oracle/pipe_rhs_native_rejected.R; both
 # sides of the boundary must stay exact.
 z <- list(a = 1L, b = 2L)
 plain <- c(1, 2, 3) |> mean()

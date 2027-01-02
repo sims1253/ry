@@ -2,7 +2,7 @@
 //! file types instances in another, while a binding installer that can reach
 //! the namespace or call frame, or a project `$` method, keeps the checks
 //! silent.
-mod common;
+use crate::common;
 
 fn check_package(files: &[(&str, &str)]) -> Vec<String> {
     common::check_temp_package(

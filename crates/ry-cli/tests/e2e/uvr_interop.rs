@@ -2,11 +2,12 @@
 //! Every environment change is confined to a child process; these tests never
 //! run R, activate uvr, or mutate the test process environment.
 
-use ry_testkit::{FixtureProject, JsonRpcProcess, file_uri};
+use ry_testkit::{FixtureProject, LspSession, file_uri};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use crate::support::{install_namespace, unbound_names};
 
@@ -112,10 +113,19 @@ impl UvrFixture {
     fn lsp_diagnostics(&self) -> Vec<Value> {
         let mut command = self.command();
         command.arg("server");
-        JsonRpcProcess::spawn(&mut command)
-            .unwrap()
-            .open_and_publish(&self.project, &file_uri(&self.source()).unwrap(), SOURCE)
-            .unwrap()
+        let mut session = LspSession::spawn_process(&mut command).unwrap();
+        session.initialize(&self.project).unwrap();
+        let uri = file_uri(&self.source()).unwrap();
+        let mark = session.publication_mark();
+        session.open(&uri, 1, SOURCE).unwrap();
+        let publication = session.published_diagnostics_after(&uri, mark).unwrap();
+        session.shutdown().unwrap();
+        let status = session.wait_for_exit(Duration::from_secs(5)).unwrap();
+        assert!(status.success(), "server exited with {status}");
+        publication["params"]["diagnostics"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
     }
 }
 

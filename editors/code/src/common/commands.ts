@@ -2,12 +2,14 @@
  * Command implementations — `ry.debugInformation`, `ry.explainRule`.
  */
 
+import { execFile } from "child_process";
+import { promisify } from "util";
 import * as vscode from "vscode";
-import { errorMessage } from "./errors";
-import { runBinary } from "./process";
 import { ResolvedBinary } from "./binary";
 import { type ISettings } from "./settings";
 import { versionToString } from "./version";
+
+const execFileAsync = promisify(execFile);
 
 export async function debugInformationCommand(
   binary: ResolvedBinary | undefined,
@@ -41,12 +43,11 @@ export async function debugInformationCommand(
 
 export async function explainRuleCommand(binaryPath: string): Promise<void> {
   try {
-    const { stdout } = await runBinary(binaryPath, [
-      "explain",
-      "rule",
-      "--output-format",
-      "json",
-    ]);
+    const { stdout } = await execFileAsync(
+      binaryPath,
+      ["explain", "rule", "--output-format", "json"],
+      { encoding: "utf-8", timeout: 5000 },
+    );
     const rules: { code: string; name: string; summary: string }[] =
       JSON.parse(stdout);
     const items = rules.map((rule) => ({
@@ -64,8 +65,7 @@ export async function explainRuleCommand(binaryPath: string): Promise<void> {
     });
     await vscode.window.showTextDocument(doc, { preview: true });
   } catch (error) {
-    await vscode.window.showErrorMessage(
-      `Failed to explain rule: ${errorMessage(error)}`,
-    );
+    const message = error instanceof Error ? error.message : String(error);
+    await vscode.window.showErrorMessage(`Failed to explain rule: ${message}`);
   }
 }

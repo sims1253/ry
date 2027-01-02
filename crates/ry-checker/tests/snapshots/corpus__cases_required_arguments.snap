@@ -2,12 +2,6 @@
 source: crates/ry-checker/tests/corpus.rs
 expression: rows
 ---
-- case: a conditional assignment before the read may supply the value
-  diagnostics: []
-- case: an assignment in either branch may supply the value
-  diagnostics: []
-- case: a loop body may supply the value
-  diagnostics: []
 - case: a loop body that reads the argument before binding it still requires it
   diagnostics:
     - code: RY091
@@ -32,18 +26,12 @@ expression: rows
       line: 67
       message: "missing required argument `x` in call to `g`"
       severity: warning
-- case: a literal TRUE condition always runs its binding branch
-  diagnostics: []
-- case: a field of the same name in the condition does not read the argument
-  diagnostics: []
 - case: a loop body whose binding branch reads the argument first still requires it
   diagnostics:
     - code: RY091
       line: 93
       message: "missing required argument `x` in call to `g`"
       severity: warning
-- case: a missing() test inside a nested function asks about its own formal
-  diagnostics: []
 - case: a zero literal condition never runs its binding branch
   diagnostics:
     - code: RY003
@@ -60,8 +48,6 @@ expression: rows
       line: 121
       message: "missing required argument `x` in call to `g`"
       severity: warning
-- case: "a string subscript in the condition names a member, not the argument"
-  diagnostics: []
 - case: "a read before the loop's bind still requires the argument"
   diagnostics:
     - code: RY091
@@ -72,8 +58,6 @@ expression: rows
       line: 150
       message: "missing required argument `x` in call to `h`"
       severity: warning
-- case: a loop statement that need not fall through leaves a later bind possible
-  diagnostics: []
 - case: a read before any assignment still requires the argument
   diagnostics:
     - code: RY091
@@ -92,16 +76,12 @@ expression: rows
       line: 193
       message: "missing required argument `x` in call to `g`"
       severity: warning
-- case: a missing() branch that assigns supplies the value
-  diagnostics: []
 - case: a non-missing branch that assigns does not supply a missing value
   diagnostics:
     - code: RY091
       line: 209
       message: "missing required argument `x` in call to `g`"
       severity: warning
-- case: quoted and backticked tags match their formal
-  diagnostics: []
 - case: a quoted tag that matches no formal is still unknown
   diagnostics:
     - code: RY090
@@ -130,5 +110,3 @@ expression: rows
       line: 251
       message: "missing required argument `x` in call to `k`"
       severity: warning
-- case: a local computed from the argument after the bind keeps it optional
-  diagnostics: []

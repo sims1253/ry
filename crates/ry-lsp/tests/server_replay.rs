@@ -1,13 +1,10 @@
 //! Real-process edit replay. The default one-sample run is a correctness gate;
 //! the Performance workflow requests enough warm samples for latency metrics.
 
-// This target uses only the CLI/LSP comparison helpers.
-#[allow(dead_code)]
-#[path = "integration/harness.rs"]
-mod harness;
-
-use harness::{Published, published_from_cli_value, published_from_lsp, ry_binary};
-use ry_testkit::{CliProcess, DriverError, FixtureProject, LspSession, file_uri};
+use ry_testkit::{
+    CliProcess, DriverError, FixtureProject, LspSession, Published, file_uri,
+    published_from_cli_value, published_from_lsp, ry_binary,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -15,7 +12,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 type Session = LspSession;
@@ -42,7 +39,6 @@ struct Replay {
     live: FixtureProject,
     fresh: FixtureProject,
     session: Session,
-    child: ServerProcess,
     binary: PathBuf,
     sources: BTreeMap<String, String>,
     versions: BTreeMap<String, i32>,
@@ -63,19 +59,9 @@ impl Replay {
         }
 
         let mut command = Command::new(binary);
+        command.arg("server").current_dir(live.root());
         let started = Instant::now();
-        let mut child = ServerProcess(
-            command
-                .arg("server")
-                .current_dir(live.root())
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::inherit())
-                .spawn()?,
-        );
-        let stdout = child.0.stdout.take().ok_or("server stdout is not piped")?;
-        let stdin = child.0.stdin.take().ok_or("server stdin is not piped")?;
-        let mut session = LspSession::new(stdout, stdin);
+        let mut session = LspSession::spawn_process(&mut command)?;
         session.initialize_with_capabilities(
             live.root(),
             json!({"textDocument": {"publishDiagnostics": {"dataSupport": true}}}),
@@ -95,7 +81,6 @@ impl Replay {
             live,
             fresh,
             session,
-            child,
             binary: binary.to_path_buf(),
             sources: workload.files.clone(),
             versions: workload.files.keys().map(|p| (p.clone(), 1)).collect(),
@@ -221,34 +206,9 @@ impl Replay {
 
     fn finish(mut self) -> Result<(), DriverError> {
         self.session.shutdown()?;
-        drop(self.session);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let status = loop {
-            if let Some(status) = self.child.0.try_wait()? {
-                break status;
-            }
-            if Instant::now() > deadline {
-                return Err("server did not exit within 5s".into());
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        };
+        let status = self.session.wait_for_exit(Duration::from_secs(5))?;
         assert!(status.success(), "server did not exit cleanly: {status}");
         Ok(())
-    }
-}
-
-/// The server child, killed if the replay ends without a clean exit.
-///
-/// Kill-on-drop is right only once every session holding the child's
-/// stdio pipes has dropped: `Replay` declares `session` before `child`
-/// (fields drop in declaration order), and `start` and `finish` must drop
-/// their session before this wrapper.
-struct ServerProcess(Child);
-
-impl Drop for ServerProcess {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
     }
 }
 

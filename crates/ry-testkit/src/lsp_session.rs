@@ -3,7 +3,17 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io;
 use std::path::Path;
-use std::time::Instant;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
+struct ChildProcess(Child);
+
+impl Drop for ChildProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
 
 struct RoutedMessage {
     sequence: u64,
@@ -70,18 +80,21 @@ fn rpc_receive_timeout() -> std::time::Duration {
 
 /// Stateful, protocol-only LSP client for production-path integration tests.
 ///
-/// Unlike `JsonRpcProcess::receive_until`, this router retains messages
-/// interleaved before the sought response/publication. Every routed wait
-/// (response, publication, or server-initiated request) is bounded by
-/// `rpc_receive_timeout` (30s by default; override with
-/// `RY_TESTKIT_RPC_TIMEOUT_SECS=<positive integer>`); the quiesce drain
-/// additionally enforces its own fixed idle/hard deadline, a deliberate
-/// settle bound rather than a starvation budget. Crate-specific tests
-/// own the server launcher so this testkit never depends on a production LSP.
+/// This router retains messages interleaved before the sought
+/// response/publication. Every routed wait (response, publication, or
+/// server-initiated request) is bounded by `rpc_receive_timeout` (30s by
+/// default; override with `RY_TESTKIT_RPC_TIMEOUT_SECS=<positive integer>`);
+/// the quiesce drain additionally enforces its own fixed idle/hard deadline,
+/// a deliberate settle bound rather than a starvation budget. Crate-specific
+/// tests own the server launcher so this testkit never depends on a
+/// production LSP.
 pub struct LspSession {
     client: JsonRpcClient,
     pending: VecDeque<RoutedMessage>,
     sequence: u64,
+    // Declared last so `client` drops its stdio pipes before the child is
+    // killed and reaped on drop.
+    child: Option<ChildProcess>,
 }
 
 impl LspSession {
@@ -93,6 +106,60 @@ impl LspSession {
             client: JsonRpcClient::new(reader, writer),
             pending: VecDeque::new(),
             sequence: 0,
+            child: None,
+        }
+    }
+
+    /// Spawn a real stdio server process and attach a framed session to its
+    /// pipes. The child is killed and reaped when the session drops.
+    pub fn spawn_process(command: &mut Command) -> io::Result<Self> {
+        let mut child = ChildProcess(
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()?,
+        );
+        let stdout = child.0.stdout.take().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "server child stdout is not piped",
+            )
+        })?;
+        let stdin = child.0.stdin.take().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "server child stdin is not piped",
+            )
+        })?;
+        Ok(Self {
+            client: JsonRpcClient::new(stdout, stdin),
+            pending: VecDeque::new(),
+            sequence: 0,
+            child: Some(child),
+        })
+    }
+
+    /// Wait for a spawned server process to exit on its own, with stdin still open.
+    pub fn wait_for_exit(&mut self, timeout: Duration) -> io::Result<ExitStatus> {
+        let child = self.child.as_mut().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "session does not own a spawned child process",
+            )
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = child.0.try_wait()? {
+                return Ok(status);
+            }
+            if Instant::now() > deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "server did not exit",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 

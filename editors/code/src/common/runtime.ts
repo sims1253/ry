@@ -1,6 +1,5 @@
 /** Language client and binary resolution load after extension activation. */
 
-import { errorMessage } from "./errors";
 import * as vscode from "vscode";
 import { LOG_CHANNEL_NAME, RY_SETTINGS_NAMESPACE } from "./constants";
 import { LazyOutputChannel, logger } from "./logger";
@@ -148,9 +147,9 @@ export function start(context: vscode.ExtensionContext): Runtime {
       try {
         await stopServer(previous);
       } catch (error) {
-        reportFailure(
-          `Failed to stop the previous server: ${errorMessage(error)}`,
-        );
+        const message =
+          error instanceof Error ? error.message : String(error);
+        reportFailure(`Failed to stop the previous server: ${message}`);
       }
     }
   };
@@ -169,7 +168,9 @@ export function start(context: vscode.ExtensionContext): Runtime {
           try {
             await runServer();
           } catch (error) {
-            reportFailure(errorMessage(error));
+            reportFailure(
+              error instanceof Error ? error.message : String(error),
+            );
           }
         } while (restartQueued && !shutdownStarted);
       } finally {

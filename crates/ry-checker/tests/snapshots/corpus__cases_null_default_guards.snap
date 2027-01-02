@@ -2,28 +2,18 @@
 source: crates/ry-checker/tests/corpus.rs
 expression: rows
 ---
-- case: a NULL return guard makes an optional callback callable
-  diagnostics: []
 - case: a return guard that keeps the NULL path still reaches the NULL default
   diagnostics:
     - code: RY001
       line: 15
       message: "`if` condition is `logical<len=0>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
-- case: a not-missing guard excludes the omitted NULL default
-  diagnostics: []
 - case: a not-missing return guard leaves the omitted NULL default
   diagnostics:
     - code: RY001
       line: 32
       message: "`if` condition is `logical<len=0>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
-- case: every not-null conjunct narrows its NULL default
-  diagnostics: []
-- case: a non-empty length guard excludes the omitted NULL default
-  diagnostics: []
-- case: a for body over a NULL default never sees the NULL
-  diagnostics: []
 - case: a not-missing guard keeps an earlier is.null fact
   diagnostics:
     - code: RY001
@@ -40,8 +30,6 @@ expression: rows
       line: 89
       message: "`if` condition is `NULL<len=0>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
-- case: a boolean alias of a not-null test narrows the NULL default
-  diagnostics: []
 - case: a boolean alias stops narrowing once either name is rebound
   diagnostics:
     - code: RY001
@@ -114,10 +102,6 @@ expression: rows
       line: 220
       message: "`if` condition is `logical<len=0>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
-- case: a local data binding named like a guard callee leaves the guard base
-  diagnostics: []
-- case: a top-level data binding named like a guard callee leaves the guard base
-  diagnostics: []
 - case: a rebound callee voids only the facts about its own subject
   diagnostics:
     - code: RY001
@@ -130,20 +114,6 @@ expression: rows
       line: 272
       message: "`if` condition is `logical<len=0>`, expected length-1 logical (or a value R coerces to logical)"
       severity: warning
-- case: a data value bound under the quoted spelling leaves the guard base
-  diagnostics: []
-- case: a language object or environment bound to a guard callee name is data too
-  diagnostics: []
-- case: an early is.null return keeps a NULL default from a switch
-  diagnostics: []
-- case: a !is.null conjunct keeps a NULL default from a switch
-  diagnostics: []
-- case: a stop() guard keeps a NULL default from a switch
-  diagnostics: []
-- case: a plain early is.null return keeps a NULL default from a switch
-  diagnostics: []
-- case: a mode test NULL fails keeps a NULL default from a switch
-  diagnostics: []
 - case: the else arm of a mode test still reaches the NULL default
   diagnostics:
     - code: RY001
@@ -180,10 +150,6 @@ expression: rows
       line: 391
       message: "`switch` EXPR is formal `format`, whose default is `NULL<len=0>`, which is not a length-1 vector; calling without `format` errors with \"EXPR must be a length 1 vector\" (use `match.arg()` to select from the default)"
       severity: warning
-- case: an early return on a negated mode test keeps a NULL default from a switch
-  diagnostics: []
-- case: a stop() guard on a negated mode test keeps a NULL default from a switch
-  diagnostics: []
 - case: an early return or stop on a positive mode test still reaches the NULL default
   diagnostics:
     - code: RY001

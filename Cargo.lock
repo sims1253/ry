@@ -1674,7 +1674,6 @@ version = "0.17.0"
 dependencies = [
  "glob",
  "jsonschema",
- "miette",
  "ry-core",
  "schemars",
  "serde",
@@ -1691,7 +1690,6 @@ version = "0.17.0"
 dependencies = [
  "proptest",
  "serde",
- "serde_json",
  "stacker",
  "thiserror",
  "tracing",
@@ -1726,6 +1724,7 @@ dependencies = [
 name = "ry-testkit"
 version = "0.17.0"
 dependencies = [
+ "ry-core",
  "serde",
  "serde_json",
  "tempfile",
@@ -1750,7 +1749,6 @@ dependencies = [
  "flate2",
  "glob",
  "liblzma",
- "miette",
  "rds2rust",
  "ry-config",
  "ry-core",

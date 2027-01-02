@@ -95,10 +95,9 @@ impl Checker {
     ) -> bool {
         if self.fn_table.may_install_bindings
             || scope.has_open_search_path()
-            || self
-                .loaded
-                .iter()
-                .any(|package| !self.package_has_complete_exports(package))
+            || self.loaded.iter().any(|package| {
+                !ry_typeshed::package_has_complete_exports(&self.user_stubs, package)
+            })
         {
             return true;
         }

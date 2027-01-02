@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::error::Error;
 use std::path::{Component, Path};
 
@@ -27,28 +28,109 @@ pub struct ObservedPosition {
 /// Make an observed path stable without resolving symlinks or requiring it to exist.
 /// Absolute paths below `root` become root-relative; separators are `/` on all hosts.
 pub fn normalize_path(path: impl AsRef<Path>, root: impl AsRef<Path>) -> String {
-    let path = path.as_ref();
-    let root = root.as_ref();
-    let relative = path.trim_prefix(root);
-    let mut parts = Vec::new();
-    for component in relative.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if parts.last().is_some_and(|part| part != "..") {
-                    parts.pop();
-                } else {
-                    parts.push("..".to_string());
-                }
-            }
-            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
-            Component::RootDir => {}
-            Component::Prefix(prefix) => {
-                parts.push(prefix.as_os_str().to_string_lossy().into_owned())
-            }
-        }
+    let relative = path.as_ref().trim_prefix(root.as_ref());
+    ry_core::normalize_lexical_path(relative)
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            Component::ParentDir => Some("..".to_string()),
+            Component::Prefix(prefix) => Some(prefix.as_os_str().to_string_lossy().into_owned()),
+            Component::CurDir | Component::RootDir => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// A diagnostic normalized to file-relative coordinates so CLI and LSP
+/// output can be compared item by item.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Published {
+    pub path: String,
+    pub code: String,
+    pub severity: String,
+    pub message: String,
+    pub line: u32,
+    pub byte_column: u32,
+}
+
+/// Convert one `ry check --output-format json` entry into a [`Published`]
+/// with byte columns, relative to `root`.
+pub fn published_from_cli_value(value: &Value, root: &Path) -> Published {
+    let path = value["path"].as_str().unwrap();
+    let relative = normalize_path(Path::new(path), root);
+    let relative = relative.trim_prefix("./").to_string();
+    // Lossy, because a finding can sit in a file that is not UTF-8.
+    let source = std::fs::read(root.join(&relative))
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default();
+    let scalar = ObservedPosition {
+        line: value["line"].as_u64().unwrap() as u32 - 1,
+        character: value["column"].as_u64().unwrap() as u32 - 1,
+        encoding: PositionEncoding::UnicodeScalar,
+    };
+    let position = normalize_position(&source, &scalar).unwrap();
+    Published {
+        path: relative,
+        code: value["code"].as_str().unwrap_or("").to_string(),
+        severity: value["severity"].as_str().unwrap_or("").to_string(),
+        message: value["message"].as_str().unwrap_or("").to_string(),
+        line: position.line,
+        byte_column: position.character,
     }
-    parts.join("/")
+}
+
+/// Normalize an LSP `diagnostics` array for `relative`/`source` into sorted
+/// [`Published`] entries so comparison is order-independent.
+pub fn published_from_lsp_diagnostics(
+    diagnostics: &[Value],
+    relative: &str,
+    source: &str,
+) -> Vec<Published> {
+    let mut diags: Vec<_> = diagnostics
+        .iter()
+        .map(|value| {
+            let start = &value["range"]["start"];
+            let position = normalize_position(
+                source,
+                &ObservedPosition {
+                    line: start["line"].as_u64().unwrap_or(0) as u32,
+                    character: start["character"].as_u64().unwrap_or(0) as u32,
+                    encoding: PositionEncoding::Utf16,
+                },
+            )
+            .expect("diagnostic start position must normalize");
+            Published {
+                path: relative.to_string(),
+                code: value["code"].as_str().unwrap_or("").to_string(),
+                severity: match value["severity"].as_u64() {
+                    Some(1) => "error",
+                    Some(2) => "warning",
+                    Some(3) => "info",
+                    Some(4) => "hint",
+                    _ => "unknown",
+                }
+                .to_string(),
+                message: value["message"].as_str().unwrap_or("").to_string(),
+                line: position.line,
+                byte_column: position.character,
+            }
+        })
+        .collect();
+    diags.sort();
+    diags
+}
+
+/// Normalize an LSP `publishDiagnostics` message into sorted [`Published`]
+/// entries so comparison is order-independent.
+pub fn published_from_lsp(message: &Value, path: &Path, root: &Path) -> Vec<Published> {
+    let relative = normalize_path(path, root);
+    let source = std::fs::read_to_string(path).unwrap_or_default();
+    let diagnostics = message
+        .pointer("/params/diagnostics")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    published_from_lsp_diagnostics(diagnostics, &relative, &source)
 }
 
 /// Convert a zero-based source position to a UTF-8 byte column.

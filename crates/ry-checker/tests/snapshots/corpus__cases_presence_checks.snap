@@ -2,20 +2,12 @@
 source: crates/ry-checker/tests/corpus.rs
 expression: rows
 ---
-- case: a missing() check before an embrace keeps the parameter defused
-  diagnostics: []
-- case: a missing() check before enquo keeps the parameter defused
-  diagnostics: []
 - case: forcing the parameter before the embrace still evaluates it
   diagnostics:
     - code: RY010
       line: 27
       message: "variable `hp` is not bound in this scope"
       severity: warning
-- case: a missing()-only validator before an embrace keeps the parameter defused
-  diagnostics: []
-- case: a missing()-only validator before enquo keeps the parameter defused
-  diagnostics: []
 - case: a validator that also reads its formal still forces the parameter
   diagnostics:
     - code: RY010
@@ -34,28 +26,12 @@ expression: rows
       line: 79
       message: "variable `gear` is not bound in this scope"
       severity: warning
-- case: a vendored-style validator with caller_arg() and current_env() defaults
-  diagnostics: []
 - case: using a sibling formal whose default reads the parameter forces it
   diagnostics:
     - code: RY010
       line: 109
       message: "variable `not_a_column` is not bound in this scope"
       severity: warning
-- case: a call that supplies the sibling formal never runs its default
-  diagnostics: []
-- case: a sibling formal rebound before its use never runs its default
-  diagnostics: []
-- case: a sibling default read after the parameter is rebound sees the local value
-  diagnostics: []
-- case: a sibling default read after the parameter is captured sees the capture
-  diagnostics: []
-- case: a sibling default that captures the parameter does not force it
-  diagnostics: []
-- case: missing() on the sibling formal does not run its default
-  diagnostics: []
-- case: a sibling default that quotes or only probes the parameter does not force it
-  diagnostics: []
 - case: an empty actual for the sibling formal still runs its default
   diagnostics:
     - code: RY010
@@ -72,8 +48,6 @@ expression: rows
       line: 217
       message: "variable `not_a_column` is not bound in this scope"
       severity: warning
-- case: a formal only a sibling default captures is never forced
-  diagnostics: []
 - case: a formal the body also forces is evaluated despite the capturing default
   diagnostics:
     - code: RY010

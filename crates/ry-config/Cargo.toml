@@ -19,7 +19,6 @@ toml = { workspace = true }
 ry-core = { path = "../ry-core" }
 glob = { workspace = true }
 tracing = { workspace = true }
-miette = { workspace = true }
 
 [dev-dependencies]
 jsonschema = { workspace = true }

@@ -127,11 +127,7 @@ pub(crate) fn uri_to_path(uri: &Uri) -> String {
 /// touching the filesystem, as client event URIs do. Config anchors and
 /// watched config paths must match those clean absolute paths.
 pub(crate) fn normalize_path(path: &Path) -> PathBuf {
-    url::Url::from_file_path(path)
-        .ok()
-        .and_then(|uri| url::Url::parse(uri.as_str()).ok())
-        .and_then(|uri| uri.to_file_path().ok())
-        .unwrap_or_else(|| path.to_path_buf())
+    ry_core::normalize_lexical_path(path)
 }
 
 #[cfg(test)]

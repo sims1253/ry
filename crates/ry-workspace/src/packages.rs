@@ -63,7 +63,7 @@ pub struct PackageFacts {
 
 /// Bindings and whole-package imports declared by an R package NAMESPACE.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct NamespaceMetadata {
+pub(crate) struct NamespaceMetadata {
     /// Native routine prefixes introduced by `useDynLib(..., .fixes = "prefix")`.
     pub native_routine_prefixes: HashSet<String>,
     /// Native routine names explicitly listed by `useDynLib(pkg, foo, bar)`.
@@ -326,7 +326,7 @@ fn apply_namespace_directive<A: NamespaceArg>(
 /// R syntax (`if`, `for`, escapes, backticks, computed expressions, unknown
 /// directives) so the caller falls back to full tree-sitter parsing and
 /// [`namespace_metadata`].
-pub fn parse_namespace_fast(src: &str) -> Option<NamespaceMetadata> {
+pub(crate) fn parse_namespace_fast(src: &str) -> Option<NamespaceMetadata> {
     if src.starts_with('\u{feff}') {
         return None;
     }
@@ -584,7 +584,7 @@ pub fn parse_namespace_fast(src: &str) -> Option<NamespaceMetadata> {
 }
 
 /// Extract the directives relevant to static binding resolution.
-pub fn namespace_metadata(file: &SourceFile) -> NamespaceMetadata {
+pub(crate) fn namespace_metadata(file: &SourceFile) -> NamespaceMetadata {
     let mut metadata = NamespaceMetadata::default();
     if !file.parse_errors.is_empty() {
         metadata.dynamic_exports = true;
@@ -641,7 +641,7 @@ pub fn attaching<'a>(
 }
 
 /// `packages` together with everything they attach (see [`attaching`]).
-pub fn with_attached(
+pub(crate) fn with_attached(
     packages: HashSet<String>,
     user_stubs: &BTreeMap<String, Typeshed>,
 ) -> HashSet<String> {
@@ -653,7 +653,7 @@ pub fn with_attached(
 }
 
 /// Exact R 4.x formal parameter list of `base::library()`.
-pub const LIBRARY_FORMALS: &[&str] = &[
+const LIBRARY_FORMALS: &[&str] = &[
     "package",
     "help",
     "pos",
@@ -670,7 +670,7 @@ pub const LIBRARY_FORMALS: &[&str] = &[
 ];
 
 /// Exact R 4.x formal parameter list of `base::require()`.
-pub const REQUIRE_FORMALS: &[&str] = &[
+const REQUIRE_FORMALS: &[&str] = &[
     "package",
     "lib.loc",
     "quietly",
@@ -1033,7 +1033,7 @@ fn call_head_name(expr: &Expr) -> Option<&str> {
 
 /// Whether any statement in `stmts` calls `detach()`. When true, repeat
 /// `library()` calls cannot be pruned by first-attach-wins.
-pub fn stmts_contain_detach(stmts: &[Stmt]) -> bool {
+pub(crate) fn stmts_contain_detach(stmts: &[Stmt]) -> bool {
     let mut found = false;
     let _ = walk_stmts(stmts, Walk::ALL, |node: AstNode<'_>, _: usize| {
         if let AstNode::Expr(Expr::Call { func, .. }) = node
@@ -1266,7 +1266,7 @@ pub fn stmts_attached_packages(
 }
 
 /// Convenience wrapper over [`stmts_attached_packages`] for a full [`SourceFile`].
-pub fn file_attached_packages(
+pub(crate) fn file_attached_packages(
     file: &SourceFile,
     user_stubs: &BTreeMap<String, Typeshed>,
     pre_attached: &BTreeSet<String>,

@@ -1,7 +1,7 @@
 //! Package `R/` code finds base before the search path; a whole-package
 //! `import()`, or R's default one when NAMESPACE is missing, keeps the
 //! conservative guard.
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

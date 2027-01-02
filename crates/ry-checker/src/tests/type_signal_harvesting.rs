@@ -17,7 +17,7 @@ z <- match.arg(x, c('left', 'right'))
     assert!(diags.iter().all(|d| d.code != "RY092"), "{diags:?}");
     let z = scope.get("z").expect("z bound");
     assert_eq!(z.mode, Mode::Character);
-    assert_eq!(z.length, Length::One);
+    assert_eq!(z.length(), Length::One);
     assert_eq!(
         z.string_values()
             .map(|vals| vals.iter().map(std::sync::Arc::as_ref).collect::<Vec<_>>()),
@@ -75,17 +75,17 @@ z <- match.arg(x, c('left', 'right'))
     assert!(diags.is_empty(), "{diags:?}");
     let z = scope.get("z").expect("z bound");
     assert_eq!(z.mode, Mode::Integer);
-    assert_eq!(z.length, Length::One);
+    assert_eq!(z.length(), Length::One);
 
     // R 4.6.2 witness: `several.ok = TRUE` and truthy non-boolean `"all"` yield
     // `Length::Unknown` (may return multiple elements).
     let (_, scope_true) =
         check_with_scope("z <- match.arg(c('a', 'b'), c('a', 'b'), several.ok = TRUE)\n");
-    assert_eq!(scope_true.get("z").unwrap().length, Length::Unknown);
+    assert_eq!(scope_true.get("z").unwrap().length(), Length::Unknown);
 
     let (_, scope_all) =
         check_with_scope("z <- match.arg(c('a', 'b'), c('a', 'b'), several.ok = 'all')\n");
-    assert_eq!(scope_all.get("z").unwrap().length, Length::Unknown);
+    assert_eq!(scope_all.get("z").unwrap().length(), Length::Unknown);
 
     // Masked `match.arg` must not apply base narrowing.
     let (_, scope_masked) = check_with_scope(
@@ -297,7 +297,7 @@ fn checkmate_and_vctrs_assertions_narrow_safely_and_respect_control_guards() {
         check_with_scope("x <- get_x()\ncheckmate::assert_choice(x, c('left', 'right'))\n");
     let x = choice_scope.get("x").expect("x bound");
     assert_eq!(x.mode, Mode::Character);
-    assert_eq!(x.length, Length::One);
+    assert_eq!(x.length(), Length::One);
     assert_eq!(
         x.string_values()
             .map(|vals| vals.iter().map(std::sync::Arc::as_ref).collect::<Vec<_>>()),

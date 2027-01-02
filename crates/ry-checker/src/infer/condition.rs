@@ -322,7 +322,7 @@ impl Checker {
         // this (the value may be an accepted literal), so a proven
         // non-coercible literal re-establishes the diagnostic here.
         let invalid_string_literal = matches!(ct.mode, Mode::Character)
-            && matches!(ct.length, Length::One)
+            && matches!(ct.length(), Length::One)
             && condition_string_literal(cond, scope)
                 .is_some_and(|value| !r_condition_string_is_accepted(value));
         // A proven scalar `NA` condition (issue #354) is decidable from
@@ -347,7 +347,7 @@ impl Checker {
                 })
         );
         let proven_na = proven_na_syntax
-            || (matches!(ct.length, Length::One)
+            || (matches!(ct.length(), Length::One)
                 && is_as_integer_call
                 && self.diagnostics[diagnostic_start..]
                     .iter()
@@ -360,19 +360,19 @@ impl Checker {
         // without an exact count to print.
         if ctx.allows_length_rule()
             && matches!(ct.mode, Mode::Logical)
-            && ct.length.proven_above_one()
+            && ct.length().proven_above_one()
         {
             self.emit(
                 Severity::Warning,
                 span_of(cond),
                 "RY002",
-                match ct.length {
+                match ct.length() {
                     Length::AtLeast(n) => format!(
                         "`if` condition has length at least {n}; R requires a length-1 condition"
                     ),
                     _ => format!(
                         "`if` condition has length {}; R requires a length-1 condition",
-                        ct.length
+                        ct.length()
                     ),
                 },
             );
@@ -469,7 +469,7 @@ impl Checker {
         let Expr::Ident { name, .. } = selector_expr else {
             return;
         };
-        if selector_type.length == Length::One
+        if selector_type.length() == Length::One
             || switch_expr_length_rejected(selector_type)
             || !scope.is_default_parameter(name)
         {
@@ -571,7 +571,7 @@ impl ConditionContext {
 /// above one errors ("the condition has length > 1").
 fn is_coercible_scalar_condition_mode(t: &RType) -> bool {
     matches!(t.mode, Mode::Character | Mode::Complex | Mode::Raw)
-        && matches!(t.length, Length::One | Length::Unknown | Length::Nonempty)
+        && matches!(t.length(), Length::One | Length::Unknown | Length::Nonempty)
 }
 
 /// Whether the expression syntactically contains an `NA` literal: the
@@ -661,7 +661,7 @@ fn r_condition_string_is_accepted(value: &str) -> bool {
 /// by unions. In particular, `integer | double` is numeric truthiness, while
 /// `integer | list` is invalid.
 pub(crate) fn condition_diagnostic(t: &RType) -> Option<ConditionDiagnostic> {
-    if matches!(t.length, Length::Zero) || t.length.proven_above_one() {
+    if matches!(t.length(), Length::Zero) || t.length().proven_above_one() {
         return Some(ConditionDiagnostic::Invalid);
     }
 
@@ -671,7 +671,7 @@ pub(crate) fn condition_diagnostic(t: &RType) -> Option<ConditionDiagnostic> {
         // `if (e)` and `if (quote(a))` error in R; not modeled yet.
         Mode::Opaque | Mode::Environment | Mode::Language => None,
         Mode::Union => {
-            let members = t.members.as_ref()?;
+            let members = t.members()?;
             let mut numeric = false;
             let mut invalid = false;
             // A coercible scalar branch (character, complex, raw) with an
@@ -760,10 +760,10 @@ pub(crate) fn condition_diagnostic(t: &RType) -> Option<ConditionDiagnostic> {
 pub(crate) fn switch_expr_length_rejected(t: &RType) -> bool {
     match t.mode {
         Mode::Union => t
-            .members
+            .members()
             .as_ref()
             .is_some_and(|members| members.iter().any(switch_expr_length_rejected)),
-        _ => matches!(t.length, Length::Zero) || t.length.proven_above_one(),
+        _ => matches!(t.length(), Length::Zero) || t.length().proven_above_one(),
     }
 }
 
@@ -776,10 +776,10 @@ pub(crate) fn switch_expr_length_rejected(t: &RType) -> bool {
 fn carries_zero_length_leaf(t: &RType) -> bool {
     match t.mode {
         Mode::Union => t
-            .members
+            .members()
             .as_ref()
             .is_some_and(|members| members.iter().any(carries_zero_length_leaf)),
-        _ => matches!(t.length, Length::Zero),
+        _ => matches!(t.length(), Length::Zero),
     }
 }
 
@@ -789,12 +789,12 @@ fn carries_zero_length_leaf(t: &RType) -> bool {
 /// (`inherits(x, "NULL")`) proves nothing.
 pub(crate) fn guard_excludes_null(ty: &RType) -> bool {
     if ty.mode.is_unknown() {
-        return ty.length.min_possible() >= 1
-            || (ty.length == Length::Unknown && ty.class == ClassVector::unknown());
+        return ty.length().min_possible() >= 1
+            || (ty.length() == Length::Unknown && ty.class() == ClassVector::unknown());
     }
     match ty.mode {
         Mode::Null => false,
-        Mode::Union => ty.members.as_ref().is_some_and(|members| {
+        Mode::Union => ty.members().is_some_and(|members| {
             members.iter().all(|member| {
                 !member.mode.is_unknown() && !matches!(member.mode, Mode::Null | Mode::Union)
             })

@@ -199,6 +199,10 @@ pub(crate) struct FnTable {
     // project refinement, without broadening other syntax proof guards.
     pub(crate) has_escaped_operator_names: bool,
     pub(crate) has_escaped_slot_names: bool,
+    // Whether `known_vars` or `functions` contains any binding whose raw name
+    // starts with a non-identifier byte (quoted names or punctuation operators).
+    // When false, operator/quoted shadow probes skip table lookups in O(1).
+    pub(crate) has_non_ident_start_names: bool,
     // Some project code names a binding installer (`load`, `source`,
     // `list2env`, `eval`, ...), which may replace any binding anywhere:
     // call contracts (#646) are then off project-wide.
@@ -220,16 +224,16 @@ pub(crate) struct FnTable {
     // when an identifier is not in the current scope but IS in this
     // set, we know it's defined in another file (or later in this
     // same file) and return opaque instead of flagging it as unbound.
-    pub(crate) known_vars: std::collections::HashSet<String>,
+    pub(crate) known_vars: FxSet<String>,
     // Names any project file's code may `<<-` into the shared top-level
     // frame (issue #706). Function bodies run after the whole namespace
     // has loaded, so they read these as unknown whatever the file order.
-    pub(crate) superassigned: std::collections::HashSet<String>,
+    pub(crate) superassigned: FxSet<String>,
     // Names bound to callable objects that are not ordinary R functions.
     // S7 class and generic objects implement `()` themselves, so call-position
     // lookup must treat them as candidates even though their inferred value is
     // otherwise opaque.
-    pub(crate) callable_vars: std::collections::HashSet<String>,
+    pub(crate) callable_vars: FxSet<String>,
     // Syntactic call sites used only for conservative internal-helper
     // default selection, keyed by the unqualified member name.
     pub(crate) call_sites: FxMap<String, Vec<CallSite>>,
@@ -282,12 +286,14 @@ impl FnTable {
             .contains(&(path.to_string(), span.start, span.end))
     }
 
-    /// Note a bound name for the conservative escaped-spelling guards.
+    /// Note a bound name for the conservative escaped-spelling and
+    /// operator-rebind guards.
     pub(crate) fn note_bound_name(&mut self, name: &str) {
         self.has_escaped_binding_names |= name.contains('\\');
         self.has_escaped_operator_names |=
             infer::custom_operator::escaped_name_may_mask_operator(name);
         self.has_escaped_slot_names |= infer::custom_operator::escaped_name_may_mask_slot(name);
+        self.has_non_ident_start_names |= starts_with_non_ident_byte(name);
     }
 
     pub(crate) fn append_collected(
@@ -314,7 +320,7 @@ impl FnTable {
             &collected.capture_literal_bindings,
         );
 
-        let replaced: HashSet<_> = collected
+        let replaced: FxSet<_> = collected
             .functions
             .names()
             .filter(|name| self.functions.binds(name))
@@ -324,6 +330,7 @@ impl FnTable {
                 .retain(|call| !replaced.contains(&call.caller));
         }
         self.has_escaped_binding_names |= collected.has_escaped_binding_names;
+        self.has_non_ident_start_names |= collected.has_non_ident_start_names;
         self.unproven_top_level |= collected.unproven_top_level;
         for (path, spans) in &collected.opaque_top_level_spans {
             self.opaque_top_level_spans
@@ -372,7 +379,7 @@ impl FnTable {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct CallSite {
     /// The syntactic `pkg::` or `pkg:::` qualifier, if any.
     pub(crate) package: Option<String>,

@@ -20,15 +20,15 @@ fn matched_argument_type<'a>(
 fn callback_input_may_dispatch(ty: &RType, base_list_apply: bool) -> bool {
     let exact_data_frame = base_list_apply
         && ty.mode == Mode::List
-        && ty.class.known
-        && !ty.class.guarded
-        && !ty.class.storage_proxy
-        && ty.class.len == 1
-        && ty.class.contains("data.frame");
-    let classless = ty.class.is_classless() && !ty.class.storage_proxy;
+        && ty.class().known()
+        && !ty.class().guarded()
+        && !ty.class().is_storage_proxy()
+        && ty.class().len() == 1
+        && ty.class().contains("data.frame");
+    let classless = ty.class().is_classless() && !ty.class().is_storage_proxy();
     (!classless && !exact_data_frame)
         || (ty.mode == Mode::Union
-            && ty.members.as_ref().is_none_or(|members| {
+            && ty.members().is_none_or(|members| {
                 members
                     .iter()
                     .any(|member| callback_input_may_dispatch(member, base_list_apply))
@@ -40,7 +40,7 @@ fn tapply_index_may_dispatch(ty: &RType) -> bool {
         return true;
     }
     match ty.mode {
-        Mode::List => ty.columns.as_ref().is_none_or(|schema| {
+        Mode::List => ty.columns().is_none_or(|schema| {
             !schema.complete
                 || schema.columns.is_empty()
                 || schema
@@ -49,7 +49,7 @@ fn tapply_index_may_dispatch(ty: &RType) -> bool {
                     .any(|(_, column)| tapply_index_may_dispatch(column))
         }),
         Mode::Union => ty
-            .members
+            .members()
             .as_ref()
             .is_none_or(|members| members.iter().any(tapply_index_may_dispatch)),
         _ => false,
@@ -109,16 +109,16 @@ fn simplify_control(
 }
 
 fn callback_result_rejected(actual: &RType, target: &Mode) -> bool {
-    let proven_non_na_logical = actual.value_facts.all_values_known
-        && !actual.value_facts.prior_na
-        && actual.value_facts.new_na == ry_core::types::NewNaProvenance::None;
+    let proven_non_na_logical = actual.value_facts().all_values_known
+        && !actual.value_facts().prior_na
+        && actual.value_facts().new_na == ry_core::types::NewNaProvenance::None;
     (!modes_compatible(&actual.mode, target)
-        || matches!(actual.length, Length::Zero | Length::Known(0))
-        || actual.length.proven_above_one())
+        || matches!(actual.length(), Length::Zero | Length::Known(0))
+        || actual.length().proven_above_one())
         // purrr widens a scalar logical NA to the target's NA (#352); reject
         // a scalar logical for a non-logical target only when proven non-NA.
         && !(actual.mode == Mode::Logical
-            && matches!(actual.length, Length::One | Length::Known(1))
+            && matches!(actual.length(), Length::One | Length::Known(1))
             && !proven_non_na_logical)
 }
 
@@ -135,7 +135,7 @@ fn result_may_be_empty(
         return inputs.is_empty()
             || inputs
                 .iter()
-                .any(|input| !definitely_nonempty(input.length));
+                .any(|input| !definitely_nonempty(input.length()));
     }
     spec.result.length_arg.is_some() && !result_length.is_some_and(definitely_nonempty)
 }
@@ -275,10 +275,10 @@ impl Checker {
             .result
             .length_arg
             .and_then(|i| matched_argument_type(arg_types, argument_match, i))
-            .map(|ty| callback_input_type(ty, base_list_apply).length);
+            .map(|ty| callback_input_type(ty, base_list_apply).length());
         let callback_runs = !inputs.is_empty()
             && !inputs.iter().any(|ty| {
-                matches!(ty.length, Length::Zero | Length::Known(0)) || ty.mode == Mode::Function
+                matches!(ty.length(), Length::Zero | Length::Known(0)) || ty.mode == Mode::Function
             });
         let forwarded_dots = args.iter().any(|argument| self.is_forwarded_dots(argument));
         let input_from_dots = |formal: usize| {
@@ -412,9 +412,9 @@ impl Checker {
                 .cloned()
                 .unwrap_or_else(RType::unknown);
                 if spec.result.unknown_length {
-                    result.length = Length::Unknown;
-                    if result.mode == Mode::List && !result.class.contains("data.frame") {
-                        result.columns = None;
+                    result.set_length(Length::Unknown);
+                    if result.mode == Mode::List && !result.class().contains("data.frame") {
+                        result.set_columns(None);
                     }
                 }
                 result
@@ -462,7 +462,7 @@ impl Checker {
                 }
                 match callback_return {
                     Some(ty)
-                        if matches!(ty.length, Length::One)
+                        if matches!(ty.length(), Length::One)
                             && !ty.mode.is_unknown_or_non_vector()
                             && !matches!(ty.mode, Mode::List | Mode::Union) =>
                     {
@@ -485,7 +485,7 @@ impl Checker {
                 } else {
                     template.mode
                 };
-                let length = if matches!(template.length, Length::One) {
+                let length = if matches!(template.length(), Length::One) {
                     result_length.unwrap_or(Length::Unknown)
                 } else {
                     Length::Unknown
@@ -523,13 +523,13 @@ impl Checker {
                         .map(|ty| callback_input_type(ty, false));
                     if input
                         .as_ref()
-                        .is_some_and(|ty| matches!(ty.length, Length::Zero | Length::Known(0)))
+                        .is_some_and(|ty| matches!(ty.length(), Length::Zero | Length::Known(0)))
                     {
                         continue;
                     }
                     if let Some(schema) = input
                         .as_ref()
-                        .and_then(|ty| ty.columns.as_ref())
+                        .and_then(|ty| ty.columns())
                         .filter(|schema| schema.complete)
                     {
                         types.extend(
@@ -579,9 +579,9 @@ impl Checker {
         }
         let bare = crate::semantic_lists::bare_name(name);
         let masked = if crate::semantic_lists::has_triple_colon(name) {
-            self.literal_bindings_may_be_shadowed([":::", "`:::`"], &HashSet::new(), scope)
+            self.literal_bindings_may_be_shadowed_unassigned([":::", "`:::`"], scope)
         } else if crate::semantic_lists::has_double_colon(name) {
-            self.literal_bindings_may_be_shadowed(["::", "`::`"], &HashSet::new(), scope)
+            self.literal_bindings_may_be_shadowed_unassigned(["::", "`::`"], scope)
         } else {
             let plain = bare.trim_matches('`');
             let quoted = format!("`{plain}`");
@@ -666,11 +666,11 @@ impl Checker {
         }
         let input = matched_argument_type(arg_types, argument_match, 0);
         if "list".starts_with(how.as_str()) {
-            return RType::new(Mode::List, input.map_or(Length::Unknown, |ty| ty.length));
+            return RType::new(Mode::List, input.map_or(Length::Unknown, |ty| ty.length()));
         }
         if "replace".starts_with(how.as_str()) {
             if let Some(input) = input.filter(|ty| ty.mode == Mode::List) {
-                return RType::new(Mode::List, input.length).with_class(input.class.clone());
+                return RType::new(Mode::List, input.length()).with_class(input.class_owned());
             }
         }
         // replace also accepts expressions, whose runtime mode is not modeled.
@@ -726,20 +726,19 @@ impl Checker {
                     && let Some(t) = scope.get(lookup_name)
                 {
                     if matches!(t.mode, Mode::Function) {
-                        if let Some(sig) = &t.fn_sig {
+                        if let Some(sig) = &t.fn_sig() {
                             return Some((*sig.return_type).clone());
                         }
                         return None;
                     }
                     if matches!(t.mode, Mode::Union)
-                        && let Some(members) = &t.members
+                        && let Some(members) = &t.members()
                         && !members.is_empty()
                         && members.iter().all(|member| member.mode == Mode::Function)
                     {
                         let returns = members.iter().map(|member| {
                             member
-                                .fn_sig
-                                .as_ref()
+                                .fn_sig()
                                 .map(|signature| (*signature.return_type).clone())
                                 .unwrap_or_else(RType::unknown)
                         });
@@ -836,8 +835,8 @@ impl Checker {
             return unknown();
         }
         let init_missing = init.is_none_or(|arg| matches!(arg.value, Expr::Missing(_)));
-        if matches!(input.length, Length::Zero | Length::Known(0))
-            || (init_missing && matches!(input.length, Length::One | Length::Known(1)))
+        if matches!(input.length(), Length::Zero | Length::Known(0))
+            || (init_missing && matches!(input.length(), Length::One | Length::Known(1)))
         {
             return Vec::new();
         }
@@ -885,7 +884,7 @@ impl Checker {
         };
         if inputs.is_empty()
             || inputs.iter().any(|ty| {
-                matches!(ty.length, Length::Zero | Length::Known(0)) || ty.mode == Mode::Function
+                matches!(ty.length(), Length::Zero | Length::Known(0)) || ty.mode == Mode::Function
             })
         {
             return None;
@@ -1026,7 +1025,7 @@ impl Checker {
         span: Span,
     ) -> Option<RType> {
         let first = arg_types.first().cloned()?;
-        let cv = first.class;
+        let cv = first.class();
         if !cv.has_known_class() {
             // No known class (either empty or unknown): nothing for S3
             // dispatch to do. The caller will try user-fn/typeshed
@@ -1039,30 +1038,30 @@ impl Checker {
         let generics = s3_dispatch_generics(generic);
         // R tries each class in order. For every class, the specific generic
         // wins over its group generic (e.g. `abs.foo` before `Math.foo`).
-        for class in cv.names.iter().take(cv.len as usize).flatten() {
-            if &**class == "default" {
+        for class in cv.as_names() {
+            if class == "default" {
                 continue;
             }
             for candidate in &generics {
                 match self.s3_lookup_method(candidate, class) {
                     Some(S3MethodSource::Registered) => return Some(RType::unknown()),
                     Some(S3MethodSource::Project(slot)) => {
-                        self.record_s3_slot(span, candidate, class, slot, &cv);
+                        self.record_s3_slot(span, candidate, class, slot, cv);
                         let result = self.s3_specific_or_group_return(*candidate == generic, slot);
-                        return Some(dispatch_result(cv.guarded, result));
+                        return Some(dispatch_result(cv.guarded(), result));
                     }
                     Some(S3MethodSource::Stub(sig)) => {
                         let result = self.apply_sig(&sig, arg_types, &[]);
                         if self.capturing_uses() {
                             self.record_call_origin(span, crate::use_facts::TypeOrigin::Stub);
                         }
-                        return Some(dispatch_result(cv.guarded, result));
+                        return Some(dispatch_result(cv.guarded(), result));
                     }
                     None => {}
                 }
             }
         }
-        self.s3_dispatch_miss(generic, &generics, &cv, span)
+        self.s3_dispatch_miss(generic, &generics, cv, span)
     }
 
     /// One `(generic, class)` rung of the method-source ladder:
@@ -1142,7 +1141,7 @@ impl Checker {
         &mut self,
         generic: &str,
         generics: &[&str],
-        cv: &ClassVector,
+        cv: ry_core::types::ClassRef<'_>,
         span: Span,
     ) -> Option<RType> {
         let default = generics.iter().find_map(|candidate| {
@@ -1173,22 +1172,15 @@ impl Checker {
         // A guarded or truncated class vector is partial: a method for an
         // unlisted class may still be selected.
         if s3_group_generic(generic).is_some()
-            || cv.guarded
-            || usize::from(cv.len) >= cv.names.len()
+            || cv.guarded()
+            || usize::from(cv.len()) >= ClassVector::CAPACITY
         {
             return Some(RType::unknown());
         }
         // The generic has no dispatch target for this class. Emit RY050
         // and return opaque so callers don't trip further diagnostics on
         // the result.
-        let classes = cv
-            .names
-            .iter()
-            .take(cv.len as usize)
-            .flatten()
-            .map(|class| class.as_ref())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let classes = cv.as_names().collect::<Vec<_>>().join(", ");
         self.emit(
             Severity::Warning,
             span,

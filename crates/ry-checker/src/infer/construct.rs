@@ -104,8 +104,8 @@ impl Checker {
             });
             // The exact total may be gone, but the sum of proven lower
             // bounds is a sound lower bound for the concatenation.
-            min_total = min_total.saturating_add(t.length.min_possible());
-            match t.length {
+            min_total = min_total.saturating_add(t.length().min_possible());
+            match t.length() {
                 Length::Zero => {}
                 Length::One => total_len = total_len.and_then(|total| total.checked_add(1)),
                 Length::Known(n) => total_len = total_len.and_then(|total| total.checked_add(n)),
@@ -128,38 +128,44 @@ impl Checker {
         // proof (excluding logical inputs whose numeric bounds are not tracked).
         if matches!(mode, Mode::Integer | Mode::Double)
             && arg_types.iter().all(|t| {
-                matches!(t.mode, Mode::Integer | Mode::Double) && t.value_facts.all_values_known
+                matches!(t.mode, Mode::Integer | Mode::Double) && t.value_facts().all_values_known
             })
             && arg_types
                 .iter()
-                .all(|t| !t.class.is_unknown() && !t.class.has_known_class())
+                .all(|t| !t.class().is_unknown() && !t.class().has_known_class())
         {
-            result.value_facts = arg_types
-                .iter()
-                .map(|t| t.value_facts)
-                .reduce(ry_core::types::ValueFacts::merge_vector)
-                .unwrap_or_default();
+            result.set_value_facts(
+                arg_types
+                    .iter()
+                    .map(|t| t.value_facts())
+                    .reduce(ry_core::types::ValueFacts::merge_vector)
+                    .unwrap_or_default(),
+            );
         } else if mode == Mode::Logical
             && arg_types
                 .iter()
-                .all(|t| !t.class.is_unknown() && !t.class.has_known_class())
+                .all(|t| !t.class().is_unknown() && !t.class().has_known_class())
         {
-            if arg_types.iter().all(|t| t.value_facts.all_values_known) {
-                result.value_facts = arg_types
-                    .iter()
-                    .map(|t| t.value_facts)
-                    .reduce(ry_core::types::ValueFacts::merge_vector)
-                    .unwrap_or_default();
+            if arg_types.iter().all(|t| t.value_facts().all_values_known) {
+                result.set_value_facts(
+                    arg_types
+                        .iter()
+                        .map(|t| t.value_facts())
+                        .reduce(ry_core::types::ValueFacts::merge_vector)
+                        .unwrap_or_default(),
+                );
             } else {
-                if arg_types.iter().any(|t| t.value_facts.prior_na) {
-                    result.value_facts.prior_na = true;
+                let mut facts = result.value_facts();
+                if arg_types.iter().any(|t| t.value_facts().prior_na) {
+                    facts.prior_na = true;
                 }
                 if arg_types
                     .iter()
-                    .any(|t| t.value_facts.new_na != ry_core::types::NewNaProvenance::None)
+                    .any(|t| t.value_facts().new_na != ry_core::types::NewNaProvenance::None)
                 {
-                    result.value_facts.new_na = ry_core::types::NewNaProvenance::Possible;
+                    facts.new_na = ry_core::types::NewNaProvenance::Possible;
                 }
+                result.set_value_facts(facts);
             }
         }
         if mode == Mode::Character
@@ -169,13 +175,13 @@ impl Checker {
                     || matches!(a.name.as_deref(), Some("recursive" | "use.names"))
             })
             && arg_types.iter().all(|t| {
-                !t.class.is_unknown()
-                    && !t.class.has_known_class()
+                !t.class().is_unknown()
+                    && !t.class().has_known_class()
                     && (t.mode == Mode::Null
                         || (t.mode == Mode::Character
                             && t.string_values().is_some()
-                            && !t.value_facts.prior_na
-                            && t.value_facts.new_na == ry_core::types::NewNaProvenance::None))
+                            && !t.value_facts().prior_na
+                            && t.value_facts().new_na == ry_core::types::NewNaProvenance::None))
             })
         {
             let values: Vec<&str> = arg_types
@@ -279,20 +285,18 @@ impl Checker {
             .unwrap_or(RType::unknown());
         // Repeating a list changes element positions and duplicates entries, so
         // the input's exact column schema no longer describes the result.
-        if x_type.mode == Mode::List && !x_type.class.contains("data.frame") {
-            x_type.columns = None;
+        if x_type.mode == Mode::List && !x_type.class().contains("data.frame") {
+            x_type.set_columns(None);
         }
         if !matched.is_one_to_one() {
-            let value_facts = if x_type.length.may_be_empty() {
+            let value_facts = if x_type.length().may_be_empty() {
                 ry_core::types::ValueFacts::default()
             } else {
-                x_type.value_facts
+                x_type.value_facts()
             };
-            return RType {
-                length: Length::Unknown,
-                value_facts,
-                ..x_type
-            };
+            return x_type
+                .with_length(Length::Unknown)
+                .with_value_facts(value_facts);
         }
         let count_arg = |param| {
             matched
@@ -308,7 +312,7 @@ impl Checker {
             .filter(|&i| !matches!(args[i].value, Expr::Na(..)));
         if let Some(i) = length_out {
             let length = match extract_literal_int(&args[i].value) {
-                Some(n) if n >= 0 && x_type.mode == Mode::Null => x_type.length,
+                Some(n) if n >= 0 && x_type.mode == Mode::Null => x_type.length(),
                 Some(n) if n >= 0 && (x_type.mode.is_atomic() || x_type.mode == Mode::List) => {
                     match n {
                         0 => Length::Zero,
@@ -320,18 +324,14 @@ impl Checker {
             };
             // Padding a possibly empty vector to a non-zero length introduces `NA`,
             // so any proven non-NA facts on `x_type` no longer hold.
-            let value_facts = if x_type.length.may_be_empty()
+            let value_facts = if x_type.length().may_be_empty()
                 && !matches!(length, Length::Zero | Length::Known(0))
             {
                 ry_core::types::ValueFacts::default()
             } else {
-                x_type.value_facts
+                x_type.value_facts()
             };
-            return RType {
-                length,
-                value_facts,
-                ..x_type
-            };
+            return x_type.with_length(length).with_value_facts(value_facts);
         }
         // Track `times` / `each` as `Option<Option<i64>>`:
         //   * outer None      -> not supplied (use default 1)
@@ -344,22 +344,16 @@ impl Checker {
         // unknown (R errors or recycles in ways we can't model, so we stay
         // conservative rather than pin a wrong length).
         let Some(times_n) = rep_count(times) else {
-            return RType {
-                length: Length::Unknown,
-                ..x_type
-            };
+            return x_type.with_length(Length::Unknown);
         };
         let Some(each_n) = rep_count(each) else {
-            return RType {
-                length: Length::Unknown,
-                ..x_type
-            };
+            return x_type.with_length(Length::Unknown);
         };
         // Compute the total length, normalizing so we never emit
         // `Length::Known(0)` (which violates the `Known(n > 1)`
         // invariant) or `Length::Known(1)` (use `Length::One` instead).
         // A zero total (e.g. `rep(x, times = 0)`) becomes `Length::Zero`.
-        let length = match x_type.length {
+        let length = match x_type.length() {
             Length::Zero => Length::Zero,
             Length::One => {
                 let total = times_n.saturating_mul(each_n);
@@ -396,7 +390,7 @@ impl Checker {
             }
             Length::Unknown => Length::Unknown,
         };
-        RType { length, ..x_type }
+        x_type.with_length(length)
     }
 
     /// Infer the result type of `seq(from, to, by)` / `seq.int(...)`.
@@ -483,24 +477,27 @@ impl Checker {
 /// its row count; any other record loses its shape, since its elements are
 /// what was selected.
 pub(crate) fn with_selected_elements(mut value: RType, length: Length) -> RType {
-    let facts = value.value_facts;
+    let facts = value.value_facts();
     let constant = facts.all_values_known
         && !facts.prior_na
         && facts.new_na == ry_core::types::NewNaProvenance::None
         && facts.numeric_bounds.is_some_and(|(low, high)| low == high);
     if !(constant && matches!(length, Length::One | Length::Nonempty)) {
-        value.value_facts = facts.for_subset();
+        value.set_value_facts(facts.for_subset());
     }
-    match value.columns.take() {
-        Some(schema) if value.class.contains("data.frame") => {
-            let mut schema = (*schema).clone();
-            for (_, column) in &mut schema.columns {
-                column.length = Length::Unknown;
-                column.value_facts = column.value_facts.for_subset();
-            }
-            value.columns = Some(Arc::new(schema));
+    if let Some(schema) = value.columns().cloned()
+        && value.class().contains("data.frame")
+    {
+        let mut schema = (*schema).clone();
+        for (_, column) in &mut schema.columns {
+            column.set_length(Length::Unknown);
+            let sub = column.value_facts().for_subset();
+            column.set_value_facts(sub);
         }
-        _ => value.length = length,
+        value.set_columns(Some(Arc::new(schema)));
+    } else {
+        value.set_columns(None);
+        value.set_length(length);
     }
     value
 }
@@ -551,10 +548,10 @@ fn seq_call_mode(
     // `is.logint()` in `seq.default`: integer or logical storage that is
     // not an object.
     let logint = |(_, ty): (&Expr, &RType)| {
-        matches!(ty.mode, Mode::Integer | Mode::Logical) && ty.class.is_classless()
+        matches!(ty.mode, Mode::Integer | Mode::Logical) && ty.class().is_classless()
     };
     let plain_double =
-        |(_, ty): (&Expr, &RType)| ty.mode == Mode::Double && ty.class.is_classless();
+        |(_, ty): (&Expr, &RType)| ty.mode == Mode::Double && ty.class().is_classless();
     // `f1:f2` with two factor endpoints is their interaction, and inferred
     // classes are not proof that a value is no factor; a literal is.
     let literal = |(expr, _): (&Expr, &RType)| {

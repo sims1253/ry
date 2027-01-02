@@ -204,7 +204,8 @@ impl Checker {
                 .as_deref()
                 .is_some_and(|function| self.script_entrypoint_binds(lookup_name, function, scope));
         let check_project_arguments = script_bound
-            || (!qualified
+            || (function.is_some()
+                && !qualified
                 && self.fn_table.functions.has_single_contract(lookup_name)
                 && (scope.get(lookup_name).is_none()
                     || function.as_deref().is_some_and(|function| {
@@ -522,7 +523,10 @@ impl Checker {
         scope: &Scope,
         call_span: Span,
     ) -> Option<&UserFn> {
-        if self.has_undecoded_formal(scope) {
+        if (scope.lexical_definitions.is_empty()
+            && self.fn_table.capture_literal_bindings.is_empty())
+            || self.has_undecoded_formal(scope)
+        {
             return None;
         }
         let semantic = semantic_argument_name(name);
@@ -605,7 +609,9 @@ impl Checker {
     ) -> Vec<bool> {
         // R drops an empty actual before positional matching and decodes
         // escaped or raw-string spellings; the matcher models neither.
-        if name != semantic_name
+        if (self.fn_table.capture_literal_bindings.is_empty()
+            && scope.lexical_definitions.is_empty())
+            || name != semantic_name
             || has_double_colon(name)
             || args.iter().any(|arg| {
                 matches!(&arg.value, Expr::Ident { name, .. }

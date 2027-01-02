@@ -54,7 +54,7 @@ impl Checker {
             && !s7_dispatches
             && !ops_chooser::operator_rebound(self, symbol, scope)
         {
-            result.value_facts.non_function = true;
+            result.update_value_facts(|f| f.non_function = true);
         }
     }
 
@@ -70,11 +70,11 @@ impl Checker {
     ) -> bool {
         let is_non_numeric_kind = |ty: &RType| {
             matches!(ty.mode, Mode::Environment | Mode::Language)
-                && (ty.class.is_classless() || ty.class.is_unknown())
+                && (ty.class().is_classless() || ty.class().is_unknown())
         };
         let counterpart_safe = |ty: &RType| {
             is_non_numeric_kind(ty)
-                || (!ty.mode.is_unknown() && ty.mode != Mode::Union && ty.class.is_classless())
+                || (!ty.mode.is_unknown() && ty.mode != Mode::Union && ty.class().is_classless())
         };
         (is_non_numeric_kind(lt) || is_non_numeric_kind(rt))
             && counterpart_safe(lt)
@@ -112,7 +112,7 @@ impl Checker {
         // Membership returns one logical per LHS element, regardless of RHS length.
         if matches!(op, BinOpKind::In) {
             scope.invalidate_ops_environment();
-            return RType::new(Mode::Logical, lt.length);
+            return RType::new(Mode::Logical, lt.length());
         }
         // S7 signatures dispatch on both arguments through the `Ops` bridge.
         // Keep a specific S3 method (`+.widget`) when its precedence over the
@@ -188,7 +188,7 @@ impl Checker {
                         rhs_origin.as_ref(),
                     );
                     if op.is_arithmetic() && !result.mode.is_unknown() {
-                        result.class = result_class;
+                        result.set_class(result_class);
                     }
                     return result;
                 }
@@ -200,7 +200,7 @@ impl Checker {
         if let Some(result) = data_frame_binop_result(op, &lt, &rt) {
             return result;
         }
-        if op.is_arithmetic() && (lt.class.contains("factor") || rt.class.contains("factor")) {
+        if op.is_arithmetic() && (lt.class().contains("factor") || rt.class().contains("factor")) {
             return self.infer_factor_arithmetic(&lt, Some(&rt), span);
         }
         // No method returned a value. Without an `Ops` method R's primitive
@@ -233,7 +233,7 @@ impl Checker {
         if let Some(class) = fallback_class
             && !result.mode.is_unknown()
         {
-            result.class = class;
+            result.set_class(class);
         }
         result
     }
@@ -289,7 +289,7 @@ impl Checker {
             // consumes lt/rt by value.
             let lt_mode = lt.mode;
             let rt_mode = rt.mode;
-            let compares_factor = lt.class.contains("factor") || rt.class.contains("factor");
+            let compares_factor = lt.class().contains("factor") || rt.class().contains("factor");
             // R compares atomic list leaves element-wise for both equality
             // and ordering (`list(1, 2) > 1`). Unknown list element shapes
             // stay opaque; only proven-invalid leaves may produce RY030.
@@ -360,11 +360,11 @@ impl Checker {
             let length = if matches!(op, BinOpKind::AndAnd | BinOpKind::OrOr) {
                 Length::One
             } else {
-                lt.length.binary(rt.length)
+                lt.length().binary(rt.length())
             };
             if matches!(op, BinOpKind::AndAnd | BinOpKind::OrOr) {
-                self.emit_scalar_logical_length(op, lt.length, span);
-                self.emit_scalar_logical_length(op, rt.length, span);
+                self.emit_scalar_logical_length(op, lt.length(), span);
+                self.emit_scalar_logical_length(op, rt.length(), span);
             }
             return RType::new(Mode::Logical, length);
         }
@@ -400,7 +400,7 @@ impl Checker {
             );
             return RType::unknown();
         }
-        let recycles = non_divisible_recycling(lt.length, rt.length);
+        let recycles = non_divisible_recycling(lt.length(), rt.length());
         if let Some(t) = lt.arith_for(rt, op) {
             if let Some((lhs_len, rhs_len)) = recycles {
                 self.emit(
@@ -467,7 +467,7 @@ impl Checker {
             "arithmetic on a factor produces `NA`; operate on its levels or convert it explicitly",
         );
         // Ops.factor returns rep.int(NA, max(length(e1), length(e2))).
-        let length = match (lhs.length, rhs.map_or(Length::Zero, |ty| ty.length)) {
+        let length = match (lhs.length(), rhs.map_or(Length::Zero, |ty| ty.length())) {
             (Length::Zero, x) | (x, Length::Zero) => x,
             (a, b) => a.binary(b),
         };
@@ -486,18 +486,13 @@ impl Checker {
         operands: &[&RType],
         operand: &RType,
     ) -> Option<RType> {
-        if operand.class.is_unknown() && !operand.mode.is_unknown() && operand.mode != Mode::Union {
+        if operand.class().is_unknown() && !operand.mode.is_unknown() && operand.mode != Mode::Union
+        {
             return Some(RType::unknown());
         }
-        let guarded = operands.iter().any(|operand| operand.class.guarded);
-        for class in operand
-            .class
-            .names
-            .iter()
-            .take(operand.class.len as usize)
-            .flatten()
-        {
-            if &**class == "default" {
+        let guarded = operands.iter().any(|operand| operand.class().guarded());
+        for class in operand.class().as_names() {
+            if class == "default" {
                 continue;
             }
             for generic in [symbol, "Ops"] {
@@ -575,7 +570,9 @@ impl Checker {
         // type. Include opaque group stubs in this identity check even though
         // their return shapes use the storage-mode fallback below.
         if [lhs, rhs].iter().any(|operand| {
-            operand.class.is_unknown() && !operand.mode.is_unknown() && operand.mode != Mode::Union
+            operand.class().is_unknown()
+                && !operand.mode.is_unknown()
+                && operand.mode != Mode::Union
         }) {
             return Some(ops_chooser::Dispatch::Value(RType::unknown()));
         }
@@ -596,14 +593,8 @@ impl Checker {
         symbol: &str,
         operand: &RType,
     ) -> Option<(String, String)> {
-        for class in operand
-            .class
-            .names
-            .iter()
-            .take(operand.class.len as usize)
-            .flatten()
-        {
-            if &**class == "default" {
+        for class in operand.class().as_names() {
+            if class == "default" {
                 continue;
             }
             for generic in [symbol, "Ops"] {
@@ -619,8 +610,8 @@ impl Checker {
     /// primitive: a storage-proxy result of a modeled base method, or a
     /// classed value some method may apply to.
     pub(crate) fn ops_method_may_apply(&self, symbol: &str, ty: &RType, scope: &Scope) -> bool {
-        ty.class.storage_proxy
-            || (!ty.class.is_classless()
+        ty.class().is_storage_proxy()
+            || (!ty.class().is_classless()
                 && (self.s3_method_may_apply(symbol, ty, scope)
                     || self.s3_method_may_apply("Ops", ty, scope)))
     }
@@ -645,8 +636,8 @@ impl Checker {
         if operand.mode == Mode::Union {
             // `structure(x, class = )` sets the class on the union itself.
             let classed = std::iter::once(operand)
-                .chain(operand.members.iter().flat_map(|members| members.iter()))
-                .any(|member| member.class.storage_proxy || !member.class.is_classless());
+                .chain(operand.members().iter().flat_map(|members| members.iter()))
+                .any(|member| member.class().is_storage_proxy() || !member.class().is_classless());
             return classed.then(ClassVector::storage_proxy);
         }
         Some(if self.ops_method_may_apply(symbol, operand, scope) {
@@ -661,16 +652,16 @@ impl Checker {
     pub(super) fn specific_s3_operator_beats_s7(&self, symbol: &str, operands: &[&RType]) -> bool {
         fn exact_first_class(ty: &RType) -> Option<&str> {
             (ty.mode != Mode::Union
-                && ty.class.known
-                && !ty.class.guarded
-                && !ty.class.storage_proxy
-                && ty.class.len > 0)
-                .then(|| ty.class.names[0].as_deref())
-                .flatten()
-                .filter(|cls| *cls != "default")
+                && ty.class().known()
+                && !ty.class().guarded()
+                && !ty.class().is_storage_proxy()
+                && !ty.class().is_empty())
+            .then(|| ty.class().first_str())
+            .flatten()
+            .filter(|cls| *cls != "default")
         }
         fn strictly_classless(ty: &RType) -> bool {
-            ty.mode != Mode::Union && ty.class.is_classless() && !ty.class.storage_proxy
+            ty.mode != Mode::Union && ty.class().is_classless() && !ty.class().is_storage_proxy()
         }
         match operands {
             [single] => exact_first_class(single)
@@ -887,9 +878,9 @@ fn data_frame_binop_result(op: BinOpKind, lhs: &RType, rhs: &RType) -> Option<RT
     if !(is_compare || is_logic || op.is_arithmetic()) {
         return None;
     }
-    let (frame, other, frame_on_left) = if lhs.class.contains("data.frame") {
+    let (frame, other, frame_on_left) = if lhs.class().contains("data.frame") {
         (lhs, rhs, true)
-    } else if rhs.class.contains("data.frame") {
+    } else if rhs.class().contains("data.frame") {
         (rhs, lhs, false)
     } else {
         return None;
@@ -897,10 +888,11 @@ fn data_frame_binop_result(op: BinOpKind, lhs: &RType, rhs: &RType) -> Option<RT
     if is_compare || is_logic {
         return Some(RType::unknown());
     }
-    let mut result = RType::new(Mode::List, frame.length).with_class(frame.class.clone());
-    if let Some(schema) = &frame.columns {
-        let scalar_primitive =
-            other.class.known && other.class.len == 0 && matches!(other.length, Length::One);
+    let mut result = RType::new(Mode::List, frame.length()).with_class(frame.class_owned());
+    if let Some(schema) = frame.columns() {
+        let scalar_primitive = other.class().known()
+            && other.class().is_empty()
+            && matches!(other.length(), Length::One);
         result = result.with_columns(Arc::new(ColumnSchema {
             columns: schema
                 .columns
@@ -908,7 +900,7 @@ fn data_frame_binop_result(op: BinOpKind, lhs: &RType, rhs: &RType) -> Option<RT
                 .map(|(name, ty)| {
                     (
                         name.clone(),
-                        if scalar_primitive && ty.class.known && ty.class.len == 0 {
+                        if scalar_primitive && ty.class().known() && ty.class().is_empty() {
                             // Ops.data.frame applies the operator to each
                             // column. Copying the input type misses coercion;
                             // classed columns may run arbitrary S3 methods.
@@ -938,15 +930,15 @@ fn data_frame_binop_result(op: BinOpKind, lhs: &RType, rhs: &RType) -> Option<RT
 /// retain `Known(1)`, so this compares exact counts; a nonempty-but-unknown
 /// length has none.
 fn primitive_arith_class(lt: &RType, rt: &RType) -> ClassVector {
-    if lt.class.is_classless() && rt.class.is_classless() {
+    if lt.class().is_classless() && rt.class().is_classless() {
         return ClassVector::empty();
     }
-    match (lt.length.exact(), rt.length.exact()) {
+    match (lt.length().exact(), rt.length().exact()) {
         (Some(0), _) | (_, Some(0)) => ClassVector::empty(),
-        (Some(a), Some(b)) if a > b => lt.class.clone(),
-        (Some(a), Some(b)) if b > a => rt.class.clone(),
-        (Some(_), Some(_)) if lt.class.is_classless() => rt.class.clone(),
-        (Some(_), Some(_)) if !lt.class.is_unknown() => lt.class.clone(),
+        (Some(a), Some(b)) if a > b => lt.class_owned(),
+        (Some(a), Some(b)) if b > a => rt.class_owned(),
+        (Some(_), Some(_)) if lt.class().is_classless() => rt.class_owned(),
+        (Some(_), Some(_)) if !lt.class().is_unknown() => lt.class_owned(),
         _ => ClassVector::unknown(),
     }
 }
@@ -956,10 +948,10 @@ fn primitive_arith_class(lt: &RType, rt: &RType) -> ClassVector {
 /// mode (`-` on a number, `!` on a logical or raw vector, empty input
 /// included), none after a coercion (`-TRUE` is a classless integer).
 fn primitive_unary_class(operand: &RType, result_mode: Mode) -> ClassVector {
-    if operand.class.is_classless() || result_mode != operand.mode {
+    if operand.class().is_classless() || result_mode != operand.mode {
         ClassVector::empty()
     } else {
-        operand.class.clone()
+        operand.class_owned()
     }
 }
 

@@ -9,11 +9,11 @@ enum PluckIndex {
 /// Whether extracting an element from `ty` may dispatch an S3/S4/S7 method
 /// (`[[`, `length`, `as.list`, `vec_proxy`, ...).
 fn input_may_dispatch(ty: &RType) -> bool {
-    let classless = ty.class.is_classless() && !ty.class.storage_proxy;
+    let classless = ty.class().is_classless() && !ty.class().is_storage_proxy();
     !classless
         || (ty.mode == Mode::Union
             && ty
-                .members
+                .members()
                 .as_ref()
                 .is_none_or(|members| members.iter().any(input_may_dispatch)))
 }
@@ -37,10 +37,9 @@ fn exact_pluck_schema(input: &RType) -> Option<&ColumnSchema> {
         return None;
     }
     let schema = input
-        .columns
-        .as_ref()
+        .columns()
         .filter(|schema| schema.complete && schema.locally_constructed)?;
-    let length_matches = match input.length {
+    let length_matches = match input.length() {
         Length::Zero => schema.columns.is_empty(),
         Length::One => schema.columns.len() == 1,
         Length::Known(n) => schema.columns.len() == n,
@@ -69,7 +68,7 @@ impl Checker {
             && scope.get(callee.member()).is_some_and(|ty| {
                 ty.mode != Mode::Function
                     && !(ty.mode == Mode::Union
-                        && ty.members.as_ref().is_some_and(|members| {
+                        && ty.members().is_some_and(|members| {
                             !members.is_empty()
                                 && members.iter().all(|member| member.mode == Mode::Function)
                         }))
@@ -89,7 +88,7 @@ impl Checker {
         // different object, even when its spelling looks like a formula.
         if !matches!(func.as_ref(), Expr::Ident { name, .. } if name == "~" || name == "`~`")
             || args.len() != 1
-            || self.literal_bindings_may_be_shadowed(["~", "`~`"], &HashSet::new(), scope)
+            || self.literal_bindings_may_be_shadowed_unassigned(["~", "`~`"], scope)
         {
             return None;
         }
@@ -250,7 +249,7 @@ impl Checker {
                 .call_head_binding(name, crate::semantic_lists::bare_name(name), scope)
                 .is_local()
             || (name.starts_with("base::")
-                && self.literal_bindings_may_be_shadowed(["::", "`::`"], &HashSet::new(), scope))
+                && self.literal_bindings_may_be_shadowed_unassigned(["::", "`::`"], scope))
             || !self.resolve_typeshed_sig_ref(name).is_some_and(|selected| {
                 let bare = crate::semantic_lists::bare_name(name);
                 self.typeshed
@@ -363,7 +362,7 @@ fn pluck(input: &RType, path: &[PluckIndex], default: &RType) -> Option<RType> {
                 let PluckIndex::Position(index) = index else {
                     return None; // Atomic names are not represented by this schema.
                 };
-                let length = match input.length {
+                let length = match input.length() {
                     Length::Zero => 0,
                     Length::One => 1,
                     Length::Known(length) => length,

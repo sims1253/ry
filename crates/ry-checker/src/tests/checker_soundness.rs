@@ -392,7 +392,7 @@ fn f142_nested_record_path_infers_subscripts_checks_rebind_and_guards_root() {
         "atomic root `x$a$b <- 2L` must report RY061 on `x$a`: {atomic_diags:?}"
     );
     assert!(
-        atomic_scope.get("x").unwrap().columns.is_none(),
+        atomic_scope.get("x").unwrap().columns().is_none(),
         "atomic root must not acquire fabricated columns"
     );
 
@@ -409,7 +409,7 @@ fn f142_nested_record_path_infers_subscripts_checks_rebind_and_guards_root() {
         "classed S3 nested write should be clean: {classed_diags:?}"
     );
     assert!(
-        classed_scope.get("x").unwrap().columns.is_none(),
+        classed_scope.get("x").unwrap().columns().is_none(),
         "classed S3 root must clear stale columns instead of fabricating nested list metadata"
     );
 
@@ -426,7 +426,7 @@ fn f142_nested_record_path_infers_subscripts_checks_rebind_and_guards_root() {
         "expected no diagnostics for classed list `$<-`: {cfg_diags:?}"
     );
     assert!(
-        cfg_scope.get("s").unwrap().columns.is_none(),
+        cfg_scope.get("s").unwrap().columns().is_none(),
         "classed list root must clear stale columns after nested write"
     );
 
@@ -624,7 +624,7 @@ fn f154_f191_bare_checkmate_assert_function_uses_stub_assertion_handler() {
         f_ty.mode == Mode::Null
             || (f_ty.mode == Mode::Union
                 && f_ty
-                    .members
+                    .members()
                     .as_ref()
                     .is_some_and(|ms| ms.iter().any(|m| m.mode == Mode::Null))),
         "assert_function(f, null.ok = TRUE) must allow NULL, got {f_ty:?}"
@@ -640,7 +640,7 @@ fn f154_f191_bare_checkmate_assert_function_uses_stub_assertion_handler() {
     assert!(
         u_ty.mode == Mode::Union
             && u_ty
-                .members
+                .members()
                 .as_ref()
                 .is_some_and(|ms| ms.iter().any(|m| m.mode == Mode::Null)),
         "assert_function(f, null.ok = TRUE) must retain NULL member, got {u_ty:?}"
@@ -883,7 +883,7 @@ fn f255_named_subassignment_on_atomic_vector_coerces_schema_and_keeps_ry061() {
          dollar <- x$b\n",
     );
     assert_eq!(char_scope.get("v").unwrap().mode, Mode::Character);
-    assert_eq!(char_scope.get("v").unwrap().length, Length::One);
+    assert_eq!(char_scope.get("v").unwrap().length(), Length::One);
     assert!(
         char_diags.iter().any(|d| d.code == "RY040"),
         "coerced character element + 1L must emit RY040: {char_diags:?}"
@@ -901,7 +901,7 @@ fn f255_named_subassignment_on_atomic_vector_coerces_schema_and_keeps_ry061() {
     );
     assert!(dbl_diags.is_empty(), "{dbl_diags:?}");
     assert_eq!(dbl_scope.get("v").unwrap().mode, Mode::Double);
-    assert_eq!(dbl_scope.get("v").unwrap().length, Length::One);
+    assert_eq!(dbl_scope.get("v").unwrap().length(), Length::One);
 
     // 3. Multi-element replacement into single named atomic slot stores scalar mode.
     let (len_diags, len_scope) = check_with_scope(
@@ -911,7 +911,7 @@ fn f255_named_subassignment_on_atomic_vector_coerces_schema_and_keeps_ry061() {
     );
     assert!(len_diags.is_empty(), "{len_diags:?}");
     assert_eq!(len_scope.get("v").unwrap().mode, Mode::Character);
-    assert_eq!(len_scope.get("v").unwrap().length, Length::One);
+    assert_eq!(len_scope.get("v").unwrap().length(), Length::One);
 
     // 4. `$<-` on an atomic vector coerces it to a list, so subsequent `$` is valid.
     let (list_diags, list_scope) = check_with_scope(

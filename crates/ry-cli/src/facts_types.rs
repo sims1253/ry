@@ -20,7 +20,7 @@ pub(crate) fn export_type(ty: &RType) -> Value {
         Mode::Opaque => "opaque",
         Mode::Union => "union",
     };
-    let length = match ty.length {
+    let length = match ty.length() {
         Length::Zero => json!({"kind": "known", "value": 0}),
         Length::One => json!({"kind": "known", "value": 1}),
         Length::Known(value) => json!({"kind": "known", "value": value}),
@@ -28,22 +28,21 @@ pub(crate) fn export_type(ty: &RType) -> Value {
         Length::Nonempty => json!({"kind": "nonempty"}),
         Length::AtLeast(value) => json!({"kind": "at_least", "value": value}),
     };
-    let class_names: Vec<_> = ty
-        .class
-        .names
+    let class_ref = ty.class();
+    let class_names: Vec<_> = class_ref
+        .names_slice()
         .iter()
-        .take(usize::from(ty.class.len))
         .map(|name| name.as_deref())
         .collect();
     let class = json!({
-        "kind": if ty.class.export_known() { "known" } else { "unknown" },
+        "kind": if class_ref.export_known() { "known" } else { "unknown" },
         "names": class_names,
         // The checker stores only the first four classes. At capacity it
         // cannot tell us whether the original class vector was longer.
         "capacity": 4,
-        "may_be_truncated": ty.class.len >= 4,
+        "may_be_truncated": class_ref.len() >= 4,
     });
-    let columns = match &ty.columns {
+    let columns = match ty.columns() {
         None => json!({"kind": "unknown"}),
         Some(schema) => json!({
             "kind": if schema.complete { "complete" } else { "partial" },
@@ -53,7 +52,7 @@ pub(crate) fn export_type(ty: &RType) -> Value {
             "locally_constructed": schema.locally_constructed,
         }),
     };
-    let members = match &ty.members {
+    let members = match ty.members() {
         Some(members) => {
             let mut types: Vec<_> = members.iter().map(export_type).collect();
             // Union order has no meaning. Sort the entire structured value,
@@ -64,7 +63,7 @@ pub(crate) fn export_type(ty: &RType) -> Value {
         None if ty.mode == Mode::Union => json!({"kind": "unknown"}),
         None => json!({"kind": "not_applicable"}),
     };
-    let function = match &ty.fn_sig {
+    let function = match ty.fn_sig() {
         Some(signature) => json!({
             "kind": "partial",
             "params": signature.params.iter().map(export_type).collect::<Vec<_>>(),

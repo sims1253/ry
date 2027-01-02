@@ -43,7 +43,7 @@ fn s7_operator_signatures_screen_only_matching_operands() {
             let ty = scope.get(binding).unwrap();
             assert!(ty.mode.is_unknown(), "{binding}: {ty:?}");
             assert!(
-                !ty.value_facts.non_function,
+                !ty.value_facts().non_function,
                 "S7 methods may return a function: {ty:?}"
             );
         }

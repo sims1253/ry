@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn known_unclassed_vector(ty: &RType) -> bool {
-    ty.length.proven_above_one() && ty.class.known && ty.class.len == 0
+    ty.length().proven_above_one() && ty.class().known() && ty.class().is_empty()
 }
 
 #[derive(Default)]
@@ -93,10 +93,11 @@ impl Checker {
     }
 
     fn unmasked_loop_transfer(&self, name: &str, scope: &Scope) -> bool {
-        matches!(name, "break" | "next") && !scope.uncertainty.effects && {
-            let escaped = format!("`{name}`");
-            !self.literal_bindings_may_be_shadowed([name, escaped.as_str()], &HashSet::new(), scope)
-        }
+        matches!(name, "break" | "next")
+            && !scope.uncertainty.effects
+            && !with_quoted(b'`', name, |escaped| {
+                self.literal_bindings_may_be_shadowed_unassigned([name, escaped], scope)
+            })
     }
 
     fn ends_loop_iteration(&self, statement: &Stmt, scope: &Scope) -> bool {

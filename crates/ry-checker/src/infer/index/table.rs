@@ -19,8 +19,8 @@ use std::ops::ControlFlow;
 /// eagerly and keep the eager diagnostics — `flights[month == 6L]` on a
 /// base data.frame errors at runtime when `month` is a closure.
 pub(super) fn table_index_receiver(bt: &RType) -> bool {
-    !bt.class.contains("matrix")
-        && (bt.class.contains("data.table") || bt.mode.is_unknown_or_non_vector())
+    !bt.class().contains("matrix")
+        && (bt.class().contains("data.table") || bt.mode.is_unknown_or_non_vector())
 }
 
 /// A light table mask: the receiver is opaque without column knowledge,
@@ -43,7 +43,7 @@ pub(super) fn merge_subscript_assignments(
     args: &[Arg],
     receiver: &RType,
 ) {
-    if receiver.class.contains("data.table") {
+    if receiver.class().contains("data.table") {
         return;
     }
     let mut names = HashSet::new();

@@ -132,7 +132,7 @@ impl Checker {
         // actual occurs after attributes in source order.
         let mut base_type = self.infer(&args[payload].value, scope);
         // New attributes may add what `@` reads on an S4 instance.
-        base_type.class.s4_instance = None;
+        base_type.clear_s4_instance();
         if base_type.mode == Mode::Null {
             return RType::unknown();
         }
@@ -144,7 +144,7 @@ impl Checker {
                 continue;
             }
             match arg.name.as_deref() {
-                Some("names" | ".Names" | "dimnames" | ".Dimnames") => base_type.columns = None,
+                Some("names" | ".Names" | "dimnames" | ".Dimnames") => base_type.set_columns(None),
                 Some("class") => {
                     repeated_class |= class_literal.is_some();
                     // Resolve c before evaluating this argument can change
@@ -248,20 +248,15 @@ impl Checker {
         // entry. Require an unshadowed spelling, including backticks and any
         // undecoded escapes, rather than assume that such values are data.
         scope.data_mask_unknown
-            || self.literal_bindings_may_be_shadowed(
-                [name, format!("`{name}`").as_str()],
-                &HashSet::new(),
-                scope,
-            )
+            || with_quoted(b'`', name, |quoted| {
+                self.literal_bindings_may_be_shadowed_unassigned([name, quoted], scope)
+            })
     }
 
     fn structure_namespace_unavailable(&self, name: &str, scope: &Scope) -> bool {
         crate::semantic_lists::is_base_qualified(name)
-            && self.literal_bindings_may_be_shadowed(
-                ["::", "`::`", ":::", "`:::`"],
-                &HashSet::new(),
-                scope,
-            )
+            && self
+                .literal_bindings_may_be_shadowed_unassigned(["::", "`::`", ":::", "`:::`"], scope)
     }
 
     /// The read-only half of [`Self::infer_class_constructor_call`]:
@@ -403,14 +398,14 @@ impl Checker {
             if args.len() == 1
                 && args[0].name.is_none()
                 && arg_types[0].mode == Mode::List
-                && (arg_types[0].class.is_classless()
-                    || arg_types[0].class == ClassVector::single("data.frame"))
-                && let Some(schema) = arg_types[0].columns.clone()
+                && (arg_types[0].class().is_classless()
+                    || arg_types[0].class() == ClassVector::single("data.frame"))
+                && let Some(schema) = arg_types[0].columns()
                 && !schema
                     .columns
                     .iter()
                     .any(|(col, _)| is_synthesized_list_slot_name(col))
-                && (!arg_types[0].class.is_classless()
+                && (!arg_types[0].class().is_classless()
                     || schema
                         .columns
                         .iter()
@@ -425,18 +420,18 @@ impl Checker {
                 };
                 let base =
                     RType::new(Mode::List, length).with_class(ClassVector::single("data.frame"));
-                let common_len = if arg_types[0].class.is_classless() && !schema.columns.is_empty()
-                {
-                    let mut len_inputs: Vec<RType> =
-                        schema.columns.iter().map(|(_, ty)| ty.clone()).collect();
-                    if !schema.complete {
-                        len_inputs.push(RType::unknown());
-                    }
-                    Some(longest_arg_length(&len_inputs))
-                } else {
-                    None
-                };
-                return Some(match mangle_schema_names(schema, common_len) {
+                let common_len =
+                    if arg_types[0].class().is_classless() && !schema.columns.is_empty() {
+                        let mut len_inputs: Vec<RType> =
+                            schema.columns.iter().map(|(_, ty)| ty.clone()).collect();
+                        if !schema.complete {
+                            len_inputs.push(RType::unknown());
+                        }
+                        Some(longest_arg_length(&len_inputs))
+                    } else {
+                        None
+                    };
+                return Some(match mangle_schema_names(Arc::clone(schema), common_len) {
                     Some(schema) => base.with_columns(schema),
                     None => base,
                 });
@@ -486,16 +481,16 @@ impl Checker {
                     return Some(RType::unknown());
                 }
                 let result = self.infer_c(&elem_args, &elem_types);
-                if let Some(schema) = build_named_schema(&elem_types, &elem_args)
-                    .filter(|_| elem_args.iter().any(|argument| argument.name.is_some()))
+                if elem_args.iter().any(|argument| argument.name.is_some())
+                    && let Some(schema) = build_named_schema(&elem_types, &elem_args)
                 {
                     return Some(result.with_columns(Arc::new(schema)));
                 }
                 return Some(result);
             }
             let result = self.infer_c(args, arg_types);
-            if let Some(schema) = build_named_schema(arg_types, args)
-                .filter(|_| args.iter().any(|argument| argument.name.is_some()))
+            if args.iter().any(|argument| argument.name.is_some())
+                && let Some(schema) = build_named_schema(arg_types, args)
             {
                 return Some(result.with_columns(Arc::new(schema)));
             }
@@ -509,10 +504,10 @@ impl Checker {
         // here; other classed inputs fall through to S3/S4 dispatch.
         if lookup_name == "t" {
             let input = arg_types.first()?;
-            if input.class.is_classless() && input.mode.is_atomic() {
-                return Some(RType::new(input.mode, input.length));
+            if input.class().is_classless() && input.mode.is_atomic() {
+                return Some(RType::new(input.mode, input.length()));
             }
-            if input.class == ClassVector::single("data.frame") {
+            if input.class() == ClassVector::single("data.frame") {
                 return Some(Self::transpose_data_frame(input));
             }
             return None;
@@ -521,7 +516,7 @@ impl Checker {
         if lookup_name == "as.data.frame"
             && let Some(input) = arg_types.first()
             && input.mode == Mode::List
-            && let Some(schema) = input.columns.clone()
+            && let Some(schema) = input.columns().cloned()
             && !schema.is_empty()
         {
             let length = if schema.complete {
@@ -546,14 +541,14 @@ impl Checker {
     /// empty (`oldClass(t(df))` is `NULL` in R).
     fn transpose_data_frame(df: &RType) -> RType {
         let mut mode = Mode::Opaque;
-        if let Some(schema) = &df.columns
+        if let Some(schema) = &df.columns()
             && schema.complete
             && !schema.columns.is_empty()
         {
             let mut coerced: Option<Mode> = None;
             let mut all_plain_atomic = true;
             for (_, col) in &schema.columns {
-                if !col.class.is_classless() {
+                if !col.class().is_classless() {
                     all_plain_atomic = false;
                     break;
                 }

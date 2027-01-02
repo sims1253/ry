@@ -340,8 +340,8 @@ fn proven_unclassed_atomic(expr: &Expr, scope: &Scope) -> bool {
         Expr::Ident { name, .. } => {
             !scope.is_default_parameter(name)
                 && scope.get(name).is_some_and(|ty| {
-                    ty.class.known
-                        && ty.class.len == 0
+                    ty.class().known()
+                        && ty.class().is_empty()
                         && (ty.mode.is_atomic() || ty.mode == Mode::Null)
                 })
         }

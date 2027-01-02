@@ -67,6 +67,17 @@ impl Checker {
         arg_origins: &[Option<crate::value_origin::ValueOrigin>],
         call_span: Span,
     ) {
+        // Fast exit: when every actual is unnamed and the stub has neither
+        // required parameters nor declared parameter types, RY090, RY091,
+        // RY092, and RY110 cannot fire, so skip R argument matching entirely.
+        if args.iter().all(|arg| arg.name.is_none())
+            && signature
+                .params
+                .iter()
+                .all(|param| !param.required && param.type_.is_none())
+        {
+            return;
+        }
         let mut bindings = match_params(&signature.params, args);
         // `...` accepts every otherwise-unmatched actual argument. Without
         // it, report only named arguments; excess positionals are outside

@@ -536,7 +536,7 @@ pub(crate) struct FileSearchPath {
     pub(crate) namespace_imports: Option<BTreeMap<String, BTreeSet<String>>>,
     pub(crate) pre_attached: BTreeSet<String>,
     pub(crate) pre_attached_selections: BTreeMap<String, ry_workspace::AttachmentSelection>,
-    pub(crate) imported_from: HashMap<String, String>,
+    pub(crate) imported_from: FxMap<String, String>,
 }
 
 /// Package attachments harvested from a single file during pass 1.
@@ -576,6 +576,9 @@ pub struct Checker {
     pub(crate) declarations: Arc<declaration_check::DeclarationSet>,
     pub(crate) declaration_findings: Vec<DeclarationFinding>,
     pub(crate) path: String,
+    /// Shared reference-counted copy of `path` so `ValueOrigin` records avoid
+    /// cloning `String` on every assignment or parameter binding.
+    pub(crate) path_arc: Arc<str>,
     /// Native path of the file currently being inferred or emitted. Keep
     /// diagnostics on `path`, but resolve relative box modules from this.
     pub(crate) native_path: Option<PathBuf>,
@@ -587,6 +590,8 @@ pub struct Checker {
     escaped_slot_bindings: bool,
     /// Some external or imported name keeps an escaped (`\`) spelling.
     escaped_external_bindings: bool,
+    /// Some external or imported name starts with a non-identifier byte.
+    non_ident_start_external_or_import: bool,
     // When true, `emit` is a no-op. Set during pass-2 (fixpoint) return-
     // type refinement and closure-signature building so the single
     // inference engine can be used for both the pure and the diagnostic
@@ -630,10 +635,10 @@ pub struct Checker {
     /// Top-level bindings that may suppress RY010 for the file being
     /// emitted. Project checking installs either a package R/ pool or the
     /// current script's own bindings.
-    known_vars: Arc<HashSet<String>>,
+    known_vars: Arc<FxSet<String>>,
     /// `<<-` targets of a package's `R/` files, replacing
     /// `fn_table.superassigned` when the file being emitted is one of them.
-    namespace_superassigned: Option<Arc<HashSet<String>>>,
+    namespace_superassigned: Option<Arc<FxSet<String>>>,
     /// Package names whose `R/` namespace binds `return`, installed by
     /// `Project` so cross-namespace calls check the callee's own namespace
     /// rather than the caller's (#1007).
@@ -707,7 +712,7 @@ pub struct Checker {
     /// Packages whose `library()` / `require()` call has definitely executed
     /// along the current control-flow path, mapped to the selection that took
     /// effect. Repeat calls for an already-executed package are no-ops in R.
-    pub(crate) executed_attachments: HashMap<String, ry_workspace::AttachmentSelection>,
+    pub(crate) executed_attachments: FxMap<String, ry_workspace::AttachmentSelection>,
     /// Specific binding names introduced by dynamic-package `include.only`
     /// calls (`library(pkg_var, character.only = TRUE, include.only = "foo")`)
     /// without opening the entire search path.
@@ -720,16 +725,16 @@ pub struct Checker {
     // Kept separate from the project-wide FnTable so imports from one R
     // package cannot suppress RY010 in an unrelated package checked in the
     // same invocation.
-    external_bindings: HashSet<String>,
+    external_bindings: FxSet<String>,
     pub(crate) package_facts: ry_workspace::PackageFacts,
     /// The package whose `R/` code is being walked: the emitted file's, or
     /// during refinement the definition's. Its bare calls select only that
     /// package's definitions; tests and scripts (`None`) select from the
     /// whole project.
     namespace: Option<String>,
-    imported_from: HashMap<String, String>,
-    external_s3_methods: HashSet<(String, String)>,
-    external_s3_method_functions: HashMap<(String, String), String>,
+    imported_from: FxMap<String, String>,
+    external_s3_methods: FxSet<(String, String)>,
+    external_s3_method_functions: FxMap<(String, String), String>,
     /// Method screens derived from the collected and imported tables. They
     /// cannot change during inference; collection and the setters reset it.
     method_screens: std::sync::OnceLock<infer::binop::MethodScreens>,
@@ -744,7 +749,7 @@ pub struct Checker {
     // (issue #706). A closure body runs when called, possibly after a
     // writer defined later in the source, so it starts with the innermost
     // set unknown-typed.
-    superassigned_captures: Vec<HashSet<String>>,
+    superassigned_captures: Vec<FxSet<String>>,
     // Lexical function context used by call-site rules such as RY096.
     // A stack is required because nested functions replace, rather than
     // inherit, the set of formals relevant to `hasArg()`.
@@ -759,12 +764,12 @@ pub struct Checker {
     // Values already inferred before a pipe is desugared into a call. This
     // cache is populated only for the duration of that rewritten call, so it
     // never crosses a scope-changing inference boundary.
-    pipe_argument_types: HashMap<Span, RType>,
+    pipe_argument_types: FxMap<Span, RType>,
     /// Whether the pipe chain rooted at a span starts at magrittr's `.`.
     /// The AST is immutable during a check, so this is safe to cache and
     /// keeps a long pipeline from re-walking its whole left spine at every
     /// stage (#842).
-    leading_dot_chains: HashMap<Span, bool>,
+    leading_dot_chains: FxMap<Span, bool>,
     // True while inferring the LHS of a leading-dot magrittr chain
     // (`. %>% f`), so the recursive inner pipe walk treats the already
     // bound `.` as data instead of re-entering the lambda arm.
@@ -818,7 +823,7 @@ pub struct Checker {
     // in its enclosing list: the accepted path of a rejecting guard
     // (`if (!(G)) stop(...)`, `stopifnot(G)`). Indexed once per check run
     // by `emit_diagnostics`.
-    stmt_continuations: HashMap<Span, Span>,
+    stmt_continuations: FxMap<Span, Span>,
     // Every function literal or definition's formal names with the
     // function's span: the binding-identity shadow set RY110's demand
     // check consults, so a demand on a closure parameter does not
@@ -862,7 +867,7 @@ pub struct Checker {
     network_load_context_file: bool,
     // RY124: per-pass memo of wrapper-body scans, keyed by the wrapper
     // definition's span; cleared with `network_guarded_spans`.
-    network_wrapper_cache: HashMap<Span, bool>,
+    network_wrapper_cache: FxMap<Span, bool>,
     // RY124: depth inside lazily forced parameter defaults, where
     // evaluation at load cannot be assumed. (`delayedAssign` values
     // need no depth: `infer_local_delayed_assign_call` never walks
@@ -1000,7 +1005,7 @@ impl Checker {
     /// `known_vars` from the refined table. Emits nothing: collection is
     /// silent by design and the fixpoint forces discarding mode.
     fn run_passes(&mut self, file: &SourceFile) {
-        self.path = file.path.clone();
+        self.set_path(&file.path);
         self.native_path.clone_from(&file.native_path);
         self.source.clone_from(&file.source);
         // A file checked in its own right rereads its modules; a nested
@@ -1072,11 +1077,13 @@ impl Checker {
             declarations: Arc::new(declaration_check::DeclarationSet::default()),
             declaration_findings: Vec::new(),
             path: path.to_string(),
+            path_arc: Arc::from(path),
             native_path: None,
             source: String::new(),
             escaped_operator_bindings: false,
             escaped_slot_bindings: false,
             escaped_external_bindings: false,
+            non_ident_start_external_or_import: false,
             discarding: false,
             in_dead_arm: false,
             closure_signature_depth: 0,
@@ -1090,7 +1097,7 @@ impl Checker {
             shadowed_diverging_call_heads: FxSet::default(),
             assertion_probe_spans: Vec::new(),
             fn_table,
-            known_vars: Arc::new(HashSet::new()),
+            known_vars: Arc::new(FxSet::default()),
             namespace_superassigned: None,
             return_masked_packages: None,
             file_box_masks_return: false,
@@ -1113,15 +1120,15 @@ impl Checker {
             bare_selections: Arc::new(HashMap::new()),
             attach_order: Vec::new(),
             eager_attachments: HashSet::new(),
-            executed_attachments: HashMap::new(),
+            executed_attachments: FxMap::default(),
             selective_attached_bindings: FxSet::default(),
             file_search_paths: Arc::new(HashMap::new()),
-            external_bindings: HashSet::new(),
+            external_bindings: FxSet::default(),
             package_facts: Default::default(),
             namespace: None,
-            imported_from: HashMap::new(),
-            external_s3_methods: HashSet::new(),
-            external_s3_method_functions: HashMap::new(),
+            imported_from: FxMap::default(),
+            external_s3_methods: FxSet::default(),
+            external_s3_method_functions: FxMap::default(),
             method_screens: std::sync::OnceLock::new(),
             load_bindings: HashMap::new(),
             deferred_captures: Vec::new(),
@@ -1135,8 +1142,8 @@ impl Checker {
             caught_namespace_probe_depth: 0,
             #[cfg(test)]
             journal_branches: true,
-            pipe_argument_types: HashMap::new(),
-            leading_dot_chains: HashMap::new(),
+            pipe_argument_types: FxMap::default(),
+            leading_dot_chains: FxMap::default(),
             in_leading_dot_chain: false,
             boolean_context_span: None,
             capture_scopes: false,
@@ -1151,14 +1158,14 @@ impl Checker {
             vacuous_guards: Vec::new(),
             vacuous_helpers: FxMap::default(),
             vacuous_map_results: FxMap::default(),
-            stmt_continuations: HashMap::new(),
+            stmt_continuations: FxMap::default(),
             formal_shadows: Vec::new(),
             formal_reads: FxMap::default(),
             dynamic_closure_literals: Default::default(),
             load_hook_frames: Vec::new(),
             network_guarded_spans: Vec::new(),
             network_load_context_file: false,
-            network_wrapper_cache: HashMap::new(),
+            network_wrapper_cache: FxMap::default(),
             lazy_context_depth: 0,
         }
     }
@@ -1183,13 +1190,30 @@ impl Checker {
     // diagnostics; returns all attached packages for `Project::check` to
     // union across files, plus the file's search-path order and eager
     // attachments for pass-2 return inference.
+    pub(crate) fn set_path(&mut self, path: &str) {
+        if self.path != path {
+            self.path.clear();
+            self.path.push_str(path);
+            self.path_arc = Arc::from(path);
+        }
+    }
+
     pub(crate) fn collect_file_fns(&mut self, file: &SourceFile) -> FileAttachments {
-        self.path = file.path.clone();
+        self.set_path(&file.path);
         self.native_path.clone_from(&file.native_path);
         self.source = file.source.clone();
-        self.collect_fns(&file.stmts);
-        let (every, eager, selections) = self.collect_raw_attachments(&file.stmts);
-        // `eager` is walked with `fn_bodies: false` and the same callback as
+        let (every, eager) = self.collect_fns_with_attachments(&file.stmts);
+        let selections: HashMap<String, ry_workspace::AttachmentSelection> = if every.is_empty() {
+            HashMap::new()
+        } else {
+            let file_attached = ry_workspace::packages::stmts_attached_packages(
+                &file.stmts,
+                &self.user_stubs,
+                &self.package_facts.pre_attached,
+            );
+            file_attached.selections.into_iter().collect()
+        };
+        // `eager` is walked with `fn_depth == 0` and the same callback as
         // `every` (`Walk::ALL`), so `every` already contains every eager entry.
         let all_attached = every.iter().cloned().collect();
         let (attach_order, eager_attachments) = self.order_attached_packages(every, eager);
@@ -1203,7 +1227,35 @@ impl Checker {
 
     /// Read this file's attachments before inferring it; none has run yet.
     fn reset_attachments(&mut self, stmts: &[Stmt]) {
-        let (every, eager, mut selections) = self.collect_raw_attachments(stmts);
+        let (every, eager, selections) = self.collect_raw_attachments(stmts);
+        self.install_attachments(every, eager, selections);
+    }
+
+    pub(crate) fn apply_raw_attachments(
+        &mut self,
+        stmts: &[Stmt],
+        every: Vec<String>,
+        eager: Vec<String>,
+    ) {
+        let selections: HashMap<String, ry_workspace::AttachmentSelection> = if every.is_empty() {
+            HashMap::new()
+        } else {
+            let file_attached = ry_workspace::packages::stmts_attached_packages(
+                stmts,
+                &self.user_stubs,
+                &self.package_facts.pre_attached,
+            );
+            file_attached.selections.into_iter().collect()
+        };
+        self.install_attachments(every, eager, selections);
+    }
+
+    fn install_attachments(
+        &mut self,
+        every: Vec<String>,
+        eager: Vec<String>,
+        mut selections: HashMap<String, ry_workspace::AttachmentSelection>,
+    ) {
         let (order, eager_set) = self.order_attached_packages(every, eager);
         for (package, selection) in &self.package_facts.pre_attached_selections {
             selections
@@ -1417,93 +1469,6 @@ impl Checker {
         self.emit_diagnostics_inner(file, true)
     }
 
-    fn index_dead_fn_sig_spans(&mut self, stmts: &[Stmt]) {
-        use ry_core::walk::{AstNode, Descend, Walk, walk_expr, walk_stmts};
-        use std::ops::ControlFlow;
-
-        let has_top_level_fn = stmts.iter().any(|stmt| {
-            matches!(
-                stmt,
-                Stmt::Assign {
-                    target: Expr::Ident { .. },
-                    value: Expr::Function { .. },
-                    ..
-                }
-            )
-        });
-        if !has_top_level_fn {
-            return;
-        }
-        let policy = Walk {
-            dollar_args: false,
-            ..Walk::ALL
-        };
-        let mut referenced: FxSet<&str> = FxSet::default();
-        fn record_ident<'a>(name: &'a str, referenced: &mut FxSet<&'a str>) {
-            referenced.insert(name);
-            let sem = infer::semantic_argument_name(name);
-            referenced.insert(sem);
-            referenced.insert(semantic_lists::bare_name(sem));
-        }
-        fn visit_node<'a>(
-            node: AstNode<'a>,
-            policy: Walk,
-            referenced: &mut FxSet<&'a str>,
-        ) -> ControlFlow<(), Descend> {
-            match node {
-                AstNode::Stmt(Stmt::Assign {
-                    target: Expr::Ident { .. },
-                    value,
-                    ..
-                }) => {
-                    let _ = walk_expr(value, policy, |child, _| {
-                        visit_node(child, policy, referenced)
-                    });
-                    return ControlFlow::Continue(Descend::Skip);
-                }
-                AstNode::Expr(Expr::Function { params, .. })
-                | AstNode::Stmt(Stmt::FunctionDef { params, .. }) => {
-                    for formal in params {
-                        if let Some(default) = &formal.default {
-                            let _ = walk_expr(default, policy, |child, _| {
-                                visit_node(child, policy, referenced)
-                            });
-                        }
-                    }
-                }
-                AstNode::Expr(Expr::Ident { name, .. }) => {
-                    record_ident(name.as_str(), referenced);
-                }
-                AstNode::Expr(Expr::Call { func, .. }) => {
-                    if let Expr::String(name, _) = func.as_ref() {
-                        record_ident(name.as_str(), referenced);
-                    }
-                }
-                _ => {}
-            }
-            ControlFlow::Continue(Descend::Into)
-        }
-        let _ = walk_stmts(stmts, policy, |node, _| {
-            visit_node(node, policy, &mut referenced)
-        });
-        for stmt in stmts {
-            if let Stmt::Assign {
-                target: Expr::Ident { name, .. },
-                value: Expr::Function { span, .. },
-                ..
-            } = stmt
-            {
-                let sem = infer::semantic_argument_name(name);
-                if !referenced.contains(name.as_str())
-                    && !referenced.contains(sem)
-                    && self.fn_table.functions.binds(sem)
-                {
-                    self.dead_fn_sig_spans.insert(*span);
-                }
-            }
-        }
-    }
-
     /// Shared pre-walk setup for `emit_diagnostics_inner` and
     /// `emit_script_entrypoint`: resets per-file state, rebuilds file indexes,
     /// emits encoding/parse errors, and constructs the top-level scope.
@@ -1512,11 +1477,19 @@ impl Checker {
         file: &SourceFile,
         network_load_context_file: bool,
     ) -> (bool, usize, Scope) {
-        self.path = file.path.clone();
+        self.begin_file_emit_inner(file, network_load_context_file, false)
+    }
+
+    fn begin_file_emit_inner(
+        &mut self,
+        file: &SourceFile,
+        network_load_context_file: bool,
+        collect_dead_fn_sigs: bool,
+    ) -> (bool, usize, Scope) {
+        self.set_path(&file.path);
         self.native_path.clone_from(&file.native_path);
         self.source.clone_from(&file.source);
         self.declaration_findings.clear();
-        self.reset_attachments(&file.stmts);
         if let Some(types) = &mut self.assignment_types {
             types.clear();
         }
@@ -1525,7 +1498,7 @@ impl Checker {
         }
         // Opacity statistics describe only the latest check (#809).
         self.reset_opacity_capture();
-        self.rebuild_file_indexes(&file.stmts);
+        self.rebuild_file_indexes_fused(&file.stmts, true, collect_dead_fn_sigs);
         // Push/pop-balanced per file today; reset anyway so an early
         // unwind can never leak load-time framing into the next file.
         self.load_hook_frames.clear();
@@ -1613,19 +1586,16 @@ impl Checker {
 
     fn emit_diagnostics_inner(&mut self, file: &SourceFile, keep_final_scope: bool) -> Scope {
         self.dead_fn_sig_spans.clear();
-        if !keep_final_scope
+        let collect_dead_fn_sigs = !keep_final_scope
             && !self.capture_scopes
             && self.assignment_types.is_none()
-            && self.use_capture.is_none()
-        {
-            self.index_dead_fn_sig_spans(&file.stmts);
-        }
+            && self.use_capture.is_none();
         let network_load_context_file = infer::network::load_context_file(
             &file.path,
             self.package_facts.source_package.is_some(),
         );
         let (invalid_source, semantic_start, mut scope) =
-            self.begin_file_emit(file, network_load_context_file);
+            self.begin_file_emit_inner(file, network_load_context_file, collect_dead_fn_sigs);
         let superassigned = self
             .namespace_superassigned
             .as_deref()
@@ -1892,14 +1862,14 @@ impl Checker {
         self.file_search_paths = paths;
     }
 
-    pub(crate) fn set_shared_known_vars(&mut self, known_vars: Arc<HashSet<String>>) {
+    pub(crate) fn set_shared_known_vars(&mut self, known_vars: Arc<FxSet<String>>) {
         self.known_vars = known_vars;
     }
 
     /// `None` falls back to `fn_table.superassigned`.
     pub(crate) fn set_namespace_superassigned(
         &mut self,
-        superassigned: Option<Arc<HashSet<String>>>,
+        superassigned: Option<Arc<FxSet<String>>>,
     ) {
         self.namespace_superassigned = superassigned;
     }
@@ -2033,7 +2003,7 @@ impl Checker {
 
     // Seed opaque bindings established by metadata for this source file.
     pub fn set_external_bindings(&mut self, bindings: HashSet<String>) {
-        self.external_bindings = bindings;
+        self.external_bindings = bindings.into_iter().collect();
         self.method_screens = std::sync::OnceLock::new();
         self.refresh_escaped_bindings();
     }
@@ -2044,7 +2014,7 @@ impl Checker {
         self.search_path_epoch = self.search_path_epoch.wrapping_add(1);
     }
 
-    fn refresh_escaped_bindings(&mut self) {
+    pub(crate) fn refresh_escaped_bindings(&mut self) {
         self.escaped_operator_bindings = self
             .external_bindings
             .iter()
@@ -2060,17 +2030,22 @@ impl Checker {
             .iter()
             .chain(self.imported_from.keys())
             .any(|name| name.contains('\\'));
+        self.non_ident_start_external_or_import = self
+            .external_bindings
+            .iter()
+            .chain(self.imported_from.keys())
+            .any(|name| starts_with_non_ident_byte(name));
     }
 
     pub fn set_imported_from(&mut self, imports: HashMap<String, String>) {
-        self.imported_from = imports;
+        self.imported_from = imports.into_iter().collect();
         self.method_screens = std::sync::OnceLock::new();
         self.refresh_escaped_bindings();
         self.search_path_epoch = self.search_path_epoch.wrapping_add(1);
     }
 
     pub fn set_external_s3_methods(&mut self, methods: HashSet<(String, String)>) {
-        self.external_s3_methods = methods;
+        self.external_s3_methods = methods.into_iter().collect();
         self.method_screens = std::sync::OnceLock::new();
     }
 
@@ -2078,7 +2053,7 @@ impl Checker {
         &mut self,
         functions: HashMap<(String, String), String>,
     ) {
-        self.external_s3_method_functions = functions;
+        self.external_s3_method_functions = functions.into_iter().collect();
         self.method_screens = std::sync::OnceLock::new();
     }
 

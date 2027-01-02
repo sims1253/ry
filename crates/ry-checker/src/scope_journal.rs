@@ -261,7 +261,7 @@ pub(crate) struct Mark {
 }
 
 pub(crate) type BranchChanges =
-    hashbrown::HashMap<String, BindingState, std::collections::hash_map::RandomState>;
+    hashbrown::HashMap<String, BindingState, std::hash::BuildHasherDefault<FxHasher>>;
 
 pub(crate) struct BranchDelta {
     pub changed: BranchChanges,

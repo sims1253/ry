@@ -156,7 +156,7 @@ fn every_mode_is_list(ty: &RType) -> bool {
     match ty.mode {
         Mode::List => true,
         Mode::Union => ty
-            .members
+            .members()
             .as_ref()
             .is_some_and(|members| members.iter().all(every_mode_is_list)),
         _ => false,
@@ -396,7 +396,10 @@ impl Checker {
                     inner.set_value_origin(
                         name.clone(),
                         crate::value_origin::ValueOrigin::binding(
-                            &self.path, *name_span, name, None,
+                            Arc::clone(&self.path_arc),
+                            *name_span,
+                            name,
+                            None,
                         ),
                     );
                 }
@@ -412,7 +415,7 @@ impl Checker {
                 self.insert_loop_carried_bindings(body, &mut inner);
                 self.begin_loop(&mut inner);
                 self.walk_block(body, &mut inner, returns.as_deref_mut());
-                let entered = !iter_t.length.may_be_empty();
+                let entered = !iter_t.length().may_be_empty();
                 if !entered {
                     // Over an empty sequence R skips the body and binds
                     // the loop variable to NULL, replacing any earlier
@@ -929,11 +932,16 @@ impl Checker {
             self.symbol_set_deferred_fn_span(prev);
         }
         let rhs_unseen = std::mem::take(&mut self.tail_unseen_exit_nulls);
-        let base_assign =
-            !is_super_assign && ops_chooser::base_assignment(self, target, value, scope);
-        let known_string = condition_string_literal(value, scope)
-            .filter(|_| !scope.uncertainty.literal_values && !scope.uncertainty.effects)
-            .filter(|_| base_assign)
+        let mut base_assign_cache: Option<bool> = None;
+        let mut is_base_assign = |checker: &Self, scope: &Scope| -> bool {
+            *base_assign_cache.get_or_insert_with(|| {
+                !is_super_assign && ops_chooser::base_assignment(checker, target, value, scope)
+            })
+        };
+        let known_string = (!scope.uncertainty.literal_values && !scope.uncertainty.effects)
+            .then(|| condition_string_literal(value, scope))
+            .flatten()
+            .filter(|_| is_base_assign(self, scope))
             .map(Arc::<str>::from);
         let track_stmt_facts = is_stmt || !is_super_assign;
         // The value keeps list origin whenever its inferred mode
@@ -947,7 +955,7 @@ impl Checker {
         let condition_alias = is_stmt
             && matches!(target, Expr::Ident { .. })
             && !matches!(extract_builtin_type_narrowing(value), Narrowing::None)
-            && base_assign;
+            && is_base_assign(self, scope);
         let function_alias = is_stmt
             .then(|| self.function_alias_target(value, scope))
             .flatten();
@@ -958,7 +966,7 @@ impl Checker {
         let loop_vector_alias = is_stmt
             && matches!(value, Expr::Ident { name, .. }
                 if scope.loop_vector_bindings.contains(name))
-            && base_assign;
+            && is_base_assign(self, scope);
         let declaration_alias_definition = function_alias.as_ref().and_then(|alias| {
             let span = scope.lexical_definition(alias)?;
             self.fn_table
@@ -1008,7 +1016,7 @@ impl Checker {
                     scope.set_value_origin(
                         name.to_string(),
                         crate::value_origin::ValueOrigin::binding(
-                            &self.path,
+                            Arc::clone(&self.path_arc),
                             assign_span,
                             name,
                             rhs_value_origin,
@@ -1574,7 +1582,10 @@ impl Checker {
                                 scope.set_value_origin(
                                     name.clone(),
                                     crate::value_origin::ValueOrigin::binding(
-                                        &self.path, *span, name, None,
+                                        Arc::clone(&self.path_arc),
+                                        *span,
+                                        name,
+                                        None,
                                     ),
                                 );
                             }
@@ -1752,13 +1763,13 @@ impl Checker {
                 // Base R's `Math.data.frame`/`Ops.data.frame` apply unary
                 // operators column-wise. Preserve the frame rather than
                 // treating its list storage mode as primitive evidence.
-                if t.class.contains("data.frame") {
+                if t.class().contains("data.frame") {
                     return t;
                 }
                 if let Some(dispatched) = self.try_s3_unary_dispatch(*op, &t, *span) {
                     return dispatched;
                 }
-                if !matches!(op, UnaryOpKind::Not) && t.class.contains("factor") {
+                if !matches!(op, UnaryOpKind::Not) && t.class().contains("factor") {
                     return self.infer_factor_arithmetic(&t, None, *span);
                 }
                 match op {
@@ -1811,19 +1822,19 @@ impl Checker {
                                 Mode::Logical | Mode::Null => Mode::Integer,
                                 other => other,
                             };
-                            let mut result = RType::new(mode, t.length);
-                            result.value_facts = t.value_facts;
+                            let mut result = RType::new(mode, t.length());
+                            let mut facts = t.value_facts();
                             if matches!(op, UnaryOpKind::Neg) {
-                                result.value_facts.numeric_bounds =
-                                    t.value_facts.numeric_bounds.map(|(lo, hi)| {
-                                        (
-                                            (-f64::from_bits(hi)).to_bits(),
-                                            (-f64::from_bits(lo)).to_bits(),
-                                        )
-                                    });
+                                facts.numeric_bounds = facts.numeric_bounds.map(|(lo, hi)| {
+                                    (
+                                        (-f64::from_bits(hi)).to_bits(),
+                                        (-f64::from_bits(lo)).to_bits(),
+                                    )
+                                });
                             }
+                            result.set_value_facts(facts);
                             if let Some(class) = self.unary_fallback_class(*op, &t, mode, scope) {
-                                result.class = class;
+                                result.set_class(class);
                             }
                             result
                         }
@@ -1853,7 +1864,7 @@ impl Checker {
                         // `!` on raw is bitwise and stays raw. An operand
                         // that may be raw or logical has no single mode.
                         if t.mode == Mode::Union
-                            && t.members
+                            && t.members()
                                 .iter()
                                 .flat_map(|members| members.iter())
                                 .any(|member| member.mode == Mode::Raw)
@@ -1865,9 +1876,9 @@ impl Checker {
                         } else {
                             Mode::Logical
                         };
-                        let mut result = RType::new(mode, t.length);
+                        let mut result = RType::new(mode, t.length());
                         if let Some(class) = self.unary_fallback_class(*op, &t, mode, scope) {
-                            result.class = class;
+                            result.set_class(class);
                         }
                         result
                     }

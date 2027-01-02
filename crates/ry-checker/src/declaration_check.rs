@@ -348,7 +348,7 @@ enum Evidence {
 /// mixed union or an unknown fact is never a proven violation.
 fn compare(ty: &RType, constraint: &TypeExpr) -> Evidence {
     if ty.mode == Mode::Union {
-        let Some(members) = &ty.members else {
+        let Some(members) = &ty.members() else {
             return Evidence::Insufficient;
         };
         return combine_all(members.iter().map(|member| compare(member, constraint)));
@@ -359,10 +359,10 @@ fn compare(ty: &RType, constraint: &TypeExpr) -> Evidence {
         // implicit atomic classes may still determine that result. A class
         // test proves only that the value passed it.
         TypeExpr::ExactClass(expected) => {
-            if ty.class.guarded {
+            if ty.class().guarded() {
                 Evidence::Insufficient
             } else {
-                match ty.class.satisfies_exact(&[expected.as_str()]) {
+                match ty.class().satisfies_exact(&[expected.as_str()]) {
                     Some(true) => Evidence::Compatible,
                     Some(false) => Evidence::Incompatible,
                     None => Evidence::Insufficient,
@@ -371,13 +371,13 @@ fn compare(ty: &RType, constraint: &TypeExpr) -> Evidence {
         }
         TypeExpr::ClassPrefix(prefix) => {
             let expected: Vec<&str> = prefix.iter().map(String::as_str).collect();
-            match ty.class.satisfies_prefix(&expected) {
+            match ty.class().satisfies_prefix(&expected) {
                 Some(true) => Evidence::Compatible,
                 Some(false) => Evidence::Incompatible,
                 None => Evidence::Insufficient,
             }
         }
-        TypeExpr::ClassContains(expected) => match ty.class.satisfies_contains(expected) {
+        TypeExpr::ClassContains(expected) => match ty.class().satisfies_contains(expected) {
             Some(true) => Evidence::Compatible,
             Some(false) => Evidence::Incompatible,
             None => Evidence::Insufficient,
@@ -389,7 +389,7 @@ fn compare(ty: &RType, constraint: &TypeExpr) -> Evidence {
             if ty.mode != Mode::Character {
                 return Evidence::Incompatible;
             }
-            if ty.length.min_possible() == 0 {
+            if ty.length().min_possible() == 0 {
                 return Evidence::Insufficient;
             }
             match ty.string_values() {
@@ -421,7 +421,7 @@ fn compare(ty: &RType, constraint: &TypeExpr) -> Evidence {
             }
             match length {
                 None => Evidence::Compatible,
-                Some(DeclaredLength::Exact(expected)) => match ty.length {
+                Some(DeclaredLength::Exact(expected)) => match ty.length() {
                     Length::Zero if *expected == 0 => Evidence::Compatible,
                     Length::One if *expected == 1 => Evidence::Compatible,
                     Length::Known(actual) if actual == *expected => Evidence::Compatible,
@@ -432,7 +432,7 @@ fn compare(ty: &RType, constraint: &TypeExpr) -> Evidence {
                         Evidence::Insufficient
                     }
                 },
-                Some(DeclaredLength::Nonempty) => match ty.length {
+                Some(DeclaredLength::Nonempty) => match ty.length() {
                     Length::Zero | Length::Known(0) => Evidence::Incompatible,
                     Length::One | Length::Known(_) | Length::Nonempty | Length::AtLeast(_) => {
                         Evidence::Compatible

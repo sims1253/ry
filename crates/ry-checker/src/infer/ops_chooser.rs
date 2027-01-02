@@ -110,13 +110,11 @@ pub(crate) fn dispatch(
         return None;
     }
     let first_class = |ty: &RType| {
-        if ty.class.is_unknown()
-            || ty.class.len == 0
-            || ty.class.names[0].as_deref() == Some("default")
-        {
+        let class = ty.class();
+        if class.is_unknown() || class.is_empty() || class.first_str() == Some("default") {
             None
         } else {
-            ty.class.names[0].clone()
+            class.first()
         }
     };
     let left_class = first_class(lhs)?;
@@ -181,9 +179,8 @@ pub(crate) fn dispatch(
 /// These spellings can change execution even when parsing retained only the
 /// ordinary syntax shape. Include both parser spellings without allocating.
 pub(crate) fn syntax_rebound(checker: &Checker, scope: &Scope) -> bool {
-    checker.literal_bindings_may_be_shadowed(
+    checker.literal_bindings_may_be_shadowed_unassigned(
         crate::semantic_lists::OPS_PROOF_SYNTAX.iter().copied(),
-        &HashSet::new(),
         scope,
     )
 }
@@ -266,11 +263,9 @@ pub(crate) fn base_assignment(
 }
 
 pub(crate) fn operator_rebound(checker: &Checker, symbol: &str, scope: &Scope) -> bool {
-    checker.literal_bindings_may_be_shadowed(
-        [symbol, &format!("`{symbol}`")],
-        &HashSet::new(),
-        scope,
-    )
+    crate::infer::with_quoted(b'`', symbol, |quoted| {
+        checker.literal_bindings_may_be_shadowed_unassigned([symbol, quoted], scope)
+    })
 }
 
 /// A constant function body ignores its arguments after argument matching.
@@ -284,7 +279,7 @@ pub(crate) fn literal_operator_return(symbol: &str, scope: &Scope) -> Option<RTy
 }
 
 fn scalar_primitive(ty: &RType) -> bool {
-    ty.length == Length::One
+    ty.length() == Length::One
         && matches!(
             ty.mode,
             Mode::Logical | Mode::Integer | Mode::Double | Mode::Character
@@ -292,7 +287,7 @@ fn scalar_primitive(ty: &RType) -> bool {
 }
 
 fn known_atomic(ty: &RType) -> bool {
-    matches!(ty.length, Length::One | Length::Known(1..))
+    matches!(ty.length(), Length::One | Length::Known(1..))
         && matches!(
             ty.mode,
             Mode::Logical | Mode::Integer | Mode::Double | Mode::Character

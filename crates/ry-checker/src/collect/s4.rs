@@ -8,48 +8,31 @@ use crate::semantic_lists::{
     MODELED_SET_CLASS_FORMALS, SET_CLASS_FORMALS, s4_class_definer_formal,
 };
 
-fn definer_formal(name: &str) -> Option<&'static str> {
+pub(super) fn definer_formal(name: &str) -> Option<&'static str> {
     s4_class_definer_formal(bare_name(semantic_argument_name(name)))
 }
 
 impl Checker {
-    /// Count every class-defining call in a file and record the literal
-    /// `setClass()` calls at its top level.
-    pub(super) fn collect_s4_classes(&mut self, stmts: &[Stmt]) {
-        let mut defined: Vec<Option<String>> = Vec::new();
-        let (mut heads, mut mentions) = (0usize, 0usize);
-        // `$` and `@` member names count as mentions too: `m$setClass(...)`
-        // through a namespace handle may define any class.
-        let _ = walk_stmts(stmts, Walk::ALL, |node, _| -> ControlFlow<(), Descend> {
-            match node {
-                AstNode::Expr(Expr::Call { func, args, .. }) => {
-                    if let Expr::Ident { name, .. } = func.as_ref()
-                        && let Some(formal) = definer_formal(name)
-                    {
-                        heads += 1;
-                        match defined_classes(args, formal) {
-                            Some(names) => defined.extend(names.into_iter().map(Some)),
-                            None => defined.push(None),
-                        }
-                    }
-                }
-                AstNode::Expr(Expr::Ident { name, .. } | Expr::String(name, _))
-                    if definer_formal(name).is_some() =>
-                {
-                    mentions += 1;
-                }
-                _ => {}
-            }
-            ControlFlow::Continue(Descend::Into)
-        });
+    /// Record the class-defining call summary collected by the fused pass-1
+    /// walk together with literal top-level `setClass()` calls.
+    pub(super) fn finish_s4_classes(
+        &mut self,
+        stmts: &[Stmt],
+        defined: &[Option<String>],
+        heads: usize,
+        mentions: usize,
+    ) {
         let inventory = Arc::make_mut(&mut self.fn_table).functions.s4_mut();
         // A mention that is not a call head may call it by name
         // (`do.call("setClass", ...)`) with any class.
         if mentions > heads {
             inventory.note_class_definition(None);
         }
-        for name in &defined {
+        for name in defined {
             inventory.note_class_definition(name.as_deref());
+        }
+        if heads == 0 {
+            return;
         }
         for statement in stmts {
             let mut generators: Vec<&str> = Vec::new();
@@ -94,7 +77,7 @@ impl Checker {
 
 /// The class names a class-defining call names by `formal`, or `None` when
 /// any of them is computed.
-fn defined_classes(args: &[Arg], formal: &str) -> Option<Vec<String>> {
+pub(super) fn defined_classes(args: &[Arg], formal: &str) -> Option<Vec<String>> {
     let named = |argument: &&Arg| argument.name.as_deref().is_some_and(|name| name == formal);
     // A partial tag may name the formal too.
     let partial = args.iter().any(|argument| {

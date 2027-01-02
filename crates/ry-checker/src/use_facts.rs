@@ -384,11 +384,16 @@ impl Checker {
     /// S3 dispatch of the call at `span` selected the project `method`.
     /// A guarded receiver (`inherits(x, "foo")` evidence) may carry an
     /// earlier class that selects another method, so it gets no claim.
-    pub(crate) fn record_s3_method(&mut self, span: Span, method: S3Method, class: &ClassVector) {
+    pub(crate) fn record_s3_method(
+        &mut self,
+        span: Span,
+        method: S3Method,
+        class: ry_core::types::ClassRef<'_>,
+    ) {
         // A project that registers methods at run time (`registerS3method()`
         // or `.S3method()` in `.onLoad`) may answer an earlier class than
         // `method`: ry keeps the registered name, not its `(generic, class)`.
-        if self.discarding || class.guarded || self.fn_table.r6.runtime_dispatch {
+        if self.discarding || class.guarded() || self.fn_table.r6.runtime_dispatch {
             return;
         }
         if let Some(capture) = &mut self.use_capture {
@@ -406,11 +411,11 @@ impl Checker {
         generic: &str,
         class: &str,
         slot: usize,
-        classes: &ClassVector,
+        classes: ry_core::types::ClassRef<'_>,
     ) {
         if !self.capturing_uses()
-            || classes.guarded
-            || (class == "default" && usize::from(classes.len) >= classes.names.len())
+            || classes.guarded()
+            || (class == "default" && usize::from(classes.len()) >= ClassVector::CAPACITY)
         {
             return;
         }
@@ -472,8 +477,8 @@ impl Checker {
         class_index: usize,
     ) -> bool {
         receiver
-            .class
-            .names
+            .class()
+            .names_slice()
             .iter()
             .take(class_index)
             .flatten()

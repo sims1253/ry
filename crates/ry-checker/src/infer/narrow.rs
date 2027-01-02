@@ -254,29 +254,29 @@ pub(crate) fn s3_predicate_target(name: &str) -> Option<RType> {
 /// evidence, like the built-in class tests. Union members, columns, and a
 /// closure's return type carry their own classes.
 pub(crate) fn guard_target(mut target: RType) -> RType {
-    if target.class.has_known_class() {
-        target.class.guarded = true;
+    if target.class().has_known_class() {
+        target.set_class_guarded(true);
     }
-    if let Some(sig) = &target.fn_sig {
-        let mut sig = FunctionSignature::clone(sig);
+    if let Some(sig) = target.fn_sig().cloned() {
+        let mut sig = FunctionSignature::clone(&sig);
         sig.return_type = Box::new(guard_target(*sig.return_type));
-        target.fn_sig = Some(Arc::new(sig));
+        target.set_fn_sig(Some(Arc::new(sig)));
     }
-    if let Some(members) = &target.members {
+    if let Some(members) = target.members().cloned() {
         // Guarding can make two members' classes agree.
         let members =
             ry_core::types::merge_repeated_shapes(members.iter().cloned().map(guard_target));
         if let [only] = members.as_slice() {
             return only.clone();
         }
-        target.members = Some(members.into());
+        target.set_members(Some(members.into()));
     }
-    if let Some(schema) = &target.columns {
-        let mut schema = ColumnSchema::clone(schema);
+    if let Some(schema) = target.columns().cloned() {
+        let mut schema = ColumnSchema::clone(&schema);
         for (_, column) in &mut schema.columns {
             *column = guard_target(column.clone());
         }
-        target.columns = Some(Arc::new(schema));
+        target.set_columns(Some(Arc::new(schema)));
     }
     target
 }
@@ -300,18 +300,14 @@ fn guarded_type(scope: &Scope, var: &str, existing: &RType, target: &RType) -> R
     let length = if existing.mode == Mode::Null && target.mode != Mode::Null {
         Length::Unknown
     } else {
-        existing.length
+        existing.length()
     };
-    let mut narrowed = RType {
-        mode: target.mode,
-        length,
-        ..target.clone()
-    };
-    if existing.class.has_known_class()
-        && !existing.class.guarded
+    let mut narrowed = target.clone().with_length(length);
+    if existing.class().has_known_class()
+        && !existing.class().guarded()
         && !scope.is_default_parameter(var)
     {
-        narrowed.class = existing.class.clone();
+        narrowed.set_class(existing.class_owned());
     }
     narrowed
 }
@@ -346,7 +342,7 @@ pub(crate) fn narrow_away_from_null(t: &RType) -> Option<RType> {
     match t.mode {
         Mode::Null => Some(RType::unknown()),
         Mode::Union => {
-            let members = t.members.as_ref()?;
+            let members = t.members()?;
             // Only act if at least one member is NULL.
             if !members.iter().any(|m| m.mode == Mode::Null) {
                 return None;
@@ -373,10 +369,10 @@ pub(crate) fn narrow_away_from_null(t: &RType) -> Option<RType> {
 /// on this path, not misdescribed. The member list is rebuilt only
 /// when some member actually strengthened.
 pub(crate) fn refine_length_at_least(ty: &mut RType, min: usize) -> bool {
-    let refined = ty.length.refine_at_least(min);
-    let mut changed = refined != ty.length;
-    ty.length = refined;
-    if let Some(members) = &ty.members {
+    let refined = ty.length().refine_at_least(min);
+    let mut changed = refined != ty.length();
+    ty.set_length(refined);
+    if let Some(members) = ty.members().cloned() {
         let mut members_changed = false;
         let mut refined_members: Vec<RType> = Vec::with_capacity(members.len());
         for member in members.iter() {
@@ -390,7 +386,7 @@ pub(crate) fn refine_length_at_least(ty: &mut RType, min: usize) -> bool {
             if let [only] = members.as_slice() {
                 *ty = only.clone();
             } else {
-                ty.members = Some(Arc::from(members));
+                ty.set_members(Some(Arc::from(members)));
             }
             changed = true;
         }

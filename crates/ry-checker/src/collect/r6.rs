@@ -377,70 +377,10 @@ impl Checker {
         }
     }
 
-    /// Count every binding and read of every name in a file.
-    pub(super) fn collect_r6_name_uses(&mut self, stmts: &[Stmt]) {
-        let mut uses: FxMap<String, R6NameUses> = FxMap::default();
-        let mut probed: FxSet<String> = FxSet::default();
-        // Per `$name`: every access, and those that head a call.
-        let mut dollar: FxMap<String, (u32, u32)> = FxMap::default();
-        let policy = Walk {
-            assign_targets: false,
-            // `$name` is stored as a synthetic identifier argument.
-            dollar_args: false,
-            ..Walk::ALL
-        };
-        let mut runtime_dispatch = false;
-        let _ = walk_stmts(stmts, policy, |node, _| -> ControlFlow<(), Descend> {
-            // Any mention counts: `Map(registerS3method, ...)`,
-            // `do.call("attach", ...)`, and `e$registerS3method(...)`
-            // (whose `$` argument is skipped by `dollar_args: false`) call
-            // them without naming the bare head.
-            if let AstNode::Expr(Expr::Ident { name, .. } | Expr::String(name, _)) = node
-                && is_runtime_dispatch_name(name)
-            {
-                runtime_dispatch = true;
-            }
-            if let AstNode::Expr(Expr::Index {
-                kind: IndexKind::Dollar,
-                args,
-                ..
-            }) = node
-                && args
-                    .first()
-                    .and_then(|arg| arg.name.as_deref())
-                    .is_some_and(is_runtime_dispatch_name)
-            {
-                runtime_dispatch = true;
-            }
-            match node {
-                AstNode::Stmt(Stmt::Assign { target, value, .. }) => {
-                    note_r6_target(target, &mut uses);
-                    note_r6_alias_chain(target, value, &mut uses);
-                }
-                AstNode::Stmt(Stmt::For { name, .. }) => {
-                    uses.entry(symbol(name)).or_default().bindings += 1;
-                }
-                AstNode::Expr(expression) => {
-                    note_r6_expression(expression, &mut uses);
-                    note_r6_probes(expression, &mut probed, &mut dollar);
-                }
-                _ => {}
-            }
-            ControlFlow::Continue(Descend::Into)
-        });
+    /// Single-pass collector for R6 name uses, fed by the fused pass-1 walk.
+    pub(super) fn finish_r6_name_uses(&mut self, collector: R6NameUsesCollector) {
         let inventory = &mut Arc::make_mut(&mut self.fn_table).r6;
-        probed.extend(
-            dollar
-                .into_iter()
-                .filter(|(_, (accesses, calls))| accesses > calls)
-                .map(|(name, _)| name),
-        );
-        inventory.extend(&R6Inventory {
-            uses,
-            probed,
-            runtime_dispatch,
-            ..R6Inventory::default()
-        });
+        collector.finish(inventory);
     }
 
     /// Collect binding-installer target-frame facts for R6 generator trust (#978).
@@ -453,6 +393,109 @@ impl Checker {
     }
 }
 
+/// Single-pass R6 name-use accumulator fed by the fused pass-1 AST walk.
+#[derive(Default)]
+pub(super) struct R6NameUsesCollector {
+    uses: FxMap<String, R6NameUses>,
+    probed: FxSet<String>,
+    dollar: FxMap<String, (u32, u32)>,
+    runtime_dispatch: bool,
+}
+
+impl R6NameUsesCollector {
+    #[inline]
+    pub(super) fn visit_stmt(&mut self, stmt: &Stmt) {
+        match stmt {
+            Stmt::Assign { target, value, .. } => {
+                note_r6_target(target, &mut self.uses);
+                note_r6_alias_chain(target, value, &mut self.uses);
+            }
+            Stmt::For { name, .. } => {
+                uses_entry(&mut self.uses, semantic_argument_name(name)).bindings += 1;
+            }
+            _ => {}
+        }
+    }
+
+    #[inline]
+    pub(super) fn visit_expr(&mut self, expression: &Expr) {
+        if let Expr::Ident { name, .. } | Expr::String(name, _) = expression
+            && is_runtime_dispatch_name(name)
+        {
+            self.runtime_dispatch = true;
+        }
+        if let Expr::Index {
+            kind: IndexKind::Dollar,
+            args,
+            ..
+        } = expression
+            && args
+                .first()
+                .and_then(|arg| arg.name.as_deref())
+                .is_some_and(is_runtime_dispatch_name)
+        {
+            self.runtime_dispatch = true;
+        }
+        note_r6_expression(expression, &mut self.uses);
+        note_r6_probes(expression, &mut self.probed, &mut self.dollar);
+    }
+
+    pub(super) fn finish(mut self, inventory: &mut R6Inventory) {
+        self.probed.extend(
+            self.dollar
+                .into_iter()
+                .filter(|(_, (accesses, calls))| accesses > calls)
+                .map(|(name, _)| name),
+        );
+        inventory.runtime_dispatch |= self.runtime_dispatch;
+        inventory.non_escaping = LazyCache::default();
+        inventory.top_level_tainted = LazyCache::default();
+        if inventory.uses.is_empty() && inventory.probed.is_empty() {
+            inventory.uses = self.uses;
+            inventory.probed = self.probed;
+        } else {
+            for (name, other_uses) in self.uses {
+                if let Some(existing) = inventory.uses.get_mut(&name) {
+                    existing.bindings += other_uses.bindings;
+                    existing.reads += other_uses.reads;
+                    existing.call_reads += other_uses.call_reads;
+                    existing.inert_reads += other_uses.inert_reads;
+                    existing.modified |= other_uses.modified;
+                    existing.dynamic_writes |= other_uses.dynamic_writes;
+                    existing.replaced |= other_uses.replaced;
+                    existing.introspected |= other_uses.introspected;
+                } else {
+                    inventory.uses.insert(name, other_uses);
+                }
+            }
+            inventory.probed.extend(self.probed);
+        }
+    }
+}
+
+#[inline]
+fn uses_entry<'a>(uses: &'a mut FxMap<String, R6NameUses>, key: &str) -> &'a mut R6NameUses {
+    if !uses.contains_key(key) {
+        uses.insert(key.to_owned(), R6NameUses::default());
+    }
+    uses.get_mut(key).expect("just inserted")
+}
+
+#[inline]
+fn insert_probed(probed: &mut FxSet<String>, key: &str) {
+    if !probed.contains(key) {
+        probed.insert(key.to_owned());
+    }
+}
+
+#[inline]
+fn dollar_entry<'a>(dollar: &'a mut FxMap<String, (u32, u32)>, key: &str) -> &'a mut (u32, u32) {
+    if !dollar.contains_key(key) {
+        dollar.insert(key.to_owned(), (0, 0));
+    }
+    dollar.get_mut(key).expect("just inserted")
+}
+
 /// String literals, and per member name how often `$name` is accessed and
 /// how often that access heads a call.
 fn note_r6_probes(
@@ -460,34 +503,29 @@ fn note_r6_probes(
     probed: &mut FxSet<String>,
     dollar: &mut FxMap<String, (u32, u32)>,
 ) {
-    let member = |index: &Expr| match index {
-        Expr::Index {
-            kind: IndexKind::Dollar,
-            args,
-            ..
-        } => args
-            .first()
-            .and_then(|argument| argument.name.as_deref())
-            .map(str::to_string),
-        _ => None,
-    };
+    fn member(index: &Expr) -> Option<&str> {
+        match index {
+            Expr::Index {
+                kind: IndexKind::Dollar,
+                args,
+                ..
+            } => args.first().and_then(|argument| argument.name.as_deref()),
+            _ => None,
+        }
+    }
     match expression {
         // A symbol can name a member too: `has_method(obj, reset)` may
         // probe with `deparse(substitute(method))`.
-        Expr::String(value, _) => {
-            probed.insert(value.clone());
-        }
-        Expr::Ident { name: value, .. } => {
-            probed.insert(symbol(value));
-        }
+        Expr::String(value, _) => insert_probed(probed, value),
+        Expr::Ident { name: value, .. } => insert_probed(probed, semantic_argument_name(value)),
         Expr::Call { func, .. } => {
             if let Some(name) = member(func) {
-                dollar.entry(name).or_default().1 += 1;
+                dollar_entry(dollar, name).1 += 1;
             }
         }
         Expr::Index { .. } => {
             if let Some(name) = member(expression) {
-                dollar.entry(name).or_default().0 += 1;
+                dollar_entry(dollar, name).0 += 1;
             }
         }
         _ => {}
@@ -496,7 +534,7 @@ fn note_r6_probes(
 
 fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
     match expression {
-        Expr::Ident { name, .. } => uses.entry(symbol(name)).or_default().reads += 1,
+        Expr::Ident { name, .. } => uses_entry(uses, semantic_argument_name(name)).reads += 1,
         Expr::BinOp {
             op: BinOpKind::Assign,
             lhs,
@@ -512,33 +550,28 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
             ..
         } => {
             if let Expr::Ident { name, .. } = lhs.as_ref() {
-                uses.entry(symbol(name)).or_default().dynamic_writes = true;
+                uses_entry(uses, semantic_argument_name(name)).dynamic_writes = true;
             }
             note_r6_target(lhs, uses);
         }
         Expr::Function { params, .. } => {
             for param in params {
-                uses.entry(symbol(&param.name)).or_default().bindings += 1;
+                uses_entry(uses, semantic_argument_name(&param.name)).bindings += 1;
             }
         }
         Expr::Index { .. } => {
-            if let Some((name, "classname")) = dollar_on_name(expression)
-                .as_ref()
-                .map(|(name, member)| (name.as_str(), member.as_str()))
-            {
-                uses.entry(name.to_string()).or_default().inert_reads += 1;
+            if let Some((name, "classname")) = dollar_on_name(expression) {
+                uses_entry(uses, name).inert_reads += 1;
             }
         }
         Expr::Call { func, args, .. } => {
             if let Expr::Ident { name, .. } = func.as_ref() {
-                uses.entry(symbol(name)).or_default().call_reads += 1;
+                uses_entry(uses, semantic_argument_name(name)).call_reads += 1;
             }
             // `G$new(...)` constructs; `G$new` as a value exposes the
             // generator through the closure's environment.
-            if let Some((name, member)) = dollar_on_name(func)
-                && member == "new"
-            {
-                uses.entry(name).or_default().inert_reads += 1;
+            if let Some((name, "new")) = dollar_on_name(func) {
+                uses_entry(uses, name).inert_reads += 1;
             }
             if ident_name(func).map(bare_name).is_some_and(|head| {
                 matches!(
@@ -559,7 +592,7 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
             }) {
                 for argument in args {
                     if let Expr::Ident { name, .. } = &argument.value {
-                        uses.entry(symbol(name)).or_default().introspected = true;
+                        uses_entry(uses, semantic_argument_name(name)).introspected = true;
                     }
                 }
             }
@@ -576,7 +609,7 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
                 for argument in args {
                     match &argument.value {
                         Expr::String(name, _) => {
-                            let entry = uses.entry(name.clone()).or_default();
+                            let entry = uses_entry(uses, name);
                             entry.modified = true;
                             entry.dynamic_writes = true;
                         }
@@ -587,7 +620,7 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
                                     Some("pos" | "envir" | "inherits" | "list")
                                 ) =>
                         {
-                            let entry = uses.entry(symbol(name)).or_default();
+                            let entry = uses_entry(uses, semantic_argument_name(name));
                             entry.modified = true;
                             entry.dynamic_writes = true;
                         }
@@ -596,7 +629,7 @@ fn note_r6_expression(expression: &Expr, uses: &mut FxMap<String, R6NameUses>) {
                         } if is_remove => {
                             for inner in inner_args {
                                 if let Expr::String(name, _) = &inner.value {
-                                    let entry = uses.entry(name.clone()).or_default();
+                                    let entry = uses_entry(uses, name);
                                     entry.modified = true;
                                     entry.dynamic_writes = true;
                                 }
@@ -648,7 +681,7 @@ fn note_r6_alias_chain(target: &Expr, value: &Expr, uses: &mut FxMap<String, R6N
 }
 
 /// `name$member` with a plain name on the left.
-fn dollar_on_name(expression: &Expr) -> Option<(String, String)> {
+fn dollar_on_name(expression: &Expr) -> Option<(&str, &str)> {
     let Expr::Index {
         base,
         kind: IndexKind::Dollar,
@@ -662,7 +695,7 @@ fn dollar_on_name(expression: &Expr) -> Option<(String, String)> {
         return None;
     };
     let member = args.first()?.name.as_deref()?;
-    Some((symbol(name), member.to_string()))
+    Some((semantic_argument_name(name), member))
 }
 
 /// An assignment target: a plain name is a binding; a subscript write
@@ -671,10 +704,10 @@ fn dollar_on_name(expression: &Expr) -> Option<(String, String)> {
 fn note_r6_target(target: &Expr, uses: &mut FxMap<String, R6NameUses>) {
     match target {
         Expr::Ident { name, .. } => {
-            uses.entry(symbol(name)).or_default().bindings += 1;
+            uses_entry(uses, semantic_argument_name(name)).bindings += 1;
         }
         Expr::String(name, _) => {
-            uses.entry(name.clone()).or_default().bindings += 1;
+            uses_entry(uses, name).bindings += 1;
         }
         _ => note_r6_modified(target, uses, false),
     }
@@ -683,7 +716,7 @@ fn note_r6_target(target: &Expr, uses: &mut FxMap<String, R6NameUses>) {
 fn note_r6_modified(target: &Expr, uses: &mut FxMap<String, R6NameUses>, replaced: bool) {
     match target {
         Expr::Ident { name, .. } | Expr::String(name, _) => {
-            let entry = uses.entry(symbol(name)).or_default();
+            let entry = uses_entry(uses, semantic_argument_name(name));
             entry.modified = true;
             entry.replaced |= replaced;
         }

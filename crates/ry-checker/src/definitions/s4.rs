@@ -247,6 +247,19 @@ impl S4Inventory {
             .insert(binding.to_string(), (class.to_string(), path.to_string()));
     }
 
+    /// Whether any S4 generic, method, or unknown registration exists that
+    /// could affect call dispatch.
+    #[inline]
+    pub(crate) fn has_dispatch_candidates(&self) -> bool {
+        self.all_incomplete || self.computed_name || !self.generics.is_empty()
+    }
+
+    /// Whether any top-level `Gen <- setClass(...)` generator was declared.
+    #[inline]
+    pub(crate) fn has_generators(&self) -> bool {
+        !self.generators.is_empty()
+    }
+
     /// The `(class_name, defining_path)` of a top-level `binding <- setClass(...)` generator.
     pub(crate) fn generator_class(&self, binding: &str) -> Option<(&str, &str)> {
         self.generators
@@ -410,7 +423,7 @@ impl Definitions {
                 || call
                     .arg_types
                     .iter()
-                    .any(|actual| actual.class.has_known_class());
+                    .any(|actual| actual.class().has_known_class());
             return if self.s4.computed_name && classed {
                 S4Selection::Uncertain
             } else {
@@ -422,12 +435,12 @@ impl Definitions {
         let named = |class: &str| {
             call.arg_types
                 .iter()
-                .any(|actual| actual.class.first().is_some_and(|first| *first == *class))
+                .any(|actual| actual.class().first().is_some_and(|first| *first == *class))
         };
         let classed = call
             .arg_types
             .iter()
-            .any(|actual| actual.class.first().is_some());
+            .any(|actual| actual.class().first().is_some());
         if !((generic.incomplete || self.s4.all_incomplete) && classed)
             && !generic
                 .methods
@@ -569,7 +582,7 @@ fn dispatch_classes(
         // constructors and class attributes can name a superclass of the
         // dispatched one (`factor(ordered = TRUE)` is an `ordered`), and a
         // binding may have been replaced or modified since it was read.
-        let class = &arg_types.get(actual)?.class;
+        let class = &arg_types.get(actual)?.class();
         if instances_exact && call.instances.get(actual) == Some(&true) && class.has_known_class() {
             return class.first().map(|first| first.to_string());
         }

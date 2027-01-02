@@ -22,6 +22,7 @@ use installers::*;
 pub(crate) use installers::{InstallerFingerprint, InstallerInventory};
 pub(crate) use parameter_use::parameter_is_defused;
 use parameter_use::*;
+use r6::R6NameUsesCollector;
 pub(crate) use r6::{MemberFingerprint, R6Inventory};
 use registration::*;
 use writes::*;
@@ -33,207 +34,779 @@ pub(crate) use writes::{
 
 impl Checker {
     pub(crate) fn collect_fns(&mut self, stmts: &[Stmt]) {
+        let _ = self.collect_fns_with_attachments(stmts);
+    }
+
+    pub(crate) fn collect_fns_with_attachments(
+        &mut self,
+        stmts: &[Stmt],
+    ) -> (Vec<String>, Vec<String>) {
         // Collection adds methods and functions; clear fn-table-derived caches.
         self.method_screens = std::sync::OnceLock::new();
         self.clear_fn_table_caches();
-        self.file_box_masks_return = crate::box_imports::stmts_may_attach_name(stmts, "return");
-        // Project refinement has no single source file; carry escaped local
-        // names and formals through the collected table as well as emission.
-        if custom_operator::has_escaped_names(stmts) {
-            Arc::make_mut(&mut self.fn_table).has_escaped_operator_names = true;
+
+        #[derive(Clone, Copy)]
+        struct Pass1Ctx {
+            fn_depth: usize,
+            in_assign_target: bool,
+            in_assign_operand: bool,
+            in_dollar_arg: bool,
+            in_top_stmt_chain: bool,
         }
-        if custom_operator::has_escaped_slot_names(stmts) {
-            Arc::make_mut(&mut self.fn_table).has_escaped_slot_names = true;
+
+        struct Pass1Walker<'a, 'c> {
+            user_stubs: &'c std::collections::BTreeMap<String, ry_typeshed::Typeshed>,
+            rcpp_modules: &'c BTreeMap<String, BTreeSet<String>>,
+            file_box_masks_return: bool,
+            has_escaped_op: bool,
+            has_escaped_slot: bool,
+            may_install_bindings: bool,
+            top_assigns: Vec<(&'a Expr, &'a Expr)>,
+            call_sites: FxMap<String, Vec<CallSite>>,
+            call_site_seen: FxMap<String, FxSet<CallSite>>,
+            declared_known_vars: Vec<String>,
+            s4_calls: Vec<(&'a str, &'a [Arg])>,
+            stmt_may_mask_s4: bool,
+            s4_mask_stmts: Vec<&'a Stmt>,
+            // Capture-write state (exact `CAPTURE_WALK`: `!in_dollar_arg`).
+            capture_frames: Vec<FxMap<String, Span>>,
+            rebound: FxSet<Span>,
+            literal_names: FxMap<String, Vec<Span>>,
+            global_literals: FxSet<Span>,
+            global_writes: WriteSet,
+            global_values: FxSet<String>,
+            outward: WriteSet,
+            // R6 name-use state (`!in_assign_target && !in_dollar_arg` + Stmt::Assign/For).
+            r6_uses: R6NameUsesCollector,
+            // S4 class-definer scan (`Walk::ALL`).
+            s4_defined: Vec<Option<String>>,
+            s4_heads: usize,
+            s4_mentions: usize,
+            // Package attachments for S7 & Pass-1 attachment harvesting (`Walk::ALL`).
+            every_attached: Vec<String>,
+            eager_attached: Vec<String>,
+            // Fast-path flags so post-walk passes skip files with no matching calls.
+            saw_r6_class: bool,
+            saw_s3_reg: bool,
+            saw_on_load: bool,
+            // Top-level statement opacity (`fn_depth == 0 && !in_assign_target && !in_assign_operand && !in_dollar_arg`).
+            stmt_opaque: bool,
+            opaque_top_level_spans: Vec<(usize, usize)>,
+            // Superassignment writes (`Walk::ALL`).
+            superassign_formals: index::InterveningFormals,
+            superassign_writes: index::SuperassignmentWrites,
         }
-        // Statement-level walk on the shared core: a binding statement can
-        // appear at the top level, in `if` branches, and in `for`/`while`
-        // bodies, so those are the only statements whose children this
-        // traversal enters — never the tests (`control_tests` off), never
-        // assignment values or expression interiors (a literal without a
-        // binding name has nothing to record; literals inside a bound body
-        // go through `collect_nested_fns_in_body`). The declared-globals
-        // scan below still covers tests and expression interiors because
-        // it walks each reached statement's whole subtree.
-        let _ = walk_stmts(
-            stmts,
-            Walk {
-                control_tests: false,
-                ..Walk::ALL
-            },
-            |node: AstNode<'_>, _: usize| -> ControlFlow<(), Descend> {
-                let AstNode::Stmt(statement) = node else {
-                    // Expression interiors are not definition sites.
-                    return ControlFlow::Continue(Descend::Skip);
-                };
-                self.collect_declared_globals_stmt(statement);
-                if let Stmt::Assign { target, value, .. } = statement {
-                    // `a <- b <- value` (also `=`, and `->` once lowered)
-                    // binds every target to the innermost value. R binds
-                    // `b` first; record the outer target last so it names
-                    // a literal bound twice, as before.
-                    let mut targets = vec![target];
-                    let mut value = value;
-                    while let Expr::BinOp {
-                        op: BinOpKind::Assign,
-                        lhs,
-                        rhs,
-                        ..
-                    } = value
+
+        impl<'a> Pass1Walker<'a, '_> {
+            #[inline]
+            fn check_escaped_name(&mut self, name: &str) {
+                if (!self.has_escaped_op || !self.has_escaped_slot) && name.contains('\\') {
+                    if !self.has_escaped_op && custom_operator::escaped_name_may_mask_operator(name)
                     {
-                        targets.push(lhs);
-                        value = rhs;
+                        self.has_escaped_op = true;
                     }
-                    for target in targets.into_iter().rev() {
-                        self.collect_fns_assign(target, value);
+                    if !self.has_escaped_slot && custom_operator::escaped_name_may_mask_slot(name) {
+                        self.has_escaped_slot = true;
                     }
                 }
-                ControlFlow::Continue(match statement {
-                    Stmt::If { .. } | Stmt::For { .. } | Stmt::While { .. } => Descend::Into,
-                    _ => Descend::Skip,
-                })
-            },
-        );
+            }
+
+            #[inline]
+            fn record_call_site(&mut self, bare: &str, package: Option<&str>, args: &[Arg]) {
+                const LINEAR_DEDUP_LIMIT: usize = 8;
+                let sites = if let Some(sites) = self.call_sites.get_mut(bare) {
+                    sites
+                } else {
+                    self.call_sites.insert(bare.to_owned(), Vec::new());
+                    self.call_sites.get_mut(bare).expect("just inserted")
+                };
+                if sites.len() < LINEAR_DEDUP_LIMIT {
+                    let already_seen = sites.iter().any(|site| {
+                        site.package.as_deref() == package
+                            && site.arguments.len() == args.len()
+                            && site
+                                .arguments
+                                .iter()
+                                .zip(args)
+                                .all(|(a, b)| a.as_deref() == b.name.as_deref())
+                    });
+                    if !already_seen {
+                        sites.push(CallSite {
+                            package: package.map(str::to_owned),
+                            arguments: args.iter().map(|argument| argument.name.clone()).collect(),
+                        });
+                    }
+                    return;
+                }
+                let seen = if let Some(seen) = self.call_site_seen.get_mut(bare) {
+                    seen
+                } else {
+                    let mut set = FxSet::default();
+                    set.reserve(sites.len() + 1);
+                    set.extend(sites.iter().cloned());
+                    self.call_site_seen.insert(bare.to_owned(), set);
+                    self.call_site_seen.get_mut(bare).expect("just inserted")
+                };
+                let candidate = CallSite {
+                    package: package.map(str::to_owned),
+                    arguments: args.iter().map(|argument| argument.name.clone()).collect(),
+                };
+                if seen.insert(candidate.clone()) {
+                    sites.push(candidate);
+                }
+            }
+
+            #[inline]
+            fn visit_capture_node(&mut self, node: AstNode<'a>, fn_depth: usize) {
+                self.capture_frames.truncate(fn_depth + 1);
+                if let Some((name, value)) = frame_binding(node) {
+                    let literal = match value {
+                        Some(Expr::Function { span, .. }) => Some(*span),
+                        _ => None,
+                    };
+                    if fn_depth == 0 {
+                        self.global_writes.insert_name(name);
+                        self.global_literals.extend(literal);
+                        if let (Some(name), None) = (name, literal)
+                            && !self.global_values.contains(name)
+                        {
+                            self.global_values.insert(name.to_string());
+                        }
+                    }
+                    if let Some(name) = name {
+                        let frame = self.capture_frames.last_mut().expect("top-level frame");
+                        if !frame.is_empty()
+                            && let Some(previous) = frame.remove(name)
+                        {
+                            self.rebound.insert(previous);
+                        }
+                        if let Some(span) = literal {
+                            frame.insert(name.to_string(), span);
+                            self.literal_names
+                                .entry(name.to_string())
+                                .or_default()
+                                .push(span);
+                        }
+                    }
+                }
+                note_outward_write(node, &mut self.outward);
+                if let AstNode::Stmt(Stmt::FunctionDef { .. })
+                | AstNode::Expr(Expr::Function { .. }) = node
+                {
+                    self.capture_frames.push(FxMap::default());
+                }
+            }
+
+            fn walk_stmts(&mut self, stmts: &'a [Stmt], ctx: Pass1Ctx, depth: usize) {
+                for stmt in stmts {
+                    self.walk_stmt(stmt, ctx, depth);
+                }
+            }
+
+            fn walk_stmt(&mut self, stmt: &'a Stmt, ctx: Pass1Ctx, depth: usize) {
+                ry_core::stack::grow_depth(depth, || self.walk_stmt_inner(stmt, ctx, depth + 1));
+            }
+
+            fn walk_stmt_inner(&mut self, stmt: &'a Stmt, ctx: Pass1Ctx, depth: usize) {
+                let node = AstNode::Stmt(stmt);
+                if !self.stmt_may_mask_s4 && binds_s4_helper(node, true) {
+                    self.stmt_may_mask_s4 = true;
+                }
+                if !ctx.in_dollar_arg {
+                    self.visit_capture_node(node, ctx.fn_depth);
+                    if !ctx.in_assign_target {
+                        self.r6_uses.visit_stmt(stmt);
+                    }
+                }
+                let _ = self.superassign_formals.visit(
+                    node,
+                    ctx.fn_depth,
+                    &mut self.superassign_writes,
+                );
+
+                match stmt {
+                    Stmt::Assign { target, value, .. } => {
+                        if ctx.in_top_stmt_chain {
+                            self.top_assigns.push((target, value));
+                        }
+                        if !self.stmt_opaque
+                            && ctx.fn_depth == 0
+                            && !ctx.in_assign_target
+                            && !ctx.in_assign_operand
+                            && !ctx.in_dollar_arg
+                            && binding_name(target).is_none()
+                        {
+                            self.stmt_opaque = true;
+                        }
+                        self.walk_expr(
+                            target,
+                            Pass1Ctx {
+                                in_assign_target: true,
+                                in_top_stmt_chain: false,
+                                ..ctx
+                            },
+                            depth,
+                        );
+                        self.walk_expr(
+                            value,
+                            Pass1Ctx {
+                                in_top_stmt_chain: false,
+                                ..ctx
+                            },
+                            depth,
+                        );
+                    }
+                    Stmt::Expr(expression) => {
+                        self.walk_expr(
+                            expression,
+                            Pass1Ctx {
+                                in_top_stmt_chain: false,
+                                ..ctx
+                            },
+                            depth,
+                        );
+                    }
+                    Stmt::If {
+                        cond, then, else_, ..
+                    } => {
+                        self.walk_expr(
+                            cond,
+                            Pass1Ctx {
+                                in_top_stmt_chain: false,
+                                ..ctx
+                            },
+                            depth,
+                        );
+                        self.walk_stmts(then, ctx, depth);
+                        if let Some(else_) = else_ {
+                            self.walk_stmts(else_, ctx, depth);
+                        }
+                    }
+                    Stmt::For {
+                        name, iter, body, ..
+                    } => {
+                        self.check_escaped_name(name);
+                        self.walk_expr(
+                            iter,
+                            Pass1Ctx {
+                                in_top_stmt_chain: false,
+                                ..ctx
+                            },
+                            depth,
+                        );
+                        self.walk_stmts(body, ctx, depth);
+                    }
+                    Stmt::While { cond, body, .. } => {
+                        self.walk_expr(
+                            cond,
+                            Pass1Ctx {
+                                in_top_stmt_chain: false,
+                                ..ctx
+                            },
+                            depth,
+                        );
+                        self.walk_stmts(body, ctx, depth);
+                    }
+                    Stmt::FunctionDef { params, body, .. } => {
+                        for param in params {
+                            self.check_escaped_name(&param.name);
+                        }
+                        self.walk_stmts(
+                            body,
+                            Pass1Ctx {
+                                fn_depth: ctx.fn_depth + 1,
+                                in_top_stmt_chain: false,
+                                ..ctx
+                            },
+                            depth,
+                        );
+                    }
+                    Stmt::Return { value, .. } => {
+                        if let Some(value) = value {
+                            self.walk_expr(
+                                value,
+                                Pass1Ctx {
+                                    in_top_stmt_chain: false,
+                                    ..ctx
+                                },
+                                depth,
+                            );
+                        }
+                    }
+                }
+            }
+
+            fn walk_expr(&mut self, expr: &'a Expr, ctx: Pass1Ctx, depth: usize) {
+                let node = AstNode::Expr(expr);
+                if !self.may_install_bindings && node_installs_bindings(node) {
+                    self.may_install_bindings = true;
+                }
+                if !self.stmt_may_mask_s4 && binds_s4_helper(node, true) {
+                    self.stmt_may_mask_s4 = true;
+                }
+                if !ctx.in_dollar_arg {
+                    self.visit_capture_node(node, ctx.fn_depth);
+                    if !ctx.in_assign_target {
+                        self.r6_uses.visit_expr(expr);
+                    }
+                }
+                let _ = self.superassign_formals.visit(
+                    node,
+                    ctx.fn_depth,
+                    &mut self.superassign_writes,
+                );
+
+                let track_opaque = !self.stmt_opaque
+                    && ctx.fn_depth == 0
+                    && !ctx.in_assign_target
+                    && !ctx.in_assign_operand
+                    && !ctx.in_dollar_arg;
+
+                match expr {
+                    Expr::Logical(_, _)
+                    | Expr::Integer(_, _)
+                    | Expr::Double(_, _)
+                    | Expr::Null(_)
+                    | Expr::Na(_, _)
+                    | Expr::Missing(_) => {}
+                    Expr::Unknown(_) => {
+                        if track_opaque {
+                            self.stmt_opaque = true;
+                        }
+                    }
+                    Expr::String(name, _) => {
+                        if s4::definer_formal(name).is_some() {
+                            self.s4_mentions += 1;
+                        }
+                    }
+                    Expr::Ident { name, .. } => {
+                        self.check_escaped_name(name);
+                        if s4::definer_formal(name).is_some() {
+                            self.s4_mentions += 1;
+                        }
+                        if track_opaque {
+                            self.stmt_opaque = true;
+                        }
+                    }
+                    _ => ry_core::stack::grow_depth(depth, || {
+                        self.walk_expr_compound(expr, ctx, track_opaque, depth + 1);
+                    }),
+                }
+            }
+
+            fn walk_expr_compound(
+                &mut self,
+                expr: &'a Expr,
+                ctx: Pass1Ctx,
+                track_opaque: bool,
+                depth: usize,
+            ) {
+                match expr {
+                    Expr::Call { func, args, .. } => {
+                        if track_opaque {
+                            self.stmt_opaque = true;
+                        }
+                        if !self.file_box_masks_return
+                            && ctx.fn_depth == 0
+                            && ident_name(func) == Some("box::use")
+                            && crate::box_imports::call_args_may_attach_name(args, "return")
+                        {
+                            self.file_box_masks_return = true;
+                        }
+                        if let Some(call_name) = binding_name(func)
+                            && let Some(parsed) =
+                                ry_workspace::parse_attach_call(call_name, args, |_| true)
+                        {
+                            for (package, _) in parsed.attached_entries(self.user_stubs) {
+                                if !self.every_attached.iter().any(|seen| seen == package) {
+                                    self.every_attached.push(package.to_owned());
+                                }
+                                if ctx.fn_depth == 0
+                                    && !self.eager_attached.iter().any(|seen| seen == package)
+                                {
+                                    self.eager_attached.push(package.to_owned());
+                                }
+                            }
+                        }
+                        if let Expr::Ident { name, .. } = func.as_ref() {
+                            let bare = bare_name(name);
+                            if bare == "R6Class" {
+                                self.saw_r6_class = true;
+                            } else if matches!(bare, "registerS3method" | ".S3method") {
+                                self.saw_s3_reg = true;
+                            } else if ctx.fn_depth == 0 && bare == "on_load" {
+                                self.saw_on_load = true;
+                            }
+                            let package = match Callee::parse(name) {
+                                Callee::Qualified { package, .. } => Some(package),
+                                Callee::Bare(_) => None,
+                            };
+                            self.record_call_site(bare, package, args);
+                            if let Some(formal) = s4::definer_formal(name) {
+                                self.s4_heads += 1;
+                                match s4::defined_classes(args, formal) {
+                                    Some(names) => {
+                                        self.s4_defined.extend(names.into_iter().map(Some));
+                                    }
+                                    None => self.s4_defined.push(None),
+                                }
+                            }
+                            if bare == "globalVariables"
+                                && let Some(first) = args.first()
+                            {
+                                self.declared_known_vars
+                                    .extend(string_literals(&first.value));
+                            }
+                            if matches!(name.as_str(), "loadModule" | "Rcpp::loadModule") {
+                                match rcpp_module_bindings(
+                                    args,
+                                    ctx.fn_depth == 0,
+                                    self.rcpp_modules,
+                                ) {
+                                    Some(names) => self.declared_known_vars.extend(names),
+                                    None => self.declared_known_vars.push(
+                                        ry_core::SERIALIZED_BINDINGS_UNENUMERABLE.to_string(),
+                                    ),
+                                }
+                            }
+                            if bare == "assign"
+                                && args.iter().any(|arg| {
+                                    arg.name.as_deref() == Some("envir")
+                                        && matches!(
+                                            &arg.value,
+                                            Expr::Call { func, .. }
+                                                if matches!(func.as_ref(), Expr::Ident { name, .. } if name == "asNamespace")
+                                        )
+                                })
+                                && let Some(first) = args.first()
+                                && let Some(binding) = string_literal(&first.value)
+                            {
+                                self.declared_known_vars.push(binding.to_string());
+                            }
+                            if matches!(bare, "setGeneric" | "setMethod") {
+                                self.s4_calls.push((bare, args));
+                            }
+                        }
+                        self.walk_expr(func, ctx, depth);
+                        for arg in args {
+                            self.walk_expr(&arg.value, ctx, depth);
+                        }
+                    }
+                    Expr::BinOp { op, lhs, rhs, .. } => {
+                        let is_assign = matches!(op, BinOpKind::Assign | BinOpKind::SuperAssign);
+                        if track_opaque {
+                            if is_assign {
+                                if binding_name(lhs).is_none()
+                                    || (*op == BinOpKind::SuperAssign && target_name(lhs).is_none())
+                                {
+                                    self.stmt_opaque = true;
+                                }
+                            } else {
+                                self.stmt_opaque = true;
+                            }
+                        }
+                        let lhs_ctx = if is_assign {
+                            Pass1Ctx {
+                                in_assign_operand: true,
+                                ..ctx
+                            }
+                        } else {
+                            ctx
+                        };
+                        self.walk_expr(lhs, lhs_ctx, depth);
+                        self.walk_expr(rhs, ctx, depth);
+                    }
+                    Expr::UnaryOp { expr, .. } => {
+                        if track_opaque {
+                            self.stmt_opaque = true;
+                        }
+                        self.walk_expr(expr, ctx, depth);
+                    }
+                    Expr::Index {
+                        base, kind, args, ..
+                    } => {
+                        if track_opaque {
+                            self.stmt_opaque = true;
+                        }
+                        self.walk_expr(base, ctx, depth);
+                        let is_dollar = matches!(kind, IndexKind::Dollar | IndexKind::Slot);
+                        let arg_ctx = Pass1Ctx {
+                            in_dollar_arg: ctx.in_dollar_arg || is_dollar,
+                            ..ctx
+                        };
+                        for arg in args {
+                            self.walk_expr(&arg.value, arg_ctx, depth);
+                        }
+                    }
+                    Expr::Function { params, body, .. } => {
+                        for param in params {
+                            self.check_escaped_name(&param.name);
+                        }
+                        self.walk_stmts(
+                            body,
+                            Pass1Ctx {
+                                fn_depth: ctx.fn_depth + 1,
+                                in_top_stmt_chain: false,
+                                ..ctx
+                            },
+                            depth,
+                        );
+                    }
+                    Expr::Block { body, .. } => {
+                        self.walk_stmts(
+                            body,
+                            Pass1Ctx {
+                                in_top_stmt_chain: false,
+                                ..ctx
+                            },
+                            depth,
+                        );
+                    }
+                    Expr::If {
+                        cond, then, else_, ..
+                    } => {
+                        self.walk_expr(cond, ctx, depth);
+                        self.walk_expr(then, ctx, depth);
+                        if let Some(else_) = else_ {
+                            self.walk_expr(else_, ctx, depth);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut walker = Pass1Walker {
+            user_stubs: &self.user_stubs,
+            rcpp_modules: &self.package_facts.rcpp_modules,
+            file_box_masks_return: false,
+            has_escaped_op: false,
+            has_escaped_slot: false,
+            may_install_bindings: self.fn_table.may_install_bindings,
+            top_assigns: Vec::new(),
+            call_sites: FxMap::default(),
+            call_site_seen: FxMap::default(),
+            declared_known_vars: Vec::new(),
+            s4_calls: Vec::new(),
+            stmt_may_mask_s4: false,
+            s4_mask_stmts: Vec::new(),
+            capture_frames: vec![FxMap::default()],
+            rebound: FxSet::default(),
+            literal_names: FxMap::default(),
+            global_literals: FxSet::default(),
+            global_writes: WriteSet::default(),
+            global_values: FxSet::default(),
+            outward: WriteSet::default(),
+            r6_uses: R6NameUsesCollector::default(),
+            s4_defined: Vec::new(),
+            s4_heads: 0,
+            s4_mentions: 0,
+            every_attached: Vec::new(),
+            eager_attached: Vec::new(),
+            saw_r6_class: false,
+            saw_s3_reg: false,
+            saw_on_load: false,
+            stmt_opaque: false,
+            opaque_top_level_spans: Vec::new(),
+            superassign_formals: index::InterveningFormals::default(),
+            superassign_writes: index::SuperassignmentWrites::default(),
+        };
+
+        let root_ctx = Pass1Ctx {
+            fn_depth: 0,
+            in_assign_target: false,
+            in_assign_operand: false,
+            in_dollar_arg: false,
+            in_top_stmt_chain: true,
+        };
+        ry_core::stack::grow(|| {
+            for stmt in stmts {
+                walker.stmt_opaque = false;
+                walker.stmt_may_mask_s4 = false;
+                walker.walk_stmt(stmt, root_ctx, 1);
+                if walker.stmt_opaque {
+                    let span = crate::infer::vacuous::stmt_span(stmt);
+                    walker.opaque_top_level_spans.push((span.start, span.end));
+                }
+                if walker.stmt_may_mask_s4 {
+                    walker.s4_mask_stmts.push(stmt);
+                }
+            }
+        });
+
+        let Pass1Walker {
+            file_box_masks_return,
+            has_escaped_op,
+            has_escaped_slot,
+            may_install_bindings,
+            top_assigns,
+            call_sites,
+            declared_known_vars,
+            s4_calls,
+            s4_mask_stmts,
+            mut rebound,
+            literal_names,
+            global_literals,
+            global_writes,
+            global_values,
+            outward,
+            r6_uses,
+            s4_defined,
+            s4_heads,
+            s4_mentions,
+            every_attached,
+            eager_attached,
+            saw_r6_class,
+            saw_s3_reg,
+            saw_on_load,
+            opaque_top_level_spans,
+            superassign_writes,
+            ..
+        } = walker;
+
+        self.file_box_masks_return = file_box_masks_return;
+        {
+            let table = Arc::make_mut(&mut self.fn_table);
+            if has_escaped_op {
+                table.has_escaped_operator_names = true;
+            }
+            if has_escaped_slot {
+                table.has_escaped_slot_names = true;
+            }
+            if may_install_bindings {
+                table.may_install_bindings = true;
+            }
+            if table.call_sites.is_empty() {
+                table.call_sites = call_sites;
+            } else {
+                for (name, sites) in call_sites {
+                    table.call_sites.entry(name).or_default().extend(sites);
+                }
+            }
+            for declared in declared_known_vars {
+                table.note_bound_name(&declared);
+                table.known_vars.insert(declared);
+            }
+            if s4_mask_stmts.into_iter().any(masks_s4_registration) {
+                table.functions.s4_mut().mark_all_incomplete();
+            }
+            if !opaque_top_level_spans.is_empty() {
+                table.unproven_top_level = true;
+                table
+                    .opaque_top_level_spans
+                    .entry(self.path.clone())
+                    .or_default()
+                    .extend(opaque_top_level_spans);
+            }
+            if !superassign_writes.names.is_empty() {
+                table.superassigned.extend(superassign_writes.names);
+            }
+        }
+        for (bare, args) in s4_calls {
+            self.collect_s4_call(bare, args);
+        }
+
+        // `a <- b <- value` (also `=`, and `->` once lowered) binds every
+        // target to the innermost value. R binds `b` first; record the outer
+        // target last so it names a literal bound twice, as before.
+        for (target, value) in top_assigns {
+            if let Expr::BinOp {
+                op: BinOpKind::Assign,
+                ..
+            } = value
+            {
+                let mut targets = vec![target];
+                let mut value = value;
+                while let Expr::BinOp {
+                    op: BinOpKind::Assign,
+                    lhs,
+                    rhs,
+                    ..
+                } = value
+                {
+                    targets.push(lhs);
+                    value = rhs;
+                }
+                for target in targets.into_iter().rev() {
+                    self.collect_fns_assign(target, value);
+                }
+            } else {
+                self.collect_fns_assign(target, value);
+            }
+        }
+
         // Hooks run after every file is sourced. Their bindings register the
         // name only: rlang's hooks run only if `.onLoad()` calls
         // `run_on_load()`, so ry does not model their values.
-        let promise = Expr::Unknown(Span::default());
-        for (target, value) in load_hook_assignments(stmts) {
-            self.register_binding(target, value.unwrap_or(&promise));
+        if saw_on_load {
+            let promise = Expr::Unknown(Span::default());
+            for (target, value) in load_hook_assignments(stmts) {
+                self.register_binding(target, value.unwrap_or(&promise));
+            }
         }
-        self.collect_capture_writes(stmts);
-        self.collect_r6_generators(stmts);
-        self.collect_r6_name_uses(stmts);
-        self.collect_r6_installers(stmts);
-        self.collect_s4_classes(stmts);
-        self.collect_s7_operators(stmts);
-        let mut registered = FxSet::default();
-        s3_registrations(stmts, &mut registered);
-        if !registered.is_empty() {
-            Arc::make_mut(&mut self.fn_table)
-                .registered_s3_methods
-                .extend(registered);
-        }
-        let opaque_spans: Vec<(usize, usize)> = stmts
-            .iter()
-            .filter(|stmt| function_outward_writes(&[], std::slice::from_ref(stmt)).opaque)
-            .map(|stmt| {
-                let span = crate::infer::vacuous::stmt_span(stmt);
-                (span.start, span.end)
-            })
-            .collect();
-        if !opaque_spans.is_empty() {
-            let table = Arc::make_mut(&mut self.fn_table);
-            table.unproven_top_level = true;
-            table
-                .opaque_top_level_spans
-                .entry(self.path.clone())
-                .or_default()
-                .extend(opaque_spans);
-        }
-        let superassigned = index::superassignment_writes(&[], stmts).names;
-        if !superassigned.is_empty() {
-            Arc::make_mut(&mut self.fn_table)
-                .superassigned
-                .extend(superassigned);
-        }
-    }
 
-    /// Inventory syntactically visible writes separately from the narrower
-    /// function-definition collector. A closure keeps its environment live:
-    /// a later write in that environment invalidates a captured literal even
-    /// when the write occurs in an expression, condition, or `for` binder.
-    /// Each function body gets its own frame; ordinary local writes there do
-    /// not affect an enclosing frame. A `<<-` or recognized callable-binding
-    /// installation can write outward, so its target conservatively
-    /// invalidates same-named captured literals in this file.
-    fn collect_capture_writes(&mut self, stmts: &[Stmt]) {
-        // Per function frame: the literal each name currently holds.
-        let mut frames = vec![FxMap::<String, Span>::default()];
-        let mut rebound = FxSet::<Span>::default();
-        let mut literal_names = FxMap::<String, Vec<Span>>::default();
-        let mut global_literals = FxSet::<Span>::default();
-        let mut global_writes = WriteSet::default();
-        let mut global_values = FxSet::<String>::default();
-        let mut outward = WriteSet::default();
-        let _ = walk_stmts(stmts, CAPTURE_WALK, |node, function_depth| {
-            // `walk_stmts` is preorder and increments the depth only
-            // inside a function body. Pop a completed sibling frame
-            // before visiting its next statement or expression.
-            frames.truncate(function_depth + 1);
-            if let Some((name, value)) = frame_binding(node) {
-                let literal = match value {
-                    Some(Expr::Function { span, .. }) => Some(*span),
-                    _ => None,
-                };
-                if function_depth == 0 {
-                    global_writes.insert_name(name);
-                    global_literals.extend(literal);
-                    if let (Some(name), None) = (name, literal) {
-                        global_values.insert(name.to_string());
-                    }
-                }
-                if let Some(name) = name {
-                    let frame = frames.last_mut().expect("top-level frame");
-                    if let Some(previous) = frame.remove(name) {
-                        rebound.insert(previous);
-                    }
-                    if let Some(span) = literal {
-                        frame.insert(name.to_string(), span);
-                        literal_names
-                            .entry(name.to_string())
-                            .or_default()
-                            .push(span);
-                    }
-                }
-            }
-            note_outward_write(node, &mut outward);
-            if let AstNode::Stmt(Stmt::FunctionDef { .. }) | AstNode::Expr(Expr::Function { .. }) =
-                node
-            {
-                frames.push(FxMap::default());
-            }
-            ControlFlow::<(), Descend>::Continue(Descend::Into)
-        });
+        // Finalize capture-write inventory now that `table.functions` has every
+        // function recorded from `top_assigns`.
         for (name, spans) in &literal_names {
             if outward.may_write(name) || global_writes.opaque {
                 rebound.extend(spans.iter().copied());
             }
         }
-        let table = Arc::make_mut(&mut self.fn_table);
-        for (name, spans) in literal_names {
-            for span in spans {
-                let key = (self.path.clone(), span.start, span.end);
-                if !global_literals.contains(&span) {
-                    continue;
-                }
-                if table
-                    .functions
-                    .get(&FunctionId::new(&self.path, span))
-                    .is_some()
-                {
-                    table
-                        .capture_literal_bindings
-                        .entry(name.clone())
-                        .or_default()
-                        .insert(key);
-                } else {
-                    table.unrecorded_global_literals.insert(name.clone());
+        {
+            let table = Arc::make_mut(&mut self.fn_table);
+            for (name, spans) in literal_names {
+                for span in spans {
+                    if !global_literals.contains(&span) {
+                        continue;
+                    }
+                    let key = (self.path.clone(), span.start, span.end);
+                    if table
+                        .functions
+                        .get(&FunctionId::new(&self.path, span))
+                        .is_some()
+                    {
+                        table
+                            .capture_literal_bindings
+                            .entry(name.clone())
+                            .or_default()
+                            .insert(key);
+                    } else {
+                        table.unrecorded_global_literals.insert(name.clone());
+                    }
                 }
             }
-        }
-        table.rebound_after_capture.extend(
-            rebound
+            table.rebound_after_capture.extend(
+                rebound
+                    .into_iter()
+                    .map(|span| (self.path.clone(), span.start, span.end)),
+            );
+            for name in global_values
                 .into_iter()
-                .map(|span| (self.path.clone(), span.start, span.end)),
-        );
-        for name in global_values
-            .into_iter()
-            .chain(outward.names.iter().cloned())
-        {
-            table.functions.mark_unstable(name);
+                .chain(outward.names.iter().cloned())
+            {
+                table.functions.mark_unstable(name);
+            }
+            table.capture_writes.extend(global_writes);
+            table.capture_writes.extend(outward);
         }
-        table.capture_writes.extend(global_writes);
-        table.capture_writes.extend(outward);
+
+        if saw_r6_class {
+            self.collect_r6_generators(stmts);
+        }
+        self.finish_r6_name_uses(r6_uses);
+        self.collect_r6_installers(stmts);
+        self.finish_s4_classes(stmts, &s4_defined, s4_heads, s4_mentions);
+        self.collect_s7_operators_with_attachments(stmts, every_attached.clone());
+        if saw_s3_reg {
+            let mut registered = FxSet::default();
+            s3_registrations(stmts, &mut registered);
+            if !registered.is_empty() {
+                Arc::make_mut(&mut self.fn_table)
+                    .registered_s3_methods
+                    .extend(registered);
+            }
+        }
+        (every_attached, eager_attached)
     }
 
     // Records the name an identifier-bound assignment binds: `known_vars`,
@@ -336,92 +909,6 @@ impl Checker {
             self.collect_forwarded_calls(name, params, body);
             self.collect_nested_fns_in_body(name, body);
         }
-    }
-
-    // Full-subtree scan, run once per statement the collection traversal
-    // reaches, for table entries that live outside lexical scope:
-    // syntactic call sites, `globalVariables()` declarations,
-    // namespace-targeted `assign()`, and S4 registration calls. R
-    // evaluates every position this walk enters — control tests, `$`
-    // subscript arguments, nested function bodies — so the policy is
-    // `Walk::ALL` with no skip rules at all.
-    fn collect_declared_globals_stmt(&mut self, s: &Stmt) {
-        if masks_s4_registration(s) {
-            Arc::make_mut(&mut self.fn_table)
-                .functions
-                .s4_mut()
-                .mark_all_incomplete();
-        }
-        let _ = walk_stmt(
-            s,
-            Walk::ALL,
-            |node: AstNode<'_>, fn_depth: usize| -> ControlFlow<(), Descend> {
-                if node_installs_bindings(node) && !self.fn_table.may_install_bindings {
-                    Arc::make_mut(&mut self.fn_table).may_install_bindings = true;
-                }
-                if let AstNode::Expr(Expr::Call { func, args, .. }) = node
-                    && let Expr::Ident { name, .. } = func.as_ref()
-                {
-                    let bare = bare_name(name);
-                    let package = match Callee::parse(name) {
-                        Callee::Qualified { package, .. } => Some(package.to_string()),
-                        Callee::Bare(_) => None,
-                    };
-                    Arc::make_mut(&mut self.fn_table)
-                        .call_sites
-                        .entry(bare.to_string())
-                        .or_default()
-                        .push(CallSite {
-                            package,
-                            arguments: args.iter().map(|argument| argument.name.clone()).collect(),
-                        });
-                    if bare == "globalVariables" {
-                        if let Some(first) = args.first() {
-                            for declared in string_literals(&first.value) {
-                                let table = Arc::make_mut(&mut self.fn_table);
-                                table.note_bound_name(&declared);
-                                table.known_vars.insert(declared);
-                            }
-                        }
-                    }
-                    if matches!(name.as_str(), "loadModule" | "Rcpp::loadModule") {
-                        let modules = &self.package_facts.rcpp_modules;
-                        let table = Arc::make_mut(&mut self.fn_table);
-                        match rcpp_module_bindings(args, fn_depth == 0, modules) {
-                            Some(names) => {
-                                for bound in names {
-                                    table.note_bound_name(&bound);
-                                    table.known_vars.insert(bound);
-                                }
-                            }
-                            None => {
-                                table
-                                    .known_vars
-                                    .insert(ry_core::SERIALIZED_BINDINGS_UNENUMERABLE.to_string());
-                            }
-                        }
-                    }
-                    if bare == "assign"
-                        && args.iter().any(|arg| {
-                            arg.name.as_deref() == Some("envir")
-                                && matches!(
-                                    &arg.value,
-                                    Expr::Call { func, .. }
-                                        if matches!(func.as_ref(), Expr::Ident { name, .. } if name == "asNamespace")
-                                )
-                        })
-                        && let Some(first) = args.first()
-                        && let Some(binding) = string_literal(&first.value)
-                    {
-                        let table = Arc::make_mut(&mut self.fn_table);
-                        table.note_bound_name(binding);
-                        table.known_vars.insert(binding.to_string());
-                    }
-                    self.collect_s4_call(bare, args);
-                }
-                ControlFlow::Continue(Descend::Into)
-            },
-        );
     }
 
     fn collect_s4_call(&mut self, name: &str, args: &[Arg]) {
@@ -717,6 +1204,8 @@ impl Checker {
         let params = &function.params;
         // Relative imports in the body resolve against the definition's file.
         let previous_path = std::mem::replace(&mut self.path, function.source_path.clone());
+        let previous_path_arc =
+            std::mem::replace(&mut self.path_arc, Arc::from(function.source_path.as_str()));
         let previous_native_path =
             std::mem::replace(&mut self.native_path, function.source_native_path.clone());
         let previous_namespace =
@@ -728,6 +1217,7 @@ impl Checker {
             .get(&function.source_path)
             .cloned()
             .map(|search_path| {
+                let prev_non_ident = self.non_ident_start_external_or_import;
                 let prev = (
                     std::mem::replace(&mut self.bare_loaded, search_path.bare_loaded),
                     std::mem::replace(&mut self.bare_selections, search_path.bare_selections),
@@ -747,7 +1237,13 @@ impl Checker {
                     ),
                     std::mem::replace(&mut self.imported_from, search_path.imported_from),
                     std::mem::take(&mut self.bare_search_path),
+                    prev_non_ident,
                 );
+                self.non_ident_start_external_or_import = self
+                    .external_bindings
+                    .iter()
+                    .chain(self.imported_from.keys())
+                    .any(|name| starts_with_non_ident_byte(name));
                 self.refresh_search_paths();
                 prev
             });
@@ -795,6 +1291,7 @@ impl Checker {
         self.deferred_captures.pop();
         self.inferring.pop();
         self.path = previous_path;
+        self.path_arc = previous_path_arc;
         self.native_path = previous_native_path;
         self.namespace = previous_namespace;
         self.executed_attachments = previous_executed_attachments;
@@ -809,6 +1306,7 @@ impl Checker {
             pre_attached_selections,
             imported_from,
             bare_search_path,
+            prev_non_ident,
         )) = previous_search_path
         {
             self.bare_loaded = bare_loaded;
@@ -820,6 +1318,7 @@ impl Checker {
             self.package_facts.pre_attached_selections = pre_attached_selections;
             self.imported_from = imported_from;
             self.bare_search_path = bare_search_path;
+            self.non_ident_start_external_or_import = prev_non_ident;
             self.bare_has_format_template_package = self
                 .bare_loaded
                 .iter()

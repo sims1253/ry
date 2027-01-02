@@ -729,4 +729,30 @@ mod tests {
                 .unwrap_or_else(|_| panic!("{label}: drop overflowed small stack"));
         }
     }
+
+    #[test]
+    fn type_layout_sizes() {
+        use crate::types::ClassVector;
+        use std::mem::size_of;
+        assert!(
+            size_of::<ClassVector>() <= 16,
+            "ClassVector grew to {} bytes",
+            size_of::<ClassVector>()
+        );
+        assert!(
+            size_of::<RType>() <= 32,
+            "RType grew to {} bytes",
+            size_of::<RType>()
+        );
+        assert!(
+            size_of::<Expr>() <= 80,
+            "Expr grew to {} bytes",
+            size_of::<Expr>()
+        );
+        assert!(
+            size_of::<Stmt>() <= 200,
+            "Stmt grew to {} bytes",
+            size_of::<Stmt>()
+        );
+    }
 }

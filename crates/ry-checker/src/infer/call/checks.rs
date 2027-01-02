@@ -347,7 +347,7 @@ impl Checker {
         // does not depend on `x`.
         if let Some(x) = arg_for(0)
             && let Some(ty) = self.peek_type(&x.value, scope)
-            && !ty.class.is_classless()
+            && !ty.class().is_classless()
         {
             return;
         }
@@ -412,7 +412,7 @@ impl Checker {
             } => matches!(inner.as_ref(), Expr::Integer(..) | Expr::Double(..)),
             _ => matches!(
                 self.peek_type(expr, scope),
-                Some(ty) if ty.length == Length::One
+                Some(ty) if ty.length() == Length::One
             ),
         };
         if !scalar {
@@ -429,7 +429,9 @@ impl Checker {
         // truncates to a negative integer: the dimension is
         // invalid whatever it holds.
         if let Expr::Ident { name, .. } = expr
-            && let Some((_, high)) = scope.get(name).and_then(|ty| ty.value_facts.numeric_bounds)
+            && let Some((_, high)) = scope
+                .get(name)
+                .and_then(|ty| ty.value_facts().numeric_bounds)
             && f64::from_bits(high) <= -1.0
         {
             return Some(InvalidDimension::Negative);
@@ -485,7 +487,8 @@ impl Checker {
                     // Only a known-empty class proves no `dim` method
                     // can dispatch: an unknown class (e.g. from
                     // `structure(f, class = cl)`) may carry one.
-                    let plain = ty.mode == Mode::Function && ty.class.known && ty.class.len == 0;
+                    let plain =
+                        ty.mode == Mode::Function && ty.class().known() && ty.class().is_empty();
                     return plain.then(|| format!("the function `{name}`"));
                 }
                 if scope.has_open_search_path()
@@ -541,6 +544,9 @@ impl Checker {
         scope: &Scope,
     ) {
         if !matches!(lookup_name, "c" | "append")
+            || !args
+                .iter()
+                .any(|arg| matches!(arg.value, Expr::Call { .. }))
             || scope.data_mask_unknown
             || !self.resolves_to_base_lenient(name, scope)
         {
@@ -580,7 +586,7 @@ impl Checker {
         // (For `append`, the first sibling is the `x` receiver.)
         if let Some(first) = siblings.first()
             && let Some(receiver_type) = self.peek_type(&args[*first].value, scope)
-            && !receiver_type.class.is_classless()
+            && !receiver_type.class().is_classless()
         {
             return;
         }
@@ -679,14 +685,14 @@ impl Checker {
         // A vector count repeats element-wise, a different operation.
         if let Some(times_type) = self.peek_type(times, scope)
             && matches!(
-                times_type.length,
+                times_type.length(),
                 Length::Zero | Length::Known(_) | Length::Nonempty | Length::AtLeast(_)
             )
         {
             return None;
         }
         let value_type = self.peek_type(value, scope)?;
-        (value_type.mode.is_atomic() && value_type.class.is_classless()).then_some(value_type)
+        (value_type.mode.is_atomic() && value_type.class().is_classless()).then_some(value_type)
     }
 
     /// Element types one `c()`/`append()` argument contributes, or
@@ -756,18 +762,18 @@ impl Checker {
                     && value_type.mode.is_atomic()
                 {
                     return Some(vec![
-                        RType::scalar(value_type.mode).with_class(value_type.class.clone()),
+                        RType::scalar(value_type.mode).with_class(value_type.class_owned()),
                     ]);
                 }
                 return None;
             }
         }
         let ty = self.peek_type(expr, scope)?;
-        if matches!(ty.mode, Mode::Null) || ty.length == Length::Zero {
+        if matches!(ty.mode, Mode::Null) || ty.length() == Length::Zero {
             return Some(Vec::new());
         }
         if matches!(ty.mode, Mode::List) {
-            let schema = ty.columns.as_ref().filter(|schema| schema.complete)?;
+            let schema = ty.columns().filter(|schema| schema.complete)?;
             return Some(
                 schema
                     .columns
@@ -779,7 +785,7 @@ impl Checker {
         if ty.mode.is_atomic() {
             // `c()`/`append()` splice an atomic vector into scalar
             // elements once the result is a list.
-            return Some(vec![RType::scalar(ty.mode).with_class(ty.class.clone())]);
+            return Some(vec![RType::scalar(ty.mode).with_class(ty.class_owned())]);
         }
         None
     }
@@ -825,10 +831,10 @@ impl Checker {
                 let receiver = self.peek_type(base, scope)?;
                 // A classed receiver may dispatch `$.foo` and return
                 // something other than the recorded field.
-                if !receiver.class.is_classless() {
+                if !receiver.class().is_classless() {
                     return None;
                 }
-                receiver.columns.as_ref()?.get(field)
+                receiver.columns()?.get(field)
             }
             Expr::Index {
                 base,
@@ -837,10 +843,10 @@ impl Checker {
                 ..
             } if args.len() == 1 && args[0].name.is_none() => {
                 let receiver = self.peek_type(base, scope)?;
-                if !receiver.class.is_classless() {
+                if !receiver.class().is_classless() {
                     return None;
                 }
-                let schema = receiver.columns?;
+                let schema = receiver.columns()?;
                 // Zero/negative indices (R's dropping semantics)
                 // are deliberately unproven here. R's default
                 // spelling `x[[2]]` is a double literal, so an
@@ -920,14 +926,15 @@ impl Checker {
                     .filter(|arg| arg.name.as_deref() != Some("use.names"))
                 {
                     let ty = self.peek_type(&arg.value, scope)?;
-                    if !ty.class.is_classless() || !(ty.mode.is_atomic() || ty.mode == Mode::Null) {
+                    if !ty.class().is_classless() || !(ty.mode.is_atomic() || ty.mode == Mode::Null)
+                    {
                         return None;
                     }
                     mode = Some(match mode {
                         None => ty.mode,
                         Some(current) => current.combine_result(ty.mode),
                     });
-                    match ty.length {
+                    match ty.length() {
                         Length::Zero => {}
                         Length::One => length += 1,
                         Length::Known(n) => length += n,
@@ -1030,8 +1037,8 @@ impl Checker {
     /// unknown class can dispatch.
     fn plain_list_receiver(&self, name: &str, scope: &Scope) -> bool {
         scope.get(name).is_some_and(|ty| {
-            ty.class.known
-                && ty.class.len == 0
+            ty.class().known()
+                && ty.class().is_empty()
                 && (matches!(ty.mode, Mode::List) || scope.has_list_origin(name))
         })
     }
@@ -1040,9 +1047,9 @@ impl Checker {
     /// or atomic vector, where base subsetting applies.
     fn plain_index_receiver(&self, name: &str, scope: &Scope) -> bool {
         self.plain_list_receiver(name, scope)
-            || scope
-                .get(name)
-                .is_some_and(|ty| ty.class.known && ty.class.len == 0 && ty.mode.is_atomic())
+            || scope.get(name).is_some_and(|ty| {
+                ty.class().known() && ty.class().is_empty() && ty.mode.is_atomic()
+            })
     }
 
     /// RY094: `sprintf` / `gettextf` with a literal format string that
@@ -1114,9 +1121,9 @@ fn dimensional_argument(args: &[Arg]) -> Option<&Arg> {
 /// (which literal built the value) are not part of an element type.
 fn same_flat_element(left: &RType, right: &RType) -> bool {
     left.mode == right.mode
-        && left.length == right.length
-        && left.class.is_classless()
-        && right.class.is_classless()
+        && left.length() == right.length()
+        && left.class().is_classless()
+        && right.class().is_classless()
 }
 
 /// A repetition count proven from syntax or scope value facts alone:
@@ -1132,7 +1139,7 @@ fn proven_count(expr: &Expr, scope: &Scope) -> Option<f64> {
             ..
         } => proven_count(inner, scope).map(|count| -count),
         Expr::Ident { name, .. } => {
-            let facts = scope.get(name)?.value_facts;
+            let facts = scope.get(name)?.value_facts();
             let (low, high) = facts.numeric_bounds?;
             (facts.all_values_known && low == high).then(|| f64::from_bits(low))
         }
@@ -1240,7 +1247,9 @@ fn args_equivalent(lhs: &[Arg], rhs: &[Arg]) -> bool {
 /// name is not a variable read.
 fn reads_known_classed_ident(expr: &Expr, scope: &Scope) -> bool {
     match expr {
-        Expr::Ident { name, .. } => scope.get(name).is_some_and(|ty| ty.class.has_known_class()),
+        Expr::Ident { name, .. } => scope
+            .get(name)
+            .is_some_and(|ty| ty.class().has_known_class()),
         Expr::Index {
             base, kind, args, ..
         } => {
@@ -1267,7 +1276,7 @@ fn proven_classed_element(base: &Expr, kind: IndexKind, args: &[Arg], scope: &Sc
     let Expr::Ident { name, .. } = base else {
         return false;
     };
-    let Some(schema) = scope.get(name).and_then(|ty| ty.columns.clone()) else {
+    let Some(schema) = scope.get(name).and_then(|ty| ty.columns()) else {
         return false;
     };
     let element = match (kind, args) {
@@ -1287,7 +1296,7 @@ fn proven_classed_element(base: &Expr, kind: IndexKind, args: &[Arg], scope: &Sc
         },
         _ => None,
     };
-    element.is_some_and(|ty| ty.class.has_known_class())
+    element.is_some_and(|ty| ty.class().has_known_class())
 }
 
 fn printf_argument_count(format: &str) -> Option<usize> {

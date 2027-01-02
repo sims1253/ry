@@ -111,9 +111,8 @@ impl Checker {
         }
         if let Some((prefix, _)) = crate::semantic_lists::rsplit_double_colon(semantic_name) {
             if effects_unknown
-                || self.literal_bindings_may_be_shadowed(
+                || self.literal_bindings_may_be_shadowed_unassigned(
                     ["::", "`::`", ":::", "`:::`"],
-                    &HashSet::new(),
                     scope,
                 )
             {
@@ -138,7 +137,7 @@ impl Checker {
             if self.fn_table.functions.binds(semantic_name)
                 || scope
                     .get(semantic_name)
-                    .is_some_and(|ty| ty.fn_sig.is_some())
+                    .is_some_and(|ty| ty.fn_sig().is_some())
             {
                 return SpecialCallProvenance::Ordinary;
             }
@@ -153,9 +152,8 @@ impl Checker {
             }
             if effects_unknown
                 || crate::infer::with_quoted(b'`', semantic_name, |quoted| {
-                    self.literal_bindings_may_shadow_package(
+                    self.literal_bindings_may_shadow_package_unassigned(
                         [semantic_name, quoted],
-                        &HashSet::new(),
                         scope,
                         package,
                     )
@@ -293,9 +291,8 @@ impl Checker {
             && !scope.is_parameter(lookup_name)
             && !self.call_head_bound_locally(lookup_name, scope)
             && !crate::infer::with_quoted(b'`', semantic_name, |quoted| {
-                self.literal_bindings_may_shadow_package(
+                self.literal_bindings_may_shadow_package_unassigned(
                     [semantic_name, quoted],
-                    &HashSet::new(),
                     scope,
                     package,
                 )
@@ -1231,6 +1228,72 @@ impl Checker {
         self.literal_bindings_may_shadow_package(names, assigned, scope, "base")
     }
 
+    /// Allocation-free [`Self::literal_bindings_may_be_shadowed`] when there is
+    /// no extra body-assigned name set to check.
+    #[inline]
+    pub(crate) fn literal_bindings_may_be_shadowed_unassigned<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a str>,
+        scope: &Scope,
+    ) -> bool {
+        self.literal_bindings_may_shadow_package_unassigned(names, scope, "base")
+    }
+
+    #[inline]
+    fn literal_binding_shadowed_in_tables(
+        &self,
+        name: &str,
+        scope: &Scope,
+        expected_package: &str,
+    ) -> bool {
+        if starts_with_non_ident_byte(name) {
+            if scope.bindings.has_non_ident_start_names() && scope.get(name).is_some() {
+                return true;
+            }
+            if self.fn_table.has_non_ident_start_names
+                && (self.fn_table.functions.binds(name) || self.fn_table.known_vars.contains(name))
+            {
+                return true;
+            }
+            if self.non_ident_start_external_or_import
+                && (self
+                    .imported_from
+                    .get(name)
+                    .is_some_and(|package| package != expected_package)
+                    || (self.external_bindings.contains(name)
+                        && !self.imported_from.contains_key(name)))
+            {
+                return true;
+            }
+            return false;
+        }
+        scope.get(name).is_some()
+            || self.fn_table.functions.binds(name)
+            || self.fn_table.known_vars.contains(name)
+            || self
+                .imported_from
+                .get(name)
+                .is_some_and(|package| package != expected_package)
+            || (self.external_bindings.contains(name) && !self.imported_from.contains_key(name))
+    }
+
+    pub(crate) fn literal_bindings_may_shadow_package_unassigned<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a str>,
+        scope: &Scope,
+        expected_package: &str,
+    ) -> bool {
+        if self.fn_table.has_escaped_binding_names
+            || self.escaped_external_bindings
+            || scope.bindings.has_escaped_names()
+        {
+            return true;
+        }
+        names
+            .into_iter()
+            .any(|name| self.literal_binding_shadowed_in_tables(name, scope, expected_package))
+    }
+
     pub(crate) fn literal_bindings_may_shadow_package<'a>(
         &self,
         names: impl IntoIterator<Item = &'a str>,
@@ -1241,20 +1304,13 @@ impl Checker {
         if self.fn_table.has_escaped_binding_names
             || self.escaped_external_bindings
             || scope.bindings.has_escaped_names()
-            || assigned.iter().any(|name| name.contains('\\'))
+            || (!assigned.is_empty() && assigned.iter().any(|name| name.contains('\\')))
         {
             return true;
         }
         names.into_iter().any(|name| {
-            assigned.contains(name)
-                || scope.get(name).is_some()
-                || self.fn_table.functions.binds(name)
-                || self.fn_table.known_vars.contains(name)
-                || self
-                    .imported_from
-                    .get(name)
-                    .is_some_and(|package| package != expected_package)
-                || (self.external_bindings.contains(name) && !self.imported_from.contains_key(name))
+            (!assigned.is_empty() && assigned.contains(name))
+                || self.literal_binding_shadowed_in_tables(name, scope, expected_package)
         })
     }
 
@@ -1373,7 +1429,7 @@ impl Checker {
             .namespace_superassigned
             .as_deref()
             .unwrap_or(&self.fn_table.superassigned);
-        let bound_in = |set: &HashSet<String>| set.contains("return") || set.contains("`return`");
+        let bound_in = |set: &FxSet<String>| set.contains("return") || set.contains("`return`");
         bound_in(&self.known_vars)
             || bound_in(superassigned)
             || self.fn_table.capture_writes.names.contains("return")
@@ -1557,10 +1613,9 @@ impl Checker {
         first: &RType,
     ) -> Option<(RType, Option<SelectedMethod<'_>>)> {
         for (class_index, class) in first
-            .class
-            .names
+            .class()
+            .names_slice()
             .iter()
-            .take(first.class.len as usize)
             .enumerate()
             .filter_map(|(index, class)| class.as_deref().map(|class| (index, class)))
         {
@@ -1580,7 +1635,7 @@ impl Checker {
                     site: MethodSite::Literal(function),
                     class_index,
                 });
-                return Some((dispatch_result(first.class.guarded, result), selected));
+                return Some((dispatch_result(first.class().guarded(), result), selected));
             }
             let name = format!("{generic}.{class}");
             if let Some(function) = self.fn_table.functions.live_named(&name) {
@@ -1590,7 +1645,10 @@ impl Checker {
                     site: MethodSite::Literal(function),
                     class_index,
                 };
-                return Some((dispatch_result(first.class.guarded, result), Some(selected)));
+                return Some((
+                    dispatch_result(first.class().guarded(), result),
+                    Some(selected),
+                ));
             }
             if let Some(slot) = self
                 .fn_table
@@ -1603,7 +1661,10 @@ impl Checker {
                     site: MethodSite::Slot(*slot),
                     class_index,
                 };
-                return Some((dispatch_result(first.class.guarded, result), Some(selected)));
+                return Some((
+                    dispatch_result(first.class().guarded(), result),
+                    Some(selected),
+                ));
             }
         }
         // A registration proves that a method exists, not that this receiver

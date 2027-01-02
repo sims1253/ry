@@ -7,8 +7,8 @@ mod table;
 pub(crate) use sequence::{extract_literal_int, is_non_negative_scalar_index};
 use sequence::{literal_negative_exclusion_length, positive_numeric_index};
 pub(crate) use superassign::{
-    assigned_names_in_body, dispatchable_null_operand, infer_literal_default,
-    insert_s3_dispatch_context, is_nse_symbol_fn, is_operator_symbol,
+    InterveningFormals, SuperassignmentWrites, assigned_names_in_body, dispatchable_null_operand,
+    infer_literal_default, insert_s3_dispatch_context, is_nse_symbol_fn, is_operator_symbol,
     known_null_arithmetic_operand, nested_superassignment_writes, span_of, superassignment_writes,
     superassignment_writes_in_expr,
 };
@@ -48,7 +48,7 @@ fn unrecorded_element_type(schema: &ColumnSchema) -> Option<RType> {
 pub(super) fn dollar_receiver_is_definitely_atomic(receiver: &RType) -> bool {
     match receiver.mode {
         Mode::Union => receiver
-            .members
+            .members()
             .as_ref()
             .is_some_and(|members| !members.is_empty() && members.iter().all(atomic_mode)),
         _ => atomic_mode(receiver),
@@ -58,13 +58,13 @@ pub(super) fn dollar_receiver_is_definitely_atomic(receiver: &RType) -> bool {
 pub(super) fn dollar_atomic_receiver_may_dispatch(receiver: &RType) -> bool {
     if receiver.mode == Mode::Union {
         // structure() can attach the dispatch class to the union itself.
-        return receiver.class != ClassVector::empty()
+        return receiver.class() != ClassVector::empty()
             || receiver
-                .members
+                .members()
                 .as_ref()
                 .is_some_and(|members| members.iter().any(dollar_atomic_receiver_may_dispatch));
     }
-    atomic_mode(receiver) && receiver.class != ClassVector::empty()
+    atomic_mode(receiver) && receiver.class() != ClassVector::empty()
 }
 
 /// A human-readable description of the receiver's mode(s) for the RY061
@@ -72,7 +72,7 @@ pub(super) fn dollar_atomic_receiver_may_dispatch(receiver: &RType) -> bool {
 /// the member modes are listed so the user can see which types combined.
 pub(super) fn dollar_receiver_mode_description(receiver: &RType) -> String {
     if receiver.mode == Mode::Union {
-        if let Some(members) = &receiver.members {
+        if let Some(members) = &receiver.members() {
             let modes: Vec<String> = members.iter().map(|m| m.mode.to_string()).collect();
             return modes.join("` or `");
         }
@@ -101,24 +101,27 @@ impl Checker {
         {
             return true;
         }
-        let members = receiver.members.iter().flat_map(|members| members.iter());
+        let members = receiver
+            .members()
+            .into_iter()
+            .flat_map(|members| members.iter());
         std::iter::once(receiver)
             .chain(members)
-            .any(|ty| self.class_may_have_method(generic, &ty.class, scope))
+            .any(|ty| self.class_may_have_method(generic, ty.class(), scope))
     }
 
     pub(super) fn class_may_have_method(
         &self,
         generic: &str,
-        cv: &ClassVector,
+        cv: ry_core::types::ClassRef<'_>,
         scope: &Scope,
     ) -> bool {
         // Four slots hold a longer class vector truncated (`from_slice`), so
         // a full vector may hide the class whose method R selects.
-        if cv.is_unknown() || cv.guarded || cv.len as usize >= cv.names.len() {
+        if cv.is_unknown() || cv.guarded() || cv.len() as usize >= ClassVector::CAPACITY {
             return true;
         }
-        cv.names.iter().take(cv.len as usize).any(|class| {
+        cv.names_slice().iter().any(|class| {
             let Some(class) = class else {
                 return true;
             };
@@ -229,7 +232,7 @@ impl Checker {
                 // do not call `infer` on it.
                 let col = dollar_argument_name(args);
                 if let Some(name) = col {
-                    if let Some(schema) = &bt.columns {
+                    if let Some(schema) = &bt.columns() {
                         if let Some(t) = schema.get(name) {
                             return t;
                         }
@@ -237,12 +240,12 @@ impl Checker {
                         // In R, `list(a=1)$missing` returns NULL (no
                         // error); only data frames make a missing `$`
                         // name a hard error worth flagging. Mirror the `[[`-with-string guard below.
-                        if bt.class.contains("data.frame") && schema.complete {
+                        if bt.class().contains("data.frame") && schema.complete {
                             // A base data.frame uses list `$`, which
                             // partially matches a unique prefix (#753). A
                             // tibble's `$.tbl_df` returns NULL instead, and
                             // any other class may bring its own `$`.
-                            if bt.class == ClassVector::single("data.frame")
+                            if bt.class() == ClassVector::single("data.frame")
                                 && let Some(t) = schema.unique_prefix_match(name)
                             {
                                 return t;
@@ -254,7 +257,8 @@ impl Checker {
                             // Fall through to the conservative default so
                             // downstream code still has *a* type to work
                             // with after the diagnostic.
-                        } else if matches!(bt.mode, Mode::List) && bt.class == ClassVector::empty()
+                        } else if matches!(bt.mode, Mode::List)
+                            && bt.class() == ClassVector::empty()
                         {
                             // Plain list `$` partially matches a unique
                             // prefix and yields NULL on a miss. Only a
@@ -283,14 +287,14 @@ impl Checker {
                 // lists, string access is dynamic and we don't flag it.
                 let arg_expr = args.first().map(|a| &a.value);
                 if let Some(Expr::String(name, literal)) = arg_expr {
-                    if let Some(schema) = &bt.columns {
+                    if let Some(schema) = &bt.columns() {
                         if let Some(t) = schema.get(name) {
                             return t;
                         }
                         // Only emit RY060 for data frames, not plain lists.
                         // Lists created by lapply etc. have internal
                         // [[N]] schemas; string access is dynamic.
-                        if bt.class.contains("data.frame") && schema.complete {
+                        if bt.class().contains("data.frame") && schema.complete {
                             let token = Some(literal.start..literal.end);
                             self.emit_undefined_column(name, schema, span, token, receiver_origin);
                         }
@@ -306,7 +310,7 @@ impl Checker {
                     _ => None,
                 };
                 if let Some(idx) = int_idx {
-                    if let Some(schema) = &bt.columns {
+                    if let Some(schema) = &bt.columns() {
                         // `list()` keys only unnamed elements as `[[N]]`, so
                         // the key is the position only when no element is
                         // named. A partly named local list reads position N,
@@ -346,9 +350,9 @@ impl Checker {
                 if let Some(a) = args.first() {
                     self.infer(&a.value, scope);
                 }
-                if let Some(schema) = &bt.columns {
+                if let Some(schema) = &bt.columns() {
                     if let Some(common) = unrecorded_element_type(schema) {
-                        if !bt.class.contains("data.frame") || schema.complete {
+                        if !bt.class().contains("data.frame") || schema.complete {
                             return common;
                         }
                     }
@@ -390,11 +394,11 @@ impl Checker {
         // length-ncol vector.  Prefer the schema's column type,
         // which `infer_data_frame` has already widened to the frame
         // row count.
-        if bt.class.contains("data.frame") && args.len() >= 2 {
+        if bt.class().contains("data.frame") && args.len() >= 2 {
             let column_arg = &args[1];
             // A plain tibble's `[` keeps its class and drops only on an
             // explicit `drop = TRUE`. Other subclasses are not modelled.
-            let tibble = bt.class == ClassVector::from_slice(&["tbl_df", "tbl", "data.frame"]);
+            let tibble = bt.class() == ClassVector::from_slice(&["tbl_df", "tbl", "data.frame"]);
             // `drop` by name, else positionally as the third unnamed argument.
             let drop = args
                 .iter()
@@ -406,17 +410,17 @@ impl Checker {
             };
             let column = match &column_arg.value {
                 Expr::String(name, _) => bt
-                    .columns
+                    .columns()
                     .as_ref()
                     .and_then(|schema| schema.get(name))
                     .map(|ty| (name.clone(), ty)),
                 Expr::Integer(index, _) if *index >= 1 => bt
-                    .columns
+                    .columns()
                     .as_ref()
                     .and_then(|schema| schema.columns.get(*index as usize - 1))
                     .cloned(),
                 Expr::Double(index, _) if *index >= 1.0 && index.fract() == 0.0 => bt
-                    .columns
+                    .columns()
                     .as_ref()
                     .and_then(|schema| schema.columns.get(*index as usize - 1))
                     .cloned(),
@@ -431,7 +435,7 @@ impl Checker {
                 // A tibble stays a tibble, so its `$` still never
                 // partial-matches.
                 let class = if tibble {
-                    bt.class.clone()
+                    bt.class_owned()
                 } else {
                     ClassVector::single("data.frame")
                 };
@@ -456,7 +460,7 @@ impl Checker {
                 _ => None,
             }) {
                 let _ = self.infer_table_index_args(args, &bt, index_scope);
-                if let Some(schema) = &bt.columns
+                if let Some(schema) = &bt.columns()
                     && let Some(column_type) = schema.get(column)
                 {
                     return subset(column_type);
@@ -470,11 +474,11 @@ impl Checker {
         // exclude or select nothing, so retain a length only when R's
         // index mode makes that length provable.
         let index_types = self.infer_table_index_args(args, &bt, index_scope);
-        if let Some(members) = &bt.members {
+        if let Some(members) = &bt.members() {
             if args.len() != 1
                 || members
                     .iter()
-                    .any(|member| !member.class.known || member.class.len > 0)
+                    .any(|member| !member.class().known() || !member.class().is_empty())
             {
                 return RType::unknown();
             }
@@ -595,10 +599,10 @@ pub(crate) fn select_subscript_form(
 /// unmodeled class dispatch may give `-`/`!` subscripts their own
 /// meaning.
 fn base_subscript_receiver(receiver: &RType) -> bool {
-    if receiver.class.contains("data.table") {
+    if receiver.class().contains("data.table") {
         return false;
     }
-    let classless = receiver.class.known && receiver.class.len == 0;
+    let classless = receiver.class().known() && receiver.class().is_empty();
     match receiver.mode {
         Mode::Integer
         | Mode::Double
@@ -608,11 +612,11 @@ fn base_subscript_receiver(receiver: &RType) -> bool {
         | Mode::Character => classless,
         // Plain lists and base data.frames: a negative or negated
         // character subscript is an error in R.
-        Mode::List => classless || receiver.class == ClassVector::single("data.frame"),
+        Mode::List => classless || receiver.class() == ClassVector::single("data.frame"),
         // NULL and functions are never data.table receivers.
         Mode::Null | Mode::Function => true,
         Mode::Opaque | Mode::Environment | Mode::Language => false,
-        Mode::Union => receiver.members.as_ref().is_some_and(|members| {
+        Mode::Union => receiver.members().is_some_and(|members| {
             !members.is_empty() && members.iter().all(base_subscript_receiver)
         }),
     }
@@ -635,28 +639,30 @@ fn subset_vector(base: &RType, index: &RType, expression: &Expr) -> Option<RType
         return None;
     }
     let length = match index.mode {
-        Mode::Character => index.length,
-        Mode::Integer | Mode::Double if positive_numeric_index(expression) => index.length,
+        Mode::Character => index.length(),
+        Mode::Integer | Mode::Double if positive_numeric_index(expression) => index.length(),
         Mode::Integer | Mode::Double => {
-            literal_negative_exclusion_length(base.length, expression).unwrap_or(Length::Unknown)
+            literal_negative_exclusion_length(base.length(), expression).unwrap_or(Length::Unknown)
         }
         _ => Length::Unknown,
     };
     // Subsetting changes which fields exist; the source schema no longer applies.
-    Some(RType {
-        length,
-        columns: None,
-        value_facts: base.value_facts.for_subset(),
-        ..base.clone()
-    })
+    let mut out = base
+        .clone()
+        .with_length(length)
+        .with_value_facts(base.value_facts().for_subset());
+    out.set_columns(None);
+    Some(out)
 }
 
 /// Facts that survive selecting only some elements or rows of `ty`.
 fn subset_facts(mut ty: RType) -> RType {
-    ty.value_facts = ty.value_facts.for_subset();
-    if let Some(schema) = &mut ty.columns {
-        for (_, column) in &mut Arc::make_mut(schema).columns {
-            column.value_facts = column.value_facts.for_subset();
+    let sub = ty.value_facts().for_subset();
+    ty.set_value_facts(sub);
+    if let Some(schema) = ty.columns_mut() {
+        for (_, column) in &mut schema.columns {
+            let sub = column.value_facts().for_subset();
+            column.set_value_facts(sub);
         }
     }
     ty

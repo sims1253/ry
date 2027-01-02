@@ -226,7 +226,7 @@ impl Checker {
                 if let Expr::Ident { name, .. } = root
                     && scope
                         .get(name)
-                        .is_some_and(|ty| ty.mode.is_unknown() && ty.value_facts.non_function)
+                        .is_some_and(|ty| ty.mode.is_unknown() && ty.value_facts().non_function)
                 {
                     scope.insert(name.clone(), RType::unknown());
                 }
@@ -309,8 +309,8 @@ impl Checker {
                             }
                         } else if let Some(mut root_type) = scope.get(name).cloned() {
                             if root_type.mode == Mode::List {
-                                root_type.columns = None;
-                                root_type.length = Length::Unknown;
+                                root_type.set_columns(None);
+                                root_type.set_length(Length::Unknown);
                                 scope.insert(name.clone(), root_type);
                             } else if root_type != RType::unknown() {
                                 scope.insert(name.clone(), RType::unknown());
@@ -504,10 +504,10 @@ impl Checker {
             return None;
         }
         fn classless(ty: &RType) -> bool {
-            !ty.class.storage_proxy
-                && ty.class.is_classless()
+            !ty.class().is_storage_proxy()
+                && ty.class().is_classless()
                 && ty
-                    .members
+                    .members()
                     .iter()
                     .flat_map(|members| members.iter())
                     .all(classless)
@@ -531,11 +531,10 @@ impl Checker {
             }
             ("levels", []) if classless(base) => base.clone(),
             // A union's members would keep their old schemas.
-            ("names" | "dim" | "dimnames", []) if classless(base) && base.members.is_none() => {
-                RType {
-                    columns: None,
-                    ..base.clone()
-                }
+            ("names" | "dim" | "dimnames", []) if classless(base) && base.members().is_none() => {
+                let mut out = base.clone();
+                out.set_columns(None);
+                out
             }
             ("is.na", [])
                 if classless(base)
@@ -550,14 +549,14 @@ impl Checker {
                     )
                     && !self.implicit_class_method_may_apply("is.na<-", base, scope) =>
             {
-                RType::new(base.mode, Length::lower_bound(base.length.min_possible()))
+                RType::new(base.mode, Length::lower_bound(base.length().min_possible()))
             }
             _ => return None,
         };
         // A written attribute is one `@` may read, so the value is no
         // longer a proven S4 instance with only its class's slots.
         let mut kept = kept;
-        kept.class.s4_instance = None;
+        kept.clear_s4_instance();
         Some((name.clone(), kept))
     }
 
@@ -580,7 +579,7 @@ impl Checker {
         let groups: [&[&str]; 3] = [implicit, &["matrix", "array"], &["default"]];
         groups.into_iter().any(|classes| {
             let receiver =
-                RType::new(base.mode, base.length).with_class(ClassVector::from_slice(classes));
+                RType::new(base.mode, base.length()).with_class(ClassVector::from_slice(classes));
             self.s3_method_may_apply(generic, &receiver, scope)
         }) || self.project_defines_method(|name| name == generic)
     }
@@ -591,11 +590,9 @@ impl Checker {
         !scope.data_mask_unknown
             && !ry_typeshed::has_user_stub(&self.user_stubs, "base")
             && self.resolves_to_base(setter, scope)
-            && !self.literal_bindings_may_be_shadowed(
-                [setter, format!("`{setter}`").as_str()],
-                &HashSet::new(),
-                scope,
-            )
+            && !with_quoted(b'`', setter, |quoted| {
+                self.literal_bindings_may_be_shadowed_unassigned([setter, quoted], scope)
+            })
     }
 
     /// Base `length<-` on a classless atomic vector or list keeps its
@@ -603,18 +600,18 @@ impl Checker {
     /// length, dropping `dim`. A classed value may dispatch to a method.
     fn base_length_replacement(&self, base: &RType, value: &RType, scope: &Scope) -> Option<RType> {
         // A storage proxy (`Sys.Date() + 1`) hides a class R keeps.
-        if base.class.storage_proxy
-            || !base.class.is_classless()
+        if base.class().is_storage_proxy()
+            || !base.class().is_classless()
             || !(base.mode.is_atomic() || base.mode == Mode::List)
             || !self.base_setter_is_unmasked("length<-", scope)
         {
             return None;
         }
         // R truncates a fractional length; NA or a negative one is an error.
-        let length = match value.value_facts.numeric_bounds {
+        let length = match value.value_facts().numeric_bounds {
             Some((low, high))
                 if low == high
-                    && value.length == Length::One
+                    && value.length() == Length::One
                     && matches!(value.mode, Mode::Integer | Mode::Double) =>
             {
                 let length = f64::from_bits(low);
@@ -669,22 +666,22 @@ impl Checker {
                 if !matches!(base.mode, Mode::List | Mode::Null) {
                     return RType::unknown();
                 }
-                let mut schema = match &base.columns {
-                    Some(schema) if base.class.contains("data.frame") => (**schema).clone(),
+                let mut schema = match base.columns() {
+                    Some(schema) if base.class().contains("data.frame") => (**schema).clone(),
                     _ => ColumnSchema::default(),
                 };
                 schema.complete = false;
                 let mut base = base.with_columns(Arc::new(schema));
                 base.mode = Mode::List;
-                base.length = Length::Unknown;
+                base.set_length(Length::Unknown);
                 return base;
             };
             if crate::infer::construct::is_synthesized_list_slot_name(field) {
                 // Explicit `[[N]]` names collide with synthetic positional keys;
                 // clear the schema instead of deleting or overwriting a slot by name.
                 let mut updated = base;
-                updated.columns = None;
-                updated.length = Length::Unknown;
+                updated.set_columns(None);
+                updated.set_length(Length::Unknown);
                 return updated;
             }
             if rest.is_empty() {
@@ -698,12 +695,10 @@ impl Checker {
                 }
                 updated = type_with_assigned_column(updated, field, value);
                 if may_be_null {
-                    if let Some(schema) = updated.columns.as_ref() {
-                        let mut schema = (**schema).clone();
+                    if let Some(schema) = updated.columns_mut() {
                         schema.complete = false;
-                        updated = updated.with_columns(Arc::new(schema));
                     }
-                    updated.length = Length::Unknown;
+                    updated.set_length(Length::Unknown);
                 } else {
                     extend_length_for_new_name(&mut updated, presence);
                 }
@@ -714,19 +709,18 @@ impl Checker {
             let may_skip_parent = crate::may_delete_element(&value);
             let partial_match = matches!(presence, crate::NamePresence::Absent)
                 && base
-                    .columns
-                    .as_ref()
+                    .columns()
                     .is_some_and(|schema| schema.unique_prefix_match(field).is_some());
-            let existing_field = base.columns.as_ref().and_then(|schema| schema.get(field));
+            let existing_field = base.columns().and_then(|schema| schema.get(field));
             // A classed or storage-proxy child setter (`$<-.drop`, `[[<-.foo`)
             // may return NULL, causing the outer base `$<-` to delete `field`.
             let child_may_dispatch = existing_field
                 .as_ref()
-                .is_some_and(|ty| !ty.class.is_classless() || ty.class.storage_proxy);
+                .is_some_and(|ty| !ty.class().is_classless() || ty.class().is_storage_proxy());
             if child_may_dispatch {
                 let mut updated = base;
-                updated.columns = None;
-                updated.length = Length::Unknown;
+                updated.set_columns(None);
+                updated.set_length(Length::Unknown);
                 return updated;
             }
             // In R, `l$a$b <- NULL` leaves an absent non-prefix field untouched,
@@ -754,8 +748,8 @@ impl Checker {
                             .is_some_and(|ty| ty.mode == Mode::Null || ty.mode.is_unknown())))
             {
                 let mut updated = base;
-                updated.columns = None;
-                updated.length = Length::Unknown;
+                updated.set_columns(None);
+                updated.set_length(Length::Unknown);
                 return updated;
             }
             let child = existing_field
@@ -770,7 +764,8 @@ impl Checker {
             let child = write(child, rest, value);
             let mut updated = type_with_assigned_column(base, field, child);
             if may_skip_parent {
-                updated.length = Length::lower_bound(updated.length.min_possible());
+                let min_p = updated.length().min_possible();
+                updated.set_length(Length::lower_bound(min_p));
             } else {
                 extend_length_for_new_name(&mut updated, presence);
             }
@@ -861,12 +856,12 @@ impl Checker {
             current_receiver = match step.name.as_deref() {
                 Some(field) => current_receiver
                     .as_ref()
-                    .and_then(|ty| ty.columns.as_ref())
+                    .and_then(|ty| ty.columns())
                     .and_then(|schema| schema.get(field)),
                 None => None,
             };
         }
-        if !root_type.class.contains("data.frame") && !operators_base {
+        if !root_type.class().contains("data.frame") && !operators_base {
             scope.insert(root, RType::unknown());
             return true;
         }
@@ -924,8 +919,8 @@ impl Checker {
                 if !is_supported_nested_record_root(&root_type) {
                     return false;
                 }
-                if root_type.class.contains("data.frame") {
-                    if let Some(schema) = &root_type.columns {
+                if root_type.class().contains("data.frame") {
+                    if let Some(schema) = &root_type.columns() {
                         if schema.complete
                             && schema.get(field).is_none()
                             && schema.names().iter().any(|name| name.starts_with(field))
@@ -955,7 +950,7 @@ impl Checker {
                     self.infer_subscript_args(field_args, root_classless && operators_base, scope);
                 }
                 let child_classless = root_type
-                    .columns
+                    .columns()
                     .as_ref()
                     .and_then(|schema| schema.get(field))
                     .is_some_and(|ty| receiver_is_classless(&ty));
@@ -966,16 +961,16 @@ impl Checker {
                         scope,
                     );
                 }
-                if !root_type.class.contains("data.frame") && !operators_base {
+                if !root_type.class().contains("data.frame") && !operators_base {
                     scope.insert(root_name.clone(), RType::unknown());
                     return true;
                 }
                 let mut field_type = root_type
-                    .columns
+                    .columns()
                     .as_ref()
                     .and_then(|schema| schema.get(field))
                     .unwrap_or_else(|| {
-                        if root_type.class.contains("data.frame") {
+                        if root_type.class().contains("data.frame") {
                             vt.clone()
                         } else {
                             // `l$a[[1L]] <- TRUE` on an absent field creates `list(TRUE)`,
@@ -984,36 +979,37 @@ impl Checker {
                         }
                     });
                 let child_may_dispatch =
-                    !field_type.class.is_classless() || field_type.class.storage_proxy;
+                    !field_type.class().is_classless() || field_type.class().is_storage_proxy();
                 // Nested subassignment (`l$a[[1]] <- TRUE`, `l$a$k <- ...`)
                 // mutates the child without updating its inner schema, length,
                 // or coerced mode.
                 clear_string_values_deep(&mut field_type);
                 if field_type.mode == Mode::List {
-                    field_type.columns = None;
-                    field_type.length = Length::Unknown;
-                    field_type.value_facts = ry_core::types::ValueFacts::default();
-                } else if !root_type.class.contains("data.frame") {
+                    field_type.set_columns(None);
+                    field_type.set_length(Length::Unknown);
+                    field_type.set_value_facts(ry_core::types::ValueFacts::default());
+                } else if !root_type.class().contains("data.frame") {
                     if field_type.mode != vt.mode {
                         field_type = RType::unknown();
                     } else {
-                        field_type.length = Length::Unknown;
-                        field_type.value_facts = ry_core::types::ValueFacts::default();
+                        field_type.set_length(Length::Unknown);
+                        field_type.set_value_facts(ry_core::types::ValueFacts::default());
                     }
                 } else {
-                    field_type.value_facts = ry_core::types::ValueFacts::default();
+                    field_type.set_value_facts(ry_core::types::ValueFacts::default());
                 }
                 let presence = crate::name_presence(&root_type, field);
                 let is_plain_list =
-                    root_type.mode == Mode::List && !root_type.class.contains("data.frame");
+                    root_type.mode == Mode::List && !root_type.class().contains("data.frame");
                 let mut updated = type_with_assigned_column(root_type, field, field_type);
                 if crate::infer::construct::is_synthesized_list_slot_name(field)
                     || (is_plain_list && child_may_dispatch)
                 {
-                    updated.columns = None;
-                    updated.length = Length::Unknown;
+                    updated.set_columns(None);
+                    updated.set_length(Length::Unknown);
                 } else if crate::may_delete_element(&vt) {
-                    updated.length = Length::lower_bound(updated.length.min_possible());
+                    let min_p = updated.length().min_possible();
+                    updated.set_length(Length::lower_bound(min_p));
                 } else {
                     extend_length_for_new_name(&mut updated, presence);
                 }
@@ -1045,8 +1041,8 @@ impl Checker {
                 };
                 let rebound = !self.resolves_to_base_lenient(operator, scope)
                     || ops_chooser::operator_rebound(self, operator, scope);
-                let modelled = base_t.columns.is_some()
-                    || (base_t.mode.is_atomic() && base_t.class.is_classless());
+                let modelled = base_t.columns().is_some()
+                    || (base_t.mode.is_atomic() && base_t.class().is_classless());
                 if !modelled || rebound {
                     if !rebound && !matches!(kind, IndexKind::Dollar | IndexKind::Slot) {
                         for arg in args {
@@ -1071,7 +1067,7 @@ impl Checker {
             return true;
         }
         if matches!(base_t.mode, Mode::List)
-            && !base_t.class.contains("data.frame")
+            && !base_t.class().contains("data.frame")
             && let Some(operator) = replacement_operator(kind)
             && (!self.resolves_to_base(operator, scope)
                 || ops_chooser::operator_rebound(self, operator, scope))
@@ -1083,10 +1079,10 @@ impl Checker {
             return true;
         }
         if matches!(kind, IndexKind::Single)
-            && !(base_t.mode.is_atomic() && base_t.class.is_classless()
+            && !(base_t.mode.is_atomic() && base_t.class().is_classless()
                 || matches!(base_t.mode, Mode::Null))
         {
-            let plain_list = base_t.mode == Mode::List && !base_t.class.contains("data.frame");
+            let plain_list = base_t.mode == Mode::List && !base_t.class().contains("data.frame");
             let names = args
                 .first()
                 .and_then(|arg| {
@@ -1100,13 +1096,13 @@ impl Checker {
                 .unwrap_or_default();
             if !names.is_empty() {
                 let mut updated = base_t;
-                let is_frame = updated.class.contains("data.frame");
+                let is_frame = updated.class().contains("data.frame");
                 if names
                     .iter()
                     .any(|name| crate::infer::construct::is_synthesized_list_slot_name(name))
                 {
-                    updated.columns = None;
-                    updated.length = Length::Unknown;
+                    updated.set_columns(None);
+                    updated.set_length(Length::Unknown);
                     scope.insert(base_name.clone(), updated);
                     return true;
                 }
@@ -1134,8 +1130,8 @@ impl Checker {
                     }
                     let assigned = if !is_frame && updated.mode == Mode::List {
                         if vt.mode.is_atomic()
-                            && vt.class.is_classless()
-                            && !vt.length.may_be_empty()
+                            && vt.class().is_classless()
+                            && !vt.length().may_be_empty()
                         {
                             vt.element()
                         } else {
@@ -1147,16 +1143,14 @@ impl Checker {
                     updated = type_with_assigned_column(updated, &name, assigned);
                 }
                 if !is_frame && updated.mode == Mode::List && crate::may_delete_element(&vt) {
-                    if let Some(schema) = updated.columns.as_ref() {
-                        let mut schema = (**schema).clone();
+                    if let Some(schema) = updated.columns_mut() {
                         schema.complete = false;
-                        updated = updated.with_columns(Arc::new(schema));
                     }
-                    updated.length = Length::Unknown;
+                    updated.set_length(Length::Unknown);
                 } else if added > 0 || !certain {
-                    let floor = updated.length.min_possible().saturating_add(added);
-                    updated.length = if certain {
-                        match updated.length.exact() {
+                    let floor = updated.length().min_possible().saturating_add(added);
+                    let new_len = if certain {
+                        match updated.length().exact() {
                             Some(length) => crate::exact_length(length.saturating_add(added)),
                             None => Length::lower_bound(floor),
                         }
@@ -1165,6 +1159,7 @@ impl Checker {
                         // these names, so only the minimum is provable.
                         Length::lower_bound(floor)
                     };
+                    updated.set_length(new_len);
                 }
                 scope.insert(base_name.clone(), updated);
                 return true;
@@ -1172,15 +1167,15 @@ impl Checker {
         }
         if matches!(kind, IndexKind::Single | IndexKind::Double)
             && matches!(base_t.mode, Mode::Integer | Mode::Double)
-            && base_t.columns.is_none()
+            && base_t.columns().is_none()
         {
             for argument in args {
                 self.infer(&argument.value, scope);
             }
             let only_missing = matches!(kind, IndexKind::Single)
                 && args.len() == 1
-                && !base_t.class.is_unknown()
-                && !base_t.class.has_known_class()
+                && !base_t.class().is_unknown()
+                && !base_t.class().has_known_class()
                 && self.resolves_to_base("[<-", scope)
                 && !ops_chooser::operator_rebound(self, "[<-", scope)
                 && matches!(&args[0].value,
@@ -1195,21 +1190,21 @@ impl Checker {
                 );
             // A plain write takes the subassignment model; only an
             // `is.na(x)` repair needs the shape-preserving logic below.
-            if !only_missing && base_t.class.is_classless() {
+            if !only_missing && base_t.class().is_classless() {
                 let updated = self.classless_subassignment(&base_t, kind, args, &vt, scope);
                 scope.insert(base_name.clone(), updated);
                 return true;
             }
             let mut updated = base_t;
             let numeric_replacement = matches!(vt.mode, Mode::Integer | Mode::Double)
-                && !vt.class.is_unknown()
-                && !vt.class.has_known_class();
+                && !vt.class().is_unknown()
+                && !vt.class().has_known_class();
             let no_selection = only_missing
                 && numeric_replacement
-                && (matches!(updated.length, Length::Zero | Length::Known(0))
-                    || (updated.value_facts.all_values_known
-                        && !updated.value_facts.prior_na
-                        && updated.value_facts.new_na == ry_core::types::NewNaProvenance::None));
+                && (matches!(updated.length(), Length::Zero | Length::Known(0))
+                    || (updated.value_facts().all_values_known
+                        && !updated.value_facts().prior_na
+                        && updated.value_facts().new_na == ry_core::types::NewNaProvenance::None));
             if only_missing {
                 // An `is.na(x)` repair keeps the shape but still coerces
                 // the mode (`x[is.na(x)] <- "none"` makes a character
@@ -1218,32 +1213,33 @@ impl Checker {
             }
             if only_missing
                 && numeric_replacement
-                && vt.value_facts.all_values_known
-                && !vt.value_facts.prior_na
-                && vt.value_facts.new_na == ry_core::types::NewNaProvenance::None
-                && !vt.length.may_be_empty()
+                && vt.value_facts().all_values_known
+                && !vt.value_facts().prior_na
+                && vt.value_facts().new_na == ry_core::types::NewNaProvenance::None
+                && !vt.length().may_be_empty()
             {
                 if !no_selection {
                     // A scalar is recycled to every selected NA. A vector's
                     // extrema need not occur among the values actually used.
                     // Mixed cast results may also lack the surviving bounds.
-                    if updated.value_facts.all_values_known
-                        && (updated.value_facts.prior_na
+                    if updated.value_facts().all_values_known
+                        && (updated.value_facts().prior_na
                             || matches!(
-                                updated.value_facts.new_na,
+                                updated.value_facts().new_na,
                                 ry_core::types::NewNaProvenance::ProvenContains
                                     | ry_core::types::NewNaProvenance::ProvenOnly
                             ))
-                        && matches!(vt.length, Length::One | Length::Known(1))
-                        && (updated.value_facts.numeric_bounds.is_some()
-                            || updated.value_facts.new_na
+                        && matches!(vt.length(), Length::One | Length::Known(1))
+                        && (updated.value_facts().numeric_bounds.is_some()
+                            || updated.value_facts().new_na
                                 != ry_core::types::NewNaProvenance::ProvenContains)
                     {
-                        updated.value_facts.prior_na = false;
-                        updated.value_facts.new_na = ry_core::types::NewNaProvenance::None;
-                        updated.value_facts = updated.value_facts.merge_vector(vt.value_facts);
+                        let mut facts = updated.value_facts();
+                        facts.prior_na = false;
+                        facts.new_na = ry_core::types::NewNaProvenance::None;
+                        updated.set_value_facts(facts.merge_vector(vt.value_facts()));
                     } else {
-                        updated.value_facts = ry_core::types::ValueFacts::default();
+                        updated.set_value_facts(ry_core::types::ValueFacts::default());
                     }
                 }
                 if self
@@ -1255,10 +1251,10 @@ impl Checker {
                     self.held_cast = None;
                 }
             } else if !no_selection {
-                updated.value_facts = ry_core::types::ValueFacts::default();
+                updated.set_value_facts(ry_core::types::ValueFacts::default());
             }
             if !no_selection {
-                updated.string_values = None;
+                updated.set_string_values(None);
             }
             scope.insert(base_name.clone(), updated);
             return true;
@@ -1270,7 +1266,7 @@ impl Checker {
         // the `$` error RY061 reports is the read side, so no replacement
         // raises it (#840).
         if (base_t.mode.is_atomic() || matches!(base_t.mode, Mode::Null))
-            && base_t.class.is_classless()
+            && base_t.class().is_classless()
             && matches!(
                 kind,
                 IndexKind::Dollar | IndexKind::Single | IndexKind::Double
@@ -1289,7 +1285,7 @@ impl Checker {
         }
         if matches!(kind, IndexKind::Double)
             && matches!(base_t.mode, Mode::List)
-            && base_t.class.is_classless()
+            && base_t.class().is_classless()
             && self.resolves_to_base("[[<-", scope)
             && !ops_chooser::operator_rebound(self, "[[<-", scope)
         {
@@ -1306,7 +1302,7 @@ impl Checker {
                 !vt.mode.is_unknown()
                     && !matches!(vt.mode, Mode::Null | Mode::Union)
                     && base_t
-                        .columns
+                        .columns()
                         .as_ref()
                         .is_some_and(|schema| schema.get(key).is_some() && schema.is_positional())
             }) {
@@ -1336,17 +1332,16 @@ impl Checker {
                 if !matches!(kind, IndexKind::Dollar) {
                     self.infer_subscript_args(
                         args,
-                        base_t.class.is_classless() && base_operator,
+                        base_t.class().is_classless() && base_operator,
                         scope,
                     );
                 }
                 let mut schema = base_t
-                    .columns
-                    .as_ref()
+                    .columns()
                     .map(|schema| (**schema).clone())
                     .unwrap_or_default();
                 if matches!(kind, IndexKind::Double | IndexKind::Single)
-                    && base_t.class.is_classless()
+                    && base_t.class().is_classless()
                 {
                     schema.columns.clear();
                 } else {
@@ -1355,7 +1350,7 @@ impl Checker {
                     }
                 }
                 schema.complete = false;
-                let old = base_t.length;
+                let old = base_t.length();
                 let mut updated = base_t.with_columns(Arc::new(schema));
                 if matches!(kind, IndexKind::Double | IndexKind::Single) {
                     // A positional write on a class-less list keeps or
@@ -1371,13 +1366,14 @@ impl Checker {
                     let base_operator = self.resolves_to_base(operator, scope)
                         && !ops_chooser::operator_rebound(self, operator, scope);
                     let may_delete = crate::may_delete_element(&vt);
-                    updated.length = match kind {
-                        _ if !updated.class.is_classless() || !base_operator => Length::Unknown,
+                    let new_len = match kind {
+                        _ if !updated.class().is_classless() || !base_operator => Length::Unknown,
                         IndexKind::Single if may_delete => Length::Unknown,
                         _ => Length::lower_bound(
                             old.min_possible().saturating_sub(usize::from(may_delete)),
                         ),
                     };
+                    updated.set_length(new_len);
                 }
                 scope.insert(base_name.clone(), updated);
                 return true;
@@ -1388,8 +1384,8 @@ impl Checker {
         // the schema instead of deleting or overwriting a positional slot.
         if crate::infer::construct::is_synthesized_list_slot_name(col) {
             let mut updated = base_t;
-            updated.columns = None;
-            updated.length = Length::Unknown;
+            updated.set_columns(None);
+            updated.set_length(Length::Unknown);
             scope.insert(base_name.clone(), updated);
             return true;
         }
@@ -1406,7 +1402,7 @@ impl Checker {
         } else {
             updated = type_with_assigned_column(updated, col, vt);
             let absent = matches!(presence, crate::NamePresence::Absent);
-            let floor = updated.length.min_possible();
+            let floor = updated.length().min_possible();
             if may_be_null {
                 // A NULL branch would remove the field instead; an absent
                 // name makes that a no-op.
@@ -1415,7 +1411,7 @@ impl Checker {
                 } else {
                     floor.saturating_sub(1)
                 };
-                updated.length = Length::lower_bound(floor);
+                updated.set_length(Length::lower_bound(floor));
             } else {
                 extend_length_for_new_name(&mut updated, presence);
             }
@@ -1483,11 +1479,7 @@ impl Checker {
                         .call_head_binding(name, crate::semantic_lists::bare_name(name), scope)
                         .is_local()
                     || (name.starts_with("base::")
-                        && self.literal_bindings_may_be_shadowed(
-                            ["::", "`::`"],
-                            &HashSet::new(),
-                            scope,
-                        ))
+                        && self.literal_bindings_may_be_shadowed_unassigned(["::", "`::`"], scope))
                     || args.iter().any(|arg| arg.name.is_some())
                 {
                     return None;
@@ -1510,17 +1502,20 @@ impl Checker {
 /// proxies) are rejected so inner getter diagnostics fire and custom `$<-`
 /// methods do not fabricate list schemas.
 fn is_supported_nested_record_root(ty: &RType) -> bool {
-    if ty.class.storage_proxy || (ty.class.has_known_class() && !ty.class.contains("data.frame")) {
+    if ty.class().is_storage_proxy()
+        || (ty.class().has_known_class() && !ty.class().contains("data.frame"))
+    {
         return false;
     }
     match ty.mode {
         Mode::List | Mode::Null | Mode::Opaque => true,
-        Mode::Union => ty.members.as_ref().is_some_and(|members| {
+        Mode::Union => ty.members().is_some_and(|members| {
             !members.is_empty()
                 && members.iter().all(|member| {
                     matches!(member.mode, Mode::List | Mode::Null)
-                        && !member.class.storage_proxy
-                        && (!member.class.has_known_class() || member.class.contains("data.frame"))
+                        && !member.class().is_storage_proxy()
+                        && (!member.class().has_known_class()
+                            || member.class().contains("data.frame"))
                 })
         }),
         _ => false,
@@ -1528,14 +1523,14 @@ fn is_supported_nested_record_root(ty: &RType) -> bool {
 }
 
 fn receiver_is_classless(ty: &RType) -> bool {
-    !ty.class.storage_proxy
-        && ty.class.is_classless()
+    !ty.class().is_storage_proxy()
+        && ty.class().is_classless()
         && match ty.mode {
-            Mode::Union => ty.members.as_ref().is_some_and(|members| {
+            Mode::Union => ty.members().is_some_and(|members| {
                 !members.is_empty()
-                    && members
-                        .iter()
-                        .all(|member| member.class.is_classless() && !member.class.storage_proxy)
+                    && members.iter().all(|member| {
+                        member.class().is_classless() && !member.class().is_storage_proxy()
+                    })
             }),
             _ => true,
         }
@@ -1555,12 +1550,12 @@ fn invalidate_nested_plain_list_root(expr: &Expr, scope: &mut Scope) {
     {
         let mut changed = false;
         if (root_type.mode == Mode::List
-            && (!root_type.class.contains("data.frame") || root_type.class.storage_proxy))
-            || (root_type.mode == Mode::Environment && root_type.columns.is_some())
+            && (!root_type.class().contains("data.frame") || root_type.class().is_storage_proxy()))
+            || (root_type.mode == Mode::Environment && root_type.columns().is_some())
         {
-            root_type.columns = None;
+            root_type.set_columns(None);
             if root_type.mode == Mode::List {
-                root_type.length = Length::Unknown;
+                root_type.set_length(Length::Unknown);
             }
             changed = true;
         }
@@ -1574,16 +1569,15 @@ fn invalidate_nested_plain_list_root(expr: &Expr, scope: &mut Scope) {
 }
 
 fn has_string_values_deep(ty: &RType) -> bool {
-    ty.string_values.is_some()
-        || ty.columns.as_ref().is_some_and(|schema| {
+    ty.string_values().is_some()
+        || ty.columns().is_some_and(|schema| {
             schema
                 .columns
                 .iter()
                 .any(|(_, c)| has_string_values_deep(c))
         })
         || ty
-            .members
-            .as_ref()
+            .members()
             .is_some_and(|members| members.iter().any(has_string_values_deep))
 }
 
@@ -1591,20 +1585,19 @@ fn clear_string_values_deep(ty: &mut RType) -> bool {
     if !has_string_values_deep(ty) {
         return false;
     }
-    ty.string_values = None;
-    if let Some(schema) = &ty.columns
-        && schema
+    ty.set_string_values(None);
+    if ty.columns().is_some_and(|schema| {
+        schema
             .columns
             .iter()
             .any(|(_, col_ty)| has_string_values_deep(col_ty))
+    }) && let Some(updated) = ty.columns_mut()
     {
-        let mut updated = (**schema).clone();
         for (_, col_ty) in &mut updated.columns {
             clear_string_values_deep(col_ty);
         }
-        ty.columns = Some(Arc::new(updated));
     }
-    if let Some(members) = &ty.members
+    if let Some(members) = ty.members().cloned()
         && members.iter().any(has_string_values_deep)
     {
         let updated: Vec<RType> = members
@@ -1615,44 +1608,44 @@ fn clear_string_values_deep(ty: &mut RType) -> bool {
                 member
             })
             .collect();
-        ty.members = Some(updated.into());
+        ty.set_members(Some(updated.into()));
     }
     true
 }
 
 fn remove_column_with_length(updated: &mut RType, field: &str, presence: crate::NamePresence) {
-    if let Some(schema) = updated.columns.as_ref() {
-        let mut schema = (**schema).clone();
+    if let Some(schema) = updated.columns_mut() {
         // Base R `$<- NULL` / `[[<- NULL` removes only the first matching name.
         if let Some(pos) = schema.columns.iter().position(|(name, _)| name == field) {
             schema.columns.remove(pos);
         }
-        *updated = std::mem::replace(updated, RType::unknown()).with_columns(Arc::new(schema));
     }
-    updated.length = match presence {
-        crate::NamePresence::Present => match updated.length.exact() {
+    let new_len = match presence {
+        crate::NamePresence::Present => match updated.length().exact() {
             Some(length) => crate::exact_length(length.saturating_sub(1)),
-            None => Length::lower_bound(updated.length.min_possible().saturating_sub(1)),
+            None => Length::lower_bound(updated.length().min_possible().saturating_sub(1)),
         },
-        crate::NamePresence::Absent => updated.length,
+        crate::NamePresence::Absent => updated.length(),
         // The name may exist, so the removal may or may not happen.
         crate::NamePresence::Unknown => {
-            Length::lower_bound(updated.length.min_possible().saturating_sub(1))
+            Length::lower_bound(updated.length().min_possible().saturating_sub(1))
         }
     };
+    updated.set_length(new_len);
 }
 
 fn extend_length_for_new_name(updated: &mut RType, presence: crate::NamePresence) {
-    let floor = updated.length.min_possible();
-    updated.length = match presence {
-        crate::NamePresence::Absent => match updated.length.exact() {
+    let floor = updated.length().min_possible();
+    let new_len = match presence {
+        crate::NamePresence::Absent => match updated.length().exact() {
             Some(length) => crate::exact_length(length.saturating_add(1)),
             None => Length::lower_bound(floor.saturating_add(1)),
         },
-        crate::NamePresence::Present => updated.length,
+        crate::NamePresence::Present => updated.length(),
         // The name may exist, so the length may stay or grow.
         crate::NamePresence::Unknown => Length::lower_bound(floor),
     };
+    updated.set_length(new_len);
 }
 
 /// Whether a language value occurs anywhere in the type: the value itself, a
@@ -1660,11 +1653,11 @@ fn extend_length_for_new_name(updated: &mut RType, presence: crate::NamePresence
 fn contains_language(ty: &RType) -> bool {
     ty.mode == Mode::Language
         || ty
-            .members
+            .members()
             .as_ref()
             .is_some_and(|members| members.iter().any(contains_language))
         || ty
-            .columns
+            .columns()
             .as_ref()
             .is_some_and(|schema| schema.columns.iter().any(|(_, ty)| contains_language(ty)))
 }

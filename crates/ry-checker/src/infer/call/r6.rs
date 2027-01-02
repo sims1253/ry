@@ -229,7 +229,7 @@ impl Checker {
         }
         let Some(schema) = scope.get(object).and_then(|ty| {
             matches!(ty.mode, Mode::Environment)
-                .then_some(ty.columns.as_ref())
+                .then_some(ty.columns())
                 .flatten()
         }) else {
             return;
@@ -376,10 +376,10 @@ impl Checker {
             .any(|(generic, _)| matches!(generic.as_str(), "$" | "$<-" | "[[<-" | "[<-"));
         if project_defines_member_method
             || ["$", "$<-", "[[<-", "[<-"].iter().any(|generic| {
-                self.class_may_have_method(generic, &instance, scope)
-                    || self.class_may_have_method(generic, &default, scope)
+                self.class_may_have_method(generic, instance.as_ref(), scope)
+                    || self.class_may_have_method(generic, default.as_ref(), scope)
             })
-            || self.class_may_have_method("$", &generator, scope)
+            || self.class_may_have_method("$", generator.as_ref(), scope)
         {
             return None;
         }

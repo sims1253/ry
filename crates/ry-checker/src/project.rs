@@ -116,7 +116,7 @@ pub struct Project {
     /// Pass-1 output per source path.
     collected_files: HashMap<String, CollectedFile>,
     /// Top-level bindings per file, pooled for emission.
-    file_known_vars: HashMap<String, HashSet<String>>,
+    file_known_vars: HashMap<String, FxSet<String>>,
     /// Paths whose content changed since the last emit.
     dirty_paths: HashSet<String>,
     /// Function names from invalidated pass-1 entries, so the reverse call
@@ -194,7 +194,7 @@ struct SharedEmitterContext {
     return_slots: Arc<ReturnSlots>,
     loaded: Arc<HashSet<String>>,
     loaded_selections: Arc<HashMap<String, ry_workspace::AttachmentSelection>>,
-    package_known_vars: Arc<HashSet<String>>,
+    package_known_vars: Arc<FxSet<String>>,
     namespaces: HashMap<String, SharedNamespacePool>,
     return_masked_packages: Arc<HashSet<String>>,
     file_search_paths: Arc<HashMap<String, crate::FileSearchPath>>,
@@ -217,22 +217,22 @@ pub(crate) struct CollectedFile {
 /// assignments nor their `<<-` writes bind names for package code.
 #[derive(Default, PartialEq)]
 struct NamespacePool {
-    known_vars: HashSet<String>,
-    superassigned: HashSet<String>,
+    known_vars: FxSet<String>,
+    superassigned: FxSet<String>,
     /// Whether any `R/` file in this package binds `return` (including via
     /// `for` binders, control tests, or `<<-`).
     masks_return: bool,
 }
 
 /// A namespace pool shared with pass-3 emitters: (known_vars, superassigned).
-type SharedNamespacePool = (Arc<HashSet<String>>, Arc<HashSet<String>>);
+type SharedNamespacePool = (Arc<FxSet<String>>, Arc<FxSet<String>>);
 
 /// Project-wide table facts that can change any file's diagnostics without
 /// changing a function name or return slot, so a change re-emits every file.
 #[derive(Default, PartialEq)]
 struct TableSnapshot {
     /// Non-function bindings across files (RY010).
-    known_vars: HashSet<String>,
+    known_vars: FxSet<String>,
     /// Per package, the bindings of its `R/` files only.
     namespaces: HashMap<String, NamespacePool>,
     /// Another file's registration, or literal binding, changes whether a
@@ -253,7 +253,7 @@ struct TableSnapshot {
     /// related location.
     unproven_top_level: bool,
     /// Callable bindings without return slots affect call resolution.
-    callable_vars: HashSet<String>,
+    callable_vars: FxSet<String>,
     /// Generic metadata, S4 class definitions, and top-level S4 generators;
     /// S4 class edits travel here rather than in `members`.
     s4_inventory: crate::definitions::S4Inventory,
@@ -273,7 +273,7 @@ struct TableSnapshot {
     /// that decide other files' R6 member and S4 slot checks.
     members: crate::collect::MemberFingerprint,
     /// Another file's `<<-` widens bindings read in function bodies.
-    superassigned: HashSet<String>,
+    superassigned: FxSet<String>,
     /// Another file's global-frame write (including `for` binders and control
     /// tests) may mask bare `return(...)` (#1007).
     capture_writes_mask_return: bool,

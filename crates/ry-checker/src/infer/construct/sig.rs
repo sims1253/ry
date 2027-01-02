@@ -117,13 +117,15 @@ impl Checker {
                     mode
                 };
                 let length = match JsonLength::parse(&c.length) {
-                    Some(JsonLength::Arg0) => first.length,
-                    Some(JsonLength::Arg1) => {
-                        matched.get(1).map(|t| t.length).unwrap_or(Length::Unknown)
-                    }
-                    Some(JsonLength::Arg2) => {
-                        matched.get(2).map(|t| t.length).unwrap_or(Length::Unknown)
-                    }
+                    Some(JsonLength::Arg0) => first.length(),
+                    Some(JsonLength::Arg1) => matched
+                        .get(1)
+                        .map(|t| t.length())
+                        .unwrap_or(Length::Unknown),
+                    Some(JsonLength::Arg2) => matched
+                        .get(2)
+                        .map(|t| t.length())
+                        .unwrap_or(Length::Unknown),
                     // Longest of all args' lengths (for paste/paste0/sprintf).
                     Some(JsonLength::LongestArg) => longest_arg_length(arg_types),
                     // `file.path` family: ?file.path returns a path for
@@ -132,9 +134,12 @@ impl Checker {
                     // empty (unlike paste, which recycles "" for zeros), so
                     // an argument that may be empty leaves no lower bound.
                     Some(JsonLength::LongestArgOrZero) => {
-                        if arg_types.iter().any(|ty| matches!(ty.length, Length::Zero)) {
+                        if arg_types
+                            .iter()
+                            .any(|ty| matches!(ty.length(), Length::Zero))
+                        {
                             Length::Zero
-                        } else if arg_types.iter().any(|ty| ty.length.min_possible() == 0) {
+                        } else if arg_types.iter().any(|ty| ty.length().min_possible() == 0) {
                             Length::Unknown
                         } else {
                             longest_arg_length(arg_types)
@@ -142,7 +147,7 @@ impl Checker {
                     }
                     // Number of arguments (for list()).
                     Some(JsonLength::NArgs) => Length::Known(args.len()),
-                    Some(JsonLength::Test) => first.length,
+                    Some(JsonLength::Test) => first.length(),
                     // Literal lengths and a missing spec alike.
                     literal => json_length_to_length(literal),
                 };
@@ -168,7 +173,7 @@ impl Checker {
                     // An opaque return without a class entry knows nothing
                     // about the class; absent metadata must not read as a
                     // proven-empty class vector (see `json_rtype_scalar`).
-                    result.class = ClassVector::unknown();
+                    result.set_class(ClassVector::unknown());
                 }
                 if !c.class.is_empty() {
                     let refs: Vec<&str> = c.class.iter().map(String::as_str).collect();
@@ -278,7 +283,7 @@ fn input_mode_result(
     let mut floor = AtomicMode::Logical;
     let mut possible = std::collections::BTreeSet::from([AtomicMode::Logical]);
     for input in data {
-        let members: &[RType] = match (&input.mode, &input.members) {
+        let members: &[RType] = match (&input.mode, &input.members()) {
             (Mode::Union, Some(members)) => members,
             _ => std::slice::from_ref(input),
         };
@@ -297,8 +302,8 @@ fn input_mode_result(
         }
         floor = floor.max(lowest);
     }
-    let all_empty = data.iter().all(|ty| ty.length.exact() == Some(0));
-    let may_be_empty = may_drop || data.iter().all(|ty| ty.length.min_possible() == 0);
+    let all_empty = data.iter().all(|ty| ty.length().exact() == Some(0));
+    let may_be_empty = may_drop || data.iter().all(|ty| ty.length().min_possible() == 0);
     let mut result = std::collections::BTreeSet::new();
     for joined in possible.into_iter().filter(|mode| *mode >= floor) {
         let outcomes = modes.get(&joined)?;
@@ -370,7 +375,7 @@ pub(crate) fn semantic_return_length(
                 .iter()
                 .flat_map(|param| bound_args(param))
                 .filter_map(|index| arg_types.get(index))
-                .any(|ty| matches!(ty.length, Length::Zero))
+                .any(|ty| matches!(ty.length(), Length::Zero))
             {
                 Some(Length::Zero)
             } else {
@@ -381,7 +386,7 @@ pub(crate) fn semantic_return_length(
             match bound_args(param)
                 .next()
                 .and_then(|index| arg_types.get(index))
-                .map(|ty| ty.length)
+                .map(|ty| ty.length())
             {
                 Some(Length::Zero | Length::Known(0)) => Length::Zero,
                 Some(Length::One | Length::Known(_) | Length::Nonempty | Length::AtLeast(_)) => {
@@ -398,7 +403,7 @@ pub(crate) fn semantic_return_length(
                     && bound.all(|index| {
                         arg_types
                             .get(index)
-                            .is_some_and(|ty| matches!(ty.length, Length::Zero))
+                            .is_some_and(|ty| matches!(ty.length(), Length::Zero))
                     })
             }) {
                 Some(Length::Zero)
@@ -456,11 +461,11 @@ pub(crate) fn semantic_return_length(
                 }
                 if value_types
                     .iter()
-                    .any(|ty| matches!(ty.length, Length::Zero))
+                    .any(|ty| matches!(ty.length(), Length::Zero))
                 {
                     return Some(Length::Zero);
                 }
-                if value_types.iter().any(|ty| ty.length.min_possible() == 0) {
+                if value_types.iter().any(|ty| ty.length().min_possible() == 0) {
                     return Some(Length::Unknown);
                 }
                 return Some(longest_arg_length(&value_types));
@@ -474,18 +479,18 @@ pub(crate) fn semantic_return_length(
                 if matches!(args[index].value, Expr::Logical(true, _))
                     && value_types
                         .iter()
-                        .any(|ty| matches!(ty.length, Length::Zero))
+                        .any(|ty| matches!(ty.length(), Length::Zero))
                 {
                     return Some(Length::Zero);
                 }
-                if value_types.iter().any(|ty| ty.length.min_possible() == 0) {
+                if value_types.iter().any(|ty| ty.length().min_possible() == 0) {
                     return Some(Length::Unknown);
                 }
             }
             if value_types.is_empty()
                 || value_types
                     .iter()
-                    .all(|ty| matches!(ty.length, Length::Zero))
+                    .all(|ty| matches!(ty.length(), Length::Zero))
             {
                 Some(Length::Zero)
             } else {

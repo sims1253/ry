@@ -232,6 +232,22 @@ jobs:
         # forwards it to the clippy driver, so a step-level flag is
         # redundant.
         run: cargo clippy --locked --workspace --all-targets
+      - name: Verify dependency direction
+        # Reject forbidden internal Cargo edges (ry-config -> ry-checker,
+        # ry-workspace -> ry-checker).
+        run: |
+          set -euo pipefail
+          failed=0
+          for crate in ry-config ry-workspace; do
+            tree="$(cargo tree --locked -p "$crate" --prefix none)"
+            if printf '%s\n' "$tree" | awk '$1 == "ry-checker" { found = 1 } END { exit !found }'; then
+              echo "FAIL: $crate depends on ry-checker" >&2
+              failed=1
+            else
+              echo "OK: $crate has no dependency on ry-checker"
+            fi
+          done
+          exit "$failed"
 
   # The release build is a second full compile. In its own job it runs
   # beside the debug build and test instead of after them, and the timing

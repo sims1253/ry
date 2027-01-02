@@ -17,8 +17,8 @@ run_sh="$root/ecosystem/run.sh"
   --tier fast
 
 for snapshot in \
-  glue.txt SUMMARY.md \
-  posit.glue.txt SUMMARY.posit.md
+  glue.root.txt SUMMARY.root.md \
+  posit.glue.root.txt SUMMARY.posit.root.md
 do
   test -f "$root/ecosystem/reports/$snapshot" || {
     echo "FAIL: missing manifest-scoped snapshot: $snapshot" >&2
@@ -54,13 +54,13 @@ for variant in alpha beta; do
   prefix="manifest-${digest:0:12}"
   prefixes+=("$prefix")
   generated+=(
-    "$root/ecosystem/reports/$prefix.glue.txt"
-    "$root/ecosystem/reports/$prefix.glue.full.txt"
-    "$root/ecosystem/reports/SUMMARY.$prefix.md"
+    "$root/ecosystem/reports/$prefix.glue.root.txt"
+    "$root/ecosystem/reports/$prefix.glue.root.full.txt"
+    "$root/ecosystem/reports/SUMMARY.$prefix.root.md"
   )
   "$run_sh" --local --manifest "$manifest"
-  test -f "$root/ecosystem/reports/$prefix.glue.txt"
-  test -f "$root/ecosystem/reports/SUMMARY.$prefix.md"
+  test -f "$root/ecosystem/reports/$prefix.glue.root.txt"
+  test -f "$root/ecosystem/reports/SUMMARY.$prefix.root.md"
 done
 
 if [[ "${prefixes[0]}" == "${prefixes[1]}" ]]; then

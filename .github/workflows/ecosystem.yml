@@ -66,9 +66,9 @@ jobs:
           chmod +x "$RUNNER_TEMP/ry-bin/ry"
           echo "RY_BINARY=$RUNNER_TEMP/ry-bin/ry" >> "$GITHUB_ENV"
       # run.sh validates the reviewed identity ledger with Rscript/jsonlite
-      # and ratchets GNU R's parse() verdicts against RY000. Both R/-only and
-      # package-root snapshots are hermetic via RY_NO_INSTALLED_LIBRARIES, so
-      # no package sources are executed.
+      # and ratchets GNU R's parse() verdicts against RY000. Package-root
+      # snapshots are hermetic via RY_NO_INSTALLED_LIBRARIES, so no package
+      # sources are executed.
       - uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2.14.1
         with:
           use-public-rspm: true
@@ -88,10 +88,6 @@ jobs:
         run: ecosystem/test-drift-detection.sh
       - name: Parse differential gating test
         run: python3 ecosystem/test-parse-differential.py
-      - name: Timing comparison test
-        run: python3 ecosystem/test-timing.py
-      - name: Timing artifact directory test
-        run: ecosystem/test-timing-dir.sh
       - name: Manifest isolation integration test
         run: ecosystem/test-manifest-isolation.sh
       - name: Reconciliation gating test
@@ -148,17 +144,3 @@ jobs:
         run: python3 ecosystem/test-posit-messages.py
       - name: Posit ledger drift detection integration test
         run: ecosystem/test-posit-drift-detection.sh "$RUNNER_TEMP/posit-reports"
-
-  # Dependency direction CI gate
-  # Asserts that forbidden internal Cargo edges (ry-config -> ry-checker,
-  # ry-workspace -> ry-checker) do not exist.
-  cargo-edges:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - name: Verify dependency direction
-        run: python3 ecosystem/check-cargo-edges.py

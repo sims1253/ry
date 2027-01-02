@@ -41,12 +41,7 @@ pub fn normalize_lexical_path(path: &std::path::Path) -> std::path::PathBuf {
                     Some(Component::Normal(_))
                 ) {
                     normalized.pop();
-                } else if !normalized.has_root()
-                    && !matches!(
-                        normalized.components().next_back(),
-                        Some(Component::Prefix(_))
-                    )
-                {
+                } else if !normalized.has_root() {
                     normalized.push(component.as_os_str());
                 }
             }

@@ -147,8 +147,7 @@ export function start(context: vscode.ExtensionContext): Runtime {
       try {
         await stopServer(previous);
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : String(error);
+        const message = error instanceof Error ? error.message : String(error);
         reportFailure(`Failed to stop the previous server: ${message}`);
       }
     }

@@ -251,7 +251,7 @@ pub struct Scope {
     /// Proven value/schema origin locations for diagnostic `related` notes (#581).
     /// Cleared on reassignment, invalidation, and fresh execution frames;
     /// preserved on narrowing and kept across branch merges only when equal.
-    pub(crate) value_origins: FxMap<String, crate::value_origin::ValueOrigin>,
+    pub(crate) value_origins: PersistentMap<String, crate::value_origin::ValueOrigin>,
     /// Bare-identifier function aliases, keyed by the local binding name.
     /// The value is the ultimate semantic callee name used by call inference.
     pub function_aliases: FxMap<String, String>,
@@ -362,7 +362,7 @@ impl Scope {
             list_origin_bindings: self.list_origin_bindings.clone(),
             default_parameter_bindings: self.default_parameter_bindings.clone(),
             binding_origins: self.binding_origins.clone(),
-            value_origins: FxMap::default(),
+            value_origins: PersistentMap::default(),
             function_aliases: self.function_aliases.clone(),
             box_objects: self.box_objects.clone(),
             lexical_functions: self.lexical_functions.clone(),

@@ -70,6 +70,16 @@ expression: snapshots
   fixture: err_bom.R
 - diagnostics:
     - code: RY070
+      message: "could not find function `registry` (bound here as `environment`)"
+      severity: error
+      span:
+        column: 0
+        end: 178
+        line: 4
+        start: 168
+  fixture: err_call_environment_local.R
+- diagnostics:
+    - code: RY070
       message: "cannot call a value of mode `double`"
       severity: error
       span:
@@ -1744,6 +1754,16 @@ expression: snapshots
       severity: error
       span:
         column: 0
+        end: 230
+        line: 7
+        start: 217
+  fixture: err_s3_literal_ops_chooser.R
+- diagnostics:
+    - code: RY040
+      message: "cannot apply arithmetic op to `character` and `integer`"
+      severity: error
+      span:
+        column: 0
         end: 480
         line: 7
         start: 447
@@ -2388,6 +2408,16 @@ expression: snapshots
         line: 26
         start: 879
   fixture: ry010_chained_assignment_targets.R
+- diagnostics:
+    - code: RY020
+      message: "cannot apply unary `-` to `raw`"
+      severity: error
+      span:
+        column: 0
+        end: 23
+        line: 1
+        start: 16
+  fixture: ry020_raw_unary.R
 - diagnostics:
     - code: RY020
       message: "cannot apply unary `-` to `character`"

@@ -123,11 +123,28 @@ pub(crate) fn uri_to_path(uri: &Uri) -> String {
         .unwrap_or_else(|| uri.as_str().to_string())
 }
 
-/// Remove dot segments (`config/../config` becomes `config`) without
-/// touching the filesystem, as client event URIs do. Config anchors and
-/// watched config paths must match those clean absolute paths.
+/// Remove dot segments (`config/../config` becomes `config`) and Windows
+/// verbatim prefixes (`\\?\C:\...`, `\\?\UNC\...`) without touching the
+/// filesystem, matching the clean paths client event URIs report.
 pub(crate) fn normalize_path(path: &Path) -> PathBuf {
-    ry_core::normalize_lexical_path(path)
+    let normalized = ry_core::normalize_lexical_path(path);
+    strip_windows_verbatim_prefix(normalized)
+}
+
+fn strip_windows_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let Some(raw) = path.to_str() else {
+        return path;
+    };
+    if let Some(rest) = raw
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| raw.strip_prefix(r"\\?\unc\"))
+    {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    path
 }
 
 #[cfg(test)]

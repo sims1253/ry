@@ -63,6 +63,7 @@ impl Checker {
             may_install_bindings: bool,
             top_assigns: Vec<(&'a Expr, &'a Expr)>,
             call_sites: FxMap<String, Vec<CallSite>>,
+            call_site_seen: FxMap<String, FxSet<CallSite>>,
             declared_known_vars: Vec<String>,
             s4_calls: Vec<(&'a str, &'a [Arg])>,
             stmt_may_mask_s4: bool,
@@ -112,26 +113,46 @@ impl Checker {
 
             #[inline]
             fn record_call_site(&mut self, bare: &str, package: Option<&str>, args: &[Arg]) {
+                const LINEAR_DEDUP_LIMIT: usize = 8;
                 let sites = if let Some(sites) = self.call_sites.get_mut(bare) {
                     sites
                 } else {
                     self.call_sites.insert(bare.to_owned(), Vec::new());
                     self.call_sites.get_mut(bare).expect("just inserted")
                 };
-                let already_seen = sites.iter().any(|site| {
-                    site.package.as_deref() == package
-                        && site.arguments.len() == args.len()
-                        && site
-                            .arguments
-                            .iter()
-                            .zip(args)
-                            .all(|(a, b)| a.as_deref() == b.name.as_deref())
-                });
-                if !already_seen {
-                    sites.push(CallSite {
-                        package: package.map(str::to_owned),
-                        arguments: args.iter().map(|argument| argument.name.clone()).collect(),
+                if sites.len() < LINEAR_DEDUP_LIMIT {
+                    let already_seen = sites.iter().any(|site| {
+                        site.package.as_deref() == package
+                            && site.arguments.len() == args.len()
+                            && site
+                                .arguments
+                                .iter()
+                                .zip(args)
+                                .all(|(a, b)| a.as_deref() == b.name.as_deref())
                     });
+                    if !already_seen {
+                        sites.push(CallSite {
+                            package: package.map(str::to_owned),
+                            arguments: args.iter().map(|argument| argument.name.clone()).collect(),
+                        });
+                    }
+                    return;
+                }
+                let seen = if let Some(seen) = self.call_site_seen.get_mut(bare) {
+                    seen
+                } else {
+                    let mut set = FxSet::default();
+                    set.reserve(sites.len() + 1);
+                    set.extend(sites.iter().cloned());
+                    self.call_site_seen.insert(bare.to_owned(), set);
+                    self.call_site_seen.get_mut(bare).expect("just inserted")
+                };
+                let candidate = CallSite {
+                    package: package.map(str::to_owned),
+                    arguments: args.iter().map(|argument| argument.name.clone()).collect(),
+                };
+                if seen.insert(candidate.clone()) {
+                    sites.push(candidate);
                 }
             }
 
@@ -564,6 +585,7 @@ impl Checker {
             may_install_bindings: self.fn_table.may_install_bindings,
             top_assigns: Vec::new(),
             call_sites: FxMap::default(),
+            call_site_seen: FxMap::default(),
             declared_known_vars: Vec::new(),
             s4_calls: Vec::new(),
             stmt_may_mask_s4: false,

@@ -379,7 +379,7 @@ impl FnTable {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct CallSite {
     /// The syntactic `pkg::` or `pkg:::` qualifier, if any.
     pub(crate) package: Option<String>,
